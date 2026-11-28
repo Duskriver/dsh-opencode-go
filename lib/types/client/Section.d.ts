@@ -30,9 +30,27 @@ export declare function AccountsCard({ state, actions, writable, t, locale, fall
 }): import("react").JSX.Element;
 type ModelTranslate = (key: keyof typeof en, params?: Record<string, unknown>) => string;
 export declare function hasCapacityOverride(limit: OpencodeGoModelLimit | null | undefined): boolean;
+type ModelSortMode = 'default' | 'multiplier' | 'context' | 'release';
+type ModelFilterMode = 'all' | 'enabled' | 'disabled' | 'new' | 'custom' | 'deprecated';
+interface BatchUndoState {
+    keys: readonly string[];
+    restoreTo: boolean;
+    action: 'enable' | 'disable';
+    count: number;
+}
+interface ModelViewState {
+    query: string;
+    filter: ModelFilterMode;
+    sortMode: ModelSortMode;
+    batchUndo: BatchUndoState | null;
+    setQuery: (next: string) => void;
+    setFilter: (next: ModelFilterMode) => void;
+    setSortMode: (next: ModelSortMode) => void;
+    setBatchUndo: (next: BatchUndoState | null) => void;
+}
 /** Every control here applies immediately; the editor only stages what the
  *  reader is still typing (Capacity commits a settled value). */
-export declare function ModelEditor({ source, models, draft, modelVisibility, t, locale, disabled, visibilitySaving, onEdit, onModelEnabled, plan }: {
+export declare function ModelEditor({ source, models, draft, modelVisibility, t, locale, disabled, visibilitySaving, onEdit, onModelEnabled, plan, view }: {
     source?: ModelSource;
     models: OpencodeGoModels;
     draft: OpencodeGoModelLimits;
@@ -44,6 +62,7 @@ export declare function ModelEditor({ source, models, draft, modelVisibility, t,
     onEdit: (next: OpencodeGoModelLimits) => void;
     onModelEnabled: (id: string | readonly string[], enabled: boolean) => void;
     plan?: GoPlan;
+    view?: ModelViewState;
 }): import("react").JSX.Element;
 export type { OpencodeGoSectionState } from './controller.ts';
 /** Section copy lookup, including the optional `{name}` template params. */
