@@ -2,9 +2,10 @@
 import { describe, afterEach, beforeEach, expect, it, vi } from 'vitest'
 import css from '../src/client/UsagePill.module.css'
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
+import { flushSync } from 'react-dom'
 import { createSnapshotStore } from '@deepseek-ai/dsh-client-store'
 import type { ModelDirectoryState } from '@deepseek-ai/dsh-client-ui-model-selection/client'
-import type { GoUsage, AnalyticsQuery, OpencodeGoTheme } from '../src/contracts.ts'
+import type { GoUsage, AnalyticsQuery, GoSessionAccount, OpencodeGoTheme } from '../src/contracts.ts'
 import { UsagePill, SidebarQuota } from '../src/client/UsagePill.tsx'
 import {
   en,
@@ -58,6 +59,11 @@ describe("conversation usage", () => {
   const trigger = () => screen.getByRole<HTMLButtonElement>('button', { name: new RegExp(en.usageTitle) })
 
   const sidebarQuota = () => screen.getByRole('group', { name: new RegExp(en.usageTitle) })
+
+  const pickQuotaAccount = (name: string) => {
+    flushSync(() => { fireEvent.click(within(sidebarQuota()).getByRole('button', { name: new RegExp(en.sidebarChooseAccount) })) })
+    fireEvent.click(within(sidebarQuota()).getByRole('button', { name: new RegExp('^' + name) }))
+  }
 
   const percentageLabel = (value: GoUsage) => `${en.usageRollingShort} ${value.rolling.percent}% · ${en.usageWeekShort} ${value.weekly.percent}%`
 
@@ -139,7 +145,7 @@ describe("conversation usage", () => {
     expect(read).not.toHaveBeenCalled()
   })
 
-  it('opens sidebar history independently of the viewed quota and the calling account', async () => {
+  it('opens history on the viewed account without changing routing', async () => {
     const host = usageSettings({ usageDisplay: 'off', showSidebarQuota: true, accounts: twoAccounts, apiKeyEnv: 'ACCOUNT_A' })
     const original = host.form.getSnapshot()
     const selectAccount = vi.fn(async () => true)
@@ -147,7 +153,7 @@ describe("conversation usage", () => {
     const readAnalytics = vi.fn(async (query: AnalyticsQuery) => createAnalyticsReport(query))
     await act(async () => { render(<SidebarQuota wide settings={host.form} readUsage={vi.fn().mockResolvedValue(usage)}
       readAccountUsage={readAccountUsage} readAnalytics={readAnalytics} selectAccount={selectAccount} t={t} getLocale={() => 'en'} />) })
-    await act(async () => { fireEvent.click(within(sidebarQuota()).getByRole('button', { name: new RegExp(en.sidebarNextAccount) })) })
+    await act(async () => { pickQuotaAccount('Backup') })
     const quota = sidebarQuota()
     expect(within(quota).getByText('Backup')).toBeTruthy()
     fireEvent.click(quota)
@@ -155,11 +161,11 @@ describe("conversation usage", () => {
     await act(async () => { fireEvent.click(within(quota).getByRole('button', { name: en.sidebarAnalytics })) })
     const dialog = screen.getByRole('dialog', { name: en.analyticsTitle })
     const account = within(dialog).getByRole<HTMLSelectElement>('combobox', { name: en.analyticsAccount })
-    expect(account.value).toBe('ACCOUNT_A')
-    expect(readAnalytics).toHaveBeenCalledExactlyOnceWith({ accountRef: 'ACCOUNT_A', range: '30d' }, expect.any(AbortSignal))
-    expect(readAccountUsage).toHaveBeenLastCalledWith('ACCOUNT_A')
-    await act(async () => { fireEvent.change(account, { target: { value: 'ACCOUNT_B' } }) })
-    expect(readAnalytics).toHaveBeenLastCalledWith({ accountRef: 'ACCOUNT_B', range: '30d' }, expect.any(AbortSignal))
+    expect(account.value).toBe('ACCOUNT_B')
+    expect(readAnalytics).toHaveBeenCalledExactlyOnceWith({ accountRef: 'ACCOUNT_B', range: '30d' }, expect.any(AbortSignal))
+    expect(readAccountUsage).toHaveBeenLastCalledWith('ACCOUNT_B')
+    await act(async () => { fireEvent.change(account, { target: { value: 'ACCOUNT_A' } }) })
+    expect(readAnalytics).toHaveBeenLastCalledWith({ accountRef: 'ACCOUNT_A', range: '30d' }, expect.any(AbortSignal))
     expect(selectAccount).not.toHaveBeenCalled()
     expect(host.form.getSnapshot()).toBe(original)
     expect(host.set).not.toHaveBeenCalled()
@@ -209,7 +215,7 @@ describe("conversation usage", () => {
     expect(within(sidebarQuota()).getByRole('progressbar', { name: en.usage_monthly }).getAttribute('value')).toBe('7')
     expect(within(sidebarQuota()).getByRole('progressbar', { name: en.usage_monthly }).classList.contains(css.progressMonthly)).toBe(true)
     expect(sidebarQuota().getAttribute('aria-label')).toContain(`${en.usage_monthly} 7%`)
-    expect(screen.queryByRole('button', { name: new RegExp(en.sidebarNextAccount) })).toBeNull()
+    expect(screen.queryByRole('button', { name: new RegExp(en.sidebarChooseAccount) })).toBeNull()
     expect(screen.queryByRole('button', { name: en.sidebarAnalytics })).toBeNull()
     expect(screen.getByRole('button', { name: en.usageRefresh })).toBeTruthy()
     expect(sidebarQuota().tabIndex).toBe(-1)
@@ -248,7 +254,7 @@ describe("conversation usage", () => {
     expect(read).toHaveBeenCalledTimes(2)
   })
 
-  it('cycles viewed accounts without changing requests or settings and remembers the view after remounting', async () => {
+  it('selects any account without changing routing and follows the main account after remounting', async () => {
     const host = usageSettings({ usageDisplay: 'always', showSidebarQuota: true, accounts: threeAccounts, apiKeyEnv: 'ACCOUNT_A' })
     const original = host.form.getSnapshot()
     const read = vi.fn().mockResolvedValue(usage)
@@ -270,8 +276,8 @@ describe("conversation usage", () => {
       ['Backup', 'ACCOUNT_B', '35'], ['Travel', 'ACCOUNT_C', '55'],
       ['Primary', 'ACCOUNT_A', '7'], ['Backup', 'ACCOUNT_B', '35'],
     ] as const) {
-      await act(async () => { fireEvent.click(within(sidebarQuota()).getByRole('button', { name: new RegExp(en.sidebarNextAccount) })) })
-      expect(within(sidebarQuota()).getByRole('button', { name: `${en.sidebarNextAccount}: ${name}` })).toBeTruthy()
+      await act(async () => { pickQuotaAccount(name) })
+      expect(within(sidebarQuota()).getByRole('button', { name: `${en.sidebarChooseAccount}: ${name}` })).toBeTruthy()
       expect(readAccountUsage).toHaveBeenLastCalledWith(ref)
       expect(within(sidebarQuota()).getByRole('progressbar', { name: en.usage_monthly }).getAttribute('value')).toBe(percent)
       expect(trigger().textContent).toContain(percentageLabel(usage) + accountSuffix('Primary'))
@@ -285,10 +291,10 @@ describe("conversation usage", () => {
     expect(host.unset).not.toHaveBeenCalled()
     view.unmount()
     await act(async () => { render(<SidebarQuota {...props} wide />) })
-    expect(within(sidebarQuota()).getByText('Backup')).toBeTruthy()
-    expect(readAccountUsage).toHaveBeenLastCalledWith('ACCOUNT_B')
+    expect(within(sidebarQuota()).getByText('Primary')).toBeTruthy()
+    expect(readAccountUsage).toHaveBeenLastCalledWith('ACCOUNT_A')
     await tick()
-    expect(readAccountUsage).toHaveBeenLastCalledWith('ACCOUNT_B')
+    expect(readAccountUsage).toHaveBeenLastCalledWith('ACCOUNT_A')
     expect(readAccountUsage).toHaveBeenCalledTimes(7)
   })
 
@@ -302,18 +308,18 @@ describe("conversation usage", () => {
     const readAccountUsage = vi.fn((ref: string) => ref === 'ACCOUNT_A' ? readPrimary()
       : ref === 'ACCOUNT_B' ? old : Promise.reject(usageError({ source: 'account-c' })))
     await act(async () => { render(<SidebarQuota wide settings={host.form} readUsage={vi.fn()} readAccountUsage={readAccountUsage} t={t} />) })
-    const next = () => fireEvent.click(within(sidebarQuota()).getByRole('button', { name: new RegExp(en.sidebarNextAccount) }))
-    await act(async () => { next() })
+    const next = (name: string) => pickQuotaAccount(name)
+    await act(async () => { next('Backup') })
     expect(within(sidebarQuota()).getByText('Backup')).toBeTruthy()
     expect(within(sidebarQuota()).getAllByText('…')).toHaveLength(3)
-    await act(async () => { next() })
+    await act(async () => { next('Travel') })
     expect(within(sidebarQuota()).getByText('Travel')).toBeTruthy()
     expect(within(sidebarQuota()).getAllByText('—')).toHaveLength(3)
     expect(within(sidebarQuota()).getByRole('status').textContent).toBe(en.usageUnavailable)
     await act(async () => { outcome === 'success' ? resolveOld(updated) : rejectOld(usageError()) })
     expect(within(sidebarQuota()).getByText('Travel')).toBeTruthy()
     expect(within(sidebarQuota()).getAllByText('—')).toHaveLength(3)
-    await act(async () => { next() })
+    await act(async () => { next('Primary') })
     expect(within(sidebarQuota()).getByText('Primary')).toBeTruthy()
     expect(within(sidebarQuota()).queryByRole('status')).toBeNull()
     await tick()
@@ -328,32 +334,46 @@ describe("conversation usage", () => {
     const host = usageSettings({ showSidebarQuota: true, accounts: threeAccounts, apiKeyEnv: 'ACCOUNT_A' })
     const readAccountUsage = vi.fn(async () => usage)
     await act(async () => { render(<SidebarQuota wide settings={host.form} readUsage={vi.fn()} readAccountUsage={readAccountUsage} t={t} />) })
-    await act(async () => { fireEvent.click(within(sidebarQuota()).getByRole('button', { name: new RegExp(en.sidebarNextAccount) })) })
+    await act(async () => { pickQuotaAccount('Backup') })
     expect(within(sidebarQuota()).getByText('Backup')).toBeTruthy()
     await act(async () => { host.publish({ value: { ...host.form.getSnapshot().value, accounts: [threeAccounts[0]!, threeAccounts[2]!] } }) })
     expect(within(sidebarQuota()).getByText('Primary')).toBeTruthy()
     expect(readAccountUsage).toHaveBeenLastCalledWith('ACCOUNT_A')
-    await act(async () => { fireEvent.click(within(sidebarQuota()).getByRole('button', { name: new RegExp(en.sidebarNextAccount) })) })
+    await act(async () => { pickQuotaAccount('Travel') })
     expect(within(sidebarQuota()).getByText('Travel')).toBeTruthy()
     await act(async () => { host.publish({ value: { ...host.form.getSnapshot().value, accounts: [threeAccounts[2]!], apiKeyEnv: 'ACCOUNT_C' } }) })
     expect(within(sidebarQuota()).getByText('Travel')).toBeTruthy()
-    expect(within(sidebarQuota()).queryByRole('button', { name: new RegExp(en.sidebarNextAccount) })).toBeNull()
+    expect(within(sidebarQuota()).queryByRole('button', { name: new RegExp(en.sidebarChooseAccount) })).toBeNull()
     expect(within(sidebarQuota()).getByRole('button', { name: en.usageRefresh })).toBeTruthy()
     const calls = readAccountUsage.mock.calls.length
     fireEvent.click(sidebarQuota())
     expect(readAccountUsage).toHaveBeenCalledTimes(calls)
   })
 
-  it('keeps account viewing available when browser preference storage is blocked', async () => {
-    vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => { throw new Error('blocked') })
-    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new Error('blocked') })
-    const host = usageSettings({ showSidebarQuota: true, accounts: twoAccounts, apiKeyEnv: 'ACCOUNT_A' })
+  it('searches accounts by keyboard and follows session changes despite a legacy saved view', async () => {
+    localStorage.setItem('dsh-opencode-go.sidebar-account', 'b')
+    const host = usageSettings({ showSidebarQuota: true, accounts: threeAccounts, apiKeyEnv: 'ACCOUNT_A' })
+    const activeConversation = createSnapshotStore<{ id: string; account?: GoSessionAccount } | undefined>(
+      { id: 'first', account: { ref: 'ACCOUNT_A' } }, { flush: 'sync' })
     const readAccountUsage = vi.fn(async () => usage)
-    await act(async () => { render(<SidebarQuota wide settings={host.form} readUsage={vi.fn()} readAccountUsage={readAccountUsage} t={t} />) })
-    await act(async () => { fireEvent.click(within(sidebarQuota()).getByRole('button', { name: new RegExp(en.sidebarNextAccount) })) })
+    await act(async () => { render(<SidebarQuota wide activeConversation={activeConversation}
+      settings={host.form} readUsage={vi.fn()} readAccountUsage={readAccountUsage} t={t} />) })
+    expect(within(sidebarQuota()).getByText('Primary')).toBeTruthy()
+    const picker = within(sidebarQuota()).getByRole('button', { name: new RegExp(en.sidebarChooseAccount) })
+    fireEvent.click(picker)
+    const input = within(sidebarQuota()).getByRole('searchbox', { name: en.sidebarSearchAccounts })
+    expect(document.activeElement).toBe(input)
+    fireEvent.change(input, { target: { value: 'trav' } })
+    await act(async () => { fireEvent.keyDown(input, { key: 'Enter' }) })
+    expect(within(sidebarQuota()).getByText('Travel')).toBeTruthy()
+    expect(within(sidebarQuota()).getByRole('button', { name: en.sidebarReturnToMain })).toBeTruthy()
+    expect(document.activeElement).toBe(picker)
+    await act(async () => { activeConversation.set({ id: 'first', account: { ref: 'ACCOUNT_B' } }) })
     expect(within(sidebarQuota()).getByText('Backup')).toBeTruthy()
-    expect(within(sidebarQuota()).getByText(en.sidebarPreviewTag)).toBeTruthy()
     expect(readAccountUsage).toHaveBeenLastCalledWith('ACCOUNT_B')
+    await act(async () => { activeConversation.set({ id: 'new-chat' }) })
+    expect(within(sidebarQuota()).getByText('Primary')).toBeTruthy()
+    expect(readAccountUsage).toHaveBeenLastCalledWith('ACCOUNT_A')
   })
 
   it('surfaces monthly quota alerts on the input pill and shows per-account quotas in the switcher drill-down', async () => {
@@ -393,7 +413,7 @@ describe("conversation usage", () => {
     expect(options[1]?.textContent).toContain(`${en.usageWeekShort} 40%`)
   })
 
-  it('lets the sidebar quota preview switch the active account and manually refresh', async () => {
+  it('refreshes the viewed account and returns to the main account without routing changes', async () => {
     const host = usageSettings({ showSidebarQuota: true, accounts: twoAccounts, apiKeyEnv: 'ACCOUNT_A' })
     host.publish({ writable: true, value: { ...host.form.getSnapshot().value, showSidebarQuota: true, accounts: twoAccounts, apiKeyEnv: 'ACCOUNT_A' } })
     const selectAccount = vi.fn(async () => true)
@@ -402,13 +422,16 @@ describe("conversation usage", () => {
       render(<SidebarQuota wide settings={host.form} readUsage={vi.fn()} readAccountUsage={readAccountUsage} selectAccount={selectAccount} t={t} />)
     })
     await act(async () => {
-      fireEvent.click(within(sidebarQuota()).getByRole('button', { name: new RegExp(en.sidebarNextAccount) }))
+      pickQuotaAccount('Backup')
     })
-    expect(within(sidebarQuota()).getByText(en.sidebarPreviewTag)).toBeTruthy()
+    expect(within(sidebarQuota()).getByRole('button', { name: en.sidebarReturnToMain })).toBeTruthy()
     await act(async () => {
-      fireEvent.click(within(sidebarQuota()).getByRole('button', { name: en.sidebarUseAccount }))
+      fireEvent.click(within(sidebarQuota()).getByRole('button', { name: en.sidebarReturnToMain }))
     })
-    expect(selectAccount).toHaveBeenCalledWith('ACCOUNT_B')
+    expect(selectAccount).not.toHaveBeenCalled()
+    expect(within(sidebarQuota()).queryByRole('button', { name: en.sidebarReturnToMain })).toBeNull()
+    expect(within(sidebarQuota()).getByText(en.accountSessionMain, { selector: `.${css.sidebarBadgeTag}` })).toBeTruthy()
+    expect(within(sidebarQuota()).queryByText(en.sidebarFollowingAccount)).toBeNull()
     const callsBefore = readAccountUsage.mock.calls.length
     await act(async () => {
       fireEvent.click(within(sidebarQuota()).getByRole('button', { name: en.usageRefresh }))
@@ -883,7 +906,7 @@ describe("conversation usage", () => {
     await act(async () => { render(<UsagePill settings={host.form} directory={directory('dsh-opencode-go')} readUsage={read} t={t} selectAccount={vi.fn()} />) })
     showDetails()
     expect(within(openPanel()).getByText('Primary')).toBeTruthy()
-    expect(within(openPanel()).getByText(en.accountPreferredTag)).toBeTruthy()
+    expect(within(openPanel()).getByText(en.accountSessionMain)).toBeTruthy()
     expect(within(openPanel()).getByRole('button', { name: new RegExp(en.accountSwitchAction) })).toBeTruthy()
     // The removed explainer must not come back, and the native <select> is gone with it.
     expect(within(openPanel()).queryByText(/refreshes every minute/)).toBeNull()

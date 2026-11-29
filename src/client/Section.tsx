@@ -513,39 +513,40 @@ export function AccountsCard({ state, actions, writable, t, locale, fallbackPlan
                   if (target?.closest('button, input, a, select, textarea, [data-account-handle]')) return
                   toggleDetails(account.apiKeyEnv)
                 }}>
-                <div className={css.accountLead}>
-                  <button type="button" className={css.accountHandle} data-account-handle="" draggable={reorderable}
-                    disabled={!reorderable} title={t('accountDragHandle', { name: label })}
-                    aria-label={t('accountDragHandle', { name: label })}
-                    onKeyDown={event => {
-                      if (event.key === 'ArrowUp' && index > 0) { event.preventDefault(); move(account.apiKeyEnv, index - 1) }
-                      if (event.key === 'ArrowDown' && index < total - 1) { event.preventDefault(); move(account.apiKeyEnv, index + 1) }
-                    }}>
-                    <GripIcon />
-                  </button>
-                  <div className={css.accountIdentity}>
-                    <span className={css.accountRank} data-primary={isActive ? 'true' : undefined}>
-                      {t(isActive ? 'accountRankCurrent' : 'accountRankBackup', { rank: index + 1 })}
-                    </span>
-                    <strong className={css.accountName} title={label}>{label}</strong>
-                    <span className={css.accountState}>
-                      <span className={css.accountDot} data-off={account.configured === false ? 'true' : undefined} />
-                      {account.configured === undefined ? t(account.failed ? 'accountsStatusUnknown' : 'usageLoading') : account.configured ? t('keyConfigured') : t('keyMissing')}
-                    </span>
-                    <span className={css.accountPlanBadge}>{t(`goPlan_${rowPlan}`)}</span>
-                  </div>
-                </div>
-                <div className={css.accountTail}>
+                <button type="button" className={css.accountHandle} data-account-handle="" draggable={reorderable}
+                  disabled={!reorderable} title={t('accountDragHandle', { name: label })}
+                  aria-label={t('accountDragHandle', { name: label })}
+                  onKeyDown={event => {
+                    if (event.key === 'ArrowUp' && index > 0) { event.preventDefault(); move(account.apiKeyEnv, index - 1) }
+                    if (event.key === 'ArrowDown' && index < total - 1) { event.preventDefault(); move(account.apiKeyEnv, index + 1) }
+                  }}>
+                  <GripIcon />
+                </button>
+                <span className={css.accountRank} data-primary={isActive ? 'true' : undefined}>
+                  {t('accountRankBackup', { rank: index + 1 })}
+                </span>
+                <span className={css.accountNameCell}>
+                  <strong className={css.accountName} title={label}>{label}</strong>
+                  {isActive ? <span className={css.accountDefaultTag}>{t('accountDefaultTag')}</span> : null}
+                </span>
+                <span className={css.accountState}>
+                  <span className={css.accountDot} data-off={account.configured === false ? 'true' : undefined} />
+                  <span className={css.accountStateText}>
+                    {account.configured === undefined ? t(account.failed ? 'accountsStatusUnknown' : 'usageLoading') : account.configured ? t('keyConfigured') : t('keyMissing')}
+                  </span>
+                </span>
+                <span className={css.accountPlanBadge}>{t(`goPlan_${rowPlan}`)}</span>
+                <span className={css.accountUsageCell}>
                   {!expanded ? (rolling ? <span className={css.accountCompactStat} title={resetText(rolling.resetsAt, t)}>
                     {t('usageRollingCompact')} <strong>{rolling.percent}%</strong> · {shortResetText(rolling.resetsAt, t)}
                   </span> : <span className={css.accountIdle}>{account.configured === false
                     ? t('accountConfigureHint') : t(account.loading ? 'usageLoading' : 'usageUnavailable')}</span>) : null}
-                  <button type="button" className={css.accountToggle} aria-expanded={expanded} aria-controls={panelId}
-                    aria-label={t(expanded ? 'accountsDetailsHide' : 'accountsDetails', { name: label })}
-                    onClick={() => { toggleDetails(account.apiKeyEnv) }}>
-                    <ChevronDown className={expanded ? css.chevronOpen : css.chevron} />
-                  </button>
-                </div>
+                </span>
+                <button type="button" className={css.accountToggle} aria-expanded={expanded} aria-controls={panelId}
+                  aria-label={t(expanded ? 'accountsDetailsHide' : 'accountsDetails', { name: label })}
+                  onClick={() => { toggleDetails(account.apiKeyEnv) }}>
+                  <ChevronDown className={expanded ? css.chevronOpen : css.chevron} />
+                </button>
               </div>
               {!expanded && rolling ? <span className={css.accountBar} role="progressbar" data-level={barLevel(rolling)}
                 aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.min(100, rolling.percent)}

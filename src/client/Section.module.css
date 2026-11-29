@@ -16,23 +16,25 @@
   border-color: var(--go-border-elevated);
   box-shadow: var(--go-card-shadow);
 }
+/* The default account is marked by the neutral "Default" tag and a slightly
+   raised surface; its outline stays the same neutral border as every row. */
 .accountRow[data-active='true'] {
   background: var(--go-surface-elevated);
-  border-color: color-mix(in srgb, var(--go-accent) 42%, var(--go-border-elevated));
-  box-shadow: var(--go-card-shadow);
+  border-color: var(--go-border);
+  box-shadow: none;
 }
 .accountRow[data-dragging='true'] { opacity: .55; }
+/* One fixed grid per row: handle, rank, name, status, plan, rolling usage and
+   the details toggle. Only the name column flexes (capped), so the metadata
+   columns keep one left edge across rows however long an account name is. */
 .accountMain {
-  display: flex;
+  display: grid;
+  grid-template-columns: 18px 30px minmax(90px, 170px) 78px 76px minmax(90px, 1fr) 22px;
   align-items: center;
-  justify-content: space-between;
-  gap: 10px;
+  column-gap: 8px;
   padding: 10px 12px;
   cursor: pointer;
 }
-.accountLead { display: flex; align-items: center; gap: 8px; flex: 1 1 auto; min-width: 0; }
-.accountIdentity { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 8px; min-width: 0; }
-.accountTail { display: flex; align-items: center; gap: 8px; flex: none; }
 .accountHandle {
   display: grid;
   place-items: center;
@@ -51,34 +53,45 @@
 }
 .accountRow:hover .accountHandle, .accountHandle:focus-visible { opacity: 1; }
 .accountHandle:disabled { cursor: default; opacity: .4; }
-.accountHandle:focus-visible, .accountToggle:focus-visible { outline: var(--go-focus-width) solid var(--go-accent); outline-offset: 2px; border-radius: var(--go-radius-small); }
+.accountHandle:focus-visible, .accountToggle:focus-visible, .accountRetry:focus-visible {
+  outline: var(--go-focus-width) solid var(--go-border-strong);
+  outline-offset: 2px;
+  border-radius: var(--go-radius-small);
+}
 .accountRank {
   display: inline-flex;
   align-items: center;
-  flex: none;
-  height: 20px;
-  padding: 0 7px;
-  border: 1px solid var(--go-border-subtle);
-  border-radius: 999px;
-  background: var(--go-surface-sunken);
+  min-width: 0;
+  font-family: var(--go-number-font);
   font-size: 10.5px;
   font-weight: 600;
-  line-height: 1;
-  color: var(--go-muted-soft);
+  line-height: 1.4;
+  color: var(--go-muted);
   white-space: nowrap;
 }
-.accountRank[data-primary='true'] {
-  border-color: transparent;
-  background: var(--go-accent);
-  color: var(--go-on-accent);
+.accountNameCell { display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
+.accountName { flex: 0 1 auto; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 13px; font-weight: 600; color: var(--go-text); }
+.accountDefaultTag {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  height: 16px;
+  padding: 0 5px;
+  border: 1px solid var(--go-border);
+  border-radius: var(--go-radius-small);
+  color: var(--go-muted);
+  font-size: 9.5px;
+  line-height: 1;
+  white-space: nowrap;
 }
-.accountName { flex: 0 1 auto; min-width: 0; max-width: 100%; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 13px; font-weight: 600; color: var(--go-text); }
-.accountState { flex: 0 1 auto; min-width: 0; overflow: hidden; display: inline-flex; align-items: center; gap: 5px; font-size: 11.5px; color: var(--go-muted); white-space: nowrap; }
+.accountState { min-width: 0; overflow: hidden; display: inline-flex; align-items: center; gap: 5px; font-size: 11.5px; color: var(--go-muted); white-space: nowrap; }
+.accountStateText { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .accountDot { flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--go-success); }
 .accountDot[data-off='true'] { background: var(--go-warning); }
 .accountCompactStat { font-family: var(--go-number-font); font-size: 11.5px; font-variant-numeric: tabular-nums; line-height: 1.3; white-space: nowrap; color: var(--go-muted); }
 .accountCompactStat strong { font-weight: 600; color: var(--go-text); }
 .accountIdle { font-size: 11px; line-height: 1.4; color: var(--go-muted); white-space: nowrap; }
+.accountUsageCell { display: flex; align-items: center; justify-content: flex-end; min-width: 0; }
 .accountBar {
   position: relative;
   display: block;
@@ -92,13 +105,13 @@
   display: block;
   height: 100%;
   border-radius: 0 99px 99px 0;
-  background: var(--go-accent);
+  background: color-mix(in srgb, var(--go-text) 48%, transparent);
 }
 .accountBar[data-level='high'] .accountBarFill { background: var(--go-warning); }
 .accountBar[data-level='limited'] .accountBarFill { background: var(--go-danger); }
 .accountToggle { flex: none; display: grid; place-items: center; width: 22px; height: 22px; padding: 0; border: 0; border-radius: var(--go-radius-small); background: none; color: var(--go-muted); cursor: pointer; }
 .accountToggle:hover { background: var(--go-surface-2); color: var(--go-text); }
-.accountProblems { display: flex; align-items: baseline; gap: 8px; padding: 0 12px 10px 38px; }
+.accountProblems { display: flex; align-items: baseline; gap: 8px; padding: 0 12px 10px 76px; }
 .accountRetry { flex: none; border: none; background: none; padding: 0; font: inherit; font-size: 11.5px; line-height: 1.5; color: var(--go-accent); cursor: pointer; }
 .accountRetry:disabled { color: var(--go-muted); cursor: default; }
 .accountHandle:active { cursor: grabbing; }
@@ -854,29 +867,30 @@
   line-height: 1.3;
 }
 
-/* Interactive disclosure capsule hugging the title on row 1, replacing a
-   detached green Tag + orphan chevron. */
+/* The disclosure summary stays text-first: a colored state dot is the only
+   tint, the capsule background/border are gone so the account rows keep the
+   visual weight. */
 .foldBadge {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
+  gap: 6px;
   flex: none;
-  height: 22px;
-  padding: 0 8px;
-  border: 1px solid var(--go-border);
-  border-radius: 999px;
-  background: var(--go-surface-2);
+  height: 20px;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: none;
   font-size: 11.5px;
-  font-weight: 500;
+  font-weight: 400;
   line-height: 1;
   white-space: nowrap;
   color: var(--go-muted);
-  transition: border-color 120ms ease, background 120ms ease, color 120ms ease;
+  transition: color 120ms ease;
 }
 
 .foldDot {
-  width: 6px;
-  height: 6px;
+  width: 5px;
+  height: 5px;
   flex: none;
   border-radius: 999px;
   background: var(--go-muted);
@@ -891,7 +905,6 @@
 }
 
 .foldBadge[data-tone='warning'] {
-  border-color: color-mix(in srgb, var(--go-warning) 35%, var(--go-border));
   color: var(--go-text);
 }
 
@@ -900,9 +913,10 @@
 }
 
 .foldBadge > svg {
-  width: 12px;
-  height: 12px;
+  width: 11px;
+  height: 11px;
   flex: none;
+  color: var(--go-muted);
 }
 
 .cardTrigger:hover .cardTitle {
@@ -911,7 +925,6 @@
 
 .cardTrigger:hover .foldBadge,
 .cardTrigger[aria-expanded='true'] .foldBadge {
-  border-color: var(--go-border-strong);
   color: var(--go-text);
 }
 
@@ -1188,7 +1201,7 @@
 .planOption { padding: 3px 9px; border: 0; border-radius: var(--go-radius-small); background: transparent; color: var(--go-muted); font: inherit; font-size: 11px; line-height: 1.5; cursor: pointer; }
 .planOption[aria-pressed="true"] { background: var(--go-accent-soft); color: var(--go-accent); font-weight: 500; }
 .planOption:disabled { opacity: .5; cursor: default; }
-.accountPlanBadge { padding: 1px 6px; border: 1px solid var(--go-border); border-radius: var(--go-radius-small); background: var(--go-surface-2); color: var(--go-muted); font-size: 11px; line-height: 1.5; white-space: nowrap; }
+.accountPlanBadge { min-width: 0; overflow: hidden; text-overflow: ellipsis; font-size: 11px; line-height: 1.5; color: var(--go-muted); white-space: nowrap; }
 .quotaCard { display: flex; flex-direction: column; gap: 7px; padding: 8px 10px; border: 1px solid var(--go-border-subtle); border-radius: var(--go-radius-option); background: var(--go-surface-sunken); }
 .quotaLead { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 8px; }
 .quotaSecondary { font-size: 11px; line-height: 1.4; color: var(--go-muted); font-variant-numeric: tabular-nums; }
@@ -1252,6 +1265,12 @@
   .appearancePillGrid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 
+/* Narrow page columns keep the seven cells aligned by tightening the fixed
+   tracks instead of wrapping any field onto a second line. */
+@container (max-width: 560px) {
+  .accountMain { column-gap: 6px; grid-template-columns: 18px 26px minmax(64px, 1fr) 70px 68px minmax(64px, 1fr) 22px; }
+}
+
 @container (max-width: 440px) {
   /* One column cannot stretch: each row stacks its control under its label. */
   .row { grid-template-columns: minmax(0, 1fr); gap: 6px; }
@@ -1267,8 +1286,8 @@
   .modelSearchRow > .input { flex-basis: 100%; }
   .modelToolbar .modelTools { width: 100%; margin-left: 0; justify-content: space-between; }
   .cardStamp { display: none; }
-  .accountMain { flex-wrap: wrap; padding: 10px; }
-  .accountTail { margin-left: auto; }
+  .accountMain { column-gap: 6px; padding: 10px; grid-template-columns: 18px 26px minmax(56px, 1fr) 20px 64px minmax(56px, 1fr) 22px; }
+  .accountStateText { display: none; }
   .accountManageStrip { padding: 8px; }
   .accountActions { margin-left: 0; }
   .accountUsage { grid-template-columns: minmax(0, 1fr); }

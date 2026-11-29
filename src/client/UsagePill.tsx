@@ -22,6 +22,7 @@ import {
   accountsOf,
   accountRefOf,
   type GoAccount,
+  type GoSessionAccount,
   type GoAccountSwitch,
   type AnalyticsQuery,
   type AnalyticsReport,
@@ -49,6 +50,8 @@ export interface UsagePillProps {
   getLocale?: () => string
   credentialChanges?: SnapshotStore<number>
   selectAccount?: (ref: string) => Promise<boolean>
+  sessionId?: string
+  sessionAccount?: GoSessionAccount
   /**
    * Open the console page instead of the in-place dialog. Set by the client
    * registration once the host declares a sidebar panel; omitted hosts (and
@@ -61,13 +64,13 @@ export interface UsagePillProps {
 /** A root sidebar entry receives its width mode from the host slot owner. */
 export type SidebarQuotaProps = Omit<UsagePillProps, 'directory'> & {
   wide: boolean
+  activeConversation?: SnapshotStore<{ id: string; account?: GoSessionAccount } | undefined>
 }
 
 type UsageVariant = 'pill' | 'sidebar' | 'sidebar-icon'
 
-const sidebarAccountStorageKey = 'dsh-opencode-go.sidebar-account'
-
 const unchanged = () => 0
+const noConversation = () => undefined
 
 const noSubscription = () => () => {}
 
@@ -344,6 +347,11 @@ function ChevronLeft() {
   return <svg className={css.icon} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" aria-hidden="true"><path d="M10 4 6 8l4 4" /></svg>
 }
 
+/** Hooked left arrow: leave a viewed backup account and follow the session main again. */
+function ReturnIcon() {
+  return <svg className={css.icon} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M13 4.5v3A2.5 2.5 0 0 1 10.5 10H4.5" /><path d="m7 6.5-3 3.5 3 3.5" /></svg>
+}
+
 function ChevronRight() {
   return <svg className={css.icon} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" aria-hidden="true"><path d="M6 4l4 4-4 4" /></svg>
 }
@@ -364,22 +372,20 @@ function RefreshIcon() {
   return <svg className={css.icon} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M13 7.5A5 5 0 1 1 11.2 4" /><path d="M13 3v3.5H9.5" /></svg>
 }
 
-function CycleIcon() {
-  return <svg className={css.cycleIcon} viewBox="0 0 14 14" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M2.5 4.5h9L9.2 2.2M11.5 9.5h-9l2.3 2.3" /></svg>
-}
-
 /** Only a visible, enabled input indicator mounts the usage poller. */
 export function UsagePill({ directory, ...props }: UsagePillProps) {
   const state = useSyncExternalStore(directory.subscribe, directory.getSnapshot, directory.getSnapshot)
   return <UsageSurface {...props} variant="pill" provider={state.current?.provider} selectedModel={state.current?.model} />
 }
 
-export function SidebarQuota({ wide, ...props }: SidebarQuotaProps) {
-  return <UsageSurface {...props} variant={wide ? 'sidebar' : 'sidebar-icon'} />
+export function SidebarQuota({ wide, activeConversation, ...props }: SidebarQuotaProps) {
+  const active = useSyncExternalStore(activeConversation?.subscribe ?? noSubscription,
+    activeConversation?.getSnapshot ?? noConversation, activeConversation?.getSnapshot ?? noConversation)
+  return <UsageSurface {...props} sessionId={active?.id} sessionAccount={active?.account} variant={wide ? 'sidebar' : 'sidebar-icon'} />
 }
 
 /** The sidebar's viewed account is independent of the profile's request order. */
-function UsageSurface({ settings, credentialChanges, variant, provider, selectedModel, readAccountUsage, openUsagePage, ...props }:
+function UsageSurface({ settings, credentialChanges, variant, provider, selectedModel, readAccountUsage, openUsagePage, sessionId, sessionAccount, ...props }:
   Omit<UsagePillProps, 'directory'> & {
     variant: UsageVariant; provider?: string; selectedModel?: string
   }) {
@@ -396,15 +402,7 @@ function UsageSurface({ settings, credentialChanges, variant, provider, selected
   // endpoint or roster change remounts the polling subtree, and that must not close
   // an open dashboard or drop its in-flight report.
   const [analyticsOpen, setAnalyticsOpen] = useState(false)
-  /** Open the console page when the host offers one; otherwise the local dialog. */
-  const openAnalytics = useCallback((next: boolean): void => {
-    if (next && openUsagePage?.() === true) return
-    setAnalyticsOpen(next)
-  }, [openUsagePage])
-  const [viewedAccountId, setViewedAccountId] = useState<string | null>(() => {
-    if (variant === 'pill') return null
-    try { return globalThis.localStorage?.getItem(sidebarAccountStorageKey) ?? null } catch { return null }
-  })
+  const [view, setView] = useState<{ id: string; context: string }>()
   const mode = config.value?.usageDisplay ?? DEFAULT_USAGE_DISPLAY
   const appearanceTheme = config.value?.appearanceTheme ?? DEFAULT_OPENCODE_GO_THEME
   const visible = config.status === 'ready' && config.value?.enabled !== false
@@ -412,30 +410,30 @@ function UsageSurface({ settings, credentialChanges, variant, provider, selected
       ? mode === 'always' || mode === 'auto' && provider === PROVIDER_ID
       : config.value?.showSidebarQuota === true)
   const accounts = accountsOf(config.value ?? {})
-  const viewedAccount = variant !== 'pill' && readAccountUsage
-    ? accounts.find(account => account.id === viewedAccountId) ?? accounts[0] : undefined
-  const viewedRef = viewedAccount?.apiKeyEnv
-  const callingRef = accountRefOf(config.value ?? {})
-  const activeRef = viewedRef ?? callingRef
-  const readSidebarUsage = useCallback((force?: boolean) => viewedRef && readAccountUsage
-    ? (force ? readAccountUsage(viewedRef, true) : readAccountUsage(viewedRef))
-    : (force ? props.readUsage(true) : props.readUsage()), [viewedRef, readAccountUsage, props.readUsage])
+  const defaultRef = accountRefOf(config.value ?? {})
+  const callingRef = sessionAccount && accounts.some(account => account.apiKeyEnv === sessionAccount.ref)
+    ? sessionAccount.ref : defaultRef
+  const viewContext = JSON.stringify([sessionId, callingRef, config.value?.baseURL, config.value?.proxyURL])
+  const viewedAccount = variant === 'sidebar' && readAccountUsage && view?.context === viewContext
+    ? accounts.find(account => account.id === view.id) : undefined
+  const activeRef = viewedAccount?.apiKeyEnv ?? callingRef
+  useEffect(() => {
+    setView(previous => previous?.context === viewContext ? previous : undefined)
+  }, [viewContext])
+  const explicitRef = (variant !== 'pill' || sessionId !== undefined) && accounts.length ? activeRef : undefined
+  const readSurfaceUsage = useCallback((force?: boolean) => explicitRef && readAccountUsage
+    ? (force ? readAccountUsage(explicitRef, true) : readAccountUsage(explicitRef))
+    : (force ? props.readUsage(true) : props.readUsage()), [explicitRef, readAccountUsage, props.readUsage])
+  const analyticsRef = variant === 'pill' ? callingRef : activeRef
+  const openAnalytics = useCallback((next: boolean): void => {
+    if (next && analyticsRef === defaultRef && openUsagePage?.() === true) return
+    setAnalyticsOpen(next)
+  }, [analyticsRef, defaultRef, openUsagePage])
   const readDialogQuota = useCallback((ref: string): Promise<GoUsage> => {
     if (readAccountUsage) return readAccountUsage(ref)
-    if (ref === callingRef) return props.readUsage()
+    if (ref === defaultRef) return props.readUsage()
     return Promise.reject(new Error('Quota is unavailable for the selected account'))
-  }, [readAccountUsage, callingRef, props.readUsage])
-  useEffect(() => {
-    if (!visible || !viewedAccount) return
-    setViewedAccountId(viewedAccount.id)
-    try { globalThis.localStorage?.setItem(sidebarAccountStorageKey, viewedAccount.id) } catch { /* In-memory viewing still works. */ }
-  }, [visible, viewedAccount?.id])
-  const nextAccount = () => {
-    setViewedAccountId(previous => {
-      const index = Math.max(0, accounts.findIndex(account => account.id === previous))
-      return accounts[(index + 1) % accounts.length]!.id
-    })
-  }
+  }, [readAccountUsage, defaultRef, props.readUsage])
   const hasExplicitBorder = config.user
     ? Object.hasOwn(config.user, 'usagePillBorder')
     : config.value?.usagePillBorder !== undefined
@@ -446,16 +444,17 @@ function UsageSurface({ settings, credentialChanges, variant, provider, selected
   )
   const configPlan: GoPlan = (GO_PLANS as readonly string[]).includes(config.value?.goPlan ?? '')
     ? (config.value!.goPlan as GoPlan) : DEFAULT_GO_PLAN
-  const goPlan = accountPlanOf(accounts.find(account => account.apiKeyEnv === activeRef), configPlan)
+  const goPlan = accountPlanOf(accounts.find(account => account.apiKeyEnv === activeRef), activeRef === defaultRef ? configPlan : DEFAULT_GO_PLAN)
   const endpointKey = JSON.stringify([config.value?.baseURL ?? '', config.value?.freeBaseURL ?? '', config.value?.proxyURL ?? ''])
-  const isSidebarPreview = variant === 'sidebar' && Boolean(viewedRef && callingRef && viewedRef !== callingRef)
   return visible ? <>
-    <ActiveUsage key={JSON.stringify([activeRef, config.value?.baseURL, config.value?.proxyURL, credentialRevision, accounts.map(a => [a.id, a.apiKeyEnv])])}
-      {...props} readUsage={variant === 'pill' ? props.readUsage : readSidebarUsage}
+    <ActiveUsage key={JSON.stringify([variant === 'pill' ? activeRef : sessionId, config.value?.baseURL, config.value?.proxyURL, credentialRevision, accounts.map(a => [a.id, a.apiKeyEnv])])}
+      {...props} readUsage={readSurfaceUsage}
       readAccountUsage={readAccountUsage}
       accounts={accounts} activeRef={activeRef} callingRef={callingRef} writable={config.writable}
-      isSidebarPreview={isSidebarPreview}
-      onNextAccount={viewedAccount && accounts.length > 1 ? nextAccount : undefined}
+      sessionNotice={variant === 'pill' ? sessionAccount?.notice : undefined}
+      onViewAccount={variant === 'sidebar' && readAccountUsage && accounts.length > 1
+        ? account => { setView(account && account.apiKeyEnv !== callingRef ? { id: account.id, context: viewContext } : undefined) }
+        : undefined}
       variant={variant} pillStyle={pillAppearance.style} pillBorder={pillAppearance.border}
       appearanceTheme={appearanceTheme} analyticsOpen={analyticsOpen} onAnalyticsOpenChange={openAnalytics}
       goPlan={goPlan} endpointKey={endpointKey} activeModelId={provider === PROVIDER_ID ? selectedModel : undefined} />
@@ -466,7 +465,7 @@ function UsageSurface({ settings, credentialChanges, variant, provider, selected
         and falls back to this dialog, which could not appear if it were absent. */}
     {props.readAnalytics ? <AnalyticsDialog open={analyticsOpen} onClose={() => { setAnalyticsOpen(false) }}
       readAnalytics={props.readAnalytics} exportAnalytics={props.exportAnalytics} readQuota={readDialogQuota}
-      accounts={accounts} activeRef={callingRef}
+      accounts={accounts} activeRef={analyticsRef}
       contextKey={JSON.stringify([credentialRevision, config.value?.baseURL, config.value?.proxyURL])}
       theme={appearanceTheme} t={props.t} getLocale={props.getLocale} /> : null}
   </> : null
@@ -480,11 +479,101 @@ function formatTranslated(t: UsagePillProps['t'], key: string, params: Record<st
   return text
 }
 
-function ActiveUsage({ readUsage, readAccountUsage, readModels, catalog, readAnalytics, t, getLocale, accounts, activeRef, callingRef, isSidebarPreview, writable, selectAccount, analyticsOpen, onAnalyticsOpenChange, onNextAccount, variant, pillStyle, pillBorder, appearanceTheme, goPlan, endpointKey, activeModelId }:
+function SidebarAccountPicker({ accounts, activeRef, callingRef, accountName, t, onSelect, onReturnToMain }: {
+  accounts: readonly GoAccount[]
+  activeRef: string
+  callingRef: string
+  accountName: string
+  t: UsagePillProps['t']
+  onSelect: (account: GoAccount) => void
+  /** Reset the panel to the session's main account; omitted in read-only hosts. */
+  onReturnToMain?: () => void
+}) {
+  const [open, setOpen] = useState(false)
+  const [query, setQuery] = useState('')
+  const trigger = useRef<HTMLButtonElement>(null)
+  const picker = useRef<HTMLSpanElement>(null)
+  const search = useRef<HTMLInputElement>(null)
+  const id = useId()
+  const close = (restore: boolean) => {
+    setOpen(false)
+    if (restore) trigger.current?.focus()
+  }
+  useEffect(() => {
+    if (!open) return
+    search.current?.focus()
+    const outside = (event: Event) => {
+      if (!picker.current?.contains(event.target as Node)) setOpen(false)
+    }
+    document.addEventListener('pointerdown', outside)
+    document.addEventListener('focusin', outside)
+    return () => {
+      document.removeEventListener('pointerdown', outside)
+      document.removeEventListener('focusin', outside)
+    }
+  }, [open])
+  useEffect(() => { setOpen(false) }, [callingRef])
+  const options = accounts.map((account, index) => ({
+    account, index, name: account.name || t('accountDefault'),
+  })).filter(({ name }) => name.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()))
+  // The card follows the session main until a backup is viewed; only then does
+  // the chip split into account picker + return segment (proposal A).
+  const following = activeRef === callingRef
+  return <span className={css.sidebarPicker} ref={picker} onKeyDown={event => {
+    if (!open) return
+    if (event.key === 'Escape') {
+      event.preventDefault()
+      event.stopPropagation()
+      close(true)
+      return
+    }
+    const buttons = Array.from(picker.current?.querySelectorAll<HTMLButtonElement>('[aria-pressed]') ?? [])
+    if (event.key === 'Enter' && event.target === search.current && buttons[0]) {
+      event.preventDefault()
+      buttons[0].click()
+    }
+    if (!buttons.length || (event.key !== 'ArrowDown' && event.key !== 'ArrowUp')) return
+    event.preventDefault()
+    const index = buttons.indexOf(document.activeElement as HTMLButtonElement)
+    const next = event.key === 'ArrowDown' ? (index + 1) % buttons.length : index <= 0 ? buttons.length - 1 : index - 1
+    buttons[next]?.focus()
+  }}>
+    <span className={css.sidebarAccountGroup} data-split={following ? undefined : ''}>
+      <button type="button" className={`${css.sidebarBadge} ${css.sidebarAccountButton}`} ref={trigger}
+        aria-label={`${t('sidebarChooseAccount')}: ${accountName}`} aria-expanded={open} aria-controls={open ? id : undefined}
+        title={accountName} onClick={() => { setQuery(''); setOpen(!open) }}>
+        <span className={css.sidebarBadgeText}>{accountName}</span>
+        {following ? <span className={css.sidebarBadgeTag}>{t('accountSessionMain')}</span> : null}
+        <ChevronDown />
+      </button>
+      {!following && onReturnToMain ? <button type="button" className={css.sidebarReturn}
+        aria-label={t('sidebarReturnToMain')} title={t('sidebarReturnToMain')}
+        onClick={() => { setOpen(false); onReturnToMain(); trigger.current?.focus() }}>
+        <ReturnIcon />
+      </button> : null}
+    </span>
+    {open ? <span role="group" className={css.sidebarPickerMenu} id={id} aria-label={t('sidebarChooseAccount')}>
+      <input ref={search} type="search" aria-label={t('sidebarSearchAccounts')} placeholder={t('sidebarSearchAccounts')}
+        value={query} onChange={event => { setQuery(event.target.value) }} />
+      <span className={css.sidebarPickerOptions}>
+        {options.map(({ account, index, name }) => <button key={account.id} type="button"
+          aria-pressed={account.apiKeyEnv === activeRef} onClick={() => { onSelect(account); close(true) }}>
+          <span className={css.sidebarPickerRank} aria-hidden="true">#{index + 1}</span>
+          <span className={css.sidebarBadgeText} title={name}>{name}</span>
+          {account.apiKeyEnv === callingRef ? <span className={css.sidebarPickerMain}>{t('accountSessionMain')}</span> : <span />}
+          {account.apiKeyEnv === activeRef ? <Tick /> : <span />}
+        </button>)}
+        {!options.length ? <span className={css.sidebarNoAccounts}>{t('sidebarNoMatchingAccounts')}</span> : null}
+      </span>
+    </span> : null}
+  </span>
+}
+
+function ActiveUsage({ readUsage, readAccountUsage, readModels, catalog, readAnalytics, t, getLocale, accounts, activeRef, callingRef, sessionNotice, writable, selectAccount, analyticsOpen, onAnalyticsOpenChange, onViewAccount, variant, pillStyle, pillBorder, appearanceTheme, goPlan, endpointKey, activeModelId }:
   Omit<UsagePillProps, 'directory' | 'settings'> & {
-    accounts: readonly GoAccount[]; activeRef: string; callingRef: string; isSidebarPreview: boolean; writable: boolean
+    accounts: readonly GoAccount[]; activeRef: string; callingRef: string; sessionNotice?: GoAccountSwitch; writable: boolean
     analyticsOpen: boolean; onAnalyticsOpenChange: (open: boolean) => void
-    onNextAccount?: () => void
+    onViewAccount?: (account?: GoAccount) => void
     variant: UsageVariant; pillStyle: UsagePillStyle; pillBorder: boolean; appearanceTheme: OpencodeGoTheme
     goPlan: GoPlan; endpointKey: string; activeModelId?: string
   }) {
@@ -518,7 +607,7 @@ function ActiveUsage({ readUsage, readAccountUsage, readModels, catalog, readAna
   const current = snapshot?.reader === readUsage ? snapshot : null
   const usage = current?.usage
   const failure = failed?.reader === readUsage ? failed.failure : null
-  const notice = usage?.lastSwitch ?? failure?.lastSwitch
+  const notice = sessionNotice ?? usage?.lastSwitch ?? failure?.lastSwitch
   const accountName = accounts.find(account => account.apiKeyEnv === activeRef)?.name || t('accountDefault')
   // The account list is the user's own choice of which account to spend, not the
   // fallback order the Settings page owns: it stays a drill-down inside the panel.
@@ -720,12 +809,8 @@ function ActiveUsage({ readUsage, readAccountUsage, readModels, catalog, readAna
         <span className={css.sidebarHead}>
           <strong>OpenCode Go</strong>
           <span className={css.sidebarHeadRight}>
-            {onNextAccount ? <button type="button" className={`${css.sidebarBadge} ${css.sidebarAccountButton}`}
-              aria-label={`${t('sidebarNextAccount')}: ${accountName}`} title={`${accountName} · ${t('sidebarNextAccount')}`}
-              onClick={onNextAccount}>
-              <span className={css.sidebarBadgeText}>{accountName}</span>
-              <CycleIcon />
-            </button>
+            {onViewAccount ? <SidebarAccountPicker accounts={accounts} activeRef={activeRef} callingRef={callingRef}
+              accountName={accountName} onSelect={onViewAccount} onReturnToMain={() => onViewAccount()} t={t} />
               : <span className={css.sidebarBadge} title={accountName}>{accounts.length ? accountName : 'Go'}</span>}
             <button type="button" className={css.sidebarRefresh} disabled={refreshing}
               aria-label={t(refreshing ? 'usageRefreshing' : 'usageRefresh')}
@@ -735,11 +820,6 @@ function ActiveUsage({ readUsage, readAccountUsage, readModels, catalog, readAna
             </button>
           </span>
         </span>
-        {isSidebarPreview ? <span className={css.sidebarPreviewRow}>
-          <span className={css.sidebarPreviewTag}>{t('sidebarPreviewTag')}</span>
-          {writable && selectAccount ? <button type="button" className={css.sidebarUseBtn} disabled={switching}
-            onClick={() => { switchTo(activeRef) }}>{t('sidebarUseAccount')}</button> : null}
-        </span> : null}
         {(['rolling', 'weekly', 'monthly'] as const).map(key => <span className={css.sidebarWindow} key={key}>
           <span>{t(`usage_${key}`)}</span>
           <progress aria-label={t(`usage_${key}`)} max={100} value={usage ? Math.min(100, Math.max(0, usage[key].percent)) : 0}
@@ -824,17 +904,17 @@ function ActiveUsage({ readUsage, readAccountUsage, readModels, catalog, readAna
           <strong>{t('usageTitle')}</strong>
           {accounts.length ? (switchable
             ? <button type="button" className={css.accChip} aria-haspopup="listbox" disabled={switching}
-              aria-label={`${t('accountSwitchAction')} · ${accountName} · ${t('accountPreferredTag')}`}
+              aria-label={`${t('accountSwitchAction')} · ${accountName} · ${t('accountSessionMain')}`}
               onClick={() => { setView('accounts') }}>
               <span className={css.dot} />
               <span className={css.accChipName}>{accountName}</span>
-              {accounts.length > 1 ? <span className={css.tag}>{t('accountPreferredTag')}</span> : null}
+              {accounts.length > 1 ? <span className={css.tag}>{t('accountSessionMain')}</span> : null}
               <ChevronDown />
             </button>
             : <span className={css.accChip}>
               <span className={css.dot} />
               <span className={css.accChipName}>{accountName}</span>
-              {accounts.length > 1 ? <span className={css.tag}>{t('accountPreferredTag')}</span> : null}
+              {accounts.length > 1 ? <span className={css.tag}>{t('accountSessionMain')}</span> : null}
             </span>)
             : null}
         </div>

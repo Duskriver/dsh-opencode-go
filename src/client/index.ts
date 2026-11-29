@@ -5,6 +5,7 @@ import type {} from '@deepseek-ai/dsh-client-ui-model-selection/client'
 import type {} from '@deepseek-ai/dsh-client-ui-conversation/client'
 import type { Context as ClientContext, Context } from '@deepseek-ai/cordis'
 import type { ConfigForm } from '@deepseek-ai/dsh-client-ui-settings/client'
+import { createElement, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import {
   DEFAULT_SHOW_MODEL_MULTIPLIER,
   PROFILE_ENTRY_ID,
@@ -12,6 +13,7 @@ import {
   type ConnectionProbeResult,
   type GoModelCatalog,
   type GoUsage,
+  type GoSessionAccount,
   type AnalyticsQuery,
   type AnalyticsReport,
   type AnalyticsExport,
@@ -115,11 +117,6 @@ function mountSettings(ctx: ClientContext, scope: ConfigForm<OpencodeGoSettings>
       // page's slot is still declaring). The tab choice is kept for the next open.
     }
   }
-  const selectAccount = async (ref: string): Promise<boolean> => {
-    const applied = (await executeAccountCommand({ kind: 'select', ref })) === 'applied'
-    if (applied) usageStore()?.invalidate()
-    return applied
-  }
   let readAccount: ((ref: string) => Promise<GoUsage>) | undefined
   ctx.inject(['remote.opencodeGoUsage'], ready => {
     readAccount = async ref => {
@@ -180,7 +177,7 @@ function mountSettings(ctx: ClientContext, scope: ConfigForm<OpencodeGoSettings>
     ...(pageRegistered() ? { openPage } : {}),
   })
   pageRegistered = registerSidebarPage(ctx, pageInjected, () => layout, scope)
-  registerUsagePill(ctx, scope, selectAccount, readers, openPage, pageRegistered, readModelsCatalog, sharedCatalog)
+  registerUsagePill(ctx, scope, undefined, readers, openPage, pageRegistered, readModelsCatalog, sharedCatalog)
 
   ctx.effect(() => {
     const refresh = (ref: string): void => {
@@ -422,7 +419,7 @@ export function accountCommands(ctx: Context): ExecuteAccountCommand {
 /**
  * @param ctx - client root context.
  * @param settings - the profile ConfigForm backing every account surface.
- * @param selectAccount - switch the profile's preferred account.
+ * @param selectAccount - optional selection handler for hosts embedding the indicator.
  * @param readers - shared usage/analytics readers (page and pill share one set).
  * @param openPage - open the console page, or undefined on hosts without it.
  * @param canOpenPage - whether the opt-in console page is registered right now;
@@ -439,6 +436,85 @@ export function registerUsagePill(
   catalog?: SharedModelCatalog,
 ): void {
   ctx.inject(['remote.opencodeGoUsage'], ready => {
+    const activeConversation = createSnapshotStore<{ id: string; account?: GoSessionAccount } | undefined>(undefined, { flush: 'sync' })
+    const mountedComposers = new Map<object, { id: string; account?: GoSessionAccount }>()
+    const publishConversation = () => activeConversation.set([...mountedComposers.values()].at(-1))
+    // Cordis resolves each Remote namespace as a separate service. Keep quota
+    // rendering available even while the account namespace is still mounting.
+    let sessionRemote: ClientContext['remote']['opencodeGoAccounts'] | undefined
+    ready.inject(['remote.opencodeGoAccounts'], connected => {
+      connected.effect(() => {
+        const remote = connected.remote.opencodeGoAccounts
+        sessionRemote = remote
+        return () => { if (sessionRemote === remote) sessionRemote = undefined }
+      })
+    })
+
+    function ConversationUsage({ sessionId, ...props }: UsagePillProps & { sessionId: string }) {
+      const seat = useRef({})
+      const version = useRef(0)
+      const [snapshot, setSnapshot] = useState<{ id: string; account?: GoSessionAccount }>()
+      const account = snapshot?.id === sessionId ? snapshot?.account : undefined
+      useLayoutEffect(() => {
+        const token = seat.current
+        mountedComposers.set(token, { id: sessionId })
+        publishConversation()
+        return () => {
+          mountedComposers.delete(token)
+          publishConversation()
+        }
+      }, [sessionId])
+      useLayoutEffect(() => {
+        mountedComposers.set(seat.current, { id: sessionId, account })
+        if ([...mountedComposers.keys()].at(-1) === seat.current) publishConversation()
+      }, [sessionId, account])
+      useEffect(() => {
+        let disposed = false
+        let pending = false
+        const refresh = async () => {
+          const remote = sessionRemote
+          if (pending || document.visibilityState === 'hidden' || !remote?.readSession) return
+          pending = true
+          const requestVersion = version.current
+          try {
+            const result = await remote.readSession(sessionId)
+            if (result.ok && !disposed && version.current === requestVersion) {
+              setSnapshot(previous => previous?.id === sessionId && previous.account?.ref === result.value.ref
+                && JSON.stringify(previous.account?.notice) === JSON.stringify(result.value.notice)
+                ? previous : { id: sessionId, account: result.value })
+            }
+          } catch { /* A later poll can rebind a reconnected host. */ }
+          finally { pending = false }
+        }
+        void refresh()
+        const timer = setInterval(() => { void refresh() }, 2500)
+        const visible = () => { void refresh() }
+        document.addEventListener('visibilitychange', visible)
+        const unsubscribe = settings.subscribe(visible)
+        return () => {
+          disposed = true
+          version.current++
+          clearInterval(timer)
+          unsubscribe()
+          document.removeEventListener('visibilitychange', visible)
+        }
+      }, [sessionId])
+      const select = async (ref: string): Promise<boolean> => {
+        const config = settings.getSnapshot()
+        if (!config.writable || !accountsOf(config.value ?? {}).some(account => account.apiKeyEnv === ref)) return false
+        const remote = sessionRemote
+        if (!remote?.selectSession) return props.selectAccount?.(ref) ?? false
+        const requestVersion = ++version.current
+        try {
+          const result = await remote.selectSession(sessionId, ref)
+          if (!result.ok || requestVersion !== version.current) return false
+          version.current++
+          setSnapshot({ id: sessionId, account: result.value })
+          return true
+        } catch { return false }
+      }
+      return createElement(UsagePill, { ...props, sessionId, sessionAccount: account, selectAccount: select })
+    }
     const credentialChanges = createSnapshotStore(0)
     ready.effect(() => ready.remote.$on('credentials/reference-updated', ref => {
       if (accountsOf(settings.getSnapshot().value ?? {}).some(account => account.apiKeyEnv === ref)) {
@@ -496,15 +572,15 @@ export function registerUsagePill(
     })
     ready.slots.inject('sidebar.footer.action', () => ready.slots.register({
       name: 'sidebar.footer.action', id: 'opencode-go-sidebar-quota', order: 1000,
-      inject: () => ({ ...usageProps(), readAccountUsage }),
+      inject: () => ({ ...usageProps(), readAccountUsage, activeConversation }),
     }, SidebarQuota))
     // The session id and the composer slot contract are already available at
     // registration; only the model-directory service is read from this scope.
     ready.inject(['modelDirectories'], scope => {
       scope.slots.inject('conversation.input.right', () => scope.slots.register({
         name: 'conversation.input.right', id: 'opencode-go-usage', order: 1000,
-        inject: sessionId => ({ ...usageProps(), directory: scope.modelDirectories.directoryFor(sessionId as SessionId).store }),
-      }, UsagePill))
+        inject: sessionId => ({ ...usageProps(), sessionId: String(sessionId), directory: scope.modelDirectories.directoryFor(sessionId as SessionId).store }),
+      }, ConversationUsage))
     })
   })
 }

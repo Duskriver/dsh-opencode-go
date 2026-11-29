@@ -2278,7 +2278,7 @@ describe('typed ConfigForm immediate writes and advanced drafts', () => {
 })
 
 describe('client registration and remote lifecycle', () => {
-  function clientHarness() {
+  function clientHarness({ guardAccountNamespace = false } = {}) {
     const settings = createConfigForm<OpencodeGoSettings>({})
     const effects: unknown[] = []
     const listeners = new Set<(ref: string) => void>()
@@ -2293,8 +2293,19 @@ describe('client registration and remote lifecycle', () => {
       configForms,
       inject: (services: string[], install: (ready: unknown) => void) => {
         serviceRequests.push([...services])
-        if (services.every(path => path.split('.').reduce<unknown>((value, key) =>
-          value && typeof value === 'object' ? (value as Record<string, unknown>)[key] : undefined, ctx))) install(ctx)
+        if (!services.every(path => path.split('.').reduce<unknown>((value, key) =>
+          value && typeof value === 'object' ? (value as Record<string, unknown>)[key] : undefined, ctx))) return
+        if (!guardAccountNamespace || services.includes('remote.opencodeGoAccounts')) {
+          install(ctx)
+          return
+        }
+        const remote = new Proxy(ctx.remote, {
+          get(target, key, receiver) {
+            if (key === 'opencodeGoAccounts') throw new Error('cannot get property "remote.opencodeGoAccounts" without inject')
+            return Reflect.get(target, key, receiver)
+          },
+        })
+        install({ ...ctx, remote })
       },
       effect: (install: () => unknown) => { effects.push(install()); return () => {} },
       locale: { register: localeRegister, getLocale: () => ({ active: 'en' }), bind: () => (key: keyof typeof en) => en[key] },
@@ -2440,7 +2451,7 @@ describe('client registration and remote lifecycle', () => {
     await expect(command({ kind: 'auto-switch', value: false })).resolves.toBe('unknown')
     expect(execute).toHaveBeenCalledExactlyOnceWith({ kind: 'auto-switch', value: true })
   })
-  it('registers the conversation pill with live account commands and filters credential invalidations', async () => {
+  it('registers the conversation pill without falling back to profile writes and filters credential invalidations', async () => {
     const harness = clientHarness()
     harness.settings.publish({ value: { accounts: [{ id: 'a', name: 'Primary', apiKeyEnv: 'ACCOUNT_A' }], apiKeyEnv: 'ACCOUNT_A' } })
     const directory = createSnapshotStore<ModelDirectoryState>({
@@ -2464,8 +2475,8 @@ describe('client registration and remote lifecycle', () => {
     for (const listener of harness.listeners) listener('ACCOUNT_A')
     expect(face.credentialChanges!.getSnapshot()).toBe(1)
     await expect(face.selectAccount!('MISSING')).resolves.toBe(false)
-    await expect(face.selectAccount!('ACCOUNT_A')).resolves.toBe(true)
-    expect(harness.ctx.remote.opencodeGoAccounts.execute).toHaveBeenCalledExactlyOnceWith({ kind: 'select', ref: 'ACCOUNT_A' })
+    await expect(face.selectAccount!('ACCOUNT_A')).resolves.toBe(false)
+    expect(harness.ctx.remote.opencodeGoAccounts.execute).not.toHaveBeenCalled()
     harness.settings.publish({ writable: false })
     await expect(face.selectAccount!('ACCOUNT_A')).resolves.toBe(false)
     await harness.dispose()
@@ -2496,9 +2507,10 @@ describe('client registration and remote lifecycle', () => {
     await act(async () => { view = render(<SidebarQuota {...props} wide />) })
     expect(screen.getByText('OpenCode Go')).toBeTruthy()
     expect(readAccount).toHaveBeenCalledExactlyOnceWith('ACCOUNT_A')
-    await act(async () => { fireEvent.click(screen.getByRole('button', { name: `${en.sidebarNextAccount}: Primary` })) })
+    fireEvent.click(screen.getByRole('button', { name: `${en.sidebarChooseAccount}: Primary` }))
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Backup' })) })
     expect(readAccount).toHaveBeenLastCalledWith('ACCOUNT_B')
-    expect(screen.getByRole('button', { name: `${en.sidebarNextAccount}: Backup` })).toBeTruthy()
+    expect(screen.getByRole('button', { name: `${en.sidebarChooseAccount}: Backup` })).toBeTruthy()
     expect(read).not.toHaveBeenCalled()
     expect(harness.ctx.remote.opencodeGoAccounts.execute).not.toHaveBeenCalled()
     expect(harness.settings.form.getSnapshot()).toBe(original)
@@ -2507,6 +2519,64 @@ describe('client registration and remote lifecycle', () => {
     view.unmount()
     await harness.dispose()
     expect(harness.listeners.size).toBe(0)
+  })
+
+  it('uses the account RPC from its injected scope and shares selection with the root quota', async () => {
+    const harness = clientHarness({ guardAccountNamespace: true })
+    const accounts = [
+      { id: 'a', name: 'Primary', apiKeyEnv: 'ACCOUNT_A' },
+      { id: 'b', name: 'Backup', apiKeyEnv: 'ACCOUNT_B' },
+      { id: 'c', name: 'Travel', apiKeyEnv: 'ACCOUNT_C' },
+    ]
+    harness.settings.publish({ writable: true, value: { accounts, apiKeyEnv: 'ACCOUNT_A', usageDisplay: 'always', showSidebarQuota: true } })
+    const directory = createSnapshotStore<ModelDirectoryState>({
+      current: { provider: 'dsh-opencode-go', model: 'alpha' }, routable: true,
+      groups: [], failures: [], status: 'ready', error: null,
+    })
+    const quota = { status: 'ok', percent: 10, resetsAt: '2026-12-01T00:00:00Z' }
+    const read = vi.fn(async () => ({ ok: true, value: { rolling: quota, weekly: quota, monthly: quota } }))
+    const overrides = new Map<string, string>()
+    const readSession = vi.fn(async (id: string) => ({ ok: true, value: { ref: overrides.get(id) ?? 'ACCOUNT_A' } }))
+    const selectSession = vi.fn(async (id: string, ref: string) => {
+      overrides.set(id, ref)
+      return readSession(id)
+    })
+    Object.assign(harness.ctx, { modelDirectories: { directoryFor: () => ({ store: directory }) } })
+    Object.assign(harness.ctx.remote.opencodeGoAccounts, { readSession, selectSession })
+    Object.assign(harness.ctx.remote, { opencodeGoUsage: { read, readAccount: read } })
+    apply(harness.ctx as never)
+    type BoundUsageProps = UsagePillProps & { sessionId: string }
+    const registrations = harness.slotsRegister.mock.calls as unknown as Array<[{
+      id: string
+      inject: (id?: string) => unknown
+    }, React.ComponentType<BoundUsageProps>]>
+    const [quotaRegistration] = registrations.find(([entry]) => entry.id === 'opencode-go-sidebar-quota')!
+    const [composer, Composer] = registrations.find(([entry]) => entry.id === 'opencode-go-usage')!
+    const app = (id: string) => <>
+      <SidebarQuota {...quotaRegistration.inject() as SidebarQuotaProps} wide />
+      <Composer {...composer.inject(id) as BoundUsageProps} />
+    </>
+    const view = render(app('first'))
+    const chooser = (name: string) => screen.getByRole('button', { name: `${en.sidebarChooseAccount}: ${name}` })
+    await act(async () => {})
+    chooser('Primary')
+    fireEvent.click(screen.getByRole('button', { name: new RegExp(en.usageTitle) }))
+    fireEvent.click(screen.getByRole('button', { name: new RegExp(en.accountSwitchAction) }))
+    await act(async () => { fireEvent.click(screen.getByRole('option', { name: /Backup/ })) })
+    expect(selectSession).toHaveBeenCalledExactlyOnceWith('first', 'ACCOUNT_B')
+    chooser('Backup')
+    fireEvent.click(chooser('Backup'))
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Travel' })) })
+    chooser('Travel')
+    expect(screen.getByRole('button', { name: new RegExp(en.usageTitle) }).textContent).toContain('Backup')
+    await act(async () => { view.rerender(app('new-chat')) })
+    chooser('Primary')
+    await act(async () => { view.rerender(app('first')) })
+    chooser('Backup')
+    expect(harness.ctx.remote.opencodeGoAccounts.execute).not.toHaveBeenCalled()
+    expect(harness.settings.form.getSnapshot().value?.accounts).toEqual(accounts)
+    view.unmount()
+    await harness.dispose()
   })
 
 })

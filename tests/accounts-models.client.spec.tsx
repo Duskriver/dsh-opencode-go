@@ -1028,7 +1028,8 @@ describe("account cards, quota rows and ordering", () => {
     fireEvent.click(screen.getByRole('button', { name: new RegExp(en.accountsTitle) }))
     // Folded card keeps the primary rank marker, reachable full name, single rolling edge bar, and summary stat.
     expect(row().getAttribute('data-active')).toBe('true')
-    expect(within(main()).getByText('#1 Current')).toBeTruthy()
+    expect(within(main()).getByText('#1')).toBeTruthy()
+    expect(within(main()).getByText(en.accountDefaultTag)).toBeTruthy()
     expect(within(main()).getByText('Primary').getAttribute('title')).toBe('Primary')
     expect(within(row()).getByRole('progressbar', { name: `Primary ${en.usage_rolling}` })).toBeTruthy()
     // Expanding hides the folded rolling summary/edge bar and splits management actions above the 3 Bento quota tiles.
@@ -1044,7 +1045,8 @@ describe("account cards, quota rows and ordering", () => {
     render(<AccountsCard state={{ ...state, entries: state.entries.map(entry => ({ ...entry, usage: undefined, loading: true })) }}
       actions={fixture.actions} writable t={t} />)
     fireEvent.click(screen.getByRole('button', { name: new RegExp(en.accountsTitle) }))
-    expect(within(main()).getByText('#1 Current')).toBeTruthy()
+    expect(within(main()).getByText('#1')).toBeTruthy()
+    expect(within(main()).getByText(en.accountDefaultTag)).toBeTruthy()
     expect(within(main()).getByText('Primary')).toBeTruthy()
     expect(screen.getAllByText(en.usageLoading)).toHaveLength(2)
     fixture.controller.dispose()
