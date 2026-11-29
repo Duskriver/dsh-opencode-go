@@ -899,6 +899,22 @@ describe('profile forms and live configuration', () => {
     await expect(command({ kind: 'select', ref: 'invalid reference' })).rejects.toMatchObject({ code: 'gateway/input-invalid' })
   })
 
+  it('reads and switches a session account through the real owner RPC without rewriting the profile', async () => {
+    const gateway = await mockGateway({ status: 200, body: listingBody(['deepseek-v4.1-flash']) })
+    const { ctx, view } = await profile(gateway.url)
+    const call = (method: string, args: Record<string, unknown>) =>
+      invokeRemote(ctx, { namespace: 'opencodeGoAccounts', method, args })
+    await expect(call('execute', { command: { kind: 'add', id: 'a'.repeat(32), name: 'Backup', key: 'backup-fixture-key' } }))
+      .resolves.toBe('applied')
+    const ref = 'DSH_OPENCODE_GO_ACCOUNT_' + 'A'.repeat(32)
+    const initial = view()
+    await expect(call('readSession', { sessionId: 'first' })).resolves.toEqual({ ref: 'OPENCODE_API_KEY' })
+    await expect(call('selectSession', { sessionId: 'first', ref })).resolves.toEqual({ ref })
+    await expect(call('readSession', { sessionId: 'first' })).resolves.toEqual({ ref })
+    await expect(call('readSession', { sessionId: 'new-chat' })).resolves.toEqual({ ref: 'OPENCODE_API_KEY' })
+    expect(view()).toMatchObject({ value: initial.value, revision: initial.revision })
+  })
+
   it('keeps a prepared call on its captured gateway and capacities while later calls use the new profile', async () => {
     const first = await mockGateway({ status: 200, body: listingBody(['deepseek-v4.1-flash']) })
     const second = await mockGateway({ status: 200, body: listingBody(['deepseek-v4.1-flash']) })

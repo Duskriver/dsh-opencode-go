@@ -615,20 +615,45 @@ describe('serialized account commands and primary selection', () => {
     expect(host.credentials.set).not.toHaveBeenCalled()
   })
 
-  it('promotes a serving backup in the same queue and ignores stale or older request outcomes', async () => {
+  it('promotes only the current session and fences late outcomes after a manual switch', () => {
     const host = accountHarness({ accounts: [primary, backup], apiKeyEnv: primary.apiKeyEnv, autoSwitch: true })
+    const sessionId = 'session-a'
     const notice = { fromRef: primary.apiKeyEnv, toRef: backup.apiKeyEnv, reason: 'quota' as const, at: Date.now() }
-    host.manager.settle({ seq: 2, generation: host.manager.capture(), config: host.value(), ref: backup.apiKeyEnv, notice })
-    await vi.waitFor(() => { expect(host.value().apiKeyEnv).toBe(backup.apiKeyEnv) })
-    expect(host.value().accounts?.[0]).toEqual(backup)
-    expect(host.manager.lastSwitch()).toEqual(notice)
-    const stale = { seq: 3, generation: host.manager.capture(), config: host.value(), ref: primary.apiKeyEnv, notice: { ...notice, toRef: primary.apiKeyEnv } }
-    await host.manager.execute({ kind: 'select', ref: primary.apiKeyEnv })
-    await host.manager.execute({ kind: 'select', ref: backup.apiKeyEnv })
-    host.manager.settle(stale)
-    host.manager.settle({ ...stale, seq: 1, generation: host.manager.capture(), config: host.value() })
-    await Promise.resolve()
-    expect(host.value().apiKeyEnv).toBe(backup.apiKeyEnv)
+    const outcome = { seq: 2, generation: host.manager.capture(), config: host.value(), ref: backup.apiKeyEnv, notice, sessionId, sessionRevision: 0 }
+    host.manager.settle(outcome)
+    expect(host.manager.sessionAccount(sessionId)).toMatchObject({ ref: backup.apiKeyEnv, notice })
+    expect(host.manager.sessionAccount('another-session').ref).toBe(primary.apiKeyEnv)
+    host.manager.selectSession(sessionId, primary.apiKeyEnv)
+    host.manager.settle({ ...outcome, seq: 3 })
+    expect(host.manager.sessionAccount(sessionId).ref).toBe(primary.apiKeyEnv)
+    expect(host.value().apiKeyEnv).toBe(primary.apiKeyEnv)
+    expect(host.value().accounts).toEqual([primary, backup])
+    expect(host.settings.mutate).not.toHaveBeenCalled()
+  })
+
+  it('tries the manually selected second account, then scans the configured order', async () => {
+    const gateway = await mockGateway({ status: 200, body: listingBody(['deepseek-v4.1-flash']) })
+    const third = { id: 'third', name: 'Third', apiKeyEnv: 'THIRD_KEY' }
+    const host = accountHarness({ baseURL: gateway.url, accounts: [primary, backup, third], apiKeyEnv: primary.apiKeyEnv, autoSwitch: true })
+    const adapter = new OpencodeGoAdapter({
+      config: host.value, resolveApiKey: async config => config.apiKeyEnv,
+      accountGeneration: () => host.manager.capture(),
+      sessionAccount: (id, config) => host.manager.sessionAccount(id, config),
+      onAccountSettled: event => host.manager.settle(event),
+    })
+    const request = requestOf({ sessionId: 'session-a' as GenerateOptions['sessionId'] })
+    try {
+      host.manager.selectSession('session-a', backup.apiKeyEnv)
+      gateway.pushCompletions({ status: 429, body: JSON.stringify({ error: { message: 'Monthly usage limit exceeded' } }) })
+      gateway.pushCompletions({ status: 401, body: JSON.stringify({ error: { message: 'Invalid API key' } }) })
+      gateway.pushCompletions({ events: textEvents })
+      expect((await drain(adapter.stream(request))).at(-1)).toMatchObject({ reason: { kind: 'stop' } })
+      expect(gateway.headers.filter(header => header.authorization).map(header => header.authorization))
+        .toEqual(['Bearer BACKUP_KEY', 'Bearer PRIMARY_KEY', 'Bearer THIRD_KEY'])
+      expect(host.manager.sessionAccount('session-a').ref).toBe(third.apiKeyEnv)
+      expect(host.manager.sessionAccount('session-b').ref).toBe(primary.apiKeyEnv)
+      expect(host.value().accounts).toEqual([primary, backup, third])
+    } finally { await adapter.dispose() }
   })
 
   it('rejects a stale fallback settlement after an external A -> C -> A edit without a capture in between', async () => {
@@ -662,20 +687,24 @@ describe('serialized account commands and primary selection', () => {
     const adapter = new OpencodeGoAdapter({
       config: host.value, resolveApiKey: async config => config.apiKeyEnv,
       accountGeneration: () => host.manager.capture(), onAccountSettled: event => host.manager.settle(event),
+      sessionAccount: (id, config) => host.manager.sessionAccount(id, config),
     })
     try {
-      const chunks = await drain(adapter.stream(requestOf()))
+      const chunks = await drain(adapter.stream(requestOf({ sessionId: 'session-a' as GenerateOptions['sessionId'] })))
       expect(chunks.filter(chunk => chunk.type === 'text-delta').map(chunk => chunk.text).join('')).toBe('hello')
       expect(chunks.at(-1)).toMatchObject({ reason: { kind: 'stop' } })
-      if (failure.promote) {
-        await vi.waitFor(() => { expect(host.value().apiKeyEnv).toBe(backup.apiKeyEnv) })
-      } else {
-        await Promise.resolve()
-        expect(host.value().apiKeyEnv).toBe(primary.apiKeyEnv)
-        expect(host.settings.mutate).not.toHaveBeenCalled()
-      }
-      expect(host.manager.lastSwitch()).toMatchObject({ fromRef: primary.apiKeyEnv, toRef: backup.apiKeyEnv, reason: failure.reason })
+      expect(host.manager.sessionAccount('session-a')).toMatchObject({
+        ref: failure.promote ? backup.apiKeyEnv : primary.apiKeyEnv,
+        notice: { fromRef: primary.apiKeyEnv, toRef: backup.apiKeyEnv, reason: failure.reason },
+      })
+      expect(host.value().apiKeyEnv).toBe(primary.apiKeyEnv)
+      expect(host.settings.mutate).not.toHaveBeenCalled()
       expect(gateway.headers.filter(header => header.authorization).map(header => header.authorization)).toEqual(['Bearer PRIMARY_KEY', 'Bearer BACKUP_KEY'])
+      if (!failure.promote) {
+        gateway.pushCompletions({ events: textEvents })
+        await drain(adapter.stream(requestOf({ sessionId: 'session-a' as GenerateOptions['sessionId'] })))
+        expect(host.manager.sessionAccount('session-a')).toMatchObject({ ref: primary.apiKeyEnv, notice: { reason: 'rate-limit' } })
+      }
     } finally { await adapter.dispose() }
   })
 
