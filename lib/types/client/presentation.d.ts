@@ -13,6 +13,7 @@ export declare const en: {
     accountsRemoveKeyFailed: string;
     accountsStatusUnknown: string;
     accountDefault: string;
+    accountDefaultTag: string;
     accountAdd: string;
     accountRename: string;
     accountReplaceKey: string;
@@ -33,9 +34,12 @@ export declare const en: {
     accountSwitchBack: string;
     accountSwitchHint: string;
     accountSwitchFailed: string;
-    sidebarNextAccount: string;
-    sidebarPreviewTag: string;
-    sidebarUseAccount: string;
+    sidebarChooseAccount: string;
+    sidebarSearchAccounts: string;
+    sidebarNoMatchingAccounts: string;
+    sidebarFollowingAccount: string;
+    sidebarReturnToMain: string;
+    accountSessionMain: string;
     sidebarAnalytics: string;
     accountFallbackQuota: string;
     accountFallbackRateLimit: string;
@@ -46,7 +50,6 @@ export declare const en: {
     accountsAvailabilityFailed: string;
     accountsDetails: string;
     accountsDetailsHide: string;
-    accountRankCurrent: string;
     accountRankBackup: string;
     accountManagePrimary: string;
     accountManageBackup: string;

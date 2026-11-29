@@ -1,5 +1,5 @@
 /** Serialized account commands, primary selection and official quota reads. */
-import { type SettingsWriteResult, type GoAccountSwitch, type AccountCommand, type GoUsage } from './contracts.ts';
+import { type SettingsWriteResult, type GoAccountSwitch, type GoSessionAccount, type AccountCommand, type GoUsage } from './contracts.ts';
 import { type CredentialProvider } from '@deepseek-ai/dsh-credentials';
 import type { GoAccountSettlement } from './adapter.ts';
 import { type OpencodeGoConfig } from './config.ts';
@@ -56,7 +56,7 @@ export declare function gatewayKeyRejectionTtlMs(failure: {
     providerRetryAfterMs?: number;
 }): number | undefined;
 type AccountCredentials = Pick<CredentialProvider, 'describe' | 'resolve' | 'set' | 'unset'>;
-/** One mount serializes account edits, credential writes and fallback promotion in memory. */
+/** Profile changes are serialized. Request selections belong to the individual session. */
 export declare class GoAccountManager {
     private readonly config;
     private readonly logger;
@@ -68,6 +68,8 @@ export declare class GoAccountManager {
     private settingsGeneration;
     private latestSeq;
     private notice;
+    private sessionRevision;
+    private readonly sessions;
     constructor(config: () => OpencodeGoConfig, logger: {
         warn(message: string): void;
     });
@@ -88,6 +90,11 @@ export declare class GoAccountManager {
     capture(): number;
     credentialChanged(): void;
     lastSwitch(): GoAccountSwitch | undefined;
+    sessionAccount(sessionId: string, config?: OpencodeGoConfig): GoSessionAccount & {
+        revision: number;
+    };
+    selectSession(sessionId: string, ref: string): GoSessionAccount;
+    removeSession(sessionId: string): void;
     settle(event: GoAccountSettlement): void;
 }
 /** The browser sends commands; the host owns credentials and metadata writes. */
@@ -97,6 +104,9 @@ export declare class GoAccountsService extends TypertRemoteService {
         manager: GoAccountManager;
     });
     execute(command: AccountCommand): Promise<SettingsWriteResult>;
+    readSession(sessionId: string): GoSessionAccount;
+    selectSession(sessionId: string, ref: string): GoSessionAccount;
+    private requireOwner;
 }
 interface UsageOptions {
     baseURL: () => string;

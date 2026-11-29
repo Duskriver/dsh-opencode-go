@@ -146,7 +146,7 @@ The following patch configures shared accounts and per-model settings:
     maxImages: 30
 ```
 
-Keep the options you need and supply the corresponding keys through DSH credentials or environment variables. The first entry in `accounts` is current; the remaining entries are tried in order. The legacy `apiKeyEnv` reference must match the first entry. Manual and automatic switches move the target account first while preserving the other accounts' relative order. Existing configurations retain their selected account by moving it first.
+Keep the options you need and supply the corresponding keys through DSH credentials or environment variables. The first entry in `accounts` is the default for new conversations, and the whole list defines fallback priority. The legacy `apiKeyEnv` reference should match the first entry. Existing configurations keep their effective first account. Manual capsule choices and automatic fallback update the conversation's main account in Host memory. The Accounts page controls the saved priority.
 
 | Option | Purpose |
 | --- | --- |

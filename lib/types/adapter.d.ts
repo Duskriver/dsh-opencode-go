@@ -95,6 +95,8 @@ export declare class OpencodeGoRequestExecutor {
 export interface GoAccountSettlement {
     seq: number;
     generation: number;
+    sessionId?: string;
+    sessionRevision?: number;
     config: OpencodeGoConfig;
     ref: string;
     notice?: GoAccountSwitch;
@@ -134,6 +136,10 @@ export interface OpencodeGoAdapterOptions extends OpencodeGoRequestExecutorOptio
     onBadgeStale?: () => void;
     /** Host account-state version for actual requests, captured before asynchronous model discovery. */
     accountGeneration?: () => number;
+    sessionAccount?: (sessionId: string, config: OpencodeGoConfig) => {
+        ref: string;
+        revision: number;
+    };
     /** Shared by both adapters so account settlement ordering spans both routes. */
     nextCallSequence?: () => number;
     /** One outcome for both the displayed notice and the persisted selection. */
