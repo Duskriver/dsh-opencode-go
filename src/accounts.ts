@@ -441,7 +441,7 @@ export class GoUsageService extends TypertRemoteService {
       const lastSwitch = this.options.lastSwitch?.()
       if (lastSwitch && error instanceof RemoteError && error.code === 'opencode-go/usage-unavailable') {
         throw new RemoteError('opencode-go/usage-unavailable', error.message,
-          { ...error.details as { retryable: boolean; retainPrevious: boolean; source?: string }, lastSwitch }, { cause: error })
+          { ...(error as RemoteError<'opencode-go/usage-unavailable'>).details, lastSwitch }, { cause: error })
       }
       throw error
     }
@@ -471,13 +471,13 @@ export class GoUsageService extends TypertRemoteService {
       const missing = error instanceof Error && 'code' in error && error.code === 'MISSING_CREDENTIAL'
       throw new RemoteError('opencode-go/usage-unavailable', missing
         ? 'OpenCode Go API key is not configured' : 'Could not resolve the OpenCode Go API key', {
-        retryable: !missing, retainPrevious: false,
+        retryable: !missing, retainPrevious: false, ...(missing ? { missingCredential: true } : {}),
       }, { cause: error })
     }
     if (!key) {
       this.identities.delete(identityKey)
       throw new RemoteError('opencode-go/usage-unavailable', 'OpenCode Go API key is not configured', {
-        retryable: false, retainPrevious: false,
+        retryable: false, retainPrevious: false, missingCredential: true,
       })
     }
     let identity = this.identities.get(identityKey)

@@ -1,6 +1,6 @@
 {
   "name": "dsh-opencode-go",
-  "version": "0.5.3",
+  "version": "0.5.4-pre",
   "description": "OpenCode Go model provider and settings UI for DeepSeek Harness",
   "icon": "assets/icon.svg",
   "type": "module",
@@ -55,6 +55,27 @@
         "@deepseek-ai/dsh-client-ui-model-selection"
       ],
       "platform": "web"
+    }
+  },
+  "dshGo": {
+    "v": 1,
+    "title": "OpenCode Go",
+    "contributes": {
+      "composer.actions": [
+        {
+          "id": "open-go-quota",
+          "label": { "zh": "Go 额度", "en": "Go quota" },
+          "icon": "chart",
+          "effect": { "type": "open", "page": "panel:go-quota" }
+        }
+      ],
+      "panels": [
+        {
+          "id": "go-quota",
+          "title": { "zh": "OpenCode Go 额度", "en": "Go quota" },
+          "icon": "chart"
+        }
+      ]
     }
   },
   "scripts": {
