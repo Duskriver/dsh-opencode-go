@@ -270,48 +270,56 @@ describe("model availability and picker visibility", () => {
           factor: 2,
         }],
       }
-      const { host } = await mountOpen({
-        value: {
-          apiKeyEnv: 'ACCOUNT_A',
-          accounts: [{ id: 'a', name: 'Primary', apiKeyEnv: 'ACCOUNT_A', plan: 'go' }],
-        },
-        catalog: { models: [deepseek], stale: false },
-      })
-      const list = screen.getByRole('group', { name: en.modelsLabel })
-      const rowButton = within(list).getByRole('button', { name: /^DeepSeek V4 Pro\b/ })
-      expect(rowButton.textContent).toContain('8.40×')
-      // Multiplier badge relies solely on the Host Tooltip without a duplicate native title.
-      expect(rowButton.querySelector('[class*="modelMultiplier"]')?.getAttribute('title')).toBeNull()
-
-      const card = within(screen.getByRole('region', { name: en.modelDetails }))
-      expect(card.getByText(en.quotaEstimateLabel)).toBeTruthy()
-      expect(card.getByText(t('quotaPlanCap', { plan: en['goPlan_go'], monthly: '$15' }))).toBeTruthy()
-      expect(card.getByText(en.usage_rolling)).toBeTruthy()
-      expect(card.getByText(en.usage_weekly)).toBeTruthy()
-      expect(card.getByText(en.usage_monthly)).toBeTruthy()
-      expect(card.getByText('~1,190')).toBeTruthy()
-      expect(card.getByText('~2,977')).toBeTruthy()
-      expect(card.getByText('~5,954')).toBeTruthy()
-      expect(card.getByText(en.quotaPeakDoubleNote)).toBeTruthy()
-      expect(card.getByRole('button', { name: en.quotaBasisNote })).toBeTruthy()
-      expect(card.queryByText(en.quotaBasisNote)).toBeNull()
-      // Subscription tier selection belongs in AccountsCard, not the Models tab.
-      expect(screen.queryByRole('group', { name: en.goPlanLabel })).toBeNull()
-
-      // Updating the active account's plan reflects immediately in the Models tab and list multiplier.
-      await act(async () => {
-        host.publish({
+      // Pin an off-peak instant: the tariff below doubles from 01:00 to 04:00 UTC on Mondays,
+      // so an unpinned clock flips the expected 8.40x badge to 16.8x inside that window.
+      vi.useFakeTimers({ toFake: ['Date'] })
+      vi.setSystemTime(Date.parse('2026-11-16T00:59:30Z')) // Monday 00:59:30 UTC (off-peak).
+      try {
+        const { host } = await mountOpen({
           value: {
             apiKeyEnv: 'ACCOUNT_A',
-            accounts: [{ id: 'a', name: 'Primary', apiKeyEnv: 'ACCOUNT_A', plan: 'go-plus' }],
+            accounts: [{ id: 'a', name: 'Primary', apiKeyEnv: 'ACCOUNT_A', plan: 'go' }],
           },
+          catalog: { models: [deepseek], stale: false },
         })
-      })
-      expect(rowButton.textContent).toContain('2.10×')
-      expect(card.getByText(t('quotaPlanCap', { plan: en['goPlan_go-plus'], monthly: '$60' }))).toBeTruthy()
-      expect(card.getByText('~4,763')).toBeTruthy()
-      expect(card.getByText('~11,909')).toBeTruthy()
-      expect(card.getByText('~23,818')).toBeTruthy()
+        const list = screen.getByRole('group', { name: en.modelsLabel })
+        const rowButton = within(list).getByRole('button', { name: /^DeepSeek V4 Pro\b/ })
+        expect(rowButton.textContent).toContain('8.40×')
+        // Multiplier badge relies solely on the Host Tooltip without a duplicate native title.
+        expect(rowButton.querySelector('[class*="modelMultiplier"]')?.getAttribute('title')).toBeNull()
+
+        const card = within(screen.getByRole('region', { name: en.modelDetails }))
+        expect(card.getByText(en.quotaEstimateLabel)).toBeTruthy()
+        expect(card.getByText(t('quotaPlanCap', { plan: en['goPlan_go'], monthly: '$15' }))).toBeTruthy()
+        expect(card.getByText(en.usage_rolling)).toBeTruthy()
+        expect(card.getByText(en.usage_weekly)).toBeTruthy()
+        expect(card.getByText(en.usage_monthly)).toBeTruthy()
+        expect(card.getByText('~1,190')).toBeTruthy()
+        expect(card.getByText('~2,977')).toBeTruthy()
+        expect(card.getByText('~5,954')).toBeTruthy()
+        expect(card.getByText(en.quotaPeakDoubleNote)).toBeTruthy()
+        expect(card.getByRole('button', { name: en.quotaBasisNote })).toBeTruthy()
+        expect(card.queryByText(en.quotaBasisNote)).toBeNull()
+        // Subscription tier selection belongs in AccountsCard, not the Models tab.
+        expect(screen.queryByRole('group', { name: en.goPlanLabel })).toBeNull()
+
+        // Updating the active account's plan reflects immediately in the Models tab and list multiplier.
+        await act(async () => {
+          host.publish({
+            value: {
+              apiKeyEnv: 'ACCOUNT_A',
+              accounts: [{ id: 'a', name: 'Primary', apiKeyEnv: 'ACCOUNT_A', plan: 'go-plus' }],
+            },
+          })
+        })
+        expect(rowButton.textContent).toContain('2.10×')
+        expect(card.getByText(t('quotaPlanCap', { plan: en['goPlan_go-plus'], monthly: '$60' }))).toBeTruthy()
+        expect(card.getByText('~4,763')).toBeTruthy()
+        expect(card.getByText('~11,909')).toBeTruthy()
+        expect(card.getByText('~23,818')).toBeTruthy()
+      } finally {
+        vi.useRealTimers()
+      }
     })
 
     it('shows Free badge in Go catalog, hides missing monthly_usage, and refreshes peak transitions in the list', async () => {
