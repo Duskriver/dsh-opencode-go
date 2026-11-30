@@ -78,9 +78,9 @@ The settings UI uses a single Save gesture: only the **Advanced settings** tab s
 
 ### Account fallback and cooldowns
 
-Account commands and automatic primary-account promotion share one in-memory serial queue. Credential, quota and rate-limit failures can try the next account only before output or positive token usage:
+Profile edits use a serial queue. The adapter snapshots the conversation's main account before dispatch and tries it first. Eligible failures before output or positive token usage scan the saved order from the first entry, skipping already-tried and cooled-down accounts when another candidate is available. Session revisions fence outcomes from before a manual account switch.
 
-- **`QUOTA` / `AUTH` / `INVALID_CREDENTIAL`**: cools down the rejected key for 5 minutes (`REJECTED_KEY_TTL_MS`) and promotes the serving backup account to the first position when `autoSwitch` is enabled.
+- **`QUOTA` / `AUTH` / `INVALID_CREDENTIAL`**: cools down the rejected key for 5 minutes (`REJECTED_KEY_TTL_MS`) and makes the serving backup the conversation's main account when `autoSwitch` is enabled.
 - **`RATE_LIMIT` (transient HTTP 429)**: cools down the key for upstream `providerRetryAfterMs` (defaulting to 15 seconds, bounded to `[1s, 5m]`) and borrows the backup account without rewriting the saved account order.
 
 ## Distribution and publishing

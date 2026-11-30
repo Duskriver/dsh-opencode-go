@@ -16,23 +16,25 @@
   border-color: var(--go-border-elevated);
   box-shadow: var(--go-card-shadow);
 }
+/* The default account is marked by the neutral "Default" tag and a slightly
+   raised surface; its outline stays the same neutral border as every row. */
 .accountRow[data-active='true'] {
   background: var(--go-surface-elevated);
-  border-color: color-mix(in srgb, var(--go-accent) 42%, var(--go-border-elevated));
-  box-shadow: var(--go-card-shadow);
+  border-color: var(--go-border);
+  box-shadow: none;
 }
 .accountRow[data-dragging='true'] { opacity: .55; }
+/* One fixed grid per row: handle, rank, name, status, plan, rolling usage and
+   the details toggle. Only the name column flexes (capped), so the metadata
+   columns keep one left edge across rows however long an account name is. */
 .accountMain {
-  display: flex;
+  display: grid;
+  grid-template-columns: 18px 30px minmax(90px, 170px) 78px 76px minmax(90px, 1fr) 22px;
   align-items: center;
-  justify-content: space-between;
-  gap: 10px;
+  column-gap: 8px;
   padding: 10px 12px;
   cursor: pointer;
 }
-.accountLead { display: flex; align-items: center; gap: 8px; flex: 1 1 auto; min-width: 0; }
-.accountIdentity { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 8px; min-width: 0; }
-.accountTail { display: flex; align-items: center; gap: 8px; flex: none; }
 .accountHandle {
   display: grid;
   place-items: center;
@@ -51,34 +53,45 @@
 }
 .accountRow:hover .accountHandle, .accountHandle:focus-visible { opacity: 1; }
 .accountHandle:disabled { cursor: default; opacity: .4; }
-.accountHandle:focus-visible, .accountToggle:focus-visible { outline: var(--go-focus-width) solid var(--go-accent); outline-offset: 2px; border-radius: var(--go-radius-small); }
+.accountHandle:focus-visible, .accountToggle:focus-visible, .accountRetry:focus-visible {
+  outline: var(--go-focus-width) solid var(--go-border-strong);
+  outline-offset: 2px;
+  border-radius: var(--go-radius-small);
+}
 .accountRank {
   display: inline-flex;
   align-items: center;
-  flex: none;
-  height: 20px;
-  padding: 0 7px;
-  border: 1px solid var(--go-border-subtle);
-  border-radius: 999px;
-  background: var(--go-surface-sunken);
+  min-width: 0;
+  font-family: var(--go-number-font);
   font-size: 10.5px;
   font-weight: 600;
-  line-height: 1;
-  color: var(--go-muted-soft);
+  line-height: 1.4;
+  color: var(--go-muted);
   white-space: nowrap;
 }
-.accountRank[data-primary='true'] {
-  border-color: transparent;
-  background: var(--go-accent);
-  color: var(--go-on-accent);
+.accountNameCell { display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
+.accountName { flex: 0 1 auto; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 13px; font-weight: 600; color: var(--go-text); }
+.accountDefaultTag {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  height: 16px;
+  padding: 0 5px;
+  border: 1px solid var(--go-border);
+  border-radius: var(--go-radius-small);
+  color: var(--go-muted);
+  font-size: 9.5px;
+  line-height: 1;
+  white-space: nowrap;
 }
-.accountName { flex: 0 1 auto; min-width: 0; max-width: 100%; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 13px; font-weight: 600; color: var(--go-text); }
-.accountState { flex: 0 1 auto; min-width: 0; overflow: hidden; display: inline-flex; align-items: center; gap: 5px; font-size: 11.5px; color: var(--go-muted); white-space: nowrap; }
+.accountState { min-width: 0; overflow: hidden; display: inline-flex; align-items: center; gap: 5px; font-size: 11.5px; color: var(--go-muted); white-space: nowrap; }
+.accountStateText { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .accountDot { flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--go-success); }
 .accountDot[data-off='true'] { background: var(--go-warning); }
 .accountCompactStat { font-family: var(--go-number-font); font-size: 11.5px; font-variant-numeric: tabular-nums; line-height: 1.3; white-space: nowrap; color: var(--go-muted); }
 .accountCompactStat strong { font-weight: 600; color: var(--go-text); }
 .accountIdle { font-size: 11px; line-height: 1.4; color: var(--go-muted); white-space: nowrap; }
+.accountUsageCell { display: flex; align-items: center; justify-content: flex-end; min-width: 0; }
 .accountBar {
   position: relative;
   display: block;
@@ -92,13 +105,13 @@
   display: block;
   height: 100%;
   border-radius: 0 99px 99px 0;
-  background: var(--go-accent);
+  background: color-mix(in srgb, var(--go-text) 48%, transparent);
 }
 .accountBar[data-level='high'] .accountBarFill { background: var(--go-warning); }
 .accountBar[data-level='limited'] .accountBarFill { background: var(--go-danger); }
 .accountToggle { flex: none; display: grid; place-items: center; width: 22px; height: 22px; padding: 0; border: 0; border-radius: var(--go-radius-small); background: none; color: var(--go-muted); cursor: pointer; }
 .accountToggle:hover { background: var(--go-surface-2); color: var(--go-text); }
-.accountProblems { display: flex; align-items: baseline; gap: 8px; padding: 0 12px 10px 38px; }
+.accountProblems { display: flex; align-items: baseline; gap: 8px; padding: 0 12px 10px 76px; }
 .accountRetry { flex: none; border: none; background: none; padding: 0; font: inherit; font-size: 11.5px; line-height: 1.5; color: var(--go-accent); cursor: pointer; }
 .accountRetry:disabled { color: var(--go-muted); cursor: default; }
 .accountHandle:active { cursor: grabbing; }
@@ -387,6 +400,9 @@
    slack, and every control starts on the same x in a fixed 300px column. */
 .rows { display: flex; flex-direction: column; }
 .row { display: grid; grid-template-columns: minmax(0, 1fr) 300px; align-items: start; gap: 4px 14px; padding: 10px 0; }
+.rowWithSummary { align-items: center; padding: 11px 0 13px; }
+.rowHeading { min-width: 0; }
+.rowHeading .rowLabel { min-height: 0; }
 .rowLabel { display: flex; align-items: center; gap: 7px; min-width: 0; min-height: 36px; }
 /* A label that outgrows its column wraps to a second line instead of losing its
    tail to an ellipsis; two lines is the cap, so one long name cannot turn a row
@@ -437,8 +453,12 @@
 .appearanceTitle { margin: 0; font: inherit; }
 .appearanceToggle { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 11px 0 13px; }
 .appearanceToggle + .appearanceToggle { border-top: 0.5px solid var(--go-border-subtle); }
-.appearanceCopy { min-width: 0; }
-.appearanceCopy .rowLabel { min-height: 0; }
+.overviewToggle { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
+.overviewToggle .cardTitle { line-height: 1.35; }
+.overviewToggle + .failedNote { margin-top: 8px; }
+.settingCopy { flex: 1; min-width: 0; }
+.settingCopy .rowLabel { min-height: 0; }
+.settingDesc,
 .appearanceHint { margin: 4px 0 0; font-size: 12px; line-height: 1.55; color: var(--go-muted); }
 .appearanceStyles { min-width: 0; margin: 0; padding: 8px 0 6px; border: 0; }
 .appearanceLegend { display: flex; align-items: center; gap: 7px; padding: 0; }
@@ -847,29 +867,30 @@
   line-height: 1.3;
 }
 
-/* Interactive disclosure capsule hugging the title on row 1, replacing a
-   detached green Tag + orphan chevron. */
+/* The disclosure summary stays text-first: a colored state dot is the only
+   tint, the capsule background/border are gone so the account rows keep the
+   visual weight. */
 .foldBadge {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
+  gap: 6px;
   flex: none;
-  height: 22px;
-  padding: 0 8px;
-  border: 1px solid var(--go-border);
-  border-radius: 999px;
-  background: var(--go-surface-2);
+  height: 20px;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: none;
   font-size: 11.5px;
-  font-weight: 500;
+  font-weight: 400;
   line-height: 1;
   white-space: nowrap;
   color: var(--go-muted);
-  transition: border-color 120ms ease, background 120ms ease, color 120ms ease;
+  transition: color 120ms ease;
 }
 
 .foldDot {
-  width: 6px;
-  height: 6px;
+  width: 5px;
+  height: 5px;
   flex: none;
   border-radius: 999px;
   background: var(--go-muted);
@@ -884,7 +905,6 @@
 }
 
 .foldBadge[data-tone='warning'] {
-  border-color: color-mix(in srgb, var(--go-warning) 35%, var(--go-border));
   color: var(--go-text);
 }
 
@@ -893,9 +913,10 @@
 }
 
 .foldBadge > svg {
-  width: 12px;
-  height: 12px;
+  width: 11px;
+  height: 11px;
   flex: none;
+  color: var(--go-muted);
 }
 
 .cardTrigger:hover .cardTitle {
@@ -904,7 +925,6 @@
 
 .cardTrigger:hover .foldBadge,
 .cardTrigger[aria-expanded='true'] .foldBadge {
-  border-color: var(--go-border-strong);
   color: var(--go-text);
 }
 
@@ -916,19 +936,48 @@
   display: flex;
   flex-direction: column;
   flex: 1 0 auto;
-  gap: 10px;
+  gap: 8px;
   padding-top: 2px;
 }
 
-.modelSearchRow { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; }
-.modelSearchRow > .input { flex: 1 1 180px; min-width: 140px; width: 0; }
-.sortSelect { flex: 0 0 auto; height: 36px; padding: 0 10px; border: 1px solid var(--go-border-strong); border-radius: var(--go-radius-control); background: var(--go-surface-sunken); color: var(--go-text); font: inherit; font-size: 12px; line-height: 1.4; cursor: pointer; }
-.sortSelect:focus-visible { outline: none; border-color: var(--go-accent); box-shadow: 0 0 0 3px var(--go-accent-soft); }
-.modelSearchRow > .filters { flex: 0 1 auto; }
-.modelSubbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 12px; margin: -2px 0 0; }
-.modelHelp { flex: 1 1 200px; min-width: 0; margin: 0; font-size: 11.5px; line-height: 1.5; color: var(--go-muted); }
-.modelBatchActions { display: inline-flex; flex: none; align-items: center; gap: 6px; margin-left: auto; }
-.batchCount { font-family: var(--go-number-font); font-size: 11px; opacity: .8; font-variant-numeric: tabular-nums; }
+.modelSearchRow { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; }
+.modelSearchRow > .input { flex: 1 1 150px; min-width: 130px; width: 0; height: 32px; padding: 0 10px; font-size: 12px; }
+.modelQuickFilters { display: inline-flex; align-items: center; flex: none; gap: 2px; padding: 2px; border: 1px solid var(--go-border); border-radius: var(--go-radius-control); background: var(--go-surface-sunken); }
+.modelQuickFilter { display: inline-flex; align-items: center; gap: 4px; height: 26px; padding: 0 8px; border: 1px solid transparent; border-radius: calc(var(--go-radius-control) - 2px); background: none; font: inherit; font-size: 11.5px; line-height: 1; color: var(--go-muted); white-space: nowrap; cursor: pointer; transition: color 120ms ease, background 120ms ease; }
+.modelQuickFilter:hover { color: var(--go-text); }
+.modelQuickFilter[aria-pressed='true'] { background: var(--go-surface-3); border-color: var(--go-border-elevated); color: var(--go-text); font-weight: 500; box-shadow: var(--go-tile-shadow); }
+.modelQuickFilter span { font-family: var(--go-number-font); font-size: 11px; font-variant-numeric: tabular-nums; opacity: .78; }
+.modelQuickFilter:focus-visible,
+.modelPopoverTrigger:focus-visible,
+.modelBatchTrigger:focus-visible,
+.popoverItem:focus-visible,
+.popoverResetBtn:focus-visible { outline: var(--go-focus-width) solid var(--go-accent); outline-offset: 2px; }
+
+.popoverWrap { position: relative; display: inline-flex; flex: none; }
+.modelPopoverTrigger,
+.modelBatchTrigger { display: inline-flex; align-items: center; gap: 5px; border: 1px solid var(--go-border-strong); border-radius: var(--go-radius-control); background: var(--go-surface-sunken); color: var(--go-text); font: inherit; font-size: 11.5px; line-height: 1; white-space: nowrap; cursor: pointer; transition: border-color 120ms ease, background 120ms ease, color 120ms ease; }
+.modelPopoverTrigger { height: 32px; padding: 0 9px; color: var(--go-muted); }
+.modelBatchTrigger { height: 28px; padding: 0 9px; font-size: 12px; }
+.modelPopoverTrigger:hover,
+.modelBatchTrigger:hover { border-color: var(--go-border-elevated); background: var(--go-surface-2); color: var(--go-text); }
+.modelPopoverTrigger[data-active='true'] { border-color: color-mix(in srgb, var(--go-accent) 48%, var(--go-border)); background: var(--go-accent-soft); color: var(--go-accent); font-weight: 500; }
+.popoverChevron,
+.popoverChevronOpen { flex: none; width: 12px; height: 12px; opacity: .75; transition: transform 140ms ease; }
+.popoverChevronOpen { transform: rotate(180deg); }
+.modelPopover { position: absolute; top: calc(100% + 5px); inset-inline-end: 0; z-index: 20; min-width: 210px; padding: 6px; border: 1px solid var(--go-border-elevated); border-radius: var(--go-radius-popover); background: var(--go-surface); box-shadow: var(--go-shadow); display: flex; flex-direction: column; gap: 2px; }
+.popoverSectionTitle { padding: 3px 8px 2px; font-size: 11px; font-weight: 500; line-height: 1.4; color: var(--go-muted); }
+.popoverItem { display: flex; align-items: center; justify-content: space-between; gap: 12px; width: 100%; padding: 6px 8px; border: 0; border-radius: var(--go-radius-small); background: none; color: var(--go-text); font: inherit; font-size: 12px; line-height: 1.4; text-align: left; white-space: nowrap; cursor: pointer; }
+.popoverItem:hover:not(:disabled) { background: var(--go-surface-2); }
+.popoverItem[aria-pressed='true'] { background: var(--go-accent-soft); color: var(--go-accent); font-weight: 500; }
+.popoverItem:disabled { opacity: .45; cursor: default; }
+.popoverItemDanger:not(:disabled) { color: var(--go-danger); }
+.popoverCount { font-family: var(--go-number-font); font-size: 11px; font-variant-numeric: tabular-nums; color: var(--go-muted); }
+.popoverItem[aria-pressed='true'] .popoverCount { color: var(--go-accent); }
+.popoverCheck { font-size: 11.5px; color: var(--go-accent); }
+.popoverDivider { margin: 4px 2px; border: 0; border-top: 0.5px solid var(--go-border); }
+.popoverResetBtn { width: 100%; padding: 5px 8px; border: 0; border-radius: var(--go-radius-small); background: none; color: var(--go-muted); font: inherit; font-size: 11.5px; text-align: center; cursor: pointer; }
+.popoverResetBtn:hover { background: var(--go-surface-2); color: var(--go-text); }
+
 .batchUndo { display: flex; align-items: center; justify-content: space-between; gap: 8px 12px; flex-wrap: wrap; padding: 7px 10px; border: 1px solid color-mix(in srgb, var(--go-accent) 36%, var(--go-border)); border-radius: var(--go-radius-option); background: color-mix(in srgb, var(--go-accent) 8%, var(--go-surface-2)); font-size: 12px; line-height: 1.45; color: var(--go-text); }
 .batchUndoActions { display: inline-flex; align-items: center; gap: 8px; }
 .batchUndoBtn { padding: 2px 8px; border: 1px solid var(--go-accent); border-radius: var(--go-radius-small); background: var(--go-surface); color: var(--go-accent); font: inherit; font-size: 11.5px; font-weight: 500; cursor: pointer; }
@@ -942,23 +991,29 @@
 .freeGuideBody { margin: 0; font-size: 12.5px; line-height: 1.6; color: var(--go-muted); }
 .freeGuideActions { display: flex; align-items: center; gap: 8px; margin-top: 4px; }
 
-/* The model tally shares the same quiet rule as the rest of the section. */
+/* Quiet single-line status summary below the split pane. */
 .limitsFoot {
   display: flex;
   align-items: center;
-  gap: 8px;
-  margin: 4px 0 0;
-  padding: 14px 0 0;
-  border-top: 0.5px solid var(--go-border);
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  margin: 2px 0 0;
+  padding: 8px 0 0;
+  border-top: 0.5px solid var(--go-border-subtle);
 }
 
 .limitsSummary {
-  flex: 1;
-  min-width: 0;
-  font-size: 12px;
+  font-size: 11.5px;
   line-height: 1.5;
   color: var(--go-muted);
   white-space: nowrap;
+}
+
+.limitsFootNote {
+  font-size: 11.5px;
+  line-height: 1.5;
+  color: var(--go-muted-soft);
 }
 
 /* The id and its release date share one line, so the card spends its height on
@@ -1000,7 +1055,7 @@
   padding: 0;
   margin: -1px;
   overflow: hidden;
-  clip: rect(0, 0, 0, 0);
+  clip-path: inset(50%);
   white-space: nowrap;
   border: 0;
 }
@@ -1089,18 +1144,18 @@
    and the ceiling the old fixed clamp held. */
 .modelLayout {
   display: grid;
-  grid-template-columns: minmax(0, 45fr) minmax(0, 55fr);
+  grid-template-columns: minmax(0, 42fr) minmax(0, 58fr);
   /* Explicit bounded row track: an implicit `auto` track grows to its children's
      intrinsic height inside auto-height shells (ModelsPage, #94), leaving each
      pane's clientHeight === scrollHeight while overflow: hidden clips both panes
      with no scrollbars. */
   grid-template-rows: minmax(0, 1fr);
   flex: 1 1 auto;
-  min-height: 260px;
+  min-height: 280px;
   /* Both panes share one frame height, so the list and the parameter card stop
      together; scale down smoothly on shorter viewports so the split pane fits
      without trapping the outer scrollport. */
-  max-height: clamp(260px, calc(100dvh - 460px), 448px);
+  max-height: clamp(290px, calc(100dvh - 380px), 480px);
   border: 1px solid var(--go-border);
   border-radius: var(--go-radius-card);
   background: var(--go-surface-sunken);
@@ -1108,16 +1163,16 @@
 }
 
 .cardModelsPage .modelLayout {
-  max-height: clamp(280px, calc(100dvh - 490px), 640px);
+  max-height: clamp(280px, calc(100dvh - 420px), 660px);
 }
 
 .modelList { overflow-y: auto; min-height: 0; overscroll-behavior-x: contain; overscroll-behavior-y: auto; scrollbar-gutter: stable; scroll-padding-block: 6px; padding: 4px 6px; border-right: 1px solid var(--go-border); background: var(--go-surface-sunken); }
 .modelPanel { display: flex; flex-direction: column; gap: 8px; width: 100%; min-width: 0; }
-.modelRow { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 10px; padding-right: 6px; }
-.modelRow + .modelRow { border-top: 0.5px solid var(--go-border); }
+.modelRow { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 8px; padding-right: 6px; }
+.modelRow + .modelRow { border-top: 0.5px solid var(--go-border-subtle); }
 .modelRowSelected { background: color-mix(in srgb, var(--go-accent) 14%, var(--go-surface-2)); border-radius: var(--go-radius-option); border-top-color: transparent; box-shadow: inset 2px 0 0 var(--go-accent); }
 .modelRow > [role="switch"] { width: 36px; min-width: 36px; flex: 0 0 36px; }
-.modelChoice { display: flex; flex-direction: row; align-items: center; justify-content: space-between; gap: 6px; width: 100%; min-width: 0; box-sizing: border-box; overflow: hidden; text-align: left; padding: 9px 3px 9px 6px; border: 0; border-radius: var(--go-radius-option); background: none; color: var(--go-text); cursor: pointer; }
+.modelChoice { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; width: 100%; min-width: 0; box-sizing: border-box; overflow: hidden; text-align: left; padding: 8px 4px 8px 8px; border: 0; border-radius: var(--go-radius-option); background: none; color: var(--go-text); cursor: pointer; }
 /* Hover and selection cover the same whole row — name, badges, override mark and
    switch — so a row reads as one bar instead of stopping at the switch. A
    selected row keeps its own surface; hover stays one step lighter than it, so
@@ -1127,7 +1182,8 @@
   border-top-color: transparent;
   border-radius: var(--go-radius-option);
 }
-.modelName { display: flex; align-items: center; flex-wrap: wrap; gap: 5px; font-size: 13px; overflow-wrap: normal; word-break: normal; overflow: hidden; flex: 1 1 auto; min-width: 0; }
+.modelName { display: block; width: 100%; font-size: 12.5px; font-weight: 500; line-height: 1.4; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.modelRowMeta { display: flex; align-items: center; flex-wrap: wrap; gap: 5px; max-width: 100%; min-width: 0; }
 .modelMultiplier {
   flex: none;
   font-family: var(--go-number-font);
@@ -1145,7 +1201,7 @@
 .planOption { padding: 3px 9px; border: 0; border-radius: var(--go-radius-small); background: transparent; color: var(--go-muted); font: inherit; font-size: 11px; line-height: 1.5; cursor: pointer; }
 .planOption[aria-pressed="true"] { background: var(--go-accent-soft); color: var(--go-accent); font-weight: 500; }
 .planOption:disabled { opacity: .5; cursor: default; }
-.accountPlanBadge { padding: 1px 6px; border: 1px solid var(--go-border); border-radius: var(--go-radius-small); background: var(--go-surface-2); color: var(--go-muted); font-size: 11px; line-height: 1.5; white-space: nowrap; }
+.accountPlanBadge { min-width: 0; overflow: hidden; text-overflow: ellipsis; font-size: 11px; line-height: 1.5; color: var(--go-muted); white-space: nowrap; }
 .quotaCard { display: flex; flex-direction: column; gap: 7px; padding: 8px 10px; border: 1px solid var(--go-border-subtle); border-radius: var(--go-radius-option); background: var(--go-surface-sunken); }
 .quotaLead { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 8px; }
 .quotaSecondary { font-size: 11px; line-height: 1.4; color: var(--go-muted); font-variant-numeric: tabular-nums; }
@@ -1162,12 +1218,15 @@
 .quotaCellValue { font-size: 13px; font-weight: 600; line-height: 1.4; color: var(--go-text); font-variant-numeric: tabular-nums; }
 .quotaPeakNote { font-size: 11px; line-height: 1.4; color: var(--go-warning); }
 .overrideDot { flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--go-accent); }
-.modelDetails { overflow-y: auto; min-height: 0; overscroll-behavior-x: contain; overscroll-behavior-y: auto; scrollbar-gutter: stable; scroll-padding-block: 6px; padding: 16px; display: flex; flex-direction: column; gap: 12px; background: var(--go-surface-elevated); }
-.modelDetails h3 { font-family: var(--go-display-font); font-size: 17px; font-weight: 500; margin: 0; overflow-wrap: anywhere; }
+.modelDetails { overflow-y: auto; min-height: 0; overscroll-behavior-x: contain; overscroll-behavior-y: auto; scrollbar-gutter: stable; scroll-padding-block: 6px; padding: 14px; display: flex; flex-direction: column; gap: 11px; background: var(--go-surface-elevated); }
+.modelDetails h3 { font-family: var(--go-display-font); font-size: 16px; font-weight: 500; margin: 0; overflow-wrap: anywhere; }
 .modelHeading { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
 .stats { display: flex; flex-direction: column; gap: 10px; }
+.capacityGrid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.capacityGrid > .stat { min-width: 0; }
 .stat { display: flex; flex-direction: column; gap: 4px; }
 .statLabelRow { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.statLabelGroup { display: inline-flex; align-items: center; gap: 5px; min-width: 0; }
 .statLabel { font-size: 11px; line-height: 1.5; color: var(--go-muted); }
 .savedBadge { font-size: 11px; line-height: 1.4; font-weight: 500; color: var(--go-success); }
 .priceLine { font-size: 12px; line-height: 1.5; color: var(--go-text); font-variant-numeric: tabular-nums; }
@@ -1195,7 +1254,6 @@
 .modalityUpstream:focus-visible { outline: var(--go-focus-width) solid var(--go-accent); outline-offset: 1px; }
 .modalityOff { border: 0.5px dashed var(--go-border); color: var(--go-muted); opacity: .72; }
 .modelDetails .reset { align-self: flex-start; }
-.paneFoot { margin: auto 0 0; font-size: 11px; line-height: 1.5; color: var(--go-muted); }
 .newBadge { color: var(--go-accent); background: var(--go-accent-soft); font-size: 11px; border-radius: var(--go-radius-small); padding: 1px 5px; }
 .modelChoice:focus-visible, .filter:focus-visible, .cardTrigger:focus-visible { outline: var(--go-focus-width) solid var(--go-accent); outline-offset: -2px; }
 
@@ -1205,6 +1263,12 @@
   .cardHead > .cardTrigger { flex: 1 1 180px; min-width: 0; }
   .cardHead > .trailing { margin-left: auto; }
   .appearancePillGrid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
+/* Narrow page columns keep the seven cells aligned by tightening the fixed
+   tracks instead of wrapping any field onto a second line. */
+@container (max-width: 560px) {
+  .accountMain { column-gap: 6px; grid-template-columns: 18px 26px minmax(64px, 1fr) 70px 68px minmax(64px, 1fr) 22px; }
 }
 
 @container (max-width: 440px) {
@@ -1218,11 +1282,12 @@
   .cardModelsPage .modelLayout { flex: none; max-height: none; grid-template-columns: minmax(0, 1fr); grid-template-rows: auto; }
   .modelList { max-height: 240px; border-right: 0; border-bottom: 0.5px solid var(--go-border); }
   .modelDetails { max-height: 460px; }
+  .capacityGrid { grid-template-columns: minmax(0, 1fr); }
   .modelSearchRow > .input { flex-basis: 100%; }
   .modelToolbar .modelTools { width: 100%; margin-left: 0; justify-content: space-between; }
   .cardStamp { display: none; }
-  .accountMain { flex-wrap: wrap; padding: 10px; }
-  .accountTail { margin-left: auto; }
+  .accountMain { column-gap: 6px; padding: 10px; grid-template-columns: 18px 26px minmax(56px, 1fr) 20px 64px minmax(56px, 1fr) 22px; }
+  .accountStateText { display: none; }
   .accountManageStrip { padding: 8px; }
   .accountActions { margin-left: 0; }
   .accountUsage { grid-template-columns: minmax(0, 1fr); }
@@ -1240,7 +1305,7 @@
   .segThumb,
   .segOption { transition: none; }
 }
-.modelToolbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; padding: 4px 0 12px; margin-bottom: 2px; border-bottom: 0.5px solid var(--go-border); }
+.modelToolbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; padding: 2px 0 10px; margin-bottom: 2px; border-bottom: 0.5px solid var(--go-border); }
 .modelTabs { display: inline-flex; align-items: center; flex: none; gap: 16px; padding: 0; }
 
 .modelTab {

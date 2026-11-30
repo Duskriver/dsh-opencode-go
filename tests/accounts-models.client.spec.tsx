@@ -75,6 +75,16 @@ describe("model availability and picker visibility", () => {
 
   async function refresh() { await act(async () => { fireEvent.click(screen.getByRole('button', { name: en.modelsRefresh })) }) }
 
+  function openBatchMenu(): void {
+    const trigger = screen.getByRole('button', { name: en.modelsBatchMenuLabel })
+    if (trigger.getAttribute('aria-expanded') !== 'true') fireEvent.click(trigger)
+  }
+
+  function openFilterSortMenu(): void {
+    const trigger = screen.getByRole('button', { name: en.modelsFilterSortLabel })
+    if (trigger.getAttribute('aria-expanded') !== 'true') fireEvent.click(trigger)
+  }
+
   describe('per-model switches through the settings controller and component', () => {
     it('keeps invalid declarations disabled while a source refresh fails, then enables repaired models', async () => {
       const id = 'future-model', missing = { id, configurationMissing: true }
@@ -187,6 +197,7 @@ describe("model availability and picker visibility", () => {
         'dsh-opencode-free/same': { contextWindow: 30000, maxTokens: 2000 } })
       expect(host.form.getSnapshot().value?.modelLimits?.['dsh-opencode-free/same']?.contextWindow).toBe(30000)
 
+      openBatchMenu()
       fireEvent.click(screen.getByRole('button', { name: en.limitsResetAll }))
       await act(async () => { await Promise.resolve() })
       expect(snapshot().modelLimitDraft).toEqual({ same: { contextWindow: 10000, maxTokens: 1000 }, 'dsh-opencode-free/same': null })
@@ -269,6 +280,8 @@ describe("model availability and picker visibility", () => {
       const list = screen.getByRole('group', { name: en.modelsLabel })
       const rowButton = within(list).getByRole('button', { name: /^DeepSeek V4 Pro\b/ })
       expect(rowButton.textContent).toContain('8.40×')
+      // Multiplier badge relies solely on the Host Tooltip without a duplicate native title.
+      expect(rowButton.querySelector('[class*="modelMultiplier"]')?.getAttribute('title')).toBeNull()
 
       const card = within(screen.getByRole('region', { name: en.modelDetails }))
       expect(card.getByText(en.quotaEstimateLabel)).toBeTruthy()
@@ -280,7 +293,8 @@ describe("model availability and picker visibility", () => {
       expect(card.getByText('~2,977')).toBeTruthy()
       expect(card.getByText('~5,954')).toBeTruthy()
       expect(card.getByText(en.quotaPeakDoubleNote)).toBeTruthy()
-      expect(card.getByText(en.quotaBasisNote)).toBeTruthy()
+      expect(card.getByRole('button', { name: en.quotaBasisNote })).toBeTruthy()
+      expect(card.queryByText(en.quotaBasisNote)).toBeNull()
       // Subscription tier selection belongs in AccountsCard, not the Models tab.
       expect(screen.queryByRole('group', { name: en.goPlanLabel })).toBeNull()
 
@@ -489,32 +503,39 @@ describe("model availability and picker visibility", () => {
     it('enables and disables all configurable models in the current view (including deprecated) in one write', async () => {
       const missing = { id: 'missing-model', name: 'Missing', configurationMissing: true }
       const { host } = await mountOpen({ catalog: { models: [missing, ...models], stale: false } })
-      const enableAll = screen.getByRole<HTMLButtonElement>('button', { name: en.modelsEnableAll })
-      const disableAll = screen.getByRole<HTMLButtonElement>('button', { name: en.modelsDisableAll })
+      const batchButtons = () => {
+        openBatchMenu()
+        return {
+          enableAll: screen.getByRole<HTMLButtonElement>('button', { name: en.modelsEnableAll }),
+          disableAll: screen.getByRole<HTMLButtonElement>('button', { name: en.modelsDisableAll }),
+        }
+      }
 
       // Initially Alpha & Beta are on, Old (deprecated) is off, Missing is unconfigurable.
-      expect(enableAll.disabled).toBe(false)
-      expect(disableAll.disabled).toBe(false)
+      expect(batchButtons().enableAll.disabled).toBe(false)
+      expect(batchButtons().disableAll.disabled).toBe(false)
 
-      await act(async () => { fireEvent.click(enableAll) })
+      const firstEnable = batchButtons().enableAll
+      await act(async () => { fireEvent.click(firstEnable) })
       expect(host.set).toHaveBeenCalledTimes(1)
       expect(host.set).toHaveBeenLastCalledWith('modelVisibility', { alpha: true, beta: true, old: true })
       expect(checked('Alpha')).toBe(true)
       expect(checked('Beta')).toBe(true)
       expect(checked('Old')).toBe(true)
       expect(checked('Missing')).toBe(false)
-      expect(enableAll.disabled).toBe(true)
-      expect(disableAll.disabled).toBe(false)
+      expect(batchButtons().enableAll.disabled).toBe(true)
+      expect(batchButtons().disableAll.disabled).toBe(false)
 
-      await act(async () => { fireEvent.click(disableAll) })
+      const firstDisable = batchButtons().disableAll
+      await act(async () => { fireEvent.click(firstDisable) })
       expect(host.set).toHaveBeenCalledTimes(2)
       expect(host.set).toHaveBeenLastCalledWith('modelVisibility', { alpha: false, beta: false, old: false })
       expect(checked('Alpha')).toBe(false)
       expect(checked('Beta')).toBe(false)
       expect(checked('Old')).toBe(false)
       expect(checked('Missing')).toBe(false)
-      expect(enableAll.disabled).toBe(false)
-      expect(disableAll.disabled).toBe(true)
+      expect(batchButtons().enableAll.disabled).toBe(false)
+      expect(batchButtons().disableAll.disabled).toBe(true)
     })
 
     it('scopes batch enable/disable to the active search query, filter tab, and source tab', async () => {
@@ -525,32 +546,41 @@ describe("model availability and picker visibility", () => {
           models: [...models, { id: 'free-one', name: 'Free One', source: 'free' }],
         },
       })
-      const enableAll = screen.getByRole<HTMLButtonElement>('button', { name: en.modelsEnableAll })
-      const disableAll = screen.getByRole<HTMLButtonElement>('button', { name: en.modelsDisableAll })
+      const batchButtons = () => {
+        openBatchMenu()
+        return {
+          enableAll: screen.getByRole<HTMLButtonElement>('button', { name: en.modelsEnableAll }),
+          disableAll: screen.getByRole<HTMLButtonElement>('button', { name: en.modelsDisableAll }),
+        }
+      }
 
       // Narrow by search query: only Beta matches; Alpha, Old and Free One stay untouched.
       fireEvent.change(screen.getByLabelText(en.limitsFilterLabel), { target: { value: 'beta' } })
-      expect(enableAll.disabled).toBe(false)
-      expect(disableAll.disabled).toBe(true)
-      await act(async () => { fireEvent.click(enableAll) })
+      expect(batchButtons().enableAll.disabled).toBe(false)
+      expect(batchButtons().disableAll.disabled).toBe(true)
+      const betaEnable = batchButtons().enableAll
+      await act(async () => { fireEvent.click(betaEnable) })
       expect(host.set).toHaveBeenLastCalledWith('modelVisibility', { alpha: true, beta: true, old: false })
 
       // Narrow to Deprecated filter: only Old matches.
       fireEvent.change(screen.getByLabelText(en.limitsFilterLabel), { target: { value: '' } })
-      fireEvent.click(screen.getByRole('button', { name: new RegExp(en.filterDeprecated + ' 1') }))
-      expect(enableAll.disabled).toBe(false)
-      expect(disableAll.disabled).toBe(true)
-      await act(async () => { fireEvent.click(enableAll) })
+      openFilterSortMenu()
+      fireEvent.click(screen.getByRole('button', { name: new RegExp(en.filterDeprecated + '\\s*1') }))
+      expect(batchButtons().enableAll.disabled).toBe(false)
+      expect(batchButtons().disableAll.disabled).toBe(true)
+      const oldEnable = batchButtons().enableAll
+      await act(async () => { fireEvent.click(oldEnable) })
       expect(host.set).toHaveBeenLastCalledWith('modelVisibility', { alpha: true, beta: true, old: true })
 
       // Empty search view disables both batch buttons.
       fireEvent.change(screen.getByLabelText(en.limitsFilterLabel), { target: { value: 'does-not-exist' } })
-      expect(enableAll.disabled).toBe(true)
-      expect(disableAll.disabled).toBe(true)
+      expect(batchButtons().enableAll.disabled).toBe(true)
+      expect(batchButtons().disableAll.disabled).toBe(true)
 
       // Free tab scopes strictly to Free models without touching Go visibility.
       fireEvent.click(screen.getByRole('tab', { name: en.modelsFreeTab }))
-      await act(async () => { fireEvent.click(screen.getByRole('button', { name: en.modelsDisableAll })) })
+      const freeDisable = batchButtons().disableAll
+      await act(async () => { fireEvent.click(freeDisable) })
       expect(host.set).toHaveBeenLastCalledWith('modelVisibility', {
         alpha: true, beta: true, old: true, 'dsh-opencode-free/free-one': false,
       })
@@ -558,6 +588,7 @@ describe("model availability and picker visibility", () => {
 
     it('disables batch buttons while a write is pending, when read-only, or when only configurationMissing models exist', async () => {
       await mountOpen({ catalog: { models: [{ id: 'm', name: 'Missing', configurationMissing: true }], stale: false } })
+      openBatchMenu()
       expect(screen.getByRole<HTMLButtonElement>('button', { name: en.modelsEnableAll }).disabled).toBe(true)
       expect(screen.getByRole<HTMLButtonElement>('button', { name: en.modelsDisableAll }).disabled).toBe(true)
 
@@ -571,7 +602,9 @@ describe("model availability and picker visibility", () => {
           else resolve(false)
         }
       }))
+      openBatchMenu()
       await act(async () => { fireEvent.click(screen.getByRole('button', { name: en.modelsDisableAll })) })
+      openBatchMenu()
       expect(screen.getByRole<HTMLButtonElement>('button', { name: en.modelsEnableAll }).disabled).toBe(true)
       expect(screen.getByRole<HTMLButtonElement>('button', { name: en.modelsDisableAll }).disabled).toBe(true)
       await act(async () => { finish(true) })
@@ -628,11 +661,13 @@ describe("model availability and picker visibility", () => {
       fireEvent.click(screen.getByRole('button', { name: new RegExp(en.filterAll + ' 3') }))
 
       // Sort by context window descending puts Big Pro first
-      fireEvent.change(screen.getByLabelText(en.modelSortLabel), { target: { value: 'context' } })
+      openFilterSortMenu()
+      fireEvent.click(screen.getByRole('button', { name: en.modelSortContext }))
       const sortedNames = within(screen.getByRole('group', { name: en.modelsLabel })).getAllByRole('button').map(b => b.textContent)
       expect(sortedNames[0]).toContain('Big Pro')
 
       // Batch Enable all enables only Old (1 changed), and Undo restores Old back to disabled
+      openBatchMenu()
       await act(async () => { fireEvent.click(screen.getByRole('button', { name: en.modelsEnableAll })) })
       expect(screen.getByText(t('modelsBatchEnabled', { count: 1 }))).toBeTruthy()
       await act(async () => { fireEvent.click(screen.getByRole('button', { name: en.modelsBatchUndo })) })
@@ -646,7 +681,7 @@ describe("model availability and picker visibility", () => {
 
       // Switch workload profile to Light Q&A and preview plan to Go Plus
       fireEvent.click(within(details).getByRole('button', { name: en.quotaProfile_chat }))
-      expect(within(details).getByText(en.quotaBasisNote_chat)).toBeTruthy()
+      expect(within(details).getByRole('button', { name: en.quotaBasisNote_chat })).toBeTruthy()
       fireEvent.click(within(details).getByRole('button', { name: en['goPlan_go-plus'] }))
       expect(details.textContent).toContain('$60/mo cap')
 
@@ -993,7 +1028,8 @@ describe("account cards, quota rows and ordering", () => {
     fireEvent.click(screen.getByRole('button', { name: new RegExp(en.accountsTitle) }))
     // Folded card keeps the primary rank marker, reachable full name, single rolling edge bar, and summary stat.
     expect(row().getAttribute('data-active')).toBe('true')
-    expect(within(main()).getByText('#1 Current')).toBeTruthy()
+    expect(within(main()).getByText('#1')).toBeTruthy()
+    expect(within(main()).getByText(en.accountDefaultTag)).toBeTruthy()
     expect(within(main()).getByText('Primary').getAttribute('title')).toBe('Primary')
     expect(within(row()).getByRole('progressbar', { name: `Primary ${en.usage_rolling}` })).toBeTruthy()
     // Expanding hides the folded rolling summary/edge bar and splits management actions above the 3 Bento quota tiles.
@@ -1009,7 +1045,8 @@ describe("account cards, quota rows and ordering", () => {
     render(<AccountsCard state={{ ...state, entries: state.entries.map(entry => ({ ...entry, usage: undefined, loading: true })) }}
       actions={fixture.actions} writable t={t} />)
     fireEvent.click(screen.getByRole('button', { name: new RegExp(en.accountsTitle) }))
-    expect(within(main()).getByText('#1 Current')).toBeTruthy()
+    expect(within(main()).getByText('#1')).toBeTruthy()
+    expect(within(main()).getByText(en.accountDefaultTag)).toBeTruthy()
     expect(within(main()).getByText('Primary')).toBeTruthy()
     expect(screen.getAllByText(en.usageLoading)).toHaveLength(2)
     fixture.controller.dispose()

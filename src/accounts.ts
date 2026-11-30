@@ -11,6 +11,7 @@ import {
   moveAccountFirst,
   type AccountSettings,
   type GoAccount,
+  type GoSessionAccount,
   parseAccountCommand,
   type AccountCommand,
   type GoPlan,
@@ -114,7 +115,7 @@ function ownsAccountCredential(account: GoAccount): boolean {
   return /^[a-f0-9]{32}$/.test(account.id) && account.apiKeyEnv === ACCOUNT_REF_PREFIX + account.id.toUpperCase()
 }
 
-/** One mount serializes account edits, credential writes and fallback promotion in memory. */
+/** Profile changes are serialized. Request selections belong to the individual session. */
 export class GoAccountManager {
   private connection: Connection | undefined
   private queue: Promise<unknown> = Promise.resolve()
@@ -124,6 +125,8 @@ export class GoAccountManager {
   private settingsGeneration = 0
   private latestSeq = -1
   private notice: GoAccountSwitch | undefined
+  private sessionRevision = 0
+  private readonly sessions = new Map<string, GoSessionAccount & { revision: number; seq: number }>()
 
   constructor(
     private readonly config: () => OpencodeGoConfig,
@@ -137,6 +140,7 @@ export class GoAccountManager {
     return () => {
       if (this.connection !== connection) return
       this.connection = undefined
+      this.sessions.clear()
       this.signature = ''
       this.capture()
     }
@@ -297,11 +301,17 @@ export class GoAccountManager {
 
   /** A freshness fence prevents an old request from overriding a later user choice. */
   capture(): number {
-    const signature = JSON.stringify([accountIdentity(this.config()), this.credentialGeneration, this.settingsGeneration])
+    const config = this.config()
+    const signature = JSON.stringify([accountIdentity(config), this.credentialGeneration, this.settingsGeneration])
     if (signature !== this.signature) {
       this.signature = signature
       this.generation++
       this.notice = undefined
+      const refs = new Set(accountsOf(config).map(account => account.apiKeyEnv))
+      for (const [id, selection] of this.sessions) {
+        if (!refs.has(selection.ref)) this.sessions.delete(id)
+        else if (selection.notice) delete selection.notice
+      }
     }
     return this.generation
   }
@@ -309,28 +319,53 @@ export class GoAccountManager {
   credentialChanged(): void { this.credentialGeneration++; this.capture() }
   lastSwitch(): GoAccountSwitch | undefined { this.capture(); return this.notice }
 
+  sessionAccount(sessionId: string, config = this.config()): GoSessionAccount & { revision: number } {
+    this.capture()
+    const selected = this.sessions.get(sessionId)
+    const ref = selected && accountsOf(config).some(account => account.apiKeyEnv === selected.ref)
+      ? selected.ref : accountRefOf(config)
+    return {
+      ref,
+      revision: selected?.revision ?? 0,
+      ...(selected?.ref === ref && selected.notice ? { notice: selected.notice } : {}),
+    }
+  }
+
+  selectSession(sessionId: string, ref: string): GoSessionAccount {
+    const config = this.config()
+    if (!accountsOf(config).some(account => account.apiKeyEnv === ref)) {
+      throw new RemoteError('gateway/bad-request', 'Unknown OpenCode Go account', {})
+    }
+    this.capture()
+    this.sessions.set(sessionId, { ref, revision: ++this.sessionRevision, seq: -1 })
+    return { ref }
+  }
+
+  removeSession(sessionId: string): void {
+    this.sessions.delete(sessionId)
+    this.settingsGeneration++
+  }
+
   settle(event: GoAccountSettlement): void {
-    if (event.generation !== this.capture() || event.seq < this.latestSeq) return
+    if (event.generation !== this.capture()) return
     if (accountIdentity(this.config()) !== accountIdentity(event.config)
       || !accountsOf(this.config()).some(account => account.apiKeyEnv === event.ref)) return
-    this.latestSeq = event.seq
-    this.notice = event.notice
-    // Transient 429 rate limits borrow the backup during the short key cooldown
-    // without rewriting saved account order; quota exhaustion and credential
-    // rejections promote the working backup to the first position.
-    if (!event.notice || event.notice.reason === 'rate-limit' || !event.config.enabled || !event.config.autoSwitch) return
-    void this.enqueue(async () => {
-      const connection = this.connection
-      if (!connection || event.generation !== this.capture() || event.seq !== this.latestSeq) return
-      try {
-        const current = this.read(connection).value
-        const accounts = [...moveAccountFirst(accountsOf(current), event.ref)]
-        await this.write(connection, { accounts, apiKeyEnv: event.ref, ...syncedPlanPatch(accounts, current.goPlan) })
-        this.capture()
-        if (this.connection === connection && event.seq === this.latestSeq && accountRefOf(this.config()) === event.ref) this.notice = event.notice
-      } catch {
-        this.logger.warn(`llm-opencode-go: could not make "${event.ref}" the current account`)
-      }
+    if (event.sessionId === undefined) {
+      if (event.seq < this.latestSeq) return
+      this.latestSeq = event.seq
+      this.notice = event.notice
+      return
+    }
+    const session = this.sessions.get(event.sessionId)
+    const revision = session?.revision ?? 0
+    if (event.sessionRevision !== revision || event.seq < (session?.seq ?? -1)) return
+    const promote = event.notice && event.notice.reason !== 'rate-limit' && event.config.autoSwitch
+    const ref = promote ? event.ref : session?.ref ?? accountRefOf(event.config)
+    this.sessions.set(event.sessionId, {
+      ref,
+      revision: promote && ref !== session?.ref ? ++this.sessionRevision : revision,
+      seq: event.seq,
+      ...(event.notice ? { notice: event.notice } : {}),
     })
   }
 }
@@ -343,6 +378,23 @@ export class GoAccountsService extends TypertRemoteService {
 
   execute(command: AccountCommand) {
     return this.options.manager.execute(command)
+  }
+
+  readSession(sessionId: string): GoSessionAccount {
+    this.requireOwner()
+    const { ref, notice } = this.options.manager.sessionAccount(sessionId)
+    return { ref, ...(notice ? { notice } : {}) }
+  }
+
+  selectSession(sessionId: string, ref: string): GoSessionAccount {
+    this.requireOwner()
+    return this.options.manager.selectSession(sessionId, ref)
+  }
+
+  private requireOwner(): void {
+    if (this.ctx.invocation?.peer.principal.kind !== 'owner') {
+      throw new RemoteError('gateway/bad-request', 'OpenCode Go session account requires the host owner', {})
+    }
   }
 }
 

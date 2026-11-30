@@ -712,16 +712,16 @@ describe("requests and deadlines", () => {
       const gateway = await mockGateway({ status: 200, body: listingBody(['deepseek-v4.1-flash']) })
       const adapter = await adapterFor(gateway.url)
       const internals = adapter as unknown as {
-        rejectedKeys: Map<string, Map<string, number>>
+        rejectedKeys: Map<string, Map<string, { until: number; reason: 'credential' }>>
         credentialVersions: Map<string, number>
-        rememberRejectedKey(ref: string, gateway: string): void
+        rememberRejectedKey(ref: string, gateway: string, ttlMs: number, reason: 'credential'): void
       }
 
       // Expired rejections are pruned before a new rejection is remembered.
-      internals.rejectedKeys.set('EXPIRED', new Map([['https://gateway.invalid', Date.now() - 1]]))
-      internals.rememberRejectedKey('ACCOUNT_A', 'https://gateway.invalid')
+      internals.rejectedKeys.set('EXPIRED', new Map([['https://gateway.invalid', { until: Date.now() - 1, reason: 'credential' }]]))
+      internals.rememberRejectedKey('ACCOUNT_A', 'https://gateway.invalid', 300_000, 'credential')
       expect(internals.rejectedKeys.has('EXPIRED')).toBe(false)
-      expect(internals.rejectedKeys.get('ACCOUNT_A')?.get('https://gateway.invalid')).toBeGreaterThan(Date.now())
+      expect(internals.rejectedKeys.get('ACCOUNT_A')?.get('https://gateway.invalid')?.until).toBeGreaterThan(Date.now())
 
       // Credential events for references that are not accounts cannot grow the
       // version map past its cap, and the current reference survives pressure.

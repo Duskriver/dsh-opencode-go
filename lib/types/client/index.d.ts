@@ -48,7 +48,7 @@ export declare function accountCommands(ctx: Context): ExecuteAccountCommand;
 /**
  * @param ctx - client root context.
  * @param settings - the profile ConfigForm backing every account surface.
- * @param selectAccount - switch the profile's preferred account.
+ * @param selectAccount - optional selection handler for hosts embedding the indicator.
  * @param readers - shared usage/analytics readers (page and pill share one set).
  * @param openPage - open the console page, or undefined on hosts without it.
  * @param canOpenPage - whether the opt-in console page is registered right now;

@@ -888,9 +888,37 @@ function parseResult(value: unknown): SettingsWriteResult {
 
 declare module '@deepseek-ai/dsh-typert-protocol' {
   interface TypertRemoteNamespaceMap {
-    opencodeGoAccounts: { execute(command: AccountCommand): Promise<RemoteResult<SettingsWriteResult>> }
+    opencodeGoAccounts: {
+      execute(command: AccountCommand): Promise<RemoteResult<SettingsWriteResult>>
+      readSession(sessionId: string): Promise<RemoteResult<GoSessionAccount>>
+      selectSession(sessionId: string, ref: string): Promise<RemoteResult<GoSessionAccount>>
+    }
   }
 }
+
+export interface GoSessionAccount {
+  ref: string
+  notice?: GoAccountSwitch
+}
+
+function parseSessionId(value: unknown): string {
+  if (typeof value !== 'string' || value.length === 0 || value.length > 512) throw new Error('Invalid session ID')
+  return value
+}
+
+function parseSessionAccount(value: unknown): GoSessionAccount {
+  if (value === null || typeof value !== 'object') throw new Error('Invalid session account')
+  const { ref, notice } = value as Record<string, unknown>
+  return { ref: parseRef(ref), ...(notice === undefined ? {} : { notice: parseAccountSwitch(notice) }) }
+}
+
+const sessionIdCodec = { mode: 'strict' as const, typeSymbol: 'dsh-opencode-go#SessionId',
+  schema: { parse: parseSessionId }, create: () => ({ parse: parseSessionId }) }
+
+const sessionAccountCodec = { mode: 'strict' as const, typeSymbol: 'dsh-opencode-go#SessionAccount',
+  schema: { parse: parseSessionAccount }, create: () => ({ parse: parseSessionAccount }) }
+
+const sessionParameter = { name: 'sessionId', wire: 'sessionId', source: 'json' as const, codec: sessionIdCodec }
 
 const commandCodec = { mode: 'strict' as const, typeSymbol: 'dsh-opencode-go#AccountCommand',
   schema: { parse: parseAccountCommand }, create: () => ({ parse: parseAccountCommand }) }
@@ -901,7 +929,15 @@ const resultCodec = { mode: 'strict' as const, typeSymbol: 'dsh-opencode-go#Acco
 export const accountsRemote: TypertRemoteContribution = {
   package: 'dsh-opencode-go', descriptors: [{ id: 'dsh-opencode-go#opencodeGoAccounts/execute',
     service: 'opencodeGoAccounts', namespace: 'opencodeGoAccounts', method: 'execute', invocation: { kind: 'direct' },
-    parameters: [{ name: 'command', wire: 'command', source: 'json', codec: commandCodec }], result: resultCodec }],
+    parameters: [{ name: 'command', wire: 'command', source: 'json', codec: commandCodec }], result: resultCodec }, {
+    id: 'dsh-opencode-go#opencodeGoAccounts/readSession',
+    service: 'opencodeGoAccounts', namespace: 'opencodeGoAccounts', method: 'readSession', invocation: { kind: 'direct' },
+    parameters: [sessionParameter], result: sessionAccountCodec,
+  }, {
+    id: 'dsh-opencode-go#opencodeGoAccounts/selectSession',
+    service: 'opencodeGoAccounts', namespace: 'opencodeGoAccounts', method: 'selectSession', invocation: { kind: 'direct' },
+    parameters: [sessionParameter, { name: 'ref', wire: 'ref', source: 'json', codec: refCodec }], result: sessionAccountCodec,
+  }],
 }
 
 export type SettingsWriteResult = 'applied' | 'rejected' | 'unknown'

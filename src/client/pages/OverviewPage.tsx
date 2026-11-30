@@ -5,6 +5,7 @@ import { Button, Switch, Tag } from '@deepseek-ai/dsh-client-ui-primitives'
 import { isModelEnabled, type AnalyticsReport, type GoUsage } from '../../contracts.ts'
 import { historyMoney, historyNumber } from '../AnalyticsDialog.tsx'
 import { formatDateTime, type en } from '../presentation.ts'
+import { HintMark } from '../Section.tsx'
 import type { PageTranslate, PageViewProps } from './types.ts'
 
 /** The three quota windows, in the order the gateway reports them. */
@@ -317,11 +318,14 @@ export function OverviewPage({ state, actions, locale, go }: PageViewProps): Rea
           {state.enabledFailed ? <p className={css.failed} role="alert">{t('enabledFailed')}</p> : null}
           <div className={css.switchRow}>
             <div className={css.switchText}>
-              <span className={css.switchTitle}>{t('freeEnabledLabel')}</span>
-              <span className={css.switchHint}>{t('freeEnabledHint')}</span>
+              <span className={css.switchTitleRow}>
+                <span className={css.switchTitle}>{t('freeEnabledLabel')}</span>
+                <HintMark hint={t('freeEnabledHint')} />
+              </span>
+              <span className={css.switchHint}>{t('freeEnabledSummary')}</span>
             </div>
             <Switch checked={state.freeEnabled.text === 'true'} label={t('freeEnabledLabel')}
-              title={t('freeEnabledHint')} disabled={!state.writable || state.saving}
+              title={t('freeEnabledSummary')} disabled={!state.writable || state.saving}
               onChange={next => { actions.edit('freeEnabled', String(next)) }} />
           </div>
           {/* The free channel writes immediately, so its refusal is reported here

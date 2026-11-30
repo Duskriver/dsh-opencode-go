@@ -513,39 +513,40 @@ export function AccountsCard({ state, actions, writable, t, locale, fallbackPlan
                   if (target?.closest('button, input, a, select, textarea, [data-account-handle]')) return
                   toggleDetails(account.apiKeyEnv)
                 }}>
-                <div className={css.accountLead}>
-                  <button type="button" className={css.accountHandle} data-account-handle="" draggable={reorderable}
-                    disabled={!reorderable} title={t('accountDragHandle', { name: label })}
-                    aria-label={t('accountDragHandle', { name: label })}
-                    onKeyDown={event => {
-                      if (event.key === 'ArrowUp' && index > 0) { event.preventDefault(); move(account.apiKeyEnv, index - 1) }
-                      if (event.key === 'ArrowDown' && index < total - 1) { event.preventDefault(); move(account.apiKeyEnv, index + 1) }
-                    }}>
-                    <GripIcon />
-                  </button>
-                  <div className={css.accountIdentity}>
-                    <span className={css.accountRank} data-primary={isActive ? 'true' : undefined}>
-                      {t(isActive ? 'accountRankCurrent' : 'accountRankBackup', { rank: index + 1 })}
-                    </span>
-                    <strong className={css.accountName} title={label}>{label}</strong>
-                    <span className={css.accountState}>
-                      <span className={css.accountDot} data-off={account.configured === false ? 'true' : undefined} />
-                      {account.configured === undefined ? t(account.failed ? 'accountsStatusUnknown' : 'usageLoading') : account.configured ? t('keyConfigured') : t('keyMissing')}
-                    </span>
-                    <span className={css.accountPlanBadge}>{t(`goPlan_${rowPlan}`)}</span>
-                  </div>
-                </div>
-                <div className={css.accountTail}>
+                <button type="button" className={css.accountHandle} data-account-handle="" draggable={reorderable}
+                  disabled={!reorderable} title={t('accountDragHandle', { name: label })}
+                  aria-label={t('accountDragHandle', { name: label })}
+                  onKeyDown={event => {
+                    if (event.key === 'ArrowUp' && index > 0) { event.preventDefault(); move(account.apiKeyEnv, index - 1) }
+                    if (event.key === 'ArrowDown' && index < total - 1) { event.preventDefault(); move(account.apiKeyEnv, index + 1) }
+                  }}>
+                  <GripIcon />
+                </button>
+                <span className={css.accountRank} data-primary={isActive ? 'true' : undefined}>
+                  {t('accountRankBackup', { rank: index + 1 })}
+                </span>
+                <span className={css.accountNameCell}>
+                  <strong className={css.accountName} title={label}>{label}</strong>
+                  {isActive ? <span className={css.accountDefaultTag}>{t('accountDefaultTag')}</span> : null}
+                </span>
+                <span className={css.accountState}>
+                  <span className={css.accountDot} data-off={account.configured === false ? 'true' : undefined} />
+                  <span className={css.accountStateText}>
+                    {account.configured === undefined ? t(account.failed ? 'accountsStatusUnknown' : 'usageLoading') : account.configured ? t('keyConfigured') : t('keyMissing')}
+                  </span>
+                </span>
+                <span className={css.accountPlanBadge}>{t(`goPlan_${rowPlan}`)}</span>
+                <span className={css.accountUsageCell}>
                   {!expanded ? (rolling ? <span className={css.accountCompactStat} title={resetText(rolling.resetsAt, t)}>
                     {t('usageRollingCompact')} <strong>{rolling.percent}%</strong> · {shortResetText(rolling.resetsAt, t)}
                   </span> : <span className={css.accountIdle}>{account.configured === false
                     ? t('accountConfigureHint') : t(account.loading ? 'usageLoading' : 'usageUnavailable')}</span>) : null}
-                  <button type="button" className={css.accountToggle} aria-expanded={expanded} aria-controls={panelId}
-                    aria-label={t(expanded ? 'accountsDetailsHide' : 'accountsDetails', { name: label })}
-                    onClick={() => { toggleDetails(account.apiKeyEnv) }}>
-                    <ChevronDown className={expanded ? css.chevronOpen : css.chevron} />
-                  </button>
-                </div>
+                </span>
+                <button type="button" className={css.accountToggle} aria-expanded={expanded} aria-controls={panelId}
+                  aria-label={t(expanded ? 'accountsDetailsHide' : 'accountsDetails', { name: label })}
+                  onClick={() => { toggleDetails(account.apiKeyEnv) }}>
+                  <ChevronDown className={expanded ? css.chevronOpen : css.chevron} />
+                </button>
               </div>
               {!expanded && rolling ? <span className={css.accountBar} role="progressbar" data-level={barLevel(rolling)}
                 aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.min(100, rolling.percent)}
@@ -593,6 +594,7 @@ export function hasCapacityOverride(limit: OpencodeGoModelLimit | null | undefin
 }
 
 type ModelSortMode = 'default' | 'multiplier' | 'context' | 'release'
+type ModelFilterMode = 'all' | 'enabled' | 'disabled' | 'new' | 'custom' | 'deprecated'
 
 interface BatchUndoState {
   keys: readonly string[]
@@ -601,9 +603,87 @@ interface BatchUndoState {
   count: number
 }
 
+interface ModelViewState {
+  query: string
+  filter: ModelFilterMode
+  sortMode: ModelSortMode
+  batchUndo: BatchUndoState | null
+  setQuery: (next: string) => void
+  setFilter: (next: ModelFilterMode) => void
+  setSortMode: (next: ModelSortMode) => void
+  setBatchUndo: (next: BatchUndoState | null) => void
+}
+
+function filterAndSortModels(input: {
+  all: readonly GoModel[]
+  query: string
+  filter: ModelFilterMode
+  sortMode: ModelSortMode
+  now: number
+  draft: OpencodeGoModelLimits
+  modelVisibility: Readonly<Record<string, boolean>>
+  plan: GoPlan
+}): GoModel[] {
+  const { all, query, filter, sortMode, now, draft, modelVisibility, plan } = input
+  const normalized = query.trim().toLocaleLowerCase()
+  const filtered = all.filter(model => `${model.name ?? ''} ${model.id}`.toLocaleLowerCase().includes(normalized)
+    && (filter === 'all'
+      || filter === 'enabled' && isModelEnabled(model, modelVisibility)
+      || filter === 'disabled' && !isModelEnabled(model, modelVisibility)
+      || filter === 'new' && isNewModel(model, now)
+      || filter === 'custom' && hasCapacityOverride(draft[modelSettingsKey(model)])
+      || filter === 'deprecated' && model.deprecated))
+  if (sortMode === 'default') return filtered
+  if (sortMode === 'context') {
+    return [...filtered].sort((a, b) => {
+      const ca = draft[modelSettingsKey(a)]?.contextWindow ?? a.contextWindow ?? 0
+      const cb = draft[modelSettingsKey(b)]?.contextWindow ?? b.contextWindow ?? 0
+      return cb - ca
+    })
+  }
+  if (sortMode === 'release') {
+    return [...filtered].sort((a, b) => (b.releaseDate ?? '').localeCompare(a.releaseDate ?? ''))
+  }
+  const rateOf = (entry: GoModel): number => {
+    const est = estimateModelQuota({ model: entry, plan, nowMs: now })
+    if (!est) return Number.POSITIVE_INFINITY
+    return est.kind === 'free' ? 0 : est.quotaMultiplier
+  }
+  return [...filtered].sort((a, b) => rateOf(a) - rateOf(b))
+}
+
+/**
+ * Lightweight accessible button-group disclosure popover for compact toolbar menus.
+ * Models a button-revealing-a-button-group (not a full ARIA menu widget), with
+ * Escape dismiss + focus restoration and outside-click dismissal.
+ */
+function useDisclosurePopover(open: boolean, onClose: () => void) {
+  const wrapRef = useRef<HTMLDivElement | null>(null)
+  const triggerRef = useRef<HTMLButtonElement | null>(null)
+  useEffect(() => {
+    if (!open) return
+    const onPointerDown = (event: MouseEvent): void => {
+      if (wrapRef.current && !wrapRef.current.contains(event.target as Node)) onClose()
+    }
+    const onKeyDown = (event: KeyboardEvent): void => {
+      if (event.key !== 'Escape') return
+      event.preventDefault()
+      onClose()
+      triggerRef.current?.focus()
+    }
+    document.addEventListener('mousedown', onPointerDown)
+    document.addEventListener('keydown', onKeyDown)
+    return () => {
+      document.removeEventListener('mousedown', onPointerDown)
+      document.removeEventListener('keydown', onKeyDown)
+    }
+  }, [open, onClose])
+  return { wrapRef, triggerRef }
+}
+
 /** Every control here applies immediately; the editor only stages what the
  *  reader is still typing (Capacity commits a settled value). */
-export function ModelEditor({ source = 'go', models, draft, modelVisibility, t, locale, disabled, visibilitySaving, onEdit, onModelEnabled, plan = DEFAULT_GO_PLAN }: {
+export function ModelEditor({ source = 'go', models, draft, modelVisibility, t, locale, disabled, visibilitySaving, onEdit, onModelEnabled, plan = DEFAULT_GO_PLAN, view }: {
   source?: ModelSource
   models: OpencodeGoModels
   draft: OpencodeGoModelLimits
@@ -615,12 +695,23 @@ export function ModelEditor({ source = 'go', models, draft, modelVisibility, t, 
   onEdit: (next: OpencodeGoModelLimits) => void
   onModelEnabled: (id: string | readonly string[], enabled: boolean) => void
   plan?: GoPlan
+  view?: ModelViewState
 }) {
-  const [query, setQuery] = useState('')
-  const [filter, setFilter] = useState('all')
-  const [sortMode, setSortMode] = useState<ModelSortMode>('default')
-  const [batchUndo, setBatchUndo] = useState<BatchUndoState | null>(null)
+  const [localQuery, setLocalQuery] = useState('')
+  const [localFilter, setLocalFilter] = useState<ModelFilterMode>('all')
+  const [localSortMode, setLocalSortMode] = useState<ModelSortMode>('default')
+  const [localBatchUndo, setLocalBatchUndo] = useState<BatchUndoState | null>(null)
+  const [filterMenuOpen, setFilterMenuOpen] = useState(false)
   const [selected, setSelected] = useState<string>()
+  const query = view ? view.query : localQuery
+  const setQuery = view ? view.setQuery : setLocalQuery
+  const filter = view ? view.filter : localFilter
+  const setFilter = view ? view.setFilter : setLocalFilter
+  const sortMode = view ? view.sortMode : localSortMode
+  const setSortMode = view ? view.setSortMode : setLocalSortMode
+  const batchUndo = view ? view.batchUndo : localBatchUndo
+  const setBatchUndo = view ? view.setBatchUndo : setLocalBatchUndo
+  const filterPopover = useDisclosurePopover(filterMenuOpen, () => { setFilterMenuOpen(false) })
   // Saved overrides never establish membership: only a successful gateway listing does.
   const modelEntries = models.status === 'ready' ? models.entries : undefined
   const schedules = useMemo(
@@ -632,46 +723,19 @@ export function ModelEditor({ source = 'go', models, draft, modelVisibility, t, 
   const normalized = query.trim().toLocaleLowerCase()
   const customized = useMemo(() => all.filter(entry => hasCapacityOverride(draft[modelSettingsKey(entry)])).length, [all, draft])
   const enabledCount = useMemo(() => all.filter(entry => isModelEnabled(entry, modelVisibility)).length, [all, modelVisibility])
-  const ownKeys = Object.keys(draft).filter(key => key.startsWith(`${FREE_PROVIDER_ID}/`) === (source === 'free'))
-  const filters = useMemo(() => [
+  const quickFilters = useMemo(() => [
     ['all', 'filterAll', all.length],
     ['enabled', 'filterEnabled', enabledCount],
     ['disabled', 'filterDisabled', all.length - enabledCount],
+  ] as const, [all.length, enabledCount])
+  const extraFilters = useMemo(() => [
     ['new', 'filterNew', all.filter(entry => isNewModel(entry, now)).length],
     ['custom', 'filterCustom', customized],
     ['deprecated', 'filterDeprecated', all.filter(entry => entry.deprecated).length],
-  ] as const, [all, enabledCount, now, customized])
-  const entries = useMemo(() => {
-    const filtered = all.filter(model => `${model.name ?? ''} ${model.id}`.toLocaleLowerCase().includes(normalized)
-      && (filter === 'all'
-        || filter === 'enabled' && isModelEnabled(model, modelVisibility)
-        || filter === 'disabled' && !isModelEnabled(model, modelVisibility)
-        || filter === 'new' && isNewModel(model, now)
-        || filter === 'custom' && hasCapacityOverride(draft[modelSettingsKey(model)])
-        || filter === 'deprecated' && model.deprecated))
-    if (sortMode === 'default') return filtered
-    if (sortMode === 'context') {
-      return [...filtered].sort((a, b) => {
-        const ca = draft[modelSettingsKey(a)]?.contextWindow ?? a.contextWindow ?? 0
-        const cb = draft[modelSettingsKey(b)]?.contextWindow ?? b.contextWindow ?? 0
-        return cb - ca
-      })
-    }
-    if (sortMode === 'release') {
-      return [...filtered].sort((a, b) => (b.releaseDate ?? '').localeCompare(a.releaseDate ?? ''))
-    }
-    const rateOf = (entry: GoModel): number => {
-      const est = estimateModelQuota({ model: entry, plan, nowMs: now })
-      if (!est) return Number.POSITIVE_INFINITY
-      return est.kind === 'free' ? 0 : est.quotaMultiplier
-    }
-    return [...filtered].sort((a, b) => rateOf(a) - rateOf(b))
-  }, [all, normalized, filter, sortMode, now, draft, modelVisibility, plan])
-  const toggleable = useMemo(() => entries.filter(entry => !entry.configurationMissing), [entries])
-  const enableTargets = useMemo(() => toggleable.filter(entry => !isModelEnabled(entry, modelVisibility)), [toggleable, modelVisibility])
-  const disableTargets = useMemo(() => toggleable.filter(entry => isModelEnabled(entry, modelVisibility)), [toggleable, modelVisibility])
-  const canEnableAll = enableTargets.length > 0
-  const canDisableAll = disableTargets.length > 0
+  ] as const, [all, now, customized])
+  const entries = useMemo(() => filterAndSortModels({
+    all, query, filter, sortMode, now, draft, modelVisibility, plan,
+  }), [all, query, filter, sortMode, now, draft, modelVisibility, plan])
   const model = entries.find(entry => entry.id === selected) ?? entries[0]
   const listRef = useRef<HTMLDivElement | null>(null)
   const detailsRef = useRef<HTMLElement | null>(null)
@@ -700,43 +764,61 @@ export function ModelEditor({ source = 'go', models, draft, modelVisibility, t, 
     {isNewModel(entry, now) ? <span className={css.newBadge} title={t('newHint')}>{t('newBadge')}</span> : null}
     {entry.deprecated ? <Tag tone="warning">{t('deprecatedBadge')}</Tag> : null}
   </>
+  const isExtraFilter = filter === 'new' || filter === 'custom' || filter === 'deprecated'
+  const extraFilterLabel = filter === 'new' ? t('filterNew')
+    : filter === 'custom' ? t('filterCustom')
+      : filter === 'deprecated' ? t('filterDeprecated') : undefined
+  const activeSortShort = sortMode === 'default' ? undefined : t(`modelSortShort_${sortMode}`)
+  const filterSortActive = isExtraFilter || sortMode !== 'default'
+  const filterSortText = filterSortActive
+    ? [extraFilterLabel, activeSortShort].filter(Boolean).join(' · ')
+    : t('modelsFilterSortBtn')
+  const sortOptions: readonly [ModelSortMode, keyof typeof en][] = source === 'go'
+    ? [['default', 'modelSortDefault'], ['multiplier', 'modelSortMultiplier'], ['context', 'modelSortContext'], ['release', 'modelSortRelease']]
+    : [['default', 'modelSortDefault'], ['context', 'modelSortContext'], ['release', 'modelSortRelease']]
   return (
     <div className={css.limitsEditor}>
       <div className={css.modelSearchRow}>
         <label className={css.visuallyHidden} htmlFor="opencode-go-model-filter">{t('limitsFilterLabel')}</label>
         <input id="opencode-go-model-filter" className={css.input} type="search" autoComplete="off"
           placeholder={t('limitsFilterPlaceholder')} value={query} onChange={event => { setQuery(event.target.value) }} />
-        <select className={css.sortSelect} aria-label={t('modelSortLabel')} value={sortMode}
-          onChange={event => { setSortMode(event.target.value as ModelSortMode) }}>
-          <option value="default">{t('modelSortDefault')}</option>
-          {source === 'go' ? <option value="multiplier">{t('modelSortMultiplier')}</option> : null}
-          <option value="context">{t('modelSortContext')}</option>
-          <option value="release">{t('modelSortRelease')}</option>
-        </select>
-        <div className={css.filters} role="group" aria-label={t('filterLabel')}>
-          {filters.map(([key, label, count]) => <button key={key} type="button" className={css.filter}
+        <div className={css.modelQuickFilters} role="group" aria-label={t('filterLabel')}>
+          {quickFilters.map(([key, label, count]) => <button key={key} type="button" className={css.modelQuickFilter}
             aria-pressed={filter === key} onClick={() => { setFilter(key) }}>{t(label)} <span>{count}</span></button>)}
         </div>
-      </div>
-      <div className={css.modelSubbar}>
-        <p className={css.modelHelp}>{t('visibilityHint')}</p>
-        <div className={css.modelBatchActions}>
-          <Button variant="outline" size="sm" aria-label={t('modelsEnableAll')} disabled={visibilityDisabled || !canEnableAll}
-            onClick={() => {
-              const changed = enableTargets.map(modelSettingsKey)
-              onModelEnabled(toggleable.map(modelSettingsKey), true)
-              if (changed.length > 0) setBatchUndo({ keys: changed, restoreTo: false, action: 'enable', count: changed.length })
-            }}>
-            {t('modelsEnableAll')}{enableTargets.length > 0 ? <span className={css.batchCount} aria-hidden="true"> ({enableTargets.length})</span> : null}
-          </Button>
-          <Button variant="outline" size="sm" aria-label={t('modelsDisableAll')} disabled={visibilityDisabled || !canDisableAll}
-            onClick={() => {
-              const changed = disableTargets.map(modelSettingsKey)
-              onModelEnabled(toggleable.map(modelSettingsKey), false)
-              if (changed.length > 0) setBatchUndo({ keys: changed, restoreTo: true, action: 'disable', count: changed.length })
-            }}>
-            {t('modelsDisableAll')}{disableTargets.length > 0 ? <span className={css.batchCount} aria-hidden="true"> ({disableTargets.length})</span> : null}
-          </Button>
+        <div ref={filterPopover.wrapRef} className={css.popoverWrap}>
+          <button ref={filterPopover.triggerRef} type="button" className={css.modelPopoverTrigger}
+            data-active={filterSortActive ? 'true' : undefined}
+            aria-expanded={filterMenuOpen} aria-controls="opencode-go-model-filter-menu"
+            aria-label={t('modelsFilterSortLabel')}
+            onClick={() => { setFilterMenuOpen(open => !open) }}>
+            <span>{filterSortText}</span>
+            <ChevronDown className={filterMenuOpen ? css.popoverChevronOpen : css.popoverChevron} />
+          </button>
+          {filterMenuOpen ? <div id="opencode-go-model-filter-menu" className={css.modelPopover} role="group" aria-label={t('modelsFilterSortLabel')}>
+            <div className={css.popoverSectionTitle}>{t('modelsMoreFiltersHeading')}</div>
+            {extraFilters.map(([key, label, count]) => <button key={key} type="button" className={css.popoverItem}
+              aria-pressed={filter === key}
+              onClick={() => { setFilter(filter === key ? 'all' : key); setFilterMenuOpen(false) }}>
+              <span>{t(label)}</span>
+              <span className={css.popoverCount}>{count}</span>
+            </button>)}
+            <hr className={css.popoverDivider} />
+            <div className={css.popoverSectionTitle}>{t('modelSortLabel')}</div>
+            {sortOptions.map(([mode, labelKey]) => <button key={mode} type="button" className={css.popoverItem}
+              aria-pressed={sortMode === mode}
+              onClick={() => { setSortMode(mode); setFilterMenuOpen(false) }}>
+              <span>{t(labelKey)}</span>
+              {sortMode === mode ? <span className={css.popoverCheck} aria-hidden="true">✓</span> : null}
+            </button>)}
+            {filterSortActive ? <>
+              <hr className={css.popoverDivider} />
+              <button type="button" className={css.popoverResetBtn}
+                onClick={() => { setFilter('all'); setSortMode('default'); setFilterMenuOpen(false) }}>
+                {t('modelsResetFilterSort')}
+              </button>
+            </> : null}
+          </div> : null}
         </div>
       </div>
       {batchUndo ? <div className={css.batchUndo} role="status">
@@ -760,21 +842,25 @@ export function ModelEditor({ source = 'go', models, draft, modelVisibility, t, 
               const multiplierBadge = source === 'go'
                 ? resolveModelMultiplierBadge({ model: entry, plan, t, locale, nowMs: now })
                 : undefined
+              const overridden = hasCapacityOverride(draft[modelSettingsKey(entry)])
+              const hasBadges = Boolean(entry.configurationMissing || isNewModel(entry, now) || entry.deprecated)
+              const hasRowMeta = Boolean(multiplierBadge || hasBadges || overridden)
               return <div key={entry.id}
                 className={entry.id === model.id ? `${css.modelRow} ${css.modelRowSelected}` : css.modelRow}>
                 <button type="button" className={css.modelChoice}
                   aria-pressed={entry.id === model.id} onClick={() => { setSelected(entry.id) }}>
-                  {/* The row carries the name and its badges only; the model id and
-                      the release date belong to the parameter card. */}
-                  <span className={css.modelName}>{entry.name ?? entry.id} {badges(entry)}
-                    {hasCapacityOverride(draft[modelSettingsKey(entry)])
+                  {/* Two clean lines inside the button keep the name single-line
+                      without competing against multiplier or badge chips. */}
+                  <span className={css.modelName}>{entry.name ?? entry.id}</span>
+                  {hasRowMeta ? <>{' '}<span className={css.modelRowMeta}>
+                    {multiplierBadge ? <Tooltip label={multiplierBadge.title} side="left" maxWidth={280}>
+                      <span className={css.modelMultiplier} data-tone={multiplierBadge.tone}>{multiplierBadge.text}</span>
+                    </Tooltip> : null}
+                    {hasBadges ? badges(entry) : null}
+                    {overridden
                       ? <span className={css.overrideDot} title={t('overridden')} aria-hidden="true" />
                       : null}
-                  </span>{' '}
-                  {multiplierBadge ? <Tooltip label={multiplierBadge.title} side="left" maxWidth={280}>
-                    <span className={css.modelMultiplier} data-tone={multiplierBadge.tone}
-                      title={multiplierBadge.title}>{multiplierBadge.text}</span>
-                  </Tooltip> : null}
+                  </span></> : null}
                 </button>
                 <Switch label={t('modelVisibleLabel', { name: entry.name ?? entry.id })}
                   checked={isModelEnabled(entry, modelVisibility)} disabled={visibilityDisabled || entry.configurationMissing}
@@ -798,16 +884,17 @@ export function ModelEditor({ source = 'go', models, draft, modelVisibility, t, 
             {model.configurationMissing ? <p className={css.hint}>{t('configurationMissingHint')}</p> : <>
               {model.deprecated ? <p className={css.hint}>{t('deprecatedHint')}</p> : null}
               <div className={css.stats}>
-                <Capacity model={model} field="contextWindow" limit={draft[modelSettingsKey(model)]} t={t} locale={locale} disabled={disabled} onChange={write} />
-                <Capacity model={model} field="maxTokens" limit={draft[modelSettingsKey(model)]} t={t} locale={locale} disabled={disabled} onChange={write} />
+                <div className={css.capacityGrid}>
+                  <Capacity model={model} field="contextWindow" limit={draft[modelSettingsKey(model)]} t={t} locale={locale} disabled={disabled} onChange={write} />
+                  <Capacity model={model} field="maxTokens" limit={draft[modelSettingsKey(model)]} t={t} locale={locale} disabled={disabled} onChange={write} />
+                </div>
                 <div className={css.stat}>
                   <span className={css.statLabel}>{t('modalityLabel')}</span>
                   <Modalities model={model} t={t} />
                 </div>
-                {selectedBaseEstimate?.kind === 'go' ? <div className={css.stat}>
-                  <span className={css.statLabel}>{t('quotaEstimateLabel')}</span>
-                  <QuotaEstimateDetails model={model} plan={plan} now={now} t={t} locale={locale} />
-                </div> : null}
+                {selectedBaseEstimate?.kind === 'go'
+                  ? <QuotaEstimateDetails model={model} plan={plan} now={now} t={t} locale={locale} />
+                  : null}
                 <div className={css.stat}>
                   <span className={css.statLabel}>{t('priceLabel')}</span>
                   <PriceDetails price={model.price} t={t} locale={locale} />
@@ -817,19 +904,14 @@ export function ModelEditor({ source = 'go', models, draft, modelVisibility, t, 
                 t={t} locale={locale} disabled={disabled} onChange={values => { write(modelSettingsKey(model), 'thinkingBudgets', values) }} /> : null}
               {hasCapacityOverride(draft[modelSettingsKey(model)]) ? <button type="button" className={css.reset} disabled={disabled}
                 onClick={() => { onEdit({ ...draft, [modelSettingsKey(model)]: null }) }}>{t('limitsResetModel')}</button> : null}
-              {/* Only models declaring more than text and images need the caveat. */}
-              {model.inputModalities?.some(modality => modality !== 'text' && modality !== 'image') === true
-                ? <p className={css.paneFoot}>{t('modalitiesForwarding')}</p> : null}
             </>}
           </section>
         </div>
       ) : models.status === 'ready' && all.length > 0 ? <p className={css.hint}>{t('limitsNoMatches', { query })}</p> : null}
-      {/* The tally is not a footnote to the list: it closes the card on a line
-          of its own, with the one action that clears the overrides beside it. */}
+      {/* Quiet single-line status summary below the split pane; batch actions live in the toolbar menu. */}
       <div className={css.limitsFoot}>
         <span className={css.limitsSummary}>{t('limitsSummary', { count: customized })}</span>
-        {ownKeys.some(key => hasCapacityOverride(draft[key])) ? <Button variant="outline" size="sm" disabled={disabled}
-          onClick={() => { onEdit({ ...draft, ...Object.fromEntries(ownKeys.map(id => [id, null])) }) }}>{t('limitsResetAll')}</Button> : null}
+        <span className={css.limitsFootNote}>{t('visibilityHint')}</span>
       </div>
     </div>
   )
@@ -909,47 +991,54 @@ function QuotaEstimateDetails({ model, plan, now, t, locale }: {
     : workload === 'agent'
       ? t('quotaBasisNote_agent')
       : t('quotaBasisNote')
-  return <div className={css.quotaCard}>
-    <div className={css.quotaLead}>
-      <span className={css.quotaSecondary}>
-        {t('quotaPlanCap', {
-          plan: t(`goPlan_${estimate.plan}`),
-          monthly: formatUsdCap(estimate.monthlyUsd, locale),
-        })}
+  return <div className={css.stat}>
+    <div className={css.statLabelRow}>
+      <span className={css.statLabelGroup}>
+        <span className={css.statLabel}>{t('quotaEstimateLabel')}</span>
+        <HintMark hint={basisNote} />
       </span>
-      <div className={css.quotaPlanBar} role="group" aria-label={t('quotaPlanPreviewLabel')}>
-        {GO_PLANS.map(option => <button key={option} type="button" className={css.quotaChip}
-          aria-pressed={effectivePlan === option}
-          onClick={() => { setPreviewPlan(option === plan ? null : option) }}>
-          {t(`goPlan_${option}`)}
+    </div>
+    <div className={css.quotaCard}>
+      <div className={css.quotaLead}>
+        <span className={css.quotaSecondary}>
+          {t('quotaPlanCap', {
+            plan: t(`goPlan_${estimate.plan}`),
+            monthly: formatUsdCap(estimate.monthlyUsd, locale),
+          })}
+        </span>
+        <div className={css.quotaPlanBar} role="group" aria-label={t('quotaPlanPreviewLabel')}>
+          {GO_PLANS.map(option => <button key={option} type="button" className={css.quotaChip}
+            aria-pressed={effectivePlan === option}
+            onClick={() => { setPreviewPlan(option === plan ? null : option) }}>
+            {t(`goPlan_${option}`)}
+          </button>)}
+        </div>
+      </div>
+      <div className={css.quotaProfileRow} role="group" aria-label={t('quotaProfileLabel')}>
+        {QUOTA_WORKLOAD_PROFILES.map(profile => <button key={profile} type="button" className={css.quotaProfileBtn}
+          aria-pressed={workload === profile}
+          onClick={() => { setWorkload(profile) }}>
+          {t(`quotaProfile_${profile}`)}
         </button>)}
       </div>
+      <div className={css.quotaGrid}>
+        {windows.map(([labelKey, count]) => (
+          <div key={labelKey} className={css.quotaCell}>
+            <span className={css.quotaCellLabel}>{t(labelKey)}</span>
+            <strong className={css.quotaCellValue}>
+              {t('quotaRequestCount', { count: formatTokenCount(count, locale) })}
+            </strong>
+          </div>
+        ))}
+      </div>
+      {estimate.peakFactor !== undefined ? (
+        <span className={css.quotaPeakNote}>
+          {estimate.peakFactor === 2
+            ? t('quotaPeakDoubleNote')
+            : t('quotaPeakFactorNote', { factor: estimate.peakFactor })}
+        </span>
+      ) : null}
     </div>
-    <div className={css.quotaProfileRow} role="group" aria-label={t('quotaProfileLabel')}>
-      {QUOTA_WORKLOAD_PROFILES.map(profile => <button key={profile} type="button" className={css.quotaProfileBtn}
-        aria-pressed={workload === profile}
-        onClick={() => { setWorkload(profile) }}>
-        {t(`quotaProfile_${profile}`)}
-      </button>)}
-    </div>
-    <div className={css.quotaGrid}>
-      {windows.map(([labelKey, count]) => (
-        <div key={labelKey} className={css.quotaCell}>
-          <span className={css.quotaCellLabel}>{t(labelKey)}</span>
-          <strong className={css.quotaCellValue}>
-            {t('quotaRequestCount', { count: formatTokenCount(count, locale) })}
-          </strong>
-        </div>
-      ))}
-    </div>
-    {estimate.peakFactor !== undefined ? (
-      <span className={css.quotaPeakNote}>
-        {estimate.peakFactor === 2
-          ? t('quotaPeakDoubleNote')
-          : t('quotaPeakFactorNote', { factor: estimate.peakFactor })}
-      </span>
-    ) : null}
-    <span className={css.priceNote}>{basisNote}</span>
   </div>
 }
 
@@ -1105,7 +1194,7 @@ function BudgetPresets({ model, limit, disabled, t, locale, onChange }: {
         </button>
       })}
     </div> : null}
-    <label className={css.statLabel} htmlFor={id}>{t('thinkingBudgetAddLabel', { name: model.name ?? model.id })}</label>
+    <label className={css.visuallyHidden} htmlFor={id}>{t('thinkingBudgetAddLabel', { name: model.name ?? model.id })}</label>
     <div className={css.budgetInput}>
       <input id={id} className={css.input} type="number" step={1} min={range.min} max={max} inputMode="numeric"
         value={text} placeholder="4096" disabled={disabled} aria-invalid={text !== '' && !valid}
@@ -1283,6 +1372,7 @@ export type OpencodeGoSectionProps = Partial<InjectFace<OpencodeGoSectionInjecte
 interface ValueFieldProps {
   id: string
   label: string
+  summary?: string
   hint: string
   field: OpencodeGoSectionState['baseURL']
   invalidLabel: string
@@ -1309,6 +1399,7 @@ interface ValueFieldProps {
  * option is visible at once — and everything else as a text or number input.
  */
 function ValueField(props: ValueFieldProps) {
+  const summaryId = props.summary ? props.id + '-summary' : undefined
   const hintId = props.id + '-hint'
   const errorId = props.id + '-error'
   const labelId = props.id + '-label'
@@ -1317,18 +1408,22 @@ function ValueField(props: ValueFieldProps) {
   // The control describes itself with its hint, and with its error while the draft
   // is invalid: the alert announces the failure once, and this keeps the specific
   // sentence available on every later focus.
-  const describedBy = props.field.invalid ? `${errorId} ${hintId}` : hintId
+  const describedBy = [props.field.invalid ? errorId : undefined, summaryId, hintId].filter(Boolean).join(' ')
   const hasMeta = Boolean(props.unitHint || props.defaultHint || props.onReset)
+  const labelContent = <>
+    {options
+      ? <span id={labelId} className={css.rowTitle}>{props.label}</span>
+      : <label htmlFor={props.id} className={css.rowTitle}>{props.label}</label>}
+    {props.field.overridden && props.defaultHint
+      ? <span className={css.rowOverrideDot} aria-hidden="true" /> : null}
+    <HintMark hint={props.hint} />
+  </>
   return (
-    <div className={css.row}>
-      <div className={css.rowLabel}>
-        {options
-          ? <span id={labelId} className={css.rowTitle}>{props.label}</span>
-          : <label htmlFor={props.id} className={css.rowTitle}>{props.label}</label>}
-        {props.field.overridden && props.defaultHint
-          ? <span className={css.rowOverrideDot} aria-hidden="true" /> : null}
-        <HintMark hint={props.hint} />
-      </div>
+    <div className={props.summary ? `${css.row} ${css.rowWithSummary}` : css.row}>
+      {props.summary ? <div className={css.rowHeading}>
+        <div className={css.rowLabel}>{labelContent}</div>
+        <p id={summaryId} className={css.settingDesc}>{props.summary}</p>
+      </div> : <div className={css.rowLabel}>{labelContent}</div>}
       <div className={css.rowControlCol}>
         <div className={css.rowControl}>
           {options ? (
@@ -1494,6 +1589,7 @@ export function AppearanceSettings({ state, t, disabled, saving, onEdit, resetFi
         <ValueField
           id="opencode-go-usage-display"
           label={t('usageDisplayLabel')}
+          summary={t('usageDisplaySummary')}
           hint={t('usageDisplayHint')}
           field={state.usageDisplay}
           options={USAGE_DISPLAY_MODES.map(value => ({ value, label: t(`usageDisplay_${value}`) }))}
@@ -1559,41 +1655,42 @@ export function AppearanceSettings({ state, t, disabled, saving, onEdit, resetFi
               ? <p id={`${styleId}-error`} className={css.rowInvalid} role="alert">{t('invalidValue')}</p> : null}
           </fieldset>
           <div className={css.appearanceToggle}>
-            <div className={css.appearanceCopy}>
+            <div className={css.settingCopy}>
               <div className={css.rowLabel}>
                 <span className={css.rowTitle}>{t('usagePillBorderLabel')}</span>
               </div>
-              <p className={css.appearanceHint}>{t('usagePillBorderSummary')}</p>
+              <p className={css.settingDesc}>{t('usagePillBorderSummary')}</p>
             </div>
             <Switch checked={borderEnabled} label={t('usagePillBorderLabel')}
-              title={t('usagePillBorderHint')} disabled={locked}
+              title={t('usagePillBorderSummary')} disabled={locked}
               onChange={next => { onEdit('usagePillBorder', String(next)) }} />
           </div>
         </div>
 
         <div className={css.groupHead}>{t('appearanceGroupWorkspace')}</div>
         <div className={css.appearanceToggle}>
-          <div className={css.appearanceCopy}>
+          <div className={css.settingCopy}>
             <div className={css.rowLabel}>
               <span className={css.rowTitle}>{t('showSidebarQuotaLabel')}</span>
               <HintMark hint={t('showSidebarQuotaHint')} />
             </div>
-            <p className={css.appearanceHint}>{t('showSidebarQuotaSummary')}</p>
+            <p className={css.settingDesc}>{t('showSidebarQuotaSummary')}</p>
           </div>
           <Switch checked={state.showSidebarQuota.text === 'true'} label={t('showSidebarQuotaLabel')}
-            title={t('showSidebarQuotaHint')} disabled={locked}
+            title={t('showSidebarQuotaSummary')} disabled={locked}
             onChange={next => { onEdit('showSidebarQuota', String(next)) }} />
         </div>
         <div className={css.appearanceToggle}>
-          <div className={css.appearanceCopy}>
+          <div className={css.settingCopy}>
             <div className={css.rowLabel}>
               <span className={css.rowTitle}>{t('showModelMultiplierLabel')}</span>
+              <HintMark hint={t('showModelMultiplierHint')} />
             </div>
-            <p className={css.appearanceHint}>{t('showModelMultiplierSummary')}</p>
+            <p className={css.settingDesc}>{t('showModelMultiplierSummary')}</p>
           </div>
           <Switch checked={(state.showModelMultiplier?.text ?? String(DEFAULT_SHOW_MODEL_MULTIPLIER)) !== 'false'}
             label={t('showModelMultiplierLabel')}
-            title={t('showModelMultiplierHint')} disabled={locked}
+            title={t('showModelMultiplierSummary')} disabled={locked}
             onChange={next => { onEdit('showModelMultiplier', String(next)) }} />
         </div>
       </div>
@@ -1732,7 +1829,10 @@ export function AdvancedSettings({ state, t, locale, disabled, saving, invalidLa
   }
   const metaFor = (field: typeof ADVANCED_FIELDS[number], label: string) => {
     const fieldState = state[field]
-    const liveUnit = !fieldState.invalid ? formatAdvancedUnit(field, fieldState.text, t, locale) : undefined
+    const matchesDefault = fieldState.text.trim() === ADVANCED_FIELD_DEFAULTS[field]
+    const liveUnit = !fieldState.invalid && !matchesDefault
+      ? formatAdvancedUnit(field, fieldState.text, t, locale)
+      : undefined
     const detail = invalidDetailFor(field, t, locale)
     return {
       ...(liveUnit ? { unitHint: t('advancedUnitApprox', { value: liveUnit }) } : {}),
@@ -1957,6 +2057,12 @@ export function ModelsSettings({ state, t, locale, disabled, onEdit, setModelEna
   surface?: 'settings' | 'page'
 }) {
   const [modelSource, setModelSource] = useState<ModelSource>('go')
+  const [query, setQuery] = useState('')
+  const [filter, setFilter] = useState<ModelFilterMode>('all')
+  const [sortMode, setSortMode] = useState<ModelSortMode>('default')
+  const [batchUndo, setBatchUndo] = useState<BatchUndoState | null>(null)
+  const [batchMenuOpen, setBatchMenuOpen] = useState(false)
+  const batchPopover = useDisclosurePopover(batchMenuOpen, () => { setBatchMenuOpen(false) })
   const goModels = useMemo(() => modelsForSource(state.models, 'go'), [state.models])
   const freeModels = useMemo(() => modelsForSource(state.models, 'free'), [state.models])
   const models = modelSource === 'go' ? goModels : freeModels
@@ -1967,6 +2073,15 @@ export function ModelsSettings({ state, t, locale, disabled, onEdit, setModelEna
     prevFreeEnabled.current = freeEnabled
     if (turnedOn && modelSource === 'free') loadModels()
   }, [freeEnabled, modelSource, loadModels])
+  const switchSource = (next: ModelSource): void => {
+    if (next === modelSource) return
+    setModelSource(next)
+    setQuery('')
+    setFilter('all')
+    setSortMode('default')
+    setBatchUndo(null)
+    setBatchMenuOpen(false)
+  }
   const activeRef = state.accounts.activeRef
   const activeAccount = state.accounts.entries.find(entry => entry.apiKeyEnv === activeRef) ?? state.accounts.entries[0]
   const fallbackPlan: GoPlan = (GO_PLANS as readonly string[]).includes(state.goPlan?.text ?? '')
@@ -1979,6 +2094,29 @@ export function ModelsSettings({ state, t, locale, disabled, onEdit, setModelEna
     && !models.stale
     && models.sources?.free?.updatedAt === undefined
     && !models.sources?.free?.error
+
+  const modelEntries = models.status === 'ready' ? models.entries : undefined
+  const schedules = useMemo(
+    () => (modelEntries ?? []).map(entry => entry.pricingMultipliers),
+    [modelEntries],
+  )
+  const now = useScheduledTransitionClock(schedules, true)
+  const all = useMemo(() => sortModels(modelEntries ?? [], now), [modelEntries, now])
+  const filteredEntries = useMemo(() => filterAndSortModels({
+    all, query, filter, sortMode, now, draft: state.modelLimitDraft, modelVisibility: state.modelVisibility, plan,
+  }), [all, query, filter, sortMode, now, state.modelLimitDraft, state.modelVisibility, plan])
+  const toggleable = useMemo(() => filteredEntries.filter(entry => !entry.configurationMissing), [filteredEntries])
+  const enableTargets = useMemo(() => toggleable.filter(entry => !isModelEnabled(entry, state.modelVisibility)), [toggleable, state.modelVisibility])
+  const disableTargets = useMemo(() => toggleable.filter(entry => isModelEnabled(entry, state.modelVisibility)), [toggleable, state.modelVisibility])
+  const ownKeys = Object.keys(state.modelLimitDraft).filter(key => key.startsWith(`${FREE_PROVIDER_ID}/`) === (modelSource === 'free'))
+  const ownOverrideCount = ownKeys.filter(key => hasCapacityOverride(state.modelLimitDraft[key])).length
+  const visibilityDisabled = disabled || state.pickerSaving
+  const canEnableAll = !visibilityDisabled && enableTargets.length > 0
+  const canDisableAll = !visibilityDisabled && disableTargets.length > 0
+  const canResetAll = !disabled && ownOverrideCount > 0
+  const viewState = useMemo<ModelViewState>(() => ({
+    query, filter, sortMode, batchUndo, setQuery, setFilter, setSortMode, setBatchUndo,
+  }), [query, filter, sortMode, batchUndo])
 
   // The model tab carries the listing's own diagnostics and a refused switch write.
   const modelNotices = showFreeDisabledGuide ? null : (
@@ -2004,10 +2142,10 @@ export function ModelsSettings({ state, t, locale, disabled, onEdit, setModelEna
                 if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return
                 event.preventDefault()
                 const next = event.key === 'Home' ? 'go' : event.key === 'End' ? 'free' : source === 'go' ? 'free' : 'go'
-                setModelSource(next)
+                switchSource(next)
                 document.getElementById(`opencode-model-tab-${next}`)?.focus()
               }}
-              onClick={() => { setModelSource(source) }}>{label}
+              onClick={() => { switchSource(source) }}>{label}
               {catalog.status === 'ready' ? <span className={css.modelTabCount} aria-hidden="true">{catalog.count}</span> : null}
               {status?.error || status?.warning ? <span className={css.modelTabWarning} aria-hidden="true" /> : null}
             </button>
@@ -2018,6 +2156,47 @@ export function ModelsSettings({ state, t, locale, disabled, onEdit, setModelEna
           <Button variant="outline" size="sm"
             disabled={state.models.status === 'loading' || state.models.status === 'ready' && state.models.refreshing}
             onClick={loadModels}>{t('modelsRefresh')}</Button>
+          {!showFreeDisabledGuide ? <div ref={batchPopover.wrapRef} className={css.popoverWrap}>
+            <button ref={batchPopover.triggerRef} type="button" className={css.modelBatchTrigger}
+              aria-expanded={batchMenuOpen} aria-controls="opencode-go-model-batch-menu"
+              aria-label={t('modelsBatchMenuLabel')}
+              onClick={() => { setBatchMenuOpen(open => !open) }}>
+              <span>{t('modelsBatchMenu')}</span>
+              <ChevronDown className={batchMenuOpen ? css.popoverChevronOpen : css.popoverChevron} />
+            </button>
+            {batchMenuOpen ? <div id="opencode-go-model-batch-menu" className={css.modelPopover} role="group" aria-label={t('modelsBatchMenuLabel')}>
+              <button type="button" className={css.popoverItem} aria-label={t('modelsEnableAll')} disabled={!canEnableAll}
+                onClick={() => {
+                  const changed = enableTargets.map(modelSettingsKey)
+                  setModelEnabled(toggleable.map(modelSettingsKey), true)
+                  if (changed.length > 0) setBatchUndo({ keys: changed, restoreTo: false, action: 'enable', count: changed.length })
+                  setBatchMenuOpen(false)
+                }}>
+                <span>{t('modelsEnableAll')}</span>
+                <span className={css.popoverCount} aria-hidden="true">{enableTargets.length}</span>
+              </button>
+              <button type="button" className={css.popoverItem} aria-label={t('modelsDisableAll')} disabled={!canDisableAll}
+                onClick={() => {
+                  const changed = disableTargets.map(modelSettingsKey)
+                  setModelEnabled(toggleable.map(modelSettingsKey), false)
+                  if (changed.length > 0) setBatchUndo({ keys: changed, restoreTo: true, action: 'disable', count: changed.length })
+                  setBatchMenuOpen(false)
+                }}>
+                <span>{t('modelsDisableAll')}</span>
+                <span className={css.popoverCount} aria-hidden="true">{disableTargets.length}</span>
+              </button>
+              <hr className={css.popoverDivider} />
+              <button type="button" className={`${css.popoverItem} ${css.popoverItemDanger}`}
+                aria-label={t('limitsResetAll')} disabled={!canResetAll}
+                onClick={() => {
+                  onEdit({ ...state.modelLimitDraft, ...Object.fromEntries(ownKeys.map(id => [id, null])) })
+                  setBatchMenuOpen(false)
+                }}>
+                <span>{t('limitsResetAll')}</span>
+                <span className={css.popoverCount} aria-hidden="true">{ownOverrideCount}</span>
+              </button>
+            </div> : null}
+          </div> : null}
         </div>
       </div>
       <div role="tabpanel" id="opencode-model-panel" className={css.modelPanel} aria-labelledby={`opencode-model-tab-${modelSource}`}>
@@ -2037,7 +2216,7 @@ export function ModelsSettings({ state, t, locale, disabled, onEdit, setModelEna
              locks the editor. Visibility switches keep the pending-write lock. */
           <ModelEditor key={modelSource} source={modelSource} models={models} draft={state.modelLimitDraft} t={t} locale={locale} disabled={disabled}
             modelVisibility={state.modelVisibility} visibilitySaving={state.pickerSaving}
-            plan={plan}
+            plan={plan} view={viewState}
             onModelEnabled={setModelEnabled}
             onEdit={onEdit} />
         )}
@@ -2130,8 +2309,9 @@ function Loaded(props: {
     return <div className={css.page} style={themeStyle(tokens)}><p className={css.intro}>{t('unavailable')}</p></div>
   }
   const disabled = !state.writable
-  // The provider switch says what its state means; the mark opens the sentence.
-  const enabledHint = state.enabled ? t('enabledHint') : t('enabledOff')
+  // All three overview switches share the same L2 inline subtitle pattern; only
+  // Free adds a `?` tooltip for its non-overlapping access and risk details.
+  const enabledSummary = state.enabled ? t('enabledHint') : t('enabledOff')
   const fallbackPlan: GoPlan = (GO_PLANS as readonly string[]).includes(state.goPlan?.text ?? '')
     ? (state.goPlan.text as GoPlan) : DEFAULT_GO_PLAN
   const accountCard = <AccountsCard
@@ -2186,15 +2366,15 @@ function Loaded(props: {
       {tab === 'overview' ? <div className={css.tabPanel} role="tabpanel" id="opencode-go-panel-overview" aria-labelledby="opencode-go-tab-overview">
       <div className={css.overviewRows}>
       <section className={css.card}>
-        <div className={css.cardHead}>
-          <h3 className={css.cardTitle}>{t('enabledLabel')}<HintMark hint={enabledHint} /></h3>
+        <div className={css.overviewToggle}>
+          <div className={css.settingCopy}>
+            <h3 className={css.cardTitle}>{t('enabledLabel')}</h3>
+            <p className={css.settingDesc}>{enabledSummary}</p>
+          </div>
           <Switch
             checked={state.enabled}
             label={t('enabledLabel')}
-            // The Switch primitive carries no aria-describedby, so its description
-            // rides the only channel it forwards; the mark opens the same sentence
-            // in the Host's bubble for a pointer.
-            title={enabledHint}
+            title={enabledSummary}
             // The settings document being read-only is what locks the switch;
             // the credential's own writability is unrelated to this field.
             disabled={disabled || state.saving || state.pickerSaving}
@@ -2204,12 +2384,15 @@ function Loaded(props: {
         {state.enabledFailed ? <p className={css.failedNote} role="alert">{t('enabledFailed')}</p> : null}
       </section>
       <section className={css.card}>
-        <div className={css.cardHead}>
-          <h3 className={css.cardTitle}>{t('freeEnabledLabel')}<HintMark hint={t('freeEnabledHint')} /></h3>
+        <div className={css.overviewToggle}>
+          <div className={css.settingCopy}>
+            <h3 className={css.cardTitle}>{t('freeEnabledLabel')}<HintMark hint={t('freeEnabledHint')} /></h3>
+            <p className={css.settingDesc}>{t('freeEnabledSummary')}</p>
+          </div>
           <Switch
             checked={state.freeEnabled.text === 'true'}
             label={t('freeEnabledLabel')}
-            title={t('freeEnabledHint')}
+            title={t('freeEnabledSummary')}
             disabled={disabled || state.saving}
             onChange={next => { props.edit('freeEnabled', String(next)) }}
           />
@@ -2220,23 +2403,21 @@ function Loaded(props: {
       {/* The opt-in row lives here because the console page it opens does not
           exist while the switch is off: this card is the only way back in. */}
       <section className={css.card}>
-        <div className={css.cardHead}>
-          <h3 className={css.cardTitle}>{t('sidebarEntryLabel')}<HintMark hint={t('sidebarEntryHint')} /></h3>
+        <div className={css.overviewToggle}>
+          <div className={css.settingCopy}>
+            <h3 className={css.cardTitle}>{t('sidebarEntryLabel')}</h3>
+            <p className={css.settingDesc}>{t('sidebarEntrySummary')}</p>
+          </div>
           <Switch
             checked={state.sidebarEntry}
             label={t('sidebarEntryLabel')}
-            // The Switch primitive forwards only title as its description; the
-            // mark opens the same sentence in a bubble.
-            title={t('sidebarEntryHint')}
+            title={t('sidebarEntrySummary')}
             disabled={disabled || state.saving || state.pickerSaving}
             onChange={props.setSidebarEntry}
           />
         </div>
-        <div className={css.cardBody}>
-          <p className={css.hint}>{t('sidebarEntrySummary')}</p>
-          {state.sidebarEntryFailed
-            ? <p className={css.failedNote} role="alert">{t('sidebarEntryFailed')}</p> : null}
-        </div>
+        {state.sidebarEntryFailed
+          ? <p className={css.failedNote} role="alert">{t('sidebarEntryFailed')}</p> : null}
       </section>
       {accountCard}
       </div>

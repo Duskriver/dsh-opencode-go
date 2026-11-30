@@ -423,8 +423,14 @@ declare module '@deepseek-ai/dsh-typert-protocol' {
     interface TypertRemoteNamespaceMap {
         opencodeGoAccounts: {
             execute(command: AccountCommand): Promise<RemoteResult<SettingsWriteResult>>;
+            readSession(sessionId: string): Promise<RemoteResult<GoSessionAccount>>;
+            selectSession(sessionId: string, ref: string): Promise<RemoteResult<GoSessionAccount>>;
         };
     }
+}
+export interface GoSessionAccount {
+    ref: string;
+    notice?: GoAccountSwitch;
 }
 export declare const accountsRemote: TypertRemoteContribution;
 export type SettingsWriteResult = 'applied' | 'rejected' | 'unknown';

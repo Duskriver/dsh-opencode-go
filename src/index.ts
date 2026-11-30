@@ -34,9 +34,11 @@ import { GoAnalyticsService } from './analytics.ts'
 import { resolveActiveGoPlan } from './model-badge.ts'
 import { accountsOf, accountRefOf, PROFILE_ENTRY_ID, SETTINGS_NAMESPACE, goRemote } from './contracts.ts'
 import { ProxyTransport } from './transport.ts'
+import type { SessionId } from '@deepseek-ai/dsh-api-remotes/client'
 
 declare module '@deepseek-ai/cordis' {
   interface Events {
+    'api-session/removed'(sessionId: SessionId): void
     'loader/volatile-update'(paths: readonly (readonly string[])[]): void
     /**
      * DSH 0.2.2+ declares this identically (the declarations merge) and answers it by
@@ -133,6 +135,7 @@ export function apply(ctx: Context, raw?: OpencodeGoConfig | LiveConfig): void {
   }
   registerGoRemotes(ctx)
   const accountManager = new GoAccountManager(current, ctx.logger)
+  ctx.on('api-session/removed', sessionId => accountManager.removeSession(String(sessionId)))
   ctx.plugin(GoAccountsService, { manager: accountManager })
   ctx.inject(['settings', 'credentials'], ready => {
     ready.effect(() => accountManager.connect(ready.settings, ready.credentials))
@@ -179,6 +182,7 @@ export function apply(ctx: Context, raw?: OpencodeGoConfig | LiveConfig): void {
     config: () => current(),
     resolveApiKey,
     accountGeneration: () => accountManager.capture(),
+    sessionAccount: (sessionId: string, config: OpencodeGoConfig) => accountManager.sessionAccount(sessionId, config),
     nextCallSequence: () => ++callSequence,
     onAccountSettled: (event: import('./adapter.ts').GoAccountSettlement) => { accountManager.settle(event) },
     imageAccess: {
@@ -217,7 +221,7 @@ export function apply(ctx: Context, raw?: OpencodeGoConfig | LiveConfig): void {
     },
   }
   const adapter = new OpencodeGoAdapter({ ...adapterOptions, catalog: config => catalogs.forConfig(config) })
-  const freeAdapter = new OpencodeGoAdapter({ ...adapterOptions, source: 'free', catalog: config => catalogs.forConfig(config, 'free') })
+  const freeAdapter = new OpencodeGoAdapter({ ...adapterOptions, onAccountSettled: undefined, source: 'free', catalog: config => catalogs.forConfig(config, 'free') })
   ctx.plugin(GoModelsService, {
     catalog: () => catalogs.forConfig(current()),
     // Free is an explicit opt-in: while it is off, its catalog is neither

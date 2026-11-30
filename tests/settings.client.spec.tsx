@@ -175,6 +175,18 @@ describe("settings page and typed capacity editing", () => {
     if (trigger !== null) fireEvent.click(trigger)
   }
 
+  /** Open the Models toolbar batch-actions disclosure popover. */
+  function openBatchMenu(): void {
+    const trigger = screen.getByRole('button', { name: en.modelsBatchMenuLabel })
+    if (trigger.getAttribute('aria-expanded') !== 'true') fireEvent.click(trigger)
+  }
+
+  /** Open the Models more-filters and sorting disclosure popover. */
+  function openFilterSortMenu(): void {
+    const trigger = screen.getByRole('button', { name: en.modelsFilterSortLabel })
+    if (trigger.getAttribute('aria-expanded') !== 'true') fireEvent.click(trigger)
+  }
+
   describe('OpencodeGoSection', () => {
     it('resets the section scroll body to the top when switching settings tabs', () => {
       renderSection(stateOf(), actions(), { foldedModels: true })
@@ -196,6 +208,13 @@ describe("settings page and typed capacity editing", () => {
       selectTab('appearance')
       const panel = document.getElementById('opencode-go-panel-appearance') as HTMLElement
       expect(panel.textContent).toContain(en.usageDisplayLabel)
+      expect(panel.textContent).toContain(en.usageDisplaySummary)
+      expect(within(panel).getByRole('button', { name: en.usageDisplayHint })).toBeTruthy()
+      expect(within(panel).getByRole('button', { name: en.showSidebarQuotaHint })).toBeTruthy()
+      expect(within(panel).getByRole('button', { name: en.showModelMultiplierHint })).toBeTruthy()
+      expect(panel.textContent).toContain(en.usagePillBorderSummary)
+      expect(panel.textContent).toContain(en.showSidebarQuotaSummary)
+      expect(panel.textContent).toContain(en.showModelMultiplierSummary)
       const theme = screen.getByRole('radiogroup', { name: en.appearanceThemeLabel })
       expect(panel.contains(theme)).toBe(true)
       expect(within(theme).getByRole<HTMLInputElement>('radio', { name: en.appearanceTheme_native }).checked).toBe(true)
@@ -335,7 +354,9 @@ describe("settings page and typed capacity editing", () => {
       renderSection(stateOf({ freeEnabled: field('true', { overridden: true }) }), reading, { foldedModels: true })
       const free = screen.getByRole<HTMLButtonElement>('switch', { name: en.freeEnabledLabel })
       expect(free.getAttribute('aria-checked')).toBe('true')
-      expect(free.title).toBe(en.freeEnabledHint)
+      expect(free.title).toBe(en.freeEnabledSummary)
+      expect(screen.getByText(en.freeEnabledSummary)).toBeTruthy()
+      expect(screen.getByRole('button', { name: en.freeEnabledHint })).toBeTruthy()
       fireEvent.click(free)
       expect(reading.edit).toHaveBeenCalledExactlyOnceWith('freeEnabled', 'false')
       expect(reading.save).not.toHaveBeenCalled()
@@ -360,10 +381,10 @@ describe("settings page and typed capacity editing", () => {
       const control = within(overview).getByRole<HTMLButtonElement>('switch', { name: en.sidebarEntryLabel })
       expect(heading.compareDocumentPosition(control) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
       expect(control.getAttribute('aria-checked')).toBe('true')
-      // The hint rides the switch's title and the mark opens the same sentence.
-      expect(control.title).toBe(en.sidebarEntryHint)
-      expect(within(overview).getByRole('button', { name: en.sidebarEntryHint })).toBeTruthy()
+      // Sidebar entry uses an L2 inline subtitle with no redundant `?` mark.
+      expect(control.title).toBe(en.sidebarEntrySummary)
       expect(overview.textContent).toContain(en.sidebarEntrySummary)
+      expect(within(control.closest('section') as HTMLElement).queryByRole('button')).toBeNull()
 
       fireEvent.click(control)
       expect(reading.setSidebarEntry).toHaveBeenCalledExactlyOnceWith(false)
@@ -594,7 +615,8 @@ describe("settings page and typed capacity editing", () => {
       ]) }))
       const list = () => screen.getByRole('group', { name: en.modelsLabel })
       expect(within(list()).getAllByRole('button').map(button => button.textContent?.split(' ')[0])).toEqual(['New', 'Normal', 'Old'])
-      fireEvent.click(screen.getByRole('button', { name: new RegExp(en.filterDeprecated + ' 1') }))
+      openFilterSortMenu()
+      fireEvent.click(screen.getByRole('button', { name: new RegExp(en.filterDeprecated + '\\s*1') }))
       expect(within(list()).getAllByRole('button')).toHaveLength(1)
       fireEvent.change(screen.getByLabelText(en.limitsFilterLabel), { target: { value: 'new' } })
       expect(screen.queryByRole('group', { name: en.modelsLabel })).toBeNull()
@@ -659,13 +681,17 @@ describe("settings page and typed capacity editing", () => {
       expect(date.getAttribute('title')).toBe(t('releaseSource', { date: today }))
     })
 
-    it('adds the forwarding caveat only where a model declares inputs beyond text and images', () => {
+    it('surfaces the forwarding caveat on upstream-only modality chips without a duplicate pane footer', () => {
       renderSection(stateOf({ models: listing([{ id: 'omni', name: 'Omni', inputModalities: ['text', 'video'] }]) }))
-      expect(screen.getByRole('region', { name: en.modelDetails }).textContent).toContain(en.modalitiesForwarding)
+      const pane = screen.getByRole('region', { name: en.modelDetails })
+      const upstream = pane.querySelector<HTMLElement>('[data-state="upstream"]')
+      expect(upstream?.textContent).toBe(en.modalityVideo)
+      act(() => { upstream?.focus() })
+      expect(screen.getByRole('tooltip').textContent).toBe(en.modalityUpstreamHint)
 
       cleanup()
       renderSection(stateOf({ models: listing([{ id: 'vision', name: 'Vision', inputModalities: ['text', 'image'] }]) }))
-      expect(screen.getByRole('region', { name: en.modelDetails }).textContent).not.toContain(en.modalitiesForwarding)
+      expect(screen.getByRole('region', { name: en.modelDetails }).querySelector('[data-state="upstream"]')).toBeNull()
     })
 
     it('makes model capacities searchable and commits a settled numeric edit', () => {
@@ -718,6 +744,7 @@ describe("settings page and typed capacity editing", () => {
       fireEvent.change(screen.getByLabelText(t('limitsContextLabel', { name: 'Model' })), { target: { value: '' } })
       fireEvent.blur(screen.getByLabelText(t('limitsContextLabel', { name: 'Model' })))
       expect(edits.editModelLimits).toHaveBeenCalledWith({"m":{"contextWindow":null,"maxTokens":1024},"previous":null})
+      openBatchMenu()
       fireEvent.click(screen.getByRole('button', { name: en.limitsResetAll }))
       expect(edits.editModelLimits).toHaveBeenCalledWith({"m":null,"previous":null})
     })
@@ -836,7 +863,8 @@ describe("settings page and typed capacity editing", () => {
       renderSection(stateOf({ models: listing([{ id: 'm', name: 'Model' }]), modelLimitDraft: { m: null } }))
       expect(screen.getByText(t('limitsSummary', { count: 0 }))).toBeTruthy()
       expect(screen.queryByRole('button', { name: en.limitsResetModel })).toBeNull()
-      expect(screen.queryByRole('button', { name: en.limitsResetAll })).toBeNull()
+      openBatchMenu()
+      expect(screen.getByRole<HTMLButtonElement>('button', { name: en.limitsResetAll }).disabled).toBe(true)
     })
 
     it('keeps the model editor on its own tab', () => {
@@ -893,18 +921,22 @@ describe("settings page and typed capacity editing", () => {
       expect(filters.contains(refresh)).toBe(false)
     })
 
-    it('closes the model card with the tally on its own row beside the clear action', () => {
+    it('keeps the quiet status footer below the split pane and houses reset-all inside the batch menu', () => {
       renderSection(stateOf({
         models: listing([{ id: 'm', name: 'Model' }]),
         modelLimitDraft: { m: { contextWindow: 1024 } },
       }))
       const tally = screen.getByText(t('limitsSummary', { count: 1 }))
-      const action = screen.getByRole('button', { name: en.limitsResetAll })
-      // One row of its own, under the model area, tally left of the action.
-      expect(tally.parentElement).toBe(action.parentElement)
-      expect(tally.compareDocumentPosition(action) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
-      // The action is a control, not decoration: live while the document is.
-      expect(action.hasAttribute('disabled')).toBe(false)
+      const note = screen.getByText(en.visibilityHint)
+      expect(tally.parentElement).toBe(note.parentElement)
+      // Reset-all lives in the toolbar batch disclosure menu and closes on Escape.
+      const batchTrigger = screen.getByRole('button', { name: en.modelsBatchMenuLabel })
+      fireEvent.click(batchTrigger)
+      const action = screen.getByRole<HTMLButtonElement>('button', { name: en.limitsResetAll })
+      expect(action.disabled).toBe(false)
+      fireEvent.keyDown(document, { key: 'Escape' })
+      expect(screen.queryByRole('button', { name: en.limitsResetAll })).toBeNull()
+      expect(document.activeElement).toBe(batchTrigger)
 
       cleanup()
       renderSection(stateOf({
@@ -912,7 +944,8 @@ describe("settings page and typed capacity editing", () => {
         models: listing([{ id: 'm', name: 'Model' }]),
         modelLimitDraft: { m: { contextWindow: 1024 } },
       }))
-      expect(screen.getByRole('button', { name: en.limitsResetAll }).hasAttribute('disabled')).toBe(true)
+      openBatchMenu()
+      expect(screen.getByRole<HTMLButtonElement>('button', { name: en.limitsResetAll }).disabled).toBe(true)
     })
 
     it('never invents gateway membership from offline saved overrides, but permits clearing them', () => {
@@ -922,6 +955,7 @@ describe("settings page and typed capacity editing", () => {
       }), edits)
       expect(screen.queryByRole('button', { name: /retired/ })).toBeNull()
       expect(screen.getByText(t('limitsSummary', { count: 0 }))).toBeTruthy()
+      openBatchMenu()
       fireEvent.click(screen.getByRole('button', { name: en.limitsResetAll }))
       expect(edits.editModelLimits).toHaveBeenCalledWith({"retired":null,"reset":null})
     })
@@ -1150,12 +1184,12 @@ describe("settings page and typed capacity editing", () => {
       expect(screen.getByRole('button', { name: en.advancedResetAll }).hasAttribute('disabled')).toBe(true)
     })
 
-    it('carries the provider hint as the switch description, behind its mark', () => {
+    it('shows the provider switch subtitle inline without a redundant question mark', () => {
       renderSection(stateOf(), {}, { foldedModels: true })
-      // The Switch primitive forwards no aria-describedby, so the sentence rides the
-      // one channel it does forward while the mark opens it in the Host's bubble.
-      expect(screen.getByRole('switch', { name: en.enabledLabel }).getAttribute('title')).toBe(en.enabledHint)
-      expect(screen.queryByText(en.enabledHint)).toBeNull()
+      const toggle = screen.getByRole('switch', { name: en.enabledLabel })
+      expect(toggle.getAttribute('title')).toBe(en.enabledHint)
+      expect(screen.getByText(en.enabledHint)).toBeTruthy()
+      expect(within(toggle.closest('section') as HTMLElement).queryByRole('button')).toBeNull()
     })
 
     it('describes an invalid draft with its error, and a valid one with its hint', () => {
@@ -1407,6 +1441,7 @@ describe("settings page and typed capacity editing", () => {
         await act(async () => { await Promise.resolve() })
         expect(host.set).toHaveBeenLastCalledWith('modelLimits', { m: { contextWindow: 150000, maxTokens: null, thinkingBudgets: null } })
         // Reset-all clears the remaining override without a Save gesture.
+        openBatchMenu()
         fireEvent.click(screen.getByRole('button', { name: en.limitsResetAll }))
         await act(async () => { await Promise.resolve() })
         expect(host.set).toHaveBeenLastCalledWith('modelLimits', { m: null })
@@ -1553,11 +1588,13 @@ describe("advanced settings reset", () => {
       await act(async () => { await Promise.resolve() })
       fireEvent.click(screen.getByRole('tab', { name: en.settingsTabAdvanced }))
 
-      // Human-readable unit conversions
+      // Human-readable unit conversions: customized fields show live ≈ conversion;
+      // unmodified defaults show their unit once in Default without duplication.
       expect(screen.getByText('≈ 2 h')).toBeTruthy()
-      expect(screen.getByText('≈ 5 min')).toBeTruthy()
-      expect(screen.getByText('≈ 20.0 MB')).toBeTruthy()
-      expect(screen.getByText('≈ 4.2 MP (2048×2048)')).toBeTruthy()
+      expect(screen.queryByText('≈ 5 min')).toBeNull()
+      expect(screen.getByText('Default: 300,000 (5 min)')).toBeTruthy()
+      expect(screen.getByText('Default: 20,971,520 (20.0 MB)')).toBeTruthy()
+      expect(screen.getByText('Default: 4,194,304 (4.2 MP (2048×2048))')).toBeTruthy()
 
       // Per-field reset only resets that single field
       const resetRefresh = screen.getByRole('button', { name: t('advancedResetField', { label: en.refreshMinutesLabel }) })
@@ -2241,7 +2278,7 @@ describe('typed ConfigForm immediate writes and advanced drafts', () => {
 })
 
 describe('client registration and remote lifecycle', () => {
-  function clientHarness() {
+  function clientHarness({ guardAccountNamespace = false } = {}) {
     const settings = createConfigForm<OpencodeGoSettings>({})
     const effects: unknown[] = []
     const listeners = new Set<(ref: string) => void>()
@@ -2256,8 +2293,19 @@ describe('client registration and remote lifecycle', () => {
       configForms,
       inject: (services: string[], install: (ready: unknown) => void) => {
         serviceRequests.push([...services])
-        if (services.every(path => path.split('.').reduce<unknown>((value, key) =>
-          value && typeof value === 'object' ? (value as Record<string, unknown>)[key] : undefined, ctx))) install(ctx)
+        if (!services.every(path => path.split('.').reduce<unknown>((value, key) =>
+          value && typeof value === 'object' ? (value as Record<string, unknown>)[key] : undefined, ctx))) return
+        if (!guardAccountNamespace || services.includes('remote.opencodeGoAccounts')) {
+          install(ctx)
+          return
+        }
+        const remote = new Proxy(ctx.remote, {
+          get(target, key, receiver) {
+            if (key === 'opencodeGoAccounts') throw new Error('cannot get property "remote.opencodeGoAccounts" without inject')
+            return Reflect.get(target, key, receiver)
+          },
+        })
+        install({ ...ctx, remote })
       },
       effect: (install: () => unknown) => { effects.push(install()); return () => {} },
       locale: { register: localeRegister, getLocale: () => ({ active: 'en' }), bind: () => (key: keyof typeof en) => en[key] },
@@ -2403,7 +2451,7 @@ describe('client registration and remote lifecycle', () => {
     await expect(command({ kind: 'auto-switch', value: false })).resolves.toBe('unknown')
     expect(execute).toHaveBeenCalledExactlyOnceWith({ kind: 'auto-switch', value: true })
   })
-  it('registers the conversation pill with live account commands and filters credential invalidations', async () => {
+  it('registers the conversation pill without falling back to profile writes and filters credential invalidations', async () => {
     const harness = clientHarness()
     harness.settings.publish({ value: { accounts: [{ id: 'a', name: 'Primary', apiKeyEnv: 'ACCOUNT_A' }], apiKeyEnv: 'ACCOUNT_A' } })
     const directory = createSnapshotStore<ModelDirectoryState>({
@@ -2427,8 +2475,8 @@ describe('client registration and remote lifecycle', () => {
     for (const listener of harness.listeners) listener('ACCOUNT_A')
     expect(face.credentialChanges!.getSnapshot()).toBe(1)
     await expect(face.selectAccount!('MISSING')).resolves.toBe(false)
-    await expect(face.selectAccount!('ACCOUNT_A')).resolves.toBe(true)
-    expect(harness.ctx.remote.opencodeGoAccounts.execute).toHaveBeenCalledExactlyOnceWith({ kind: 'select', ref: 'ACCOUNT_A' })
+    await expect(face.selectAccount!('ACCOUNT_A')).resolves.toBe(false)
+    expect(harness.ctx.remote.opencodeGoAccounts.execute).not.toHaveBeenCalled()
     harness.settings.publish({ writable: false })
     await expect(face.selectAccount!('ACCOUNT_A')).resolves.toBe(false)
     await harness.dispose()
@@ -2459,9 +2507,10 @@ describe('client registration and remote lifecycle', () => {
     await act(async () => { view = render(<SidebarQuota {...props} wide />) })
     expect(screen.getByText('OpenCode Go')).toBeTruthy()
     expect(readAccount).toHaveBeenCalledExactlyOnceWith('ACCOUNT_A')
-    await act(async () => { fireEvent.click(screen.getByRole('button', { name: `${en.sidebarNextAccount}: Primary` })) })
+    fireEvent.click(screen.getByRole('button', { name: `${en.sidebarChooseAccount}: Primary` }))
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Backup' })) })
     expect(readAccount).toHaveBeenLastCalledWith('ACCOUNT_B')
-    expect(screen.getByRole('button', { name: `${en.sidebarNextAccount}: Backup` })).toBeTruthy()
+    expect(screen.getByRole('button', { name: `${en.sidebarChooseAccount}: Backup` })).toBeTruthy()
     expect(read).not.toHaveBeenCalled()
     expect(harness.ctx.remote.opencodeGoAccounts.execute).not.toHaveBeenCalled()
     expect(harness.settings.form.getSnapshot()).toBe(original)
@@ -2470,6 +2519,64 @@ describe('client registration and remote lifecycle', () => {
     view.unmount()
     await harness.dispose()
     expect(harness.listeners.size).toBe(0)
+  })
+
+  it('uses the account RPC from its injected scope and shares selection with the root quota', async () => {
+    const harness = clientHarness({ guardAccountNamespace: true })
+    const accounts = [
+      { id: 'a', name: 'Primary', apiKeyEnv: 'ACCOUNT_A' },
+      { id: 'b', name: 'Backup', apiKeyEnv: 'ACCOUNT_B' },
+      { id: 'c', name: 'Travel', apiKeyEnv: 'ACCOUNT_C' },
+    ]
+    harness.settings.publish({ writable: true, value: { accounts, apiKeyEnv: 'ACCOUNT_A', usageDisplay: 'always', showSidebarQuota: true } })
+    const directory = createSnapshotStore<ModelDirectoryState>({
+      current: { provider: 'dsh-opencode-go', model: 'alpha' }, routable: true,
+      groups: [], failures: [], status: 'ready', error: null,
+    })
+    const quota = { status: 'ok', percent: 10, resetsAt: '2026-12-01T00:00:00Z' }
+    const read = vi.fn(async () => ({ ok: true, value: { rolling: quota, weekly: quota, monthly: quota } }))
+    const overrides = new Map<string, string>()
+    const readSession = vi.fn(async (id: string) => ({ ok: true, value: { ref: overrides.get(id) ?? 'ACCOUNT_A' } }))
+    const selectSession = vi.fn(async (id: string, ref: string) => {
+      overrides.set(id, ref)
+      return readSession(id)
+    })
+    Object.assign(harness.ctx, { modelDirectories: { directoryFor: () => ({ store: directory }) } })
+    Object.assign(harness.ctx.remote.opencodeGoAccounts, { readSession, selectSession })
+    Object.assign(harness.ctx.remote, { opencodeGoUsage: { read, readAccount: read } })
+    apply(harness.ctx as never)
+    type BoundUsageProps = UsagePillProps & { sessionId: string }
+    const registrations = harness.slotsRegister.mock.calls as unknown as Array<[{
+      id: string
+      inject: (id?: string) => unknown
+    }, React.ComponentType<BoundUsageProps>]>
+    const [quotaRegistration] = registrations.find(([entry]) => entry.id === 'opencode-go-sidebar-quota')!
+    const [composer, Composer] = registrations.find(([entry]) => entry.id === 'opencode-go-usage')!
+    const app = (id: string) => <>
+      <SidebarQuota {...quotaRegistration.inject() as SidebarQuotaProps} wide />
+      <Composer {...composer.inject(id) as BoundUsageProps} />
+    </>
+    const view = render(app('first'))
+    const chooser = (name: string) => screen.getByRole('button', { name: `${en.sidebarChooseAccount}: ${name}` })
+    await act(async () => {})
+    chooser('Primary')
+    fireEvent.click(screen.getByRole('button', { name: new RegExp(en.usageTitle) }))
+    fireEvent.click(screen.getByRole('button', { name: new RegExp(en.accountSwitchAction) }))
+    await act(async () => { fireEvent.click(screen.getByRole('option', { name: /Backup/ })) })
+    expect(selectSession).toHaveBeenCalledExactlyOnceWith('first', 'ACCOUNT_B')
+    chooser('Backup')
+    fireEvent.click(chooser('Backup'))
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Travel' })) })
+    chooser('Travel')
+    expect(screen.getByRole('button', { name: new RegExp(en.usageTitle) }).textContent).toContain('Backup')
+    await act(async () => { view.rerender(app('new-chat')) })
+    chooser('Primary')
+    await act(async () => { view.rerender(app('first')) })
+    chooser('Backup')
+    expect(harness.ctx.remote.opencodeGoAccounts.execute).not.toHaveBeenCalled()
+    expect(harness.settings.form.getSnapshot().value?.accounts).toEqual(accounts)
+    view.unmount()
+    await harness.dispose()
   })
 
 })

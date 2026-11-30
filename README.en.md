@@ -37,19 +37,19 @@ Requires DSH `0.2.1-rc.5` or later. See [development](docs/development.md) for t
 
 ### 1. Install the plugin
 
-> 💡 **Release note**: The current repository release is **`0.5.2`** (restores the quota multiplier and Free marks on OpenCode Go rows in the model picker when other connector plugins are installed). If npm has not synced the latest build yet, prefer **Option A** below using the tracked [`dsh-opencode-go-0.5.2.tgz`](dsh-opencode-go-0.5.2.tgz) at the repository root.
+> 💡 **Release note**: The current repository release is **`0.5.3`** (adds per-conversation main accounts, a sidebar quota picker and refreshed settings copy). If npm has not synced the latest build yet, prefer **Option A** below using the tracked [`dsh-opencode-go-0.5.3.tgz`](dsh-opencode-go-0.5.3.tgz) at the repository root.
 
 #### Option A: Manual install from the tracked `.tgz` tarball (recommended for latest release / DS Bot & Desktop)
 
-1. **Download the `.tgz` package**: Download [`dsh-opencode-go-0.5.2.tgz`](dsh-opencode-go-0.5.2.tgz) ([direct raw link](https://github.com/Duskriver/dsh-opencode-go/raw/main/dsh-opencode-go-0.5.2.tgz)) to a space-free local folder (e.g. `~/Downloads/dsh-opencode-go-0.5.2.tgz`). If you cloned this repo, the tarball is already in the root directory.
+1. **Download the `.tgz` package**: Download [`dsh-opencode-go-0.5.3.tgz`](dsh-opencode-go-0.5.3.tgz) ([direct raw link](https://github.com/Duskriver/dsh-opencode-go/raw/main/dsh-opencode-go-0.5.3.tgz)) to a space-free local folder (e.g. `~/Downloads/dsh-opencode-go-0.5.3.tgz`). If you cloned this repo, the tarball is already in the root directory.
 2. **Install via DSH / DS Bot UI**: Go to **Plugins → Add plugin** (remove any older `dsh-opencode-go` entry first — your saved keys and settings are preserved), paste the full local path to the `.tgz` file, click **Install → Enable now**, and **fully restart** the desktop app or `dsh web`.
 3. **Or install via CLI**:
    ```sh
    # Web profile (replace with your local .tgz path)
-   dsh plugin --profile web add ./dsh-opencode-go-0.5.2.tgz
+   dsh plugin --profile web add ./dsh-opencode-go-0.5.3.tgz
 
    # Headless profile
-   dsh plugin --profile headless add ./dsh-opencode-go-0.5.2.tgz
+   dsh plugin --profile headless add ./dsh-opencode-go-0.5.3.tgz
    ```
    *See the [advanced guide](docs/advanced.en.md#manual-installation-and-offline-updates-tgz) for troubleshooting `ERR_PNPM_MISSING_TARBALL_INTEGRITY` and offline updates.*
 
@@ -62,7 +62,7 @@ Requires DSH `0.2.1-rc.5` or later. See [development](docs/development.md) for t
 
 ### 2. First-time setup
 
-1. After restarting, open **Settings → OpenCode Go** and verify the version reads `0.5.2`.
+1. After restarting, open **Settings → OpenCode Go** and verify the version reads `0.5.3`.
 2. Under **Accounts**, click **Add account**, enter a name and your OpenCode Go API key, and select your **Subscription plan** (for display-only request-count estimates).
 3. *(Optional)* Under **Overview**, enable **Sidebar entry** to add the hand-drawn `go` row to DSH's sidebar and unlock the full 7-tab console.
 4. Select any model under **DSH OpenCode Go** in a conversation and check live usage right beside the composer.
@@ -121,7 +121,7 @@ Open **Appearance** (in the console or Settings — all changes apply immediatel
 
 - **5 input quota styles + independent border toggle**: Choose from **Badge (default)**, **Concentric rings**, **Level fill**, **Dual mini-bars**, and **Minimal rings** with live previews, and combine any style with **Show border** (framed pill fill vs. borderless transparent look).
 - **Display modes & smart polling**: **Auto (default)** shows the pill only for **DSH OpenCode Go** models; **Always** keeps it visible with other providers; **Off** hides it and stops polling. Polls quietly every minute while visible, pauses when hidden, and refreshes immediately on return. Click the account chip in the popover to switch accounts in place.
-- **Independent sidebar quota card**: Enable **Show quota in the sidebar** to see all three windows in the expanded sidebar (or a compact icon when collapsed); click the account badge to cycle through accounts read-only without changing the active inference account.
+- **Independent sidebar quota card**: Enable **Show quota in the sidebar** to see all three windows in the expanded sidebar (or a compact icon when collapsed); open the account chip to search and preview any account read-only, and use the chip’s return segment to switch the view back to the conversation’s main account.
 - **Two cohesive themes (`appearanceTheme`)**: **DSH Native (default)** follows DSH and third-party themes via public Host semantic tokens while keeping strong control borders and chart series on WCAG 1.4.11 (≥ 3:1) contrast values; **OpenCode Go Classic** keeps warm paper / charcoal surfaces and terracotta accents while following the Host's light/dark scheme.
 
 ---
@@ -132,8 +132,8 @@ Manage up to 20 accounts under **Accounts**:
 
 ![Accounts page: drag reordering, subscription plans, expanded Bento quota tiles, and automatic fallback](docs/assets/accounts.png)
 
-- **Drag order = priority**: `#1 Current` serves active requests; drag handles reorder both primary selection and fallback order. Expand any row for Bento 3-window quota tiles, reset times, per-account plan selection, and rename / replace key / remove actions.
-- **Pre-output automatic fallback**: With **Automatic fallback** enabled, HTTP `401/403`, `429`, or exhausted quota triggers silent retries across backup accounts **before output begins**. The first backup account that produces output moves to `#1` and posts a switch notice in the usage panel. Requests that already streamed output, recorded usage, or were canceled are never re-sent.
+- **Drag order = priority**: The first account is the default for new conversations. The composer capsule changes the main account for this conversation. The sidebar account list lets you inspect any account's quota.
+- **Pre-output automatic fallback**: With **Automatic fallback** enabled, eligible quota, credential and rate-limit errors try available accounts in saved order. A serving backup becomes the conversation's main account after quota or credential failures. Transient rate limits borrow a backup for the request. Requests with output or billed usage and canceled requests are never re-sent.
 - **5-minute cooldown & credential isolation**: Rejected keys cool down in memory for 5 minutes to avoid retry storms. Keys live exclusively in DSH's credential service and are never echoed back to the UI.
 
 ---
@@ -228,7 +228,7 @@ Per repository policy, every change touching packed files updates the single tra
 <details>
 <summary><strong>Q: Why does installing by package name still give an older version (e.g. 0.4.0) or a collapsed settings panel in DS Bot?</strong></summary>
 
-The npm registry may lag behind the repository. Download [`dsh-opencode-go-0.5.2.tgz`](dsh-opencode-go-0.5.2.tgz) locally, remove the older `dsh-opencode-go` entry (saved keys and settings remain intact), install from the local `.tgz` path, and fully restart DS Bot / DSH. See [manual installation and offline updates](docs/advanced.en.md#manual-installation-and-offline-updates-tgz).
+The npm registry may lag behind the repository. Download [`dsh-opencode-go-0.5.3.tgz`](dsh-opencode-go-0.5.3.tgz) locally, remove the older `dsh-opencode-go` entry (saved keys and settings remain intact), install from the local `.tgz` path, and fully restart DS Bot / DSH. See [manual installation and offline updates](docs/advanced.en.md#manual-installation-and-offline-updates-tgz).
 </details>
 
 <details>
@@ -275,7 +275,7 @@ Dispatching many parallel subagents on the same provider/model with a single acc
 
 ```sh
 dsh plugin --profile web remove dsh-opencode-go
-dsh plugin --profile web add /path/to/dsh-opencode-go-0.5.2.tgz
+dsh plugin --profile web add /path/to/dsh-opencode-go-0.5.3.tgz
 ```
 
 *In DS Bot / DSH Desktop UI, remove the old plugin entry, add the local `.tgz` path, enable it, and fully quit and reopen the app.*

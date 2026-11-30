@@ -1,6 +1,6 @@
 import type { SnapshotStore } from '@deepseek-ai/dsh-client-store';
 import type { ModelDirectoryState } from '@deepseek-ai/dsh-client-ui-model-selection/client';
-import { type GoModelCatalog, type GoUsage, type UsageWindow, type UsagePillStyle, type AnalyticsQuery, type AnalyticsReport, type AnalyticsExport } from '../contracts.ts';
+import { type GoModelCatalog, type GoUsage, type UsageWindow, type UsagePillStyle, type GoSessionAccount, type AnalyticsQuery, type AnalyticsReport, type AnalyticsExport } from '../contracts.ts';
 import type { ConfigForm } from '@deepseek-ai/dsh-client-ui-settings/client';
 import type { OpencodeGoSettings } from './controller.ts';
 import type { SharedModelCatalog } from './model-catalog-store.ts';
@@ -19,6 +19,8 @@ export interface UsagePillProps {
     getLocale?: () => string;
     credentialChanges?: SnapshotStore<number>;
     selectAccount?: (ref: string) => Promise<boolean>;
+    sessionId?: string;
+    sessionAccount?: GoSessionAccount;
     /**
      * Open the console page instead of the in-place dialog. Set by the client
      * registration once the host declares a sidebar panel; omitted hosts (and
@@ -30,6 +32,10 @@ export interface UsagePillProps {
 /** A root sidebar entry receives its width mode from the host slot owner. */
 export type SidebarQuotaProps = Omit<UsagePillProps, 'directory'> & {
     wide: boolean;
+    activeConversation?: SnapshotStore<{
+        id: string;
+        account?: GoSessionAccount;
+    } | undefined>;
 };
 /** Render a live, non-interactive quota trigger sample for Settings and Console appearance cards. */
 export declare function UsageTriggerPreview({ style, border, rollingShort, weekShort, monthShort, rolling, weekly, monthly, accountName, className, }: {
@@ -46,4 +52,4 @@ export declare function UsageTriggerPreview({ style, border, rollingShort, weekS
 }): import("react").JSX.Element;
 /** Only a visible, enabled input indicator mounts the usage poller. */
 export declare function UsagePill({ directory, ...props }: UsagePillProps): import("react").JSX.Element;
-export declare function SidebarQuota({ wide, ...props }: SidebarQuotaProps): import("react").JSX.Element;
+export declare function SidebarQuota({ wide, activeConversation, ...props }: SidebarQuotaProps): import("react").JSX.Element;

@@ -1,7 +1,9 @@
 import type { Context } from '@deepseek-ai/cordis';
 import { type LiveConfig, type OpencodeGoConfig } from './config.ts';
+import type { SessionId } from '@deepseek-ai/dsh-api-remotes/client';
 declare module '@deepseek-ai/cordis' {
     interface Events {
+        'api-session/removed'(sessionId: SessionId): void;
         'loader/volatile-update'(paths: readonly (readonly string[])[]): void;
         /**
          * DSH 0.2.2+ declares this identically (the declarations merge) and answers it by
