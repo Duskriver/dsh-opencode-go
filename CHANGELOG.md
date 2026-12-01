@@ -15,7 +15,7 @@
 ### Fixed
 
 - DSH Go 原生控制台打开期间额度不会自动更新、首次切换账号后必须手动点「刷新额度」的问题：控制台与额度条共用 60 秒轮询，切号/删除/添加账号后立即读取新账号。
-- DSH Go 额度条图标只显示首字母 `o` 的问题：包图标改为 PNG，App 的 `PluginAvatar` 可直接渲染 `data:image/png`，不再忽略 `data:image/svg+xml`。
+- DSH Go 额度条图标只显示首字母 `o` 的问题：包图标改为 **透明单色 PNG 平面标记**，App 的 `PluginAvatar` 可直接渲染 `data:image/png`，不再忽略 `data:image/svg+xml`，也不再使用深色底贴片。
 
 ## [0.5.3] - 2026-11-29
 

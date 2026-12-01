@@ -71,7 +71,7 @@ Requires DSH `0.2.1-rc.5` or later. See [development](docs/development.md) for t
 
 In the DSH Go **native** UI:
 
-- A compact line **`account 5h xx% · W xx% · M xx%`** is kept above the composer (account name plus the three quota windows, on by default; separators tighten automatically when 100% values would exceed 24 characters); tap it to open the native console. The line uses the plugin's own package icon.
+- A compact line **`account 5h xx% · W xx% · M xx%`** is kept above the composer (account name plus the three quota windows, on by default; separators tighten automatically when 100% values would exceed 24 characters); tap it to open the native console. The line uses the plugin's own transparent monochrome mark (native secondary-icon look).
 - The **Go console** capsule is kept as the management entry and fallback for older apps. It opens the same native page:
   - **Quota**: the default/session account's 5-hour, weekly and monthly used percentages, relative reset times, warning/rate-limit states and refresh. The console refreshes every 60 seconds while open and reads the new account immediately after a switch or removal.
   - **Accounts**: current-account dropdown, plan, auto-failover; add/remove account live in collapsed sections.
