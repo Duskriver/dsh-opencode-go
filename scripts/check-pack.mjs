@@ -25,6 +25,7 @@ const REQUIRED_FILES = [
   'THIRD_PARTY_NOTICES.md',
   'cordis.patch.yml',
   'assets/icon.svg',
+  'assets/icon.png',
   'lib/index.js',
   'lib/client.js',
   'lib/free-http-worker.js',
