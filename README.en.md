@@ -37,7 +37,7 @@ Requires DSH `0.2.1-rc.5` or later. See [development](docs/development.md) for t
 
 ### 1. Install the plugin
 
-> 💡 **Release note**: The repository currently carries a **`0.5.4-pre` pre-release**: a read-only DSH Go quota page (open it from the “Go quota” capsule above the composer) for early testing and feedback. Desktop/Web users who do not need it can stay on the 0.5.3 release. The test package is the tracked [`dsh-opencode-go-0.5.4-pre.tgz`](dsh-opencode-go-0.5.4-pre.tgz) at the repository root.
+> 💡 **Release note**: The repository currently carries a **`0.5.4-pre` pre-release**: a native DSH Go console plus a resident quota line above the composer (`5h xx% W xx%`, auto-refreshed) for early testing and feedback. Desktop/Web users who do not need it can stay on the 0.5.3 release. The test package is the tracked [`dsh-opencode-go-0.5.4-pre.tgz`](dsh-opencode-go-0.5.4-pre.tgz) at the repository root.
 
 #### Option A: Manual install from the tracked `.tgz` tarball (recommended for latest release / DS Bot & Desktop)
 
@@ -69,12 +69,15 @@ Requires DSH `0.2.1-rc.5` or later. See [development](docs/development.md) for t
 
 ## 📱 DSH Go app (0.5.4-pre)
 
-In the DSH Go **native** UI the plugin exposes one **Go console** capsule above the composer:
+In the DSH Go **native** UI:
 
-- **Quota**: the default/session account's 5-hour, weekly and monthly used percentages, relative reset times, warning/rate-limit states and refresh.
-- **Accounts**: current-account dropdown, plan, auto-failover; add/remove account live in collapsed sections.
-- **Models**: search, paginated multi-select switches (8 per page), previous/next, enable/disable all, refresh catalog.
-- The three areas are tabs so the page stays compact; actionable list rows are gone, so a `>` no longer implies the wrong interaction.
+- A compact line **`5h xx% W xx%`** is kept above the composer (5-hour and weekly used percentages, on by default); tap it to open the native console.
+- The **Go console** capsule is kept as the management entry and fallback for older apps. It opens the same native page:
+  - **Quota**: the default/session account's 5-hour, weekly and monthly used percentages, relative reset times, warning/rate-limit states and refresh. The console refreshes every 60 seconds while open and reads the new account immediately after a switch or removal.
+  - **Accounts**: current-account dropdown, plan, auto-failover; add/remove account live in collapsed sections.
+  - **Models**: search, paginated multi-select switches (8 per page), previous/next, enable/disable all, refresh catalog.
+  - The three areas are tabs so the page stays compact; actionable list rows are gone, so a `>` no longer implies the wrong interaction.
+- The native settings form gains **Keep the Go quota above the composer** (on by default). Turning it off hides only the composer line; the console capsule and the Web usage pill are unaffected.
 
 The API-key field is **plain text** (DSH Go views have no password input). The key is written to the host credential service on submit and immediately cleared; it is never echoed back or logged. The native settings page hides Web-only appearance/style fields and the fields now managed by the console, while the full DSH Go **Web mode** keeps the complete desktop-like UI. Requires the local engine + dsh-go bridge; SSH/relay hosts fall back to the Web entry.
 

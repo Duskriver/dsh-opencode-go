@@ -60,6 +60,10 @@ const fields = {
   sidebarEntry: z.boolean().default(false),
   usageDisplay: z.union(USAGE_DISPLAY_MODES.map(mode => z.const(mode))).default(DEFAULT_USAGE_DISPLAY),
   showSidebarQuota: z.boolean().default(false),
+  // Native-only: the DSH Go composer strip. Localized descriptions are accepted by
+  // the runtime but the installed schemastery type still declares string only.
+  showComposerQuota: z.boolean().default(true)
+    .description({ zh: '额度在输入框常驻显示', en: 'Keep the Go quota above the composer' } as never),
   showModelMultiplier: z.boolean().default(DEFAULT_SHOW_MODEL_MULTIPLIER),
   usagePillStyle: z.union([...USAGE_PILL_STYLES, LEGACY_USAGE_PILL_STYLE].map(style => z.const(style)))
     .default(DEFAULT_USAGE_PILL_STYLE) as unknown as z<UsagePillStyle>,

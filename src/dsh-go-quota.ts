@@ -8,6 +8,7 @@
  */
 import { randomUUID } from 'node:crypto'
 import type { Context } from '@deepseek-ai/cordis'
+import type {} from '@deepseek-ai/dsh-settings'
 import { remoteErrorOf } from '@deepseek-ai/dsh-typert-protocol'
 import type { GoAccountManager, GoUsageService } from './accounts.ts'
 import type { GoModelsService } from './catalog.ts'
@@ -18,6 +19,7 @@ import {
   accountsOf,
   GO_PLANS,
   isModelEnabled,
+  PROFILE_ENTRY_ID,
   type GoModel,
   type GoModelCatalog,
   type GoPlan,
@@ -25,6 +27,7 @@ import {
 } from './contracts.ts'
 
 const QUOTA_TTL_MS = 30_000
+const QUOTA_REFRESH_MS = 60_000
 const MODEL_TTL_MS = 5 * 60_000
 const MODEL_ROWS = 50
 const MODEL_PAGE_SIZE = 8
@@ -47,6 +50,8 @@ const COPY = {
     models: '模型开关', searchModels: '搜索模型', searchPlaceholder: '输入模型名称或 ID',
     enableAll: '全部开启', disableAll: '全部关闭', refreshModels: '刷新目录',
     refreshQuota: '刷新额度', quota: '额度', updated: '更新',
+    fiveHourShort: '5h', weekShort: '周',
+    stripLoading: '读取额度…', stripNoKey: '未配置 Key', stripUnavailable: '额度不可用',
     justNow: '刚刚更新', minutesAgo: (n: number) => `${n} 分钟前更新`,
     resetMinutes: (n: number) => `${n} 分钟后重置`,
     resetHours: (n: number) => `${n} 小时后重置`,
@@ -87,6 +92,8 @@ const COPY = {
     models: 'Models', searchModels: 'Search models', searchPlaceholder: 'Name or model ID',
     enableAll: 'Enable all', disableAll: 'Disable all', refreshModels: 'Refresh catalog',
     refreshQuota: 'Refresh quota', quota: 'Quota', updated: 'Updated',
+    fiveHourShort: '5h', weekShort: 'W',
+    stripLoading: 'Reading quota…', stripNoKey: 'No API key', stripUnavailable: 'Quota unavailable',
     justNow: 'updated just now', minutesAgo: (n: number) => `updated ${n} min ago`,
     resetMinutes: (n: number) => `resets in ${n} min`,
     resetHours: (n: number) => `resets in ${n} h`,
@@ -123,6 +130,9 @@ type Locale = keyof typeof COPY
 type Scope = { sessionId?: string }
 type Event = { value?: unknown; locale?: string }
 type Caps = { locale?: string; components?: readonly string[] }
+type StripTone = 'warn' | 'bad'
+interface StripData { text: string | null; tone?: StripTone }
+interface StripListener { scope: Scope; emit: (data: StripData) => void; locale: Locale }
 
 const language = (locale?: string): Locale => /^zh(?:[-_]|$)/i.test(locale ?? '') ? 'zh' : 'en'
 const isScope = (value: unknown): value is Scope => !!value && typeof value === 'object'
@@ -173,6 +183,8 @@ interface DshGoBridge {
     data(scope: unknown, emit: (data: ConsoleData) => void, caps?: Caps): () => void
     actions: Record<string, (scope: unknown, event: Event) => unknown>
   }): void
+  /** One line above the composer; absent on hosts whose bridge predates it. */
+  strip?(id: string, data: (scope: unknown, emit: (data: StripData) => void, caps?: Caps) => () => void): void
 }
 
 export interface DshGoConsoleOptions {
@@ -191,8 +203,7 @@ interface ConsoleState {
 interface QuotaCache {
   usage?: GoUsage
   at: number
-  error?: string
-  loading?: boolean
+  failure?: 'missing' | 'unavailable'
 }
 interface ModelCache {
   catalog?: GoModelCatalog
@@ -252,6 +263,19 @@ function quotaRows(usage: GoUsage | undefined, locale: Locale, now: number, erro
   })
 }
 
+/** The composer strip shows the two windows the user asked to keep visible. */
+function quotaTone(usage: GoUsage): StripTone | undefined {
+  const windows = [usage.rolling, usage.weekly]
+  if (windows.some(window => window.status === 'rate-limited' || window.percent >= 100)) return 'bad'
+  return windows.some(window => window.percent >= 80) ? 'warn' : undefined
+}
+
+function stripText(usage: GoUsage, locale: Locale): string {
+  const t = COPY[locale]
+  const percent = (value: number): number => Math.max(0, Math.min(100, Math.round(value)))
+  return `${t.fiveHourShort} ${percent(usage.rolling.percent)}% ${t.weekShort} ${percent(usage.weekly.percent)}%`
+}
+
 function filteredModels(catalog: GoModelCatalog | undefined, query: string): GoModel[] {
   const all = (catalog?.models ?? []).filter(model => !model.configurationMissing)
   const needle = query.trim().toLowerCase()
@@ -295,6 +319,7 @@ export function installDshGoConsole(ctx: Context, options: DshGoConsoleOptions):
     const now = options.now ?? (() => Date.now())
     const state: ConsoleState = { notice: '', modelQuery: '', modelPage: 0 }
     const listeners = new Set<{ scope: Scope; emit: (data: ConsoleData) => void; locale: Locale }>()
+    const stripListeners = new Set<StripListener>()
     const quotaCache = new Map<string, QuotaCache>()
     const quotaInflight = new Map<string, Promise<void>>()
     let modelCache: ModelCache = { at: 0 }
@@ -302,18 +327,35 @@ export function installDshGoConsole(ctx: Context, options: DshGoConsoleOptions):
 
     const config = (): OpencodeGoConfig => options.current()
 
-    const notify = (): void => {
-      for (const listener of listeners) {
-        try { listener.emit(build(listener.scope, listener.locale)) } catch { /* one subscriber must not break the rest */ }
-      }
-    }
-
     const sessionRef = (scope: Scope): string | undefined => {
       if (typeof scope.sessionId !== 'string' || scope.sessionId.length === 0) return undefined
       try { return options.accountManager.sessionAccount(scope.sessionId).ref } catch { return undefined }
     }
     const activeRef = (scope: Scope): string => sessionRef(scope) ?? accountRefOf(config())
     const activeScopeLabel = (scope: Scope, locale: Locale): string => sessionRef(scope) ? COPY[locale].sessionAccount : COPY[locale].defaultScope
+
+    /** The one-line composer strip: only the 5h and weekly windows, as requested. */
+    const stripPayload = (scope: Scope, locale: Locale): StripData => {
+      const t = COPY[locale]
+      if (!config().showComposerQuota) return { text: null }
+      const cached = quotaCache.get(activeRef(scope))
+      if (cached?.usage) {
+        const tone = cached.failure ? 'warn' : quotaTone(cached.usage)
+        return { text: stripText(cached.usage, locale), ...(tone ? { tone } : {}) }
+      }
+      if (cached?.failure === 'missing') return { text: t.stripNoKey, tone: 'warn' }
+      if (cached?.failure === 'unavailable') return { text: t.stripUnavailable, tone: 'warn' }
+      return { text: t.stripLoading }
+    }
+
+    const notify = (): void => {
+      for (const listener of listeners) {
+        try { listener.emit(build(listener.scope, listener.locale)) } catch { /* one subscriber must not break the rest */ }
+      }
+      for (const listener of stripListeners) {
+        try { listener.emit(stripPayload(listener.scope, listener.locale)) } catch { /* one subscriber must not break the rest */ }
+      }
+    }
 
     const readQuota = (ref: string, force: boolean): Promise<void> => {
       const cached = quotaCache.get(ref)
@@ -332,7 +374,7 @@ export function installDshGoConsole(ctx: Context, options: DshGoConsoleOptions):
           quotaCache.set(ref, {
             ...(previous?.usage ? { usage: previous.usage } : {}),
             at: previous?.at ?? 0,
-            error: missing ? COPY.en.missingCredential : COPY.en.unavailable,
+            failure: missing ? 'missing' : 'unavailable',
           })
         } finally {
           quotaInflight.delete(ref)
@@ -361,6 +403,38 @@ export function installDshGoConsole(ctx: Context, options: DshGoConsoleOptions):
       return modelInflight
     }
 
+    /**
+     * One shared quota poller for the panel and the composer strip. The timer
+     * runs only while a surface is subscribed, follows the active account on
+     * every tick, and stops when the plugin or the last surface goes away.
+     */
+    let quotaTimer: ReturnType<typeof setInterval> | undefined
+    const interestedRefs = (): Set<string> => {
+      const refs = new Set<string>()
+      for (const listener of listeners) refs.add(activeRef(listener.scope))
+      if (config().showComposerQuota) for (const listener of stripListeners) refs.add(activeRef(listener.scope))
+      return refs
+    }
+    const refreshInterested = (force = false): void => {
+      for (const ref of interestedRefs()) void readQuota(ref, force)
+    }
+    const syncQuotaTimer = (): void => {
+      const subscribed = listeners.size > 0 || stripListeners.size > 0
+      if (!subscribed) {
+        if (quotaTimer !== undefined) { clearInterval(quotaTimer); quotaTimer = undefined }
+        return
+      }
+      if (quotaTimer !== undefined) return
+      quotaTimer = setInterval(() => {
+        refreshInterested()
+        notify()
+      }, QUOTA_REFRESH_MS)
+      ;(quotaTimer as { unref?: () => void }).unref?.()
+    }
+    ready.effect(() => () => {
+      if (quotaTimer !== undefined) { clearInterval(quotaTimer); quotaTimer = undefined }
+    })
+
     function build(scope: Scope, locale: Locale): ConsoleData {
       const t = COPY[locale]
       const cfg = config()
@@ -370,9 +444,8 @@ export function installDshGoConsole(ctx: Context, options: DshGoConsoleOptions):
       if (activeIndex < 0) activeIndex = 0
       const active = accounts[activeIndex]
       const quota = quotaCache.get(ref)
-      const error = quota?.error
-        ? (quota.error.startsWith('No API key') || quota.error.startsWith('还没有') ? t.missingCredential : t.unavailable)
-        : undefined
+      const failure = quota?.failure
+      const error = failure === 'missing' ? t.missingCredential : failure === 'unavailable' ? t.unavailable : undefined
       const rows = quotaRows(quota?.usage, locale, now(), error)
       const accountRows: ListRow[] = accounts.length === 0
         ? [{ title: t.noAccounts }]
@@ -411,7 +484,7 @@ export function installDshGoConsole(ctx: Context, options: DshGoConsoleOptions):
         planLabel: PLAN_LABEL[accountPlanOf(active, cfg.goPlan)],
         scopeLabel: activeScopeLabel(scope, locale),
         updated: updatedText(quota?.at ?? 0, locale, now()),
-        notice: quota?.error === undefined ? state.notice : error ?? t.unavailable,
+        notice: quota?.failure === undefined ? state.notice : error ?? t.unavailable,
         quota: rows,
         quotaRows: rows.map(row => ({ title: row.label, subtitle: row.caption, trailing: `${row.percent}%` })),
         accountOptions,
@@ -517,10 +590,11 @@ export function installDshGoConsole(ctx: Context, options: DshGoConsoleOptions):
         }
         const listener = { scope: normalized, emit, locale }
         listeners.add(listener)
+        syncQuotaTimer()
         push()
         void readQuota(activeRef(normalized), false)
         void readModels(false)
-        return () => { listeners.delete(listener) }
+        return () => { listeners.delete(listener); syncQuotaTimer() }
       },
       actions: {
         'refresh-quota': (scope, event) => {
@@ -546,6 +620,8 @@ export function installDshGoConsole(ctx: Context, options: DshGoConsoleOptions):
               if (status !== 'applied') return { toast: COPY[locale].switchFailed }
             }
             notify()
+            void readQuota(activeRef(normalized), true)
+            syncQuotaTimer()
             return { toast: COPY[locale].switched }
           } catch { return { toast: COPY[locale].switchFailed } }
         },
@@ -629,7 +705,8 @@ export function installDshGoConsole(ctx: Context, options: DshGoConsoleOptions):
           notify()
           return { toast: status === 'applied' ? COPY[locale].allUpdated : COPY[locale].toggleFailed }
         },
-        'add-account': (_scope, event) => {
+        'add-account': (scope, event) => {
+          const normalized: Scope = isScope(scope) ? scope as Scope : {}
           const payload = event.value as { values?: unknown } | undefined
           const values = payload?.values
           const locale = language(event.locale)
@@ -651,6 +728,8 @@ export function installDshGoConsole(ctx: Context, options: DshGoConsoleOptions):
               if (status === 'applied') {
                 state.notice = COPY[locale].addedSelect
                 notify()
+                void readQuota(activeRef(normalized), true)
+                syncQuotaTimer()
                 return [{ type: 'patch', data: { form: { name: '', key: '', plan: FORM_PLAN_DEFAULT } } }, { type: 'toast', text: COPY[locale].added }]
               }
               state.notice = COPY[locale].addFailed
@@ -668,10 +747,36 @@ export function installDshGoConsole(ctx: Context, options: DshGoConsoleOptions):
           const account = accountsOf(config()).find(entry => entry.apiKeyEnv === ref)
           if (!account || account.id.startsWith('legacy:')) return { toast: COPY[locale].removeFailed }
           const status = await options.accountManager.execute({ kind: 'remove', ref })
-          notify()
+          if (status === 'applied') {
+            notify()
+            void readQuota(activeRef(normalized), true)
+            syncQuotaTimer()
+          }
           return { toast: status === 'applied' ? COPY[locale].removed : COPY[locale].removeFailed }
         },
       },
+    })
+
+    if (typeof bridge.strip === 'function') {
+      bridge.strip('go-quota', (scope, emit, caps) => {
+        const normalized: Scope = isScope(scope) ? scope as Scope : {}
+        const locale = language(caps?.locale)
+        const listener: StripListener = { scope: normalized, emit, locale }
+        stripListeners.add(listener)
+        try { emit(stripPayload(normalized, locale)) } catch { /* one failed snapshot must not break the subscription */ }
+        syncQuotaTimer()
+        void readQuota(activeRef(normalized), false)
+        return () => { stripListeners.delete(listener); syncQuotaTimer() }
+      })
+    }
+
+    ctx.inject(['settings'], settingsCtx => {
+      settingsCtx.on('settings/document-updated', ns => {
+        if (ns !== PROFILE_ENTRY_ID) return
+        notify()
+        syncQuotaTimer()
+        refreshInterested()
+      })
     })
   })
 }

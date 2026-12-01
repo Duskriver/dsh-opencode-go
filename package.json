@@ -75,6 +75,13 @@
           }
         }
       ],
+      "composer.strip": [
+        {
+          "id": "go-quota",
+          "icon": "wallet",
+          "panel": "go-console"
+        }
+      ],
       "panels": [
         {
           "id": "go-console",

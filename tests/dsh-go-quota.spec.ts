@@ -26,6 +26,10 @@ interface Panel {
   data(scope: unknown, emit: (data: Data) => void, caps: { locale?: string }): () => void
   actions: Record<string, (scope: unknown, event: { value?: unknown; locale?: string }) => unknown>
 }
+interface StripData { text: string | null; tone?: string }
+interface StripFeed {
+  (scope: unknown, emit: (data: StripData) => void, caps: { locale?: string }): () => void
+}
 
 const usage: GoUsage = {
   rolling: { status: 'ok', percent: 0, resetsAt: '2026-12-01T04:30:00Z' },
@@ -57,26 +61,29 @@ afterEach(async () => {
   for (const context of contexts.splice(0)) await context.fiber.dispose()
 })
 
-async function fixture() {
+async function fixture(overrides: Partial<OpencodeGoConfig> = {}, clock: () => number = () => Date.parse('2026-12-01T00:00:00Z')) {
   const context = new Context()
   contexts.push(context)
   const panel = vi.fn<(id: string, definition: Panel) => void>()
+  const strip = vi.fn<(id: string, feed: StripFeed) => void>()
   const readAccount = vi.fn<(ref: string) => Promise<GoUsage>>().mockResolvedValue(usage)
   const readModels = vi.fn<() => Promise<GoModelCatalog>>().mockResolvedValue(catalog)
   const execute = vi.fn<(command: Record<string, unknown>) => Promise<string>>().mockResolvedValue('applied')
   const selectSession = vi.fn<(sessionId: string, ref: string) => unknown>().mockImplementation((_sessionId, ref) => ({ ref }))
   const updateProfile = vi.fn<(patch: Record<string, unknown>) => Promise<string>>().mockResolvedValue('applied')
   const sessionAccount = vi.fn<(sessionId: string) => { ref: string }>().mockReturnValue({ ref: 'DSH_OPENCODE_GO_ACCOUNT_' + 'B'.repeat(32) })
-  context.provide('dshGo', { panel })
+  const current = { ...config(), ...overrides }
+  context.provide('dshGo', { panel, strip })
   context.provide('opencodeGoUsage', { readAccount })
   context.provide('opencodeGoModels', { read: readModels })
   installDshGoConsole(context, {
-    current: config,
+    current: () => current,
     accountManager: { execute, selectSession, updateProfile, sessionAccount } as never,
-    now: () => Date.parse('2026-12-01T00:00:00Z'),
+    now: clock,
   })
   await vi.waitFor(() => expect(panel).toHaveBeenCalledOnce())
-  return { panel: panel.mock.calls[0][1], readAccount, readModels, execute, selectSession, updateProfile }
+  await vi.waitFor(() => expect(strip).toHaveBeenCalledOnce())
+  return { panel: panel.mock.calls[0][1], strip: strip.mock.calls[0][1], readAccount, readModels, execute, selectSession, updateProfile, sessionAccount }
 }
 
 describe('DSH Go native console', () => {
@@ -85,6 +92,8 @@ describe('DSH Go native console', () => {
     expect(manifest.dshGo.contributes.panels.map(item => item.id)).toEqual(['go-console'])
     expect(manifest.dshGo.contributes['composer.actions'].map(item => item.effect))
       .toEqual([{ type: 'open', page: 'panel:go-console' }])
+    expect(manifest.dshGo.contributes['composer.strip'])
+      .toEqual([{ id: 'go-quota', icon: 'wallet', panel: 'go-console' }])
     const view = panel.view({}, { locale: 'zh-CN', components: ['form', 'textField', 'select', 'tabs', 'options', 'collapsible', 'progress'] })
     expect(view.v).toBe(2)
     expect(view.type).toBe('tabs')
@@ -149,6 +158,55 @@ describe('DSH Go native console', () => {
     expect(JSON.stringify(result)).toContain('\"key\":\"\"')
     const lastData = emit.mock.lastCall?.[0]
     expect(JSON.stringify(lastData)).not.toContain('secret-key')
+  })
+
+  it('shows compact 5h/weekly quota in the composer strip', async () => {
+    const { strip, readAccount } = await fixture()
+    const emit = vi.fn<(data: StripData) => void>()
+    strip({ sessionId: 's1' }, emit, { locale: 'zh-CN' })
+    await vi.waitFor(() => expect(readAccount).toHaveBeenCalledOnce())
+    await vi.waitFor(() => expect(emit.mock.lastCall?.[0].text).toBe('5h 0% 周 84%'))
+    expect(emit.mock.lastCall?.[0]).toMatchObject({ text: '5h 0% 周 84%', tone: 'warn' })
+    expect([...(emit.mock.lastCall?.[0].text ?? '')].length).toBeLessThanOrEqual(24)
+  })
+
+  it('hides the composer strip when showComposerQuota is off', async () => {
+    const { strip } = await fixture({ showComposerQuota: false })
+    const emit = vi.fn<(data: StripData) => void>()
+    strip({}, emit, { locale: 'zh-CN' })
+    await vi.waitFor(() => expect(emit).toHaveBeenCalled())
+    expect(emit.mock.lastCall?.[0]).toEqual({ text: null })
+  })
+
+  it('refreshes the strip on the shared quota timer', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+    try {
+      let clock = Date.parse('2026-12-01T00:00:00Z')
+      const { strip, readAccount } = await fixture({}, () => clock)
+      const emit = vi.fn<(data: StripData) => void>()
+      strip({ sessionId: 's1' }, emit, { locale: 'zh-CN' })
+      await vi.waitFor(() => expect(readAccount).toHaveBeenCalledTimes(1))
+      clock += 61_000
+      await vi.advanceTimersByTimeAsync(60_000)
+      expect(readAccount).toHaveBeenCalledTimes(2)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('loads the new account quota after a switch without a manual refresh', async () => {
+    const { panel, readAccount, sessionAccount, selectSession } = await fixture()
+    const first = 'DSH_OPENCODE_GO_ACCOUNT_' + 'A'.repeat(32)
+    const second = 'DSH_OPENCODE_GO_ACCOUNT_' + 'B'.repeat(32)
+    let active = first
+    sessionAccount.mockImplementation(() => ({ ref: active }))
+    selectSession.mockImplementation((_sessionId, ref) => { active = ref; return { ref } })
+    const emit = vi.fn<(data: Data) => void>()
+    panel.data({ sessionId: 's1' }, emit, { locale: 'zh-CN' })
+    await vi.waitFor(() => expect(readAccount).toHaveBeenLastCalledWith(first))
+    expect(await panel.actions['switch-account']({ sessionId: 's1' }, { value: { value: '1' }, locale: 'zh-CN' }))
+      .toEqual({ toast: '已切换账号' })
+    await vi.waitFor(() => expect(readAccount).toHaveBeenLastCalledWith(second))
   })
 
   it('keeps the last quota and explains a missing credential', async () => {
