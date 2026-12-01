@@ -9,12 +9,11 @@ afterEach(() => {
 })
 
 describe('DSH Go island detection', () => {
-  it('recognizes both island globals', () => {
+  it('recognizes the island global but ignores the full-Web bridge global', () => {
+    expect(isDshGoIslandContext()).toBe(false)
+    ;(globalThis as Record<string, unknown>).__dshGoBridge = {}
     expect(isDshGoIslandContext()).toBe(false)
     ;(globalThis as Record<string, unknown>).__dshGoIsland = {}
-    expect(isDshGoIslandContext()).toBe(true)
-    delete (globalThis as Record<string, unknown>).__dshGoIsland
-    ;(globalThis as Record<string, unknown>).__dshGoBridge = {}
     expect(isDshGoIslandContext()).toBe(true)
   })
 

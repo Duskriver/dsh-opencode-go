@@ -9,7 +9,9 @@
  * page load, which can happen after the client bundle registered its slots.
  */
 
-const ISLAND_MARKERS = ['__dshGoIsland', '__dshGoBridge'] as const
+// Only island.js defines __dshGoIsland. dsh_web_open.js (full Web mode) also
+// defines __dshGoBridge, so that global must NOT be used here.
+const ISLAND_MARKERS = ['__dshGoIsland'] as const
 
 /** Whether this document is a DSH Go island (native UI WebView), not full Web mode. */
 export function isDshGoIslandContext(): boolean {
