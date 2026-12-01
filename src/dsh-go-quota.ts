@@ -28,6 +28,7 @@ import {
 
 const QUOTA_TTL_MS = 30_000
 const QUOTA_REFRESH_MS = 60_000
+const STRIP_TEXT_MAX = 24
 const MODEL_TTL_MS = 5 * 60_000
 const MODEL_ROWS = 50
 const MODEL_PAGE_SIZE = 8
@@ -50,7 +51,7 @@ const COPY = {
     models: '模型开关', searchModels: '搜索模型', searchPlaceholder: '输入模型名称或 ID',
     enableAll: '全部开启', disableAll: '全部关闭', refreshModels: '刷新目录',
     refreshQuota: '刷新额度', quota: '额度', updated: '更新',
-    fiveHourShort: '5h', weekShort: '周',
+    fiveHourShort: '5h', weekShort: '周', monthShort: '月',
     stripLoading: '读取额度…', stripNoKey: '未配置 Key', stripUnavailable: '额度不可用',
     justNow: '刚刚更新', minutesAgo: (n: number) => `${n} 分钟前更新`,
     resetMinutes: (n: number) => `${n} 分钟后重置`,
@@ -92,7 +93,7 @@ const COPY = {
     models: 'Models', searchModels: 'Search models', searchPlaceholder: 'Name or model ID',
     enableAll: 'Enable all', disableAll: 'Disable all', refreshModels: 'Refresh catalog',
     refreshQuota: 'Refresh quota', quota: 'Quota', updated: 'Updated',
-    fiveHourShort: '5h', weekShort: 'W',
+    fiveHourShort: '5h', weekShort: 'W', monthShort: 'M',
     stripLoading: 'Reading quota…', stripNoKey: 'No API key', stripUnavailable: 'Quota unavailable',
     justNow: 'updated just now', minutesAgo: (n: number) => `updated ${n} min ago`,
     resetMinutes: (n: number) => `resets in ${n} min`,
@@ -263,17 +264,51 @@ function quotaRows(usage: GoUsage | undefined, locale: Locale, now: number, erro
   })
 }
 
-/** The composer strip shows the two windows the user asked to keep visible. */
+/** Tone follows all three windows shown in the strip. */
 function quotaTone(usage: GoUsage): StripTone | undefined {
-  const windows = [usage.rolling, usage.weekly]
+  const windows = [usage.rolling, usage.weekly, usage.monthly]
   if (windows.some(window => window.status === 'rate-limited' || window.percent >= 100)) return 'bad'
   return windows.some(window => window.percent >= 80) ? 'warn' : undefined
 }
 
-function stripText(usage: GoUsage, locale: Locale): string {
+/** Account names are user text: collapse whitespace/control characters before display. */
+function cleanAccountName(value: string): string {
+  return value.replace(/[\u0000-\u001f\u007f]+/g, ' ').replace(/\s+/g, ' ').trim()
+}
+
+function truncateText(value: string, max: number): string {
+  const points = [...value]
+  if (points.length <= max) return value
+  if (max <= 1) return '…'
+  return points.slice(0, max - 1).join('') + '…'
+}
+
+/** Account + the three windows; spaces around "·" are kept while the 24-char budget allows. */
+function stripText(usage: GoUsage, locale: Locale, accountName: string): string {
   const t = COPY[locale]
   const percent = (value: number): number => Math.max(0, Math.min(100, Math.round(value)))
-  return `${t.fiveHourShort} ${percent(usage.rolling.percent)}% ${t.weekShort} ${percent(usage.weekly.percent)}%`
+  const account = cleanAccountName(accountName) || t.defaultAccount
+  const rolling = percent(usage.rolling.percent)
+  const weekly = percent(usage.weekly.percent)
+  const monthly = percent(usage.monthly.percent)
+  const suffixes = [
+    t.fiveHourShort + ' ' + rolling + '% · ' + t.weekShort + ' ' + weekly + '% · ' + t.monthShort + ' ' + monthly + '%',
+    t.fiveHourShort + ' ' + rolling + '%·' + t.weekShort + ' ' + weekly + '%·' + t.monthShort + ' ' + monthly + '%',
+    t.fiveHourShort + rolling + '%·' + t.weekShort + weekly + '%·' + t.monthShort + monthly + '%',
+  ]
+  for (const suffix of suffixes) {
+    if ([...account].length + 1 + [...suffix].length <= STRIP_TEXT_MAX) return account + ' ' + suffix
+  }
+  const suffix = suffixes[suffixes.length - 1]
+  const budget = Math.max(1, STRIP_TEXT_MAX - [...suffix].length - 1)
+  return truncateText(account, budget) + ' ' + suffix
+}
+
+/** Loading/error states still show which account they refer to when there is room. */
+function stripStatus(accountName: string, text: string): string {
+  const account = cleanAccountName(accountName)
+  const budget = STRIP_TEXT_MAX - [...text].length - 1
+  return account && budget >= 1 ? truncateText(account, budget) + ' ' + text : text
 }
 
 function filteredModels(catalog: GoModelCatalog | undefined, query: string): GoModel[] {
@@ -334,18 +369,23 @@ export function installDshGoConsole(ctx: Context, options: DshGoConsoleOptions):
     const activeRef = (scope: Scope): string => sessionRef(scope) ?? accountRefOf(config())
     const activeScopeLabel = (scope: Scope, locale: Locale): string => sessionRef(scope) ? COPY[locale].sessionAccount : COPY[locale].defaultScope
 
-    /** The one-line composer strip: only the 5h and weekly windows, as requested. */
+    /** The one-line composer strip: account + 5h/weekly/monthly, cut to 24 chars. */
     const stripPayload = (scope: Scope, locale: Locale): StripData => {
       const t = COPY[locale]
       if (!config().showComposerQuota) return { text: null }
-      const cached = quotaCache.get(activeRef(scope))
+      const cfg = config()
+      const accounts = accountsOf(cfg)
+      const ref = activeRef(scope)
+      const account = accounts.find(entry => entry.apiKeyEnv === ref)?.name?.trim()
+        || (accounts.length > 0 ? t.defaultAccount : '')
+      const cached = quotaCache.get(ref)
       if (cached?.usage) {
         const tone = cached.failure ? 'warn' : quotaTone(cached.usage)
-        return { text: stripText(cached.usage, locale), ...(tone ? { tone } : {}) }
+        return { text: stripText(cached.usage, locale, account), ...(tone ? { tone } : {}) }
       }
-      if (cached?.failure === 'missing') return { text: t.stripNoKey, tone: 'warn' }
-      if (cached?.failure === 'unavailable') return { text: t.stripUnavailable, tone: 'warn' }
-      return { text: t.stripLoading }
+      if (cached?.failure === 'missing') return { text: stripStatus(account, t.stripNoKey), tone: 'warn' }
+      if (cached?.failure === 'unavailable') return { text: stripStatus(account, t.stripUnavailable), tone: 'warn' }
+      return { text: stripStatus(account, t.stripLoading) }
     }
 
     const notify = (): void => {

@@ -93,7 +93,7 @@ describe('DSH Go native console', () => {
     expect(manifest.dshGo.contributes['composer.actions'].map(item => item.effect))
       .toEqual([{ type: 'open', page: 'panel:go-console' }])
     expect(manifest.dshGo.contributes['composer.strip'])
-      .toEqual([{ id: 'go-quota', icon: 'wallet', panel: 'go-console' }])
+      .toEqual([{ id: 'go-quota', panel: 'go-console' }])
     const view = panel.view({}, { locale: 'zh-CN', components: ['form', 'textField', 'select', 'tabs', 'options', 'collapsible', 'progress'] })
     expect(view.v).toBe(2)
     expect(view.type).toBe('tabs')
@@ -160,14 +160,54 @@ describe('DSH Go native console', () => {
     expect(JSON.stringify(lastData)).not.toContain('secret-key')
   })
 
-  it('shows compact 5h/weekly quota in the composer strip', async () => {
+  it('shows the account and all three quota windows in the composer strip', async () => {
     const { strip, readAccount } = await fixture()
     const emit = vi.fn<(data: StripData) => void>()
     strip({ sessionId: 's1' }, emit, { locale: 'zh-CN' })
     await vi.waitFor(() => expect(readAccount).toHaveBeenCalledOnce())
-    await vi.waitFor(() => expect(emit.mock.lastCall?.[0].text).toBe('5h 0% 周 84%'))
-    expect(emit.mock.lastCall?.[0]).toMatchObject({ text: '5h 0% 周 84%', tone: 'warn' })
+    await vi.waitFor(() => expect(emit.mock.lastCall?.[0].text).toBe('home 5h 0%·周 84%·月 100%'))
+    expect(emit.mock.lastCall?.[0]).toMatchObject({ text: 'home 5h 0%·周 84%·月 100%', tone: 'bad' })
     expect([...(emit.mock.lastCall?.[0].text ?? '')].length).toBeLessThanOrEqual(24)
+  })
+
+  it('uses the requested spaced text when all values fit', async () => {
+    const base = config()
+    const { strip, readAccount } = await fixture({
+      accounts: [
+        { ...base.accounts![0], name: '工作' },
+        { ...base.accounts![1], name: '家' },
+      ],
+    })
+    readAccount.mockResolvedValue({
+      ...usage,
+      rolling: { ...usage.rolling, status: 'ok', percent: 6 },
+      weekly: { ...usage.weekly, status: 'ok', percent: 7 },
+      monthly: { ...usage.monthly, status: 'ok', percent: 12 },
+    })
+    const emit = vi.fn<(data: StripData) => void>()
+    strip({}, emit, { locale: 'zh-CN' })
+    await vi.waitFor(() => expect(emit.mock.lastCall?.[0].text).toBe('工作 5h 6% · 周 7% · 月 12%'))
+    expect([...(emit.mock.lastCall?.[0].text ?? '')].length).toBe(23)
+  })
+
+  it('keeps every number at 100% by tightening separators', async () => {
+    const base = config()
+    const { strip, readAccount } = await fixture({
+      accounts: [
+        { ...base.accounts![0], name: '工作' },
+        { ...base.accounts![1], name: '家' },
+      ],
+    })
+    readAccount.mockResolvedValue({
+      ...usage,
+      rolling: { ...usage.rolling, status: 'ok', percent: 100 },
+      weekly: { ...usage.weekly, status: 'ok', percent: 100 },
+      monthly: { ...usage.monthly, status: 'ok', percent: 100 },
+    })
+    const emit = vi.fn<(data: StripData) => void>()
+    strip({}, emit, { locale: 'zh-CN' })
+    await vi.waitFor(() => expect(emit.mock.lastCall?.[0].text).toBe('工作 5h 100%·周 100%·月 100%'))
+    expect([...(emit.mock.lastCall?.[0].text ?? '')].length).toBe(24)
   })
 
   it('hides the composer strip when showComposerQuota is off', async () => {

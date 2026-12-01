@@ -37,7 +37,7 @@ Requires DSH `0.2.1-rc.5` or later. See [development](docs/development.md) for t
 
 ### 1. Install the plugin
 
-> 💡 **Release note**: The repository currently carries a **`0.5.4-pre` pre-release**: a native DSH Go console plus a resident quota line above the composer (`5h xx% W xx%`, auto-refreshed) for early testing and feedback. Desktop/Web users who do not need it can stay on the 0.5.3 release. The test package is the tracked [`dsh-opencode-go-0.5.4-pre.tgz`](dsh-opencode-go-0.5.4-pre.tgz) at the repository root.
+> 💡 **Release note**: The repository currently carries a **`0.5.4-pre` pre-release**: a native DSH Go console plus a resident quota line above the composer (account + `5h xx% · W xx% · M xx%`, auto-refreshed) for early testing and feedback. Desktop/Web users who do not need it can stay on the 0.5.3 release. The test package is the tracked [`dsh-opencode-go-0.5.4-pre.tgz`](dsh-opencode-go-0.5.4-pre.tgz) at the repository root.
 
 #### Option A: Manual install from the tracked `.tgz` tarball (recommended for latest release / DS Bot & Desktop)
 
@@ -71,7 +71,7 @@ Requires DSH `0.2.1-rc.5` or later. See [development](docs/development.md) for t
 
 In the DSH Go **native** UI:
 
-- A compact line **`5h xx% W xx%`** is kept above the composer (5-hour and weekly used percentages, on by default); tap it to open the native console.
+- A compact line **`account 5h xx% · W xx% · M xx%`** is kept above the composer (account name plus the three quota windows, on by default; separators tighten automatically when 100% values would exceed 24 characters); tap it to open the native console. The line uses the plugin's own package icon.
 - The **Go console** capsule is kept as the management entry and fallback for older apps. It opens the same native page:
   - **Quota**: the default/session account's 5-hour, weekly and monthly used percentages, relative reset times, warning/rate-limit states and refresh. The console refreshes every 60 seconds while open and reads the new account immediately after a switch or removal.
   - **Accounts**: current-account dropdown, plan, auto-failover; add/remove account live in collapsed sections.
