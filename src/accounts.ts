@@ -160,7 +160,7 @@ export class GoAccountManager {
     return { ...row, value: row.value as AccountSettings }
   }
 
-  private async write(connection: Connection, patch: Partial<AccountSettings>): Promise<SettingsWriteResult> {
+  private async write(connection: Connection, patch: Record<string, unknown>): Promise<SettingsWriteResult> {
     const row = this.read(connection)
     await connection.settings.mutate(row.ns, Object.entries(patch).map(([field, value]) => ({ op: 'set' as const, path: [field], value })), row.revision)
     this.settingsGeneration++
@@ -175,6 +175,23 @@ export class GoAccountManager {
       try { return await this.executeCommand(connection, command) }
       catch {
         this.logger.warn('llm-opencode-go: account command failed; reload settings and retry')
+        return 'unknown'
+      }
+    })
+  }
+
+  /**
+   * Write one or more profile fields on the same serialized lane as account
+   * commands. Used by native surfaces that manage settings the Web UI owns in
+   * its own form (model visibility, auto-switch, ...).
+   */
+  updateProfile(patch: Record<string, unknown>): Promise<SettingsWriteResult> {
+    const connection = this.connection
+    return this.enqueue(async () => {
+      if (!connection || this.connection !== connection) return 'rejected'
+      try { return await this.write(connection, patch) }
+      catch {
+        this.logger.warn('llm-opencode-go: profile update failed; reload settings and retry')
         return 'unknown'
       }
     })

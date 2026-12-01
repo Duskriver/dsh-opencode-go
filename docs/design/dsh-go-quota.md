@@ -1,38 +1,56 @@
-# Issue #130 · DSH Go 只读额度页方案
+# Issue #130 · DSH Go 原生控制台方案（0.5.4-pre）
 
-2026-11-30 · 收缩版
+> 目标：手机端 DSH Go 使用本插件时，**一个统一入口**（输入框上方的「Go 控制台」胶囊）完成额度查看、账号/API Key 管理、模型开关；原生设置页只保留必要的运行参数。DSH Go 的**完整网页版**仍保留与桌面 DSH 完全一致的插件 UI。
 
-## 首版体验
+## 1. 原生界面（DSH Go）
 
-**输入框上方的「Go 额度」胶囊 → 独立原生额度页。** 已配置 OpenCode Go 的用户点一次即可查询额度，无需发送消息或调用模型。使用 DSH Go 已公开的 `composer.actions` 位置，按 App 默认方式打开原生页。上一版截图红框在输入栏内部，本期验收位置改为输入框上方的现有胶囊行。原生配置和模型快捷切换退出本期交付范围，继续使用各自现有入口。 [Issue #130](https://github.com/Duskriver/dsh-opencode-go/issues/130) · [DSH Go 原生插槽](https://github.com/ccch1mneyyy/dsh-Go/blob/main/docs/plugins/slots.md)
+### 1.1 统一入口
 
-| 页面项目 | 首版行为 |
+- `package.json` 的 `dshGo` 清单保留一个 `composer.actions` 胶囊：`Go 控制台`，静态 `open` 效果打开 `panel:go-console`。
+- 面板 `go-console` 使用视图 v2；在支持 v2 的 App 上渲染完整控制台，旧 App 自动回退为 v1 摘要（额度、账号、模型只读列表）。
+- 面板位置：`features`（「全部功能」内可选入口）；聊天页只保留「Go 控制台」胶囊这一个主动线，避免和 App 自身「插件」胶囊/弹层重复。
+
+### 1.2 控制台内容
+
+| 区块 | 行为 |
 | --- | --- |
-| 额度归属 | 明确标注「默认账号额度」，复用宿主当前默认账号的用量。会话级选了其他账号时，仍按这个标签理解读数。 |
-| 三个窗口 | 分行展示 5 小时、每周、每月的已用百分比、限流状态和重置时间。顺序和用量口径与 Web 一致。使用绝对重置时间，避免相对倒计时维护。 |
-| 数据时间 | 首次打开时查询一次，成功后显示查询时间。桥接可能复用快速重开的页面数据，可点「刷新」立即重新查询。 |
-| 异常 | 初次读取显示「读取中」。用量服务确认未配置凭据时提示到现有插件设置中配置 API Key。查询失败显示「暂时无法读取额度」，可点「刷新」重试。 |
+| 额度 | 默认/会话账号的 5 小时、每周、每月已用百分比，进度条，80% 警告色、100%/限流危险色；相对重置倒计时；刷新按钮；30 秒宿主缓存。 |
+| 账号 | 账号列表（名称、套餐、当前标记），点击切换；当前账号套餐 select；自动容灾 toggle；删除当前账号（confirm）；添加账号表单（名称 + API Key + 套餐）。 |
+| 模型 | 搜索框（250ms onChange），模型列表 ≤50 行（名称/ID/开关），行点击切换；全部开启/全部关闭按当前筛选范围；刷新目录。 |
 
-## 最小实现
+### 1.3 API Key 安全
 
-1. 在现有包的 `package.json` 声明 `dshGo.v: 1`，注册一个 `composer.actions` 条目和一个 `panels` 条目。胶囊使用静态 `open` 效果打开 `panel:go-quota`。页面使用基础 v1 组件和默认原生推页，沿用上游样式。 [包清单](../../package.json) · [动作与效果](https://github.com/ccch1mneyyy/dsh-Go/blob/main/docs/plugins/actions.md)
-2. 宿主只注册一个 `ctx.dshGo.panel()`，从已初始化的 `GoUsageService.read()` 读取默认账号额度。按上游要求在插件内部用 `ctx.inject(['dshGo'], …)` 注册，避免成为整个插件的启动依赖。复用现有请求去重和错误契约。 [宿主服务接线](../../src/index.ts) · [额度读取](../../src/accounts.ts) · [数据契约](../../src/contracts.ts)
-3. 数据回调立即发出加载状态，再异步读取额度。订阅失效后忽略晚到结果。桥接只接收状态、三个窗口读数和时间，凭据与内部账号引用留在宿主。同步回调按上游时限返回。首次打开或点「刷新」时读取，刷新使用上游延后效果回填读数。
-4. 原生页和既有 Web UI 由同一个 npm 包提供。运行时直接使用公开 v1 接口和简单 JSON 视图，由上游 App 渲染。SDK 校验工具可用于开发验证，无需打入产品运行时。 [上游主机与降级](https://github.com/ccch1mneyyy/dsh-Go/blob/main/docs/plugins/hosts.md)
+- v2 视图没有密码框，API Key 输入框是**明文**；页面固定显示提示，建议用户在私密环境输入。
+- Key 只在表单提交时进入宿主处理函数，由现有 `GoAccountManager` 写入凭据服务；**不回显、不写入面板数据、不写日志**。成功后表单立即清空。
+- 宿主仍做长度/套餐校验；App 侧校验只用于交互提示。
+- 若用户不接受明文输入，可继续在 `设置 › 引擎参数 › 插件` 的网页版设置中管理 Key（完整 Web 模式）。
 
-## 兼容承诺与截图中的方案 B
+## 2. 原生设置简化
 
-| 路径 | 上游承诺和运行条件 | 体验 |
-| --- | --- | --- |
-| **现有胶囊＋只读原生页（本期）** | 依赖主机具备 `dsh-go-bridge`。上游承诺原生协议 v1 内只增不改，破坏性变化另升主版本。本期使用 v1 的既有位置、效果和组件。 | 从聊天页直接打开独立的原生额度页。本机引擎优先验收。 |
-| **只读工具卡（截图中的方案 B）** | `presentationMeta['dsh-go/view']` 随对话记录保存，上游明确承诺兼容历史卡片。工具卡路径适用于本机、SSH 和中转，无需该桥接。 | 模型调用查询工具后，用户展开当次结果。额度是带查询时间的快照，入口在对话结果内。 |
+DSH Go 原生设置页来自 Config schema；应用 `.hidden()` meta 隐藏以下字段（**只影响原生表单**，Web 自定义设置页仍保留全部控件）：
 
-截图中的 B 是低依赖方案，本轮文字需求指定了直接点入口和打开独立页，因此采用上表第一条，首版只维护一套交互。后续若需要覆盖无桥接主机，工具卡可以复用额度读取与展示数据。无桥接环境仍从可用的 Web 或主机界面查看额度。 [上游兼容与版本](https://github.com/ccch1mneyyy/dsh-Go/blob/main/docs/plugins/versions.md) · [工具卡快速开始](https://github.com/ccch1mneyyy/dsh-Go/blob/main/docs/plugins/quickstart.md)
+- 仅 Web 生效：`sidebarEntry`、`usageDisplay`、`showSidebarQuota`、`showModelMultiplier`、`usagePillStyle`、`usagePillBorder`、`appearanceTheme`；
+- 已移到原生控制台：`accounts`、`autoSwitch`、`modelVisibility`；
+- 高级/Web 专属编辑器：`modelLimits`、`retryPolicy`。
 
-## 验证与发布
+原生设置页保留：`enabled`、`freeEnabled`、`goPlan`、`baseURL`、`freeBaseURL`、`proxyURL`、刷新周期、超时、图片限制等运行参数。
 
-- **首次上线。** 在一个受支持的 DSH Go 本机引擎版本上完成冒烟。已配置时点胶囊进入原生页，对照同一默认账号的 Web 三窗口数据。验证未配置、断网、关闭再打开，以及整个查询过程未发出模型请求。记录通过验证的 App、bridge 和 DSH 版本。
-- **自动化。** 校验 v1 清单、静态打开目标和视图。覆盖三窗口口径、限流、无凭据、查询异常、关闭后晚到结果和无 bridge 时插件继续启动。
-- **后续更新。** 普通插件发版以已有自动化为主。变更触及原生清单、桥接接法或额度读取，或者上游变更所用能力、收到原生回归反馈时，再做有针对性的真机冒烟。上游每次发布不单独触发完整真机回归。
+## 3. 完整网页版（DSH Go 内置 Web / 桌面 DSH）
 
-已在本机引擎的 DSH Go App 上实拍验证：额度页可打开、三窗口读数与刷新正常。工具卡原型只在本地验证过视图输出（513 B、7 节点、3 层），不随包发布；具体 App / bridge / DSH 版本号待补充。
+- 桌面 / App 网页模式不注入 DSH Go island 标记，因此全部 Web UI 保留：输入栏用量胶囊、侧栏额度卡、设置分区、7 页控制台、外观/风格设置。
+- DSH Go 原生界面里的 WebView 岛屿会注入 `window.__dshGoIsland`（`island.js` 在页面加载后注入）；客户端检测到该标记后**注销**本插件的 `conversation.input.right`、`sidebar.footer.action`、`settings.section` 与 `main`/`sidebar.panellist`，避免原生 UI 里再出现重复的网页额度胶囊、旧的 7 页 Web 控制台或 Web 风格设置。
+- 原生设置页仍通过 App 的插件配置页（`设置 › 引擎参数 › 插件` / 插件详情「设置」）提供连接、代理、超时、图片限制等运行参数；账号/Key/模型开关统一在「Go 控制台」页面。
+- 完整网页模式没有该标记，不做任何隐藏。
+
+## 4. 兼容与边界
+
+- 原生控制台依赖 `dsh-go-bridge` + 本机引擎；SSH/中转主机没有原生插槽，继续使用网页版入口。
+- 视图 v2 需要 App 支持 `form/textField/select/progress` 等组件；不支持时回退 v1 只读摘要，不影响 Web 模式。
+- 协议只用 dsh-Go v1 的既有位置；新位置/新组件仍按 `caps` 降级。
+- 删除账号会同时删除该账号凭据（`GoAccountManager` 现有行为）；最后一个/环境变量账号由宿主拒绝，界面显示失败提示。
+
+## 5. 验证
+
+- 单测：控制台 view v2/v1、数据快照不含 Key/ref、账号切换/套餐/自动容灾、添加账号、模型开关、额度错误、WebView island 检测。
+- 机器校验：`node sdk/plugin-kit/bin/check.mjs .` 通过（胶囊 1 · 面板 1）；v2 视图通过 panel 预算检查。
+- 真机：App 本机引擎安装 0.5.4-pre → 胶囊打开控制台 → 添加账号/Key → 切换 → 模型开关 → 刷新额度；DSH Go 网页模式确认胶囊/侧栏卡/风格设置仍在。

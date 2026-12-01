@@ -63,17 +63,29 @@
     "contributes": {
       "composer.actions": [
         {
-          "id": "open-go-quota",
-          "label": { "zh": "Go 额度", "en": "Go quota" },
-          "icon": "chart",
-          "effect": { "type": "open", "page": "panel:go-quota" }
+          "id": "open-go-console",
+          "label": {
+            "zh": "Go 控制台",
+            "en": "Go console"
+          },
+          "icon": "settings",
+          "effect": {
+            "type": "open",
+            "page": "panel:go-console"
+          }
         }
       ],
       "panels": [
         {
-          "id": "go-quota",
-          "title": { "zh": "OpenCode Go 额度", "en": "Go quota" },
-          "icon": "chart"
+          "id": "go-console",
+          "title": {
+            "zh": "OpenCode Go",
+            "en": "OpenCode Go"
+          },
+          "icon": "wallet",
+          "placement": [
+            "features"
+          ]
         }
       ]
     }
