@@ -72,8 +72,9 @@ Requires DSH `0.2.1-rc.5` or later. See [development](docs/development.md) for t
 In the DSH Go **native** UI the plugin exposes one **Go console** capsule above the composer:
 
 - **Quota**: the default/session account's 5-hour, weekly and monthly used percentages, relative reset times, warning/rate-limit states and refresh.
-- **Accounts**: account list, switch, plan, auto-failover, remove the current account, and an **Add account** form for name, API key and plan.
-- **Models**: search, per-model switches, enable/disable all, refresh catalog.
+- **Accounts**: current-account dropdown, plan, auto-failover; add/remove account live in collapsed sections.
+- **Models**: search, paginated multi-select switches (8 per page), previous/next, enable/disable all, refresh catalog.
+- The three areas are tabs so the page stays compact; actionable list rows are gone, so a `>` no longer implies the wrong interaction.
 
 The API-key field is **plain text** (DSH Go views have no password input). The key is written to the host credential service on submit and immediately cleared; it is never echoed back or logged. The native settings page hides Web-only appearance/style fields and the fields now managed by the console, while the full DSH Go **Web mode** keeps the complete desktop-like UI. Requires the local engine + dsh-go bridge; SSH/relay hosts fall back to the Web entry.
 

@@ -85,10 +85,12 @@ describe('DSH Go native console', () => {
     expect(manifest.dshGo.contributes.panels.map(item => item.id)).toEqual(['go-console'])
     expect(manifest.dshGo.contributes['composer.actions'].map(item => item.effect))
       .toEqual([{ type: 'open', page: 'panel:go-console' }])
-    const view = panel.view({}, { locale: 'zh-CN', components: ['form', 'textField', 'select', 'progress'] })
+    const view = panel.view({}, { locale: 'zh-CN', components: ['form', 'textField', 'select', 'tabs', 'options', 'collapsible', 'progress'] })
     expect(view.v).toBe(2)
+    expect(view.type).toBe('tabs')
     expect(JSON.stringify(view)).toContain('data.form.key')
     expect(JSON.stringify(view)).toContain('"submit":"add-account"')
+    expect(JSON.stringify(view)).toContain('models-toggle')
 
     const v1 = panel.view({}, { locale: 'en-US', components: [] })
     expect(v1.v).toBeUndefined()
@@ -123,7 +125,7 @@ describe('DSH Go native console', () => {
     panel.data({ sessionId: 's1' }, emit, { locale: 'zh-CN' })
     await vi.waitFor(() => expect(emit).toHaveBeenCalled())
 
-    expect(await panel.actions.switch({ sessionId: 's1' }, { value: { index: 1 }, locale: 'zh-CN' }))
+    expect(await panel.actions['switch-account']({ sessionId: 's1' }, { value: { bind: 'data.selectedAccount', value: '1' }, locale: 'zh-CN' }))
       .toEqual({ toast: '已切换账号' })
     expect(selectSession).toHaveBeenCalledWith('s1', 'DSH_OPENCODE_GO_ACCOUNT_' + 'B'.repeat(32))
 
@@ -133,7 +135,7 @@ describe('DSH Go native console', () => {
     await panel.actions['auto-switch']({}, { value: { value: true }, locale: 'zh-CN' })
     expect(execute).toHaveBeenCalledWith({ kind: 'auto-switch', value: true })
 
-    await panel.actions['toggle-model']({}, { value: { id: 'claude-sonnet-4-5' }, locale: 'zh-CN' })
+    await panel.actions['models-toggle']({}, { value: { values: [] }, locale: 'zh-CN' })
     expect(updateProfile).toHaveBeenCalledWith({ modelVisibility: expect.objectContaining({ 'claude-sonnet-4-5': false }) })
 
     const pending = panel.actions['add-account']({}, {

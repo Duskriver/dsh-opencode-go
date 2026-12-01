@@ -27,6 +27,7 @@ import {
 const QUOTA_TTL_MS = 30_000
 const MODEL_TTL_MS = 5 * 60_000
 const MODEL_ROWS = 50
+const MODEL_PAGE_SIZE = 8
 const FORM_PLAN_DEFAULT: GoPlan = 'go'
 
 const PLAN_LABEL: Record<GoPlan, string> = {
@@ -67,6 +68,13 @@ const COPY = {
     allUpdated: '已更新当前筛选的模型', refreshStarted: '正在刷新…',
     accountPlan: (plan: string) => plan,
     showing: (shown: number, total: number) => `显示 ${shown}/${total} 个模型；搜索可缩小范围`,
+    quotaTab: '额度', accountsTab: '账号', modelsTab: '模型',
+    currentAccount: '当前账号', dangerZone: '删除当前账号',
+    removeHint: '删除当前账号会同时删除它在主机凭据服务中的 Key，且不可撤销。',
+    prevPage: '上一页', nextPage: '下一页',
+    pageLabel: (page: number, total: number) => `第 ${page}/${total} 页`,
+    modelCount: (total: number) => `共 ${total} 个模型，每页 ${MODEL_PAGE_SIZE} 个`,
+    accountOption: (name: string, plan: string) => `${name} · ${plan}`,
     sessionAccount: '本会话账号', defaultScope: '默认账号',
   },
   en: {
@@ -100,6 +108,13 @@ const COPY = {
     allUpdated: 'Updated the currently filtered models', refreshStarted: 'Refreshing…',
     accountPlan: (plan: string) => plan,
     showing: (shown: number, total: number) => `Showing ${shown}/${total} models; search to narrow`,
+    quotaTab: 'Quota', accountsTab: 'Accounts', modelsTab: 'Models',
+    currentAccount: 'Current account', dangerZone: 'Remove current account',
+    removeHint: 'Removing the current account also removes its key from the host credential service; this cannot be undone.',
+    prevPage: 'Previous', nextPage: 'Next',
+    pageLabel: (page: number, total: number) => `Page ${page}/${total}`,
+    modelCount: (total: number) => `${total} models, ${MODEL_PAGE_SIZE} per page`,
+    accountOption: (name: string, plan: string) => `${name} · ${plan}`,
     sessionAccount: 'Session account', defaultScope: 'Default account',
   },
 } as const
@@ -123,6 +138,12 @@ interface LegacyRow { title: string; subtitle?: string; trailing?: string }
 interface ActionRef { id: string; args: Record<string, unknown> }
 interface ListRow { title: string; subtitle?: string; trailing?: string; action?: ActionRef }
 
+interface SelectOption {
+  label: string
+  value: string
+  description?: string
+}
+
 interface ConsoleData {
   accountLabel: string
   planLabel: string
@@ -131,9 +152,16 @@ interface ConsoleData {
   notice: string
   quota: ProgressRow[]
   quotaRows: LegacyRow[]
+  accountOptions: SelectOption[]
+  selectedAccount: string
+  /** Read-only rows for the v1 fallback; v2 uses accountOptions. */
   accounts: ListRow[]
   currentPlan: GoPlan
   autoSwitch: boolean
+  modelOptions: SelectOption[]
+  modelSelected: string[]
+  modelPageLabel: string
+  /** Read-only rows for the v1 fallback; v2 uses modelOptions. */
   models: ListRow[]
   modelQuery: string
   modelsNote: string
@@ -158,6 +186,7 @@ export interface DshGoConsoleOptions {
 interface ConsoleState {
   notice: string
   modelQuery: string
+  modelPage: number
 }
 interface QuotaCache {
   usage?: GoUsage
@@ -223,28 +252,12 @@ function quotaRows(usage: GoUsage | undefined, locale: Locale, now: number, erro
   })
 }
 
-function modelRows(catalog: GoModelCatalog | undefined, visibility: Readonly<Record<string, boolean>> | undefined, query: string, locale: Locale): { rows: ListRow[]; note: string } {
-  const t = COPY[locale]
+function filteredModels(catalog: GoModelCatalog | undefined, query: string): GoModel[] {
   const all = (catalog?.models ?? []).filter(model => !model.configurationMissing)
   const needle = query.trim().toLowerCase()
-  const filtered = needle
+  return needle
     ? all.filter(model => model.id.toLowerCase().includes(needle) || modelName(model).toLowerCase().includes(needle))
     : all
-  const rows = filtered.slice(0, MODEL_ROWS).map((model): ListRow => {
-    const enabled = isModelEnabled(model, visibility)
-    return {
-      title: modelName(model),
-      subtitle: model.name?.trim() ? model.id : undefined,
-      trailing: enabled ? (locale === 'zh' ? '开' : 'On') : (locale === 'zh' ? '关' : 'Off'),
-      action: { id: 'toggle-model', args: { id: model.id } },
-    }
-  })
-  const note = !catalog
-    ? t.loading
-    : filtered.length === 0
-      ? t.noModels
-      : t.showing(Math.min(filtered.length, MODEL_ROWS), filtered.length)
-  return { rows, note }
 }
 
 function eventString(event: Event, key: string): string {
@@ -280,7 +293,7 @@ export function installDshGoConsole(ctx: Context, options: DshGoConsoleOptions):
     const usage = ready.get('opencodeGoUsage') as GoUsageService
     const models = ready.get('opencodeGoModels') as GoModelsService
     const now = options.now ?? (() => Date.now())
-    const state: ConsoleState = { notice: '', modelQuery: '' }
+    const state: ConsoleState = { notice: '', modelQuery: '', modelPage: 0 }
     const listeners = new Set<{ scope: Scope; emit: (data: ConsoleData) => void; locale: Locale }>()
     const quotaCache = new Map<string, QuotaCache>()
     const quotaInflight = new Map<string, Promise<void>>()
@@ -367,10 +380,32 @@ export function installDshGoConsole(ctx: Context, options: DshGoConsoleOptions):
             title: account.name?.trim() || t.defaultAccount,
             subtitle: PLAN_LABEL[accountPlanOf(account, cfg.goPlan)],
             ...(index === activeIndex ? { trailing: t.current } : {}),
-            action: { id: 'switch', args: { index } },
           }))
-      const modelView = modelRows(modelCache.catalog, cfg.modelVisibility, state.modelQuery, locale)
-      if (!modelCache.catalog && modelCache.error) modelView.note = t.unavailable
+      const accountOptions: SelectOption[] = accounts.map((account, index) => ({
+        label: t.accountOption(account.name?.trim() || t.defaultAccount, PLAN_LABEL[accountPlanOf(account, cfg.goPlan)]),
+        value: String(index),
+      }))
+      const filtered = filteredModels(modelCache.catalog, state.modelQuery)
+      const pageCount = Math.max(1, Math.ceil(filtered.length / MODEL_PAGE_SIZE))
+      const page = Math.min(Math.max(0, state.modelPage), pageCount - 1)
+      state.modelPage = page
+      const pageModels = filtered.slice(page * MODEL_PAGE_SIZE, (page + 1) * MODEL_PAGE_SIZE)
+      const modelOptions: SelectOption[] = pageModels.map(model => ({
+        label: modelName(model),
+        value: model.id,
+        description: [model.id, model.deprecated ? (locale === 'zh' ? '已弃用' : 'deprecated') : ''].filter(Boolean).join(' · '),
+      }))
+      const modelSelected = pageModels.filter(model => isModelEnabled(model, cfg.modelVisibility)).map(model => model.id)
+      const legacyModels: ListRow[] = filtered.slice(0, MODEL_ROWS).map(model => ({
+        title: modelName(model),
+        subtitle: model.name?.trim() ? model.id : undefined,
+        trailing: isModelEnabled(model, cfg.modelVisibility) ? (locale === 'zh' ? '开' : 'On') : (locale === 'zh' ? '关' : 'Off'),
+      }))
+      const modelsNote = !modelCache.catalog
+        ? (modelCache.error ? t.unavailable : t.loading)
+        : filtered.length === 0
+          ? t.noModels
+          : t.modelCount(filtered.length)
       return {
         accountLabel: active?.name?.trim() || t.defaultAccount,
         planLabel: PLAN_LABEL[accountPlanOf(active, cfg.goPlan)],
@@ -379,12 +414,17 @@ export function installDshGoConsole(ctx: Context, options: DshGoConsoleOptions):
         notice: quota?.error === undefined ? state.notice : error ?? t.unavailable,
         quota: rows,
         quotaRows: rows.map(row => ({ title: row.label, subtitle: row.caption, trailing: `${row.percent}%` })),
+        accountOptions,
+        selectedAccount: String(activeIndex),
         accounts: accountRows,
         currentPlan: accountPlanOf(active, cfg.goPlan),
         autoSwitch: cfg.autoSwitch === true,
-        models: modelView.rows,
+        modelOptions,
+        modelSelected,
+        modelPageLabel: filtered.length === 0 ? '—' : t.pageLabel(page + 1, pageCount),
+        models: legacyModels,
         modelQuery: state.modelQuery,
-        modelsNote: modelView.note,
+        modelsNote,
       }
     }
 
@@ -392,41 +432,52 @@ export function installDshGoConsole(ctx: Context, options: DshGoConsoleOptions):
       const t = COPY[language(caps?.locale)]
       return {
         v: 2,
-        type: 'stack',
+        type: 'tabs',
         accent: 'app',
-        style: { gap: 'M' },
-        children: [
-          { type: 'keyValue', items: [
-            [t.accounts, { $: 'data.accountLabel' }],
-            [t.plan, { $: 'data.planLabel' }],
-            [t.updated, { $: 'data.updated' }],
+        items: [
+          { label: t.quotaTab, children: [
+            { type: 'keyValue', items: [
+              [t.currentAccount, { $: 'data.accountLabel' }],
+              [t.plan, { $: 'data.planLabel' }],
+              [t.updated, { $: 'data.updated' }],
+            ] },
+            { type: 'progress', label: t.fiveHour, value: { $: 'data.quota.0.percent' }, caption: { $: 'data.quota.0.caption' }, tone: { $: 'data.quota.0.tone' } },
+            { type: 'progress', label: t.weekly, value: { $: 'data.quota.1.percent' }, caption: { $: 'data.quota.1.caption' }, tone: { $: 'data.quota.1.tone' } },
+            { type: 'progress', label: t.monthly, value: { $: 'data.quota.2.percent' }, caption: { $: 'data.quota.2.caption' }, tone: { $: 'data.quota.2.tone' } },
+            { type: 'text', text: { $: 'data.notice' }, style: { size: 'caption', color: 'amber' } },
+            { type: 'actions', items: [{ label: t.refreshQuota, action: 'refresh-quota', icon: 'refresh' }] },
           ] },
-          { type: 'progress', label: t.fiveHour, value: { $: 'data.quota.0.percent' }, caption: { $: 'data.quota.0.caption' }, tone: { $: 'data.quota.0.tone' } },
-          { type: 'progress', label: t.weekly, value: { $: 'data.quota.1.percent' }, caption: { $: 'data.quota.1.caption' }, tone: { $: 'data.quota.1.tone' } },
-          { type: 'progress', label: t.monthly, value: { $: 'data.quota.2.percent' }, caption: { $: 'data.quota.2.caption' }, tone: { $: 'data.quota.2.tone' } },
-          { type: 'text', text: { $: 'data.notice' }, style: { size: 'caption', color: 'amber' } },
-          { type: 'actions', items: [{ label: t.refreshQuota, action: 'refresh-quota', icon: 'refresh' }] },
-          { type: 'divider' },
-          { type: 'text', text: t.accounts, style: { size: 'subtitle', weight: 'semibold' } },
-          { type: 'list', items: { $: 'data.accounts' } },
-          { type: 'select', label: t.currentPlan, bind: 'data.currentPlan', options: planOptions(t), onChange: 'set-plan' },
-          { type: 'toggle', label: t.autoSwitch, bind: 'data.autoSwitch', onChange: 'auto-switch' },
-          { type: 'form', label: t.addAccount, submit: 'add-account', submitLabel: t.add, children: [
-            { type: 'textField', label: t.name, bind: 'data.form.name', required: true, maxLength: 80 },
-            { type: 'textField', label: t.key, bind: 'data.form.key', required: true, maxLength: 400, placeholder: t.keyPlaceholder },
-            { type: 'select', label: t.plan, bind: 'data.form.plan', options: planOptions(t) },
+          { label: t.accountsTab, children: [
+            { type: 'select', label: t.currentAccount, bind: 'data.selectedAccount', options: { $: 'data.accountOptions' }, onChange: 'switch-account' },
+            { type: 'select', label: t.currentPlan, bind: 'data.currentPlan', options: planOptions(t), onChange: 'set-plan' },
+            { type: 'toggle', label: t.autoSwitch, bind: 'data.autoSwitch', onChange: 'auto-switch' },
+            { type: 'collapsible', label: t.addAccount, children: [
+              { type: 'form', label: t.addAccount, submit: 'add-account', submitLabel: t.add, children: [
+                { type: 'textField', label: t.name, bind: 'data.form.name', required: true, maxLength: 80 },
+                { type: 'textField', label: t.key, bind: 'data.form.key', required: true, maxLength: 400, placeholder: t.keyPlaceholder },
+                { type: 'select', label: t.plan, bind: 'data.form.plan', options: planOptions(t) },
+              ] },
+              { type: 'text', text: t.keyWarning, style: { size: 'caption', color: 'gray' } },
+            ] },
+            { type: 'collapsible', label: t.dangerZone, children: [
+              { type: 'text', text: t.removeHint, style: { size: 'caption', color: 'gray' } },
+              { type: 'confirm', id: 'remove-current', confirmLabel: t.removeCurrent, cancelLabel: t.cancel },
+            ] },
           ] },
-          { type: 'text', text: t.keyWarning, style: { size: 'caption', color: 'gray' } },
-          { type: 'confirm', id: 'remove-current', confirmLabel: t.removeCurrent, cancelLabel: t.cancel },
-          { type: 'divider' },
-          { type: 'text', text: t.models, style: { size: 'subtitle', weight: 'semibold' } },
-          { type: 'textField', label: t.searchModels, bind: 'data.modelQuery', onChange: 'model-search', placeholder: t.searchPlaceholder },
-          { type: 'list', items: { $: 'data.models' } },
-          { type: 'text', text: { $: 'data.modelsNote' }, style: { size: 'caption', color: 'gray' } },
-          { type: 'actions', items: [
-            { label: t.enableAll, action: 'models-all-on' },
-            { label: t.disableAll, action: 'models-all-off' },
-            { label: t.refreshModels, action: 'refresh-models', icon: 'refresh' },
+          { label: t.modelsTab, children: [
+            { type: 'textField', label: t.searchModels, bind: 'data.modelQuery', onChange: 'model-search', placeholder: t.searchPlaceholder },
+            { type: 'options', id: 'models-toggle', multi: true, options: { $: 'data.modelOptions' }, selected: { $: 'data.modelSelected' } },
+            { type: 'text', text: { $: 'data.modelPageLabel' }, style: { size: 'caption', color: 'gray' } },
+            { type: 'actions', items: [
+              { label: t.prevPage, action: 'models-prev' },
+              { label: t.nextPage, action: 'models-next' },
+            ] },
+            { type: 'text', text: { $: 'data.modelsNote' }, style: { size: 'caption', color: 'gray' } },
+            { type: 'actions', items: [
+              { label: t.enableAll, action: 'models-all-on' },
+              { label: t.disableAll, action: 'models-all-off' },
+              { label: t.refreshModels, action: 'refresh-models', icon: 'refresh' },
+            ] },
           ] },
         ],
       }
@@ -455,7 +506,7 @@ export function installDshGoConsole(ctx: Context, options: DshGoConsoleOptions):
     bridge.panel('go-console', {
       view: (_scope, caps) => {
         const components = caps?.components ?? []
-        const canEdit = components.includes('form') && components.includes('textField') && components.includes('select')
+        const canEdit = ['form', 'textField', 'select', 'tabs', 'options', 'collapsible'].every(component => components.includes(component))
         return canEdit ? v2View(caps) : v1View(caps)
       },
       data: (scope, emit, caps) => {
@@ -481,10 +532,10 @@ export function installDshGoConsole(ctx: Context, options: DshGoConsoleOptions):
           void readModels(true)
           return { toast: COPY[language(event.locale)].refreshStarted }
         },
-        switch: async (scope, event) => {
+        'switch-account': async (scope, event) => {
           const normalized: Scope = isScope(scope) ? scope as Scope : {}
           const locale = language(event.locale)
-          const index = Number(eventString(event, 'index'))
+          const index = Number(eventString(event, 'value'))
           const account = Number.isInteger(index) ? accountsOf(config())[index] : undefined
           if (!account) return { toast: COPY[locale].switchFailed }
           try {
@@ -517,17 +568,35 @@ export function installDshGoConsole(ctx: Context, options: DshGoConsoleOptions):
         },
         'model-search': (_scope, event) => {
           state.modelQuery = eventString(event, 'value')
+          state.modelPage = 0
           notify()
           return undefined
         },
-        'toggle-model': async (_scope, event) => {
+        'models-prev': (_scope, event) => {
           const locale = language(event.locale)
-          const id = eventString(event, 'id')
+          const pageCount = Math.max(1, Math.ceil(filteredModels(modelCache.catalog, state.modelQuery).length / MODEL_PAGE_SIZE))
+          state.modelPage = Math.max(0, Math.min(pageCount - 1, state.modelPage - 1))
+          notify()
+          return { toast: COPY[locale].pageLabel(state.modelPage + 1, pageCount) }
+        },
+        'models-next': (_scope, event) => {
+          const locale = language(event.locale)
+          const pageCount = Math.max(1, Math.ceil(filteredModels(modelCache.catalog, state.modelQuery).length / MODEL_PAGE_SIZE))
+          state.modelPage = Math.max(0, Math.min(pageCount - 1, state.modelPage + 1))
+          notify()
+          return { toast: COPY[locale].pageLabel(state.modelPage + 1, pageCount) }
+        },
+        'models-toggle': async (_scope, event) => {
+          const locale = language(event.locale)
+          const payload = event.value as { values?: unknown } | undefined
+          const selected = new Set(Array.isArray(payload?.values) ? payload.values.filter(value => typeof value === 'string') : [])
           const cfg = config()
-          const model = modelCache.catalog?.models.find(entry => entry.id === id)
-          if (!id || !model) return { toast: COPY[locale].toggleFailed }
+          const filtered = filteredModels(modelCache.catalog, state.modelQuery)
+          const pageCount = Math.max(1, Math.ceil(filtered.length / MODEL_PAGE_SIZE))
+          const page = Math.min(Math.max(0, state.modelPage), pageCount - 1)
+          const pageModels = filtered.slice(page * MODEL_PAGE_SIZE, (page + 1) * MODEL_PAGE_SIZE)
           const next = { ...(cfg.modelVisibility ?? {}) }
-          next[id] = !isModelEnabled(model, cfg.modelVisibility)
+          for (const model of pageModels) next[model.id] = selected.has(model.id)
           const status = await options.accountManager.updateProfile({ modelVisibility: next })
           notify()
           return { toast: status === 'applied' ? COPY[locale].toggled : COPY[locale].toggleFailed }
