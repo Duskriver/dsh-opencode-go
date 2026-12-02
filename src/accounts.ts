@@ -126,7 +126,7 @@ export class GoAccountManager {
   private latestSeq = -1
   private notice: GoAccountSwitch | undefined
   private sessionRevision = 0
-  private readonly sessions = new Map<string, GoSessionAccount & { revision: number; seq: number }>()
+  private readonly sessions = new Map<string, { ref?: string; notice?: GoAccountSwitch; revision: number; seq: number }>()
 
   constructor(
     private readonly config: () => OpencodeGoConfig,
@@ -309,7 +309,7 @@ export class GoAccountManager {
       this.notice = undefined
       const refs = new Set(accountsOf(config).map(account => account.apiKeyEnv))
       for (const [id, selection] of this.sessions) {
-        if (!refs.has(selection.ref)) this.sessions.delete(id)
+        if (selection.ref !== undefined && !refs.has(selection.ref)) this.sessions.delete(id)
         else if (selection.notice) delete selection.notice
       }
     }
@@ -322,13 +322,23 @@ export class GoAccountManager {
   sessionAccount(sessionId: string, config = this.config()): GoSessionAccount & { revision: number } {
     this.capture()
     const selected = this.sessions.get(sessionId)
-    const ref = selected && accountsOf(config).some(account => account.apiKeyEnv === selected.ref)
+    const ref = selected?.ref !== undefined && accountsOf(config).some(account => account.apiKeyEnv === selected.ref)
       ? selected.ref : accountRefOf(config)
     return {
       ref,
       revision: selected?.revision ?? 0,
       ...(selected?.ref === ref && selected.notice ? { notice: selected.notice } : {}),
     }
+  }
+
+  /** Give a pending dispatch a revision without pinning the default
+   * account before settlement or creating state from UI reads. */
+  captureSession(sessionId: string, config = this.config()): { ref: string; revision: number } {
+    const { ref, revision } = this.sessionAccount(sessionId, config)
+    if (revision !== 0) return { ref, revision }
+    const next = ++this.sessionRevision
+    this.sessions.set(sessionId, { revision: next, seq: -1 })
+    return { ref, revision: next }
   }
 
   selectSession(sessionId: string, ref: string): GoSessionAccount {
@@ -342,8 +352,8 @@ export class GoAccountManager {
   }
 
   removeSession(sessionId: string): void {
+    // Remove only this session's revision. A reused ID gets a new revision.
     this.sessions.delete(sessionId)
-    this.settingsGeneration++
   }
 
   settle(event: GoAccountSettlement): void {
@@ -357,13 +367,13 @@ export class GoAccountManager {
       return
     }
     const session = this.sessions.get(event.sessionId)
-    const revision = session?.revision ?? 0
-    if (event.sessionRevision !== revision || event.seq < (session?.seq ?? -1)) return
+    if (!session || event.sessionRevision !== session.revision || event.seq < session.seq) return
+    const { revision } = session
     const promote = event.notice && event.notice.reason !== 'rate-limit' && event.config.autoSwitch
-    const ref = promote ? event.ref : session?.ref ?? accountRefOf(event.config)
+    const ref = promote ? event.ref : session.ref ?? accountRefOf(event.config)
     this.sessions.set(event.sessionId, {
       ref,
-      revision: promote && ref !== session?.ref ? ++this.sessionRevision : revision,
+      revision: promote && ref !== session.ref ? ++this.sessionRevision : revision,
       seq: event.seq,
       ...(event.notice ? { notice: event.notice } : {}),
     })

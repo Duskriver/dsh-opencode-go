@@ -24,7 +24,6 @@ import {
   type OpencodeGoConfig,
   DEFAULT_FREE_BASE_URL,
   FREE_DISPLAY_NAME,
-  FREE_PROVIDER_ID,
   type ModelSource,
   type GoCatalogSourceStatus,
   sortModels,

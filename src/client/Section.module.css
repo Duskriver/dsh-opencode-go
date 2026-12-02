@@ -419,12 +419,7 @@
 .rowReset:hover:not(:disabled) { color: var(--go-accent); }
 .rowReset:disabled { opacity: .5; cursor: default; text-decoration: none; }
 .rowReset:focus-visible { outline: var(--go-focus-width) solid var(--go-accent); outline-offset: 2px; border-radius: var(--go-radius-small); }
-/* The card's first line describes its parameters and resets their defaults. */
-.advancedHead { display: flex; align-items: baseline; justify-content: space-between; gap: 6px 12px; flex-wrap: wrap; }
-.advancedHead .hint { flex: 1 1 auto; min-width: 0; }
-.advancedHead .reset { flex: none; }
-.rowHint, .rowInvalid { grid-column: 1 / -1; margin: 0; font-size: 12px; line-height: 1.5; }
-.rowHint { color: var(--go-muted); }
+.rowInvalid { grid-column: 1 / -1; margin: 0; font-size: 12px; line-height: 1.5; }
 .rowInvalid { color: var(--go-danger); }
 .rowInvalidDetail { font-weight: 400; opacity: .92; }
 
@@ -447,10 +442,6 @@
 
 /* Appearance sits in the same list; theme Bento cards and the 3x2 pill/sandbox
    grid give immediate visual feedback without awkward empty slots. */
-.appearanceGroup { min-width: 0; margin-top: 10px; }
-.appearanceHead::after { order: 1; }
-.appearanceHead .reset { order: 2; flex: none; letter-spacing: normal; }
-.appearanceTitle { margin: 0; font: inherit; }
 .appearanceToggle { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 11px 0 13px; }
 .appearanceToggle + .appearanceToggle { border-top: 0.5px solid var(--go-border-subtle); }
 .overviewToggle { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
@@ -808,22 +799,6 @@
   flex: 1 0 auto;
 }
 
-/* Folded, the card still speaks: what its body would have reported renders here
-   instead of behind the fold. An empty block takes no room at all. */
-.cardNotes {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  padding: 10px 0 0;
-}
-
-.cardNotes:empty { display: none; }
-
-.cardDivider {
-  margin: 16px 0;
-  border-top: 0.5px solid var(--go-border);
-}
-
 /* A card header that is also the disclosure for the region below it. */
 .cardTrigger,
 .cardTriggerStatic {
@@ -1133,7 +1108,6 @@
   transform: rotate(-90deg);
 }
 
-.filters { display: flex; flex-wrap: wrap; align-items: center; gap: 2px; }
 .filter { padding: 6px 9px; border: 0; border-radius: var(--go-radius-option); background: none; font: inherit; font-size: 12px; color: var(--go-muted); cursor: pointer; }
 .filter[aria-pressed="true"] { color: var(--go-accent); background: var(--go-accent-soft); }
 .filter span { margin-left: 4px; color: var(--go-muted); }

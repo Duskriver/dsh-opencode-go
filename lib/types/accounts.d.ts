@@ -93,6 +93,12 @@ export declare class GoAccountManager {
     sessionAccount(sessionId: string, config?: OpencodeGoConfig): GoSessionAccount & {
         revision: number;
     };
+    /** Give a pending dispatch a revision without pinning the default
+     * account before settlement or creating state from UI reads. */
+    captureSession(sessionId: string, config?: OpencodeGoConfig): {
+        ref: string;
+        revision: number;
+    };
     selectSession(sessionId: string, ref: string): GoSessionAccount;
     removeSession(sessionId: string): void;
     settle(event: GoAccountSettlement): void;

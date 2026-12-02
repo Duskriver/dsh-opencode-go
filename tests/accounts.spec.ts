@@ -619,16 +619,51 @@ describe('serialized account commands and primary selection', () => {
     const host = accountHarness({ accounts: [primary, backup], apiKeyEnv: primary.apiKeyEnv, autoSwitch: true })
     const sessionId = 'session-a'
     const notice = { fromRef: primary.apiKeyEnv, toRef: backup.apiKeyEnv, reason: 'quota' as const, at: Date.now() }
-    const outcome = { seq: 2, generation: host.manager.capture(), config: host.value(), ref: backup.apiKeyEnv, notice, sessionId, sessionRevision: 0 }
+    const outcome = { seq: 2, generation: host.manager.capture(), config: host.value(), ref: backup.apiKeyEnv, notice, sessionId, sessionRevision: host.manager.captureSession(sessionId).revision }
     host.manager.settle(outcome)
     expect(host.manager.sessionAccount(sessionId)).toMatchObject({ ref: backup.apiKeyEnv, notice })
     expect(host.manager.sessionAccount('another-session').ref).toBe(primary.apiKeyEnv)
+    const pendingRevision = host.manager.captureSession(sessionId).revision
     host.manager.selectSession(sessionId, primary.apiKeyEnv)
-    host.manager.settle({ ...outcome, seq: 3 })
+    host.manager.settle({ ...outcome, seq: 3, sessionRevision: pendingRevision })
     expect(host.manager.sessionAccount(sessionId).ref).toBe(primary.apiKeyEnv)
     expect(host.value().apiKeyEnv).toBe(primary.apiKeyEnv)
     expect(host.value().accounts).toEqual([primary, backup])
     expect(host.settings.mutate).not.toHaveBeenCalled()
+  })
+
+  it('keeps a pending fallback valid when a session is removed', () => {
+    const host = accountHarness({ accounts: [primary, backup], apiKeyEnv: primary.apiKeyEnv, autoSwitch: true })
+    const generation = host.manager.capture()
+    const sessionRevision = host.manager.captureSession('session-a').revision
+    host.manager.selectSession('session-b', backup.apiKeyEnv)
+    host.manager.removeSession('session-b')
+    const notice = { fromRef: primary.apiKeyEnv, toRef: backup.apiKeyEnv, reason: 'quota' as const, at: Date.now() }
+
+    host.manager.settle({ seq: 1, generation, config: host.value(), ref: backup.apiKeyEnv, notice,
+      sessionId: 'session-a', sessionRevision })
+
+    expect(host.manager.sessionAccount('session-a')).toMatchObject({ ref: backup.apiKeyEnv, notice })
+    expect(host.manager.sessionAccount('session-b').ref).toBe(primary.apiKeyEnv)
+  })
+
+  it('ignores pending outcomes from a removed session even if its ID is reused', () => {
+    const host = accountHarness({ accounts: [primary, backup], apiKeyEnv: primary.apiKeyEnv, autoSwitch: true })
+    const generation = host.manager.capture()
+    const sessionId = 'session-a'
+    const sessionRevision = host.manager.captureSession(sessionId).revision
+    const notice = { fromRef: primary.apiKeyEnv, toRef: backup.apiKeyEnv, reason: 'quota' as const, at: Date.now() }
+    const outcome = { seq: 1, generation, config: host.value(), ref: backup.apiKeyEnv, notice, sessionId, sessionRevision }
+
+    host.manager.removeSession(sessionId)
+    host.manager.settle(outcome)
+    expect(host.manager.sessionAccount(sessionId).ref).toBe(primary.apiKeyEnv)
+
+    const freshRevision = host.manager.captureSession(sessionId).revision
+    host.manager.settle(outcome)
+    expect(host.manager.sessionAccount(sessionId).ref).toBe(primary.apiKeyEnv)
+    host.manager.settle({ ...outcome, seq: 2, sessionRevision: freshRevision })
+    expect(host.manager.sessionAccount(sessionId)).toMatchObject({ ref: backup.apiKeyEnv, notice })
   })
 
   it('tries the manually selected second account, then scans the configured order', async () => {
@@ -638,7 +673,7 @@ describe('serialized account commands and primary selection', () => {
     const adapter = new OpencodeGoAdapter({
       config: host.value, resolveApiKey: async config => config.apiKeyEnv,
       accountGeneration: () => host.manager.capture(),
-      sessionAccount: (id, config) => host.manager.sessionAccount(id, config),
+      sessionAccount: (id, config) => host.manager.captureSession(id, config),
       onAccountSettled: event => host.manager.settle(event),
     })
     const request = requestOf({ sessionId: 'session-a' as GenerateOptions['sessionId'] })
@@ -687,7 +722,7 @@ describe('serialized account commands and primary selection', () => {
     const adapter = new OpencodeGoAdapter({
       config: host.value, resolveApiKey: async config => config.apiKeyEnv,
       accountGeneration: () => host.manager.capture(), onAccountSettled: event => host.manager.settle(event),
-      sessionAccount: (id, config) => host.manager.sessionAccount(id, config),
+      sessionAccount: (id, config) => host.manager.captureSession(id, config),
     })
     try {
       const chunks = await drain(adapter.stream(requestOf({ sessionId: 'session-a' as GenerateOptions['sessionId'] })))

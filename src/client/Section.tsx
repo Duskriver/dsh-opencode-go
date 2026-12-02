@@ -20,7 +20,7 @@ import {
   useHostScheme,
   themeStyle,
 } from './presentation.ts'
-import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { Fragment, useEffect, useMemo, useRef, useState } from 'react'
 import type {
   GoAccountsActions,
   GoAccountsState,
@@ -75,7 +75,6 @@ import {
   estimateModelQuota,
   isFreePrice,
   QUOTA_WORKLOAD_PROFILES,
-  type ModelQuotaEstimate,
   type QuotaWorkloadProfile,
 } from '../quota-estimate.ts'
 import { resolveModelMultiplierBadge, useScheduledTransitionClock } from './quota-badge.ts'

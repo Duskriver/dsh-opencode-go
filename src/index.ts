@@ -182,7 +182,7 @@ export function apply(ctx: Context, raw?: OpencodeGoConfig | LiveConfig): void {
     config: () => current(),
     resolveApiKey,
     accountGeneration: () => accountManager.capture(),
-    sessionAccount: (sessionId: string, config: OpencodeGoConfig) => accountManager.sessionAccount(sessionId, config),
+    sessionAccount: (sessionId: string, config: OpencodeGoConfig) => accountManager.captureSession(sessionId, config),
     nextCallSequence: () => ++callSequence,
     onAccountSettled: (event: import('./adapter.ts').GoAccountSettlement) => { accountManager.settle(event) },
     imageAccess: {
