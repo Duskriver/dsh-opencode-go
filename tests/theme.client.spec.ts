@@ -396,3 +396,41 @@ describe('model split-pane scroll contract', () => {
     expect(settingsPagesCss).not.toContain('container-type: size')
   })
 })
+
+/**
+ * The Host caps the history dialog at min(380px, 100%) on every viewport, so a
+ * viewport breakpoint can never widen it; with four columns every KPI value
+ * ellipsized on a desktop (#132). The dialog must answer to its own inline size.
+ */
+describe('history dialog KPI grid (#132)', () => {
+  const analyticsCss = readFileSync(new URL('../src/client/AnalyticsDialog.module.css', import.meta.url), 'utf8')
+
+  function containerBlock(maxWidth: number): string | null {
+    const start = analyticsCss.indexOf(`@container (max-width: ${maxWidth}px)`)
+    if (start === -1) return null
+    const open = analyticsCss.indexOf('{', start)
+    let depth = 0
+    for (let index = open; index < analyticsCss.length; index += 1) {
+      if (analyticsCss[index] === '{') depth += 1
+      else if (analyticsCss[index] === '}') {
+        depth -= 1
+        if (depth === 0) return analyticsCss.slice(open + 1, index)
+      }
+    }
+    return null
+  }
+
+  it('measures the dialog itself instead of the window', () => {
+    const shell = analyticsCss.match(/(?:^|\n)\.shell\s*\{([^}]*)\}/)
+    expect(shell, '.shell rule must exist').not.toBeNull()
+    expect(shell![1], '.shell must be an inline-size container for the dashboard').toMatch(/container-type:\s*inline-size/)
+  })
+
+  it('folds the totals into two rows instead of ellipsizing every value', () => {
+    const block = containerBlock(560)
+    expect(block, 'the dialog must declare a 560px container query').not.toBeNull()
+    expect(block).toMatch(/\.kpis\s*\{[^}]*grid-template-columns:\s*repeat\(2,\s*minmax\(0,\s*1fr\)\)/)
+    expect(block).toMatch(/\.kpis strong\s*\{[^}]*font-size:\s*28px/)
+    expect(block, 'a dialog-sized rule must not depend on the viewport').not.toMatch(/\d+(?:\.\d+)?vw/)
+  })
+})

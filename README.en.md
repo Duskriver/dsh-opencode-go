@@ -37,19 +37,19 @@ Requires DSH `0.2.1-rc.5` or later. See [development](docs/development.md) for t
 
 ### 1. Install the plugin
 
-> 💡 **Release note**: The current repository release is **`0.5.3`** (adds per-conversation main accounts, a sidebar quota picker and refreshed settings copy). If npm has not synced the latest build yet, prefer **Option A** below using the tracked [`dsh-opencode-go-0.5.3.tgz`](dsh-opencode-go-0.5.3.tgz) at the repository root.
+> 💡 **Release note**: The repository carries the **`0.5.4` release**: a native DSH Go console plus a resident quota line above the composer (account + `5h xx% · W xx% · M xx%`, auto-refreshed), including the fix for quota not loading after the first account switch. The package is the tracked [`dsh-opencode-go-0.5.4.tgz`](dsh-opencode-go-0.5.4.tgz) at the repository root.
 
 #### Option A: Manual install from the tracked `.tgz` tarball (recommended for latest release / DS Bot & Desktop)
 
-1. **Download the `.tgz` package**: Download [`dsh-opencode-go-0.5.3.tgz`](dsh-opencode-go-0.5.3.tgz) ([direct raw link](https://github.com/Duskriver/dsh-opencode-go/raw/main/dsh-opencode-go-0.5.3.tgz)) to a space-free local folder (e.g. `~/Downloads/dsh-opencode-go-0.5.3.tgz`). If you cloned this repo, the tarball is already in the root directory.
+1. **Download the `.tgz` package**: Download [`dsh-opencode-go-0.5.4.tgz`](dsh-opencode-go-0.5.4.tgz) ([direct raw link](https://github.com/Duskriver/dsh-opencode-go/raw/main/dsh-opencode-go-0.5.4.tgz)) to a space-free local folder (e.g. `~/Downloads/dsh-opencode-go-0.5.4.tgz`). If you cloned this repo, the tarball is already in the root directory.
 2. **Install via DSH / DS Bot UI**: Go to **Plugins → Add plugin** (remove any older `dsh-opencode-go` entry first — your saved keys and settings are preserved), paste the full local path to the `.tgz` file, click **Install → Enable now**, and **fully restart** the desktop app or `dsh web`.
 3. **Or install via CLI**:
    ```sh
    # Web profile (replace with your local .tgz path)
-   dsh plugin --profile web add ./dsh-opencode-go-0.5.3.tgz
+   dsh plugin --profile web add ./dsh-opencode-go-0.5.4.tgz
 
    # Headless profile
-   dsh plugin --profile headless add ./dsh-opencode-go-0.5.3.tgz
+   dsh plugin --profile headless add ./dsh-opencode-go-0.5.4.tgz
    ```
    *See the [advanced guide](docs/advanced.en.md#manual-installation-and-offline-updates-tgz) for troubleshooting `ERR_PNPM_MISSING_TARBALL_INTEGRITY` and offline updates.*
 
@@ -62,10 +62,26 @@ Requires DSH `0.2.1-rc.5` or later. See [development](docs/development.md) for t
 
 ### 2. First-time setup
 
-1. After restarting, open **Settings → OpenCode Go** and verify the version reads `0.5.3`.
+1. After restarting, open **Settings → OpenCode Go** and verify the version reads `0.5.4`.
 2. Under **Accounts**, click **Add account**, enter a name and your OpenCode Go API key, and select your **Subscription plan** (for display-only request-count estimates).
 3. *(Optional)* Under **Overview**, enable **Sidebar entry** to add the hand-drawn `go` row to DSH's sidebar and unlock the full 7-tab console.
 4. Select any model under **DSH OpenCode Go** in a conversation and check live usage right beside the composer.
+
+## 📱 DSH Go app (0.5.4)
+
+In the DSH Go **native** UI:
+
+- A compact line **`account 5h xx% · W xx% · M xx%`** is kept above the composer (account name plus the three quota windows, on by default; separators tighten automatically when 100% values would exceed 24 characters); tap it to open the native console. The line uses the plugin's own transparent monochrome mark (native secondary-icon look).
+- The **Go console** capsule is kept as the management entry and fallback for older apps. It opens the same native page:
+  - **Quota**: the default/session account's 5-hour, weekly and monthly used percentages, relative reset times, warning/rate-limit states and refresh. The console refreshes every 60 seconds while open and reads the new account immediately after a switch or removal.
+  - **Accounts**: current-account dropdown, plan, auto-failover; add/remove account live in collapsed sections.
+  - **Models**: search, paginated multi-select switches (8 per page), previous/next, enable/disable all, refresh catalog.
+  - The three areas are tabs so the page stays compact; actionable list rows are gone, so a `>` no longer implies the wrong interaction.
+- The native settings form gains **Keep the Go quota above the composer** (on by default). Turning it off hides only the composer line; the console capsule and the Web usage pill are unaffected.
+
+The API-key field is **plain text** (DSH Go views have no password input). The key is written to the host credential service on submit and immediately cleared; it is never echoed back or logged. The native settings page hides Web-only appearance/style fields and the fields now managed by the console, while the full DSH Go **Web mode** keeps the complete desktop-like UI. Requires the local engine + dsh-go bridge; SSH/relay hosts fall back to the Web entry.
+
+Install 0.5.4: download [`dsh-opencode-go-0.5.4.tgz`](dsh-opencode-go-0.5.4.tgz) and use **Plugins → Add plugin → local path** in DSH Go.
 
 > **Single Save gesture**: Only **Advanced settings** (gateway URLs, proxy, timeouts, and image budgets) require clicking **Save**; every other toggle and option applies immediately.
 
@@ -228,7 +244,7 @@ Per repository policy, every change touching packed files updates the single tra
 <details>
 <summary><strong>Q: Why does installing by package name still give an older version (e.g. 0.4.0) or a collapsed settings panel in DS Bot?</strong></summary>
 
-The npm registry may lag behind the repository. Download [`dsh-opencode-go-0.5.3.tgz`](dsh-opencode-go-0.5.3.tgz) locally, remove the older `dsh-opencode-go` entry (saved keys and settings remain intact), install from the local `.tgz` path, and fully restart DS Bot / DSH. See [manual installation and offline updates](docs/advanced.en.md#manual-installation-and-offline-updates-tgz).
+The npm registry may lag behind the repository. Download [`dsh-opencode-go-0.5.4.tgz`](dsh-opencode-go-0.5.4.tgz) locally, remove the older `dsh-opencode-go` entry (saved keys and settings remain intact), install from the local `.tgz` path, and fully restart DS Bot / DSH. See [manual installation and offline updates](docs/advanced.en.md#manual-installation-and-offline-updates-tgz).
 </details>
 
 <details>
@@ -275,7 +291,7 @@ Dispatching many parallel subagents on the same provider/model with a single acc
 
 ```sh
 dsh plugin --profile web remove dsh-opencode-go
-dsh plugin --profile web add /path/to/dsh-opencode-go-0.5.3.tgz
+dsh plugin --profile web add /path/to/dsh-opencode-go-0.5.4.tgz
 ```
 
 *In DS Bot / DSH Desktop UI, remove the old plugin entry, add the local `.tgz` path, enable it, and fully quit and reopen the app.*

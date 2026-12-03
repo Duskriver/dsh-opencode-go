@@ -760,8 +760,9 @@ describe("Loader composition", () => {
 
 describe('profile forms and live configuration', () => {
   it('normalizes old profiles to badge appearance with sidebar quota disabled and validates saved choices', () => {
-    expect(DEFAULT_CONFIG).toMatchObject({ showSidebarQuota: false, usagePillStyle: 'badge', usagePillBorder: true })
-    expect(normalizeConfig()).toMatchObject({ showSidebarQuota: false, usagePillStyle: 'badge', usagePillBorder: true })
+    expect(DEFAULT_CONFIG).toMatchObject({ showSidebarQuota: false, showComposerQuota: true, usagePillStyle: 'badge', usagePillBorder: true })
+    expect(normalizeConfig()).toMatchObject({ showSidebarQuota: false, showComposerQuota: true, usagePillStyle: 'badge', usagePillBorder: true })
+    expect(normalizeConfig({ showComposerQuota: false })).toMatchObject({ showComposerQuota: false })
     expect(normalizeConfig({ showSidebarQuota: true, usagePillStyle: 'concentric', usagePillBorder: false }))
       .toMatchObject({ showSidebarQuota: true, usagePillStyle: 'concentric', usagePillBorder: false })
     expect(normalizeConfig({ showSidebarQuota: true, usagePillStyle: 'plain' as never }))

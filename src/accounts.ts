@@ -160,7 +160,7 @@ export class GoAccountManager {
     return { ...row, value: row.value as AccountSettings }
   }
 
-  private async write(connection: Connection, patch: Partial<AccountSettings>): Promise<SettingsWriteResult> {
+  private async write(connection: Connection, patch: Record<string, unknown>): Promise<SettingsWriteResult> {
     const row = this.read(connection)
     await connection.settings.mutate(row.ns, Object.entries(patch).map(([field, value]) => ({ op: 'set' as const, path: [field], value })), row.revision)
     this.settingsGeneration++
@@ -175,6 +175,23 @@ export class GoAccountManager {
       try { return await this.executeCommand(connection, command) }
       catch {
         this.logger.warn('llm-opencode-go: account command failed; reload settings and retry')
+        return 'unknown'
+      }
+    })
+  }
+
+  /**
+   * Write one or more profile fields on the same serialized lane as account
+   * commands. Used by native surfaces that manage settings the Web UI owns in
+   * its own form (model visibility, auto-switch, ...).
+   */
+  updateProfile(patch: Record<string, unknown>): Promise<SettingsWriteResult> {
+    const connection = this.connection
+    return this.enqueue(async () => {
+      if (!connection || this.connection !== connection) return 'rejected'
+      try { return await this.write(connection, patch) }
+      catch {
+        this.logger.warn('llm-opencode-go: profile update failed; reload settings and retry')
         return 'unknown'
       }
     })
@@ -441,7 +458,7 @@ export class GoUsageService extends TypertRemoteService {
       const lastSwitch = this.options.lastSwitch?.()
       if (lastSwitch && error instanceof RemoteError && error.code === 'opencode-go/usage-unavailable') {
         throw new RemoteError('opencode-go/usage-unavailable', error.message,
-          { ...error.details as { retryable: boolean; retainPrevious: boolean; source?: string }, lastSwitch }, { cause: error })
+          { ...(error as RemoteError<'opencode-go/usage-unavailable'>).details, lastSwitch }, { cause: error })
       }
       throw error
     }
@@ -471,13 +488,13 @@ export class GoUsageService extends TypertRemoteService {
       const missing = error instanceof Error && 'code' in error && error.code === 'MISSING_CREDENTIAL'
       throw new RemoteError('opencode-go/usage-unavailable', missing
         ? 'OpenCode Go API key is not configured' : 'Could not resolve the OpenCode Go API key', {
-        retryable: !missing, retainPrevious: false,
+        retryable: !missing, retainPrevious: false, ...(missing ? { missingCredential: true } : {}),
       }, { cause: error })
     }
     if (!key) {
       this.identities.delete(identityKey)
       throw new RemoteError('opencode-go/usage-unavailable', 'OpenCode Go API key is not configured', {
-        retryable: false, retainPrevious: false,
+        retryable: false, retainPrevious: false, missingCredential: true,
       })
     }
     let identity = this.identities.get(identityKey)

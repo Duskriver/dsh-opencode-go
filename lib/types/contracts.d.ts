@@ -192,6 +192,8 @@ export interface OpencodeGoConfig {
     usageDisplay: UsageDisplayMode;
     /** Show quota in the sidebar independently of the selected conversation model. */
     showSidebarQuota: boolean;
+    /** Keep the compact Go quota line above the DSH Go native composer. Native-only. */
+    showComposerQuota: boolean;
     /** Show per-model quota consumption multipliers in the conversation model picker. */
     showModelMultiplier: boolean;
     /** Appearance of the conversation input's quota trigger. */
@@ -374,6 +376,7 @@ declare module '@deepseek-ai/dsh-typert-protocol' {
         'opencode-go/usage-unavailable': {
             readonly retryable: boolean;
             readonly retainPrevious: boolean;
+            readonly missingCredential?: true;
             readonly source?: string;
             readonly lastSwitch?: GoAccountSwitch;
         };

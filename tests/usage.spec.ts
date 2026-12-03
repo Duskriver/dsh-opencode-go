@@ -203,7 +203,8 @@ describe("official quota RPC", () => {
     expect(requests - count).toBe(1)
     credentialError = true
     await expect(read()).rejects.toMatchObject({ code: 'opencode-go/usage-unavailable',
-      message: 'OpenCode Go API key is not configured', details: { retainPrevious: false, retryable: false } })
+      message: 'OpenCode Go API key is not configured',
+      details: { retainPrevious: false, retryable: false, missingCredential: true } })
     expect(JSON.stringify([first, second, other, failed, changed])).not.toMatch(/private-account|private account/)
   })
 

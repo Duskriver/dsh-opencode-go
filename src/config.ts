@@ -60,6 +60,10 @@ const fields = {
   sidebarEntry: z.boolean().default(false),
   usageDisplay: z.union(USAGE_DISPLAY_MODES.map(mode => z.const(mode))).default(DEFAULT_USAGE_DISPLAY),
   showSidebarQuota: z.boolean().default(false),
+  // Native-only: the DSH Go composer strip. Localized descriptions are accepted by
+  // the runtime but the installed schemastery type still declares string only.
+  showComposerQuota: z.boolean().default(true)
+    .description({ zh: '额度在输入框常驻显示', en: 'Keep the Go quota above the composer' } as never),
   showModelMultiplier: z.boolean().default(DEFAULT_SHOW_MODEL_MULTIPLIER),
   usagePillStyle: z.union([...USAGE_PILL_STYLES, LEGACY_USAGE_PILL_STYLE].map(style => z.const(style)))
     .default(DEFAULT_USAGE_PILL_STYLE) as unknown as z<UsagePillStyle>,
@@ -125,8 +129,27 @@ export function normalizeConfig(value: Partial<OpencodeGoConfig> = {}): Opencode
 /** The Loader retains these references when profile fields change. */
 export type LiveConfig = { [K in keyof OpencodeGoConfig]-?: { get(): OpencodeGoConfig[K] } }
 
+/**
+ * Fields the DSH Go native form hides because the native console owns them or
+ * they only affect the DSH Web UI. Hiding is schema metadata only: the custom
+ * Web settings section (configure({ auto: false })) keeps its own controls and
+ * the live values are unchanged. The Web page in DSH Go (full Web mode) still
+ * has every Web control.
+ */
+const DSH_GO_HIDDEN_FIELDS = new Set<keyof typeof fields>([
+  // Presentation / Web-only switches: no meaning in the native console.
+  'sidebarEntry', 'usageDisplay', 'showSidebarQuota', 'showModelMultiplier',
+  'usagePillStyle', 'usagePillBorder', 'appearanceTheme',
+  // Managed by the native console page instead of the native settings form.
+  'accounts', 'autoSwitch', 'modelVisibility',
+  // Advanced Web-only editors; Web mode keeps the full settings page.
+  'modelLimits', 'retryPolicy',
+])
+
 export const Config = z.object(Object.fromEntries(
-  Object.entries(fields).map(([key, schema]) => [key, schema.volatile()]),
+  Object.entries(fields).map(([key, schema]) => [key,
+    (DSH_GO_HIDDEN_FIELDS.has(key as keyof typeof fields) ? schema.hidden() : schema).volatile(),
+  ]),
 )) as z<Partial<OpencodeGoConfig>, LiveConfig>
 
 /** Keep the Loader's references: reparsing them would detach live updates. */

@@ -1,8 +1,8 @@
 {
   "name": "dsh-opencode-go",
-  "version": "0.5.3",
+  "version": "0.5.4",
   "description": "OpenCode Go model provider and settings UI for DeepSeek Harness",
-  "icon": "assets/icon.svg",
+  "icon": "assets/icon.png",
   "type": "module",
   "license": "MIT",
   "repository": {
@@ -32,6 +32,7 @@
   },
   "files": [
     "assets/icon.svg",
+    "assets/icon.png",
     "lib",
     "cordis.patch.yml",
     "THIRD_PARTY_NOTICES.md",
@@ -55,6 +56,45 @@
         "@deepseek-ai/dsh-client-ui-model-selection"
       ],
       "platform": "web"
+    }
+  },
+  "dshGo": {
+    "v": 1,
+    "title": "OpenCode Go",
+    "contributes": {
+      "composer.actions": [
+        {
+          "id": "open-go-console",
+          "label": {
+            "zh": "Go 控制台",
+            "en": "Go console"
+          },
+          "icon": "settings",
+          "effect": {
+            "type": "open",
+            "page": "panel:go-console"
+          }
+        }
+      ],
+      "composer.strip": [
+        {
+          "id": "go-quota",
+          "panel": "go-console"
+        }
+      ],
+      "panels": [
+        {
+          "id": "go-console",
+          "title": {
+            "zh": "OpenCode Go",
+            "en": "OpenCode Go"
+          },
+          "icon": "wallet",
+          "placement": [
+            "features"
+          ]
+        }
+      ]
     }
   },
   "scripts": {

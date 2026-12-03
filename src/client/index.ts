@@ -27,6 +27,7 @@ import { GoPage } from './pages/Page.tsx'
 import { setPageTab } from './pages/nav.ts'
 import type { PageInjected, PageReaders, PageTab } from './pages/types.ts'
 import { PAGE_PANEL_ID, PAGE_SIDEBAR_ORDER, SETTINGS_SECTION_ID, type GoLayoutService } from './host-slots.ts'
+import { isDshGoIslandContext, watchDshGoIsland } from './dsh-go-context.ts'
 import { installSettingsNavIcon } from './settings-nav-icon.tsx'
 import { ModelLabel } from './ModelLabel.tsx'
 import { createSharedModelCatalog, type SharedModelCatalog } from './model-catalog-store.ts'
@@ -189,13 +190,25 @@ function mountSettings(ctx: ClientContext, scope: ConfigForm<OpencodeGoSettings>
     return () => { dispose() }
   }, 'llm-opencode-go: pushed credential invalidations')
 
-  ctx.slots.inject('settings.section', () => ctx.slots.register({
-    name: 'settings.section',
-    id: SETTINGS_SECTION_ID,
-    order: 20,
-    label: () => t('nav'),
-    inject: injected,
-  }, OpencodeGoSection))
+  // The DSH Go native app has its own console (accounts, keys, models). Hide
+  // the Web settings section inside its islands so the native settings page is
+  // the only settings surface; full Web mode (no island marker) keeps it.
+  if (!isDshGoIslandContext()) {
+    let disposeSection: (() => void) | undefined
+    disposeSection = ctx.slots.inject('settings.section', () => ctx.slots.register({
+      name: 'settings.section',
+      id: SETTINGS_SECTION_ID,
+      order: 20,
+      label: () => t('nav'),
+      inject: injected,
+    }, OpencodeGoSection))
+    const stopIslandWatch = watchDshGoIsland(() => {
+      const dispose = disposeSection
+      disposeSection = undefined
+      dispose?.()
+    })
+    ctx.effect(() => () => stopIslandWatch())
+  }
 }
 
 /**
@@ -274,7 +287,10 @@ function registerSidebarPage(
   // `slotReady` and the setting are two independent gates: the host may declare
   // the list slot at any time, and the reader may flip the switch at any time.
   // Either one going away withdraws the pair.
+  const stopIslandWatch = watchDshGoIsland(() => { teardown() })
+  ctx.effect(() => () => stopIslandWatch())
   const sync = (): void => {
+    if (isDshGoIslandContext()) { teardown(); return }
     if (readSettings.getSnapshot().value?.sidebarEntry !== true) { teardown(); return }
     if (!slotReady || disposePair !== undefined) return
     const disposeMain = ctx.slots.register({
@@ -435,7 +451,25 @@ export function registerUsagePill(
   readModels?: () => Promise<GoModelCatalog>,
   catalog?: SharedModelCatalog,
 ): void {
+  // DSH Go renders the Web half only inside islands for its native UI. The
+  // native console owns quota/accounts/models there; keep the desktop pill and
+  // sidebar card out of those islands, while full Web mode (no island marker)
+  // keeps them.
+  if (isDshGoIslandContext()) return
   ctx.inject(['remote.opencodeGoUsage'], ready => {
+    let nativeSurface = false
+    let disposeFooter: (() => void) | undefined
+    let disposePill: (() => void) | undefined
+    const dropNativeSlots = (): void => {
+      const footer = disposeFooter
+      const pill = disposePill
+      disposeFooter = undefined
+      disposePill = undefined
+      footer?.()
+      pill?.()
+    }
+    const stopNativeWatch = watchDshGoIsland(() => { nativeSurface = true; dropNativeSlots() })
+    ready.effect(() => () => stopNativeWatch())
     const activeConversation = createSnapshotStore<{ id: string; account?: GoSessionAccount } | undefined>(undefined, { flush: 'sync' })
     const mountedComposers = new Map<object, { id: string; account?: GoSessionAccount }>()
     const publishConversation = () => activeConversation.set([...mountedComposers.values()].at(-1))
@@ -570,17 +604,29 @@ export function registerUsagePill(
       getLocale: () => ready.locale.getLocale().active,
       t: (key: string, params?: Record<string, unknown>) => translate(key as OpencodeGoKey, params),
     })
-    ready.slots.inject('sidebar.footer.action', () => ready.slots.register({
-      name: 'sidebar.footer.action', id: 'opencode-go-sidebar-quota', order: 1000,
-      inject: () => ({ ...usageProps(), readAccountUsage, activeConversation }),
-    }, SidebarQuota))
+    ready.slots.inject('sidebar.footer.action', () => {
+      if (nativeSurface) return () => {}
+      const dispose = ready.slots.register({
+        name: 'sidebar.footer.action', id: 'opencode-go-sidebar-quota', order: 1000,
+        inject: () => ({ ...usageProps(), readAccountUsage, activeConversation }),
+      }, SidebarQuota)
+      if (nativeSurface) { dispose(); return () => {} }
+      disposeFooter = dispose
+      return () => { if (disposeFooter === dispose) disposeFooter = undefined; dispose() }
+    })
     // The session id and the composer slot contract are already available at
     // registration; only the model-directory service is read from this scope.
     ready.inject(['modelDirectories'], scope => {
-      scope.slots.inject('conversation.input.right', () => scope.slots.register({
-        name: 'conversation.input.right', id: 'opencode-go-usage', order: 1000,
-        inject: sessionId => ({ ...usageProps(), sessionId: String(sessionId), directory: scope.modelDirectories.directoryFor(sessionId as SessionId).store }),
-      }, ConversationUsage))
+      scope.slots.inject('conversation.input.right', () => {
+        if (nativeSurface) return () => {}
+        const dispose = scope.slots.register({
+          name: 'conversation.input.right', id: 'opencode-go-usage', order: 1000,
+          inject: sessionId => ({ ...usageProps(), sessionId: String(sessionId), directory: scope.modelDirectories.directoryFor(sessionId as SessionId).store }),
+        }, ConversationUsage)
+        if (nativeSurface) { dispose(); return () => {} }
+        disposePill = dispose
+        return () => { if (disposePill === dispose) disposePill = undefined; dispose() }
+      })
     })
   })
 }

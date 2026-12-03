@@ -116,7 +116,10 @@ describe('page brand mark', () => {
 })
 
 describe('package icon', () => {
-  // The Host renders this file through an <img>, never as inline markup.
+  // The Host renders the manifest icon (PNG) through an <img>; DSH Go's native
+  // plugin avatar accepts data:image/png but not data:image/svg+xml. The SVG
+  // remains the source artwork and is checked for its geometry below.
+  const png = readFileSync(resolve('assets/icon.png'))
   const source = readFileSync(resolve('assets/icon.svg'), 'utf8')
   const root = new DOMParser().parseFromString(source, 'image/svg+xml').documentElement
   const attrs = (element: Element | null) =>
@@ -132,10 +135,12 @@ describe('package icon', () => {
 
   it('is the manifest icon, ships in the package and stays under the Host size cap', () => {
     const pkg = JSON.parse(readFileSync(resolve('package.json'), 'utf8'))
-    expect(pkg.icon).toBe('assets/icon.svg')
+    expect(pkg.icon).toBe('assets/icon.png')
+    expect(pkg.files).toContain('assets/icon.png')
     expect(pkg.files).toContain('assets/icon.svg')
-    // The Host refuses to read an icon larger than 256 KiB.
-    expect(Buffer.byteLength(source, 'utf8')).toBeLessThanOrEqual(256 * 1024)
+    // DSH Go's PluginAvatar accepts data:image/png; the Host caps icons at 256 KiB.
+    expect(png.subarray(0, 8).toString('hex')).toBe('89504e470d0a1a0a')
+    expect(Buffer.byteLength(png)).toBeLessThanOrEqual(256 * 1024)
   })
 
   it('maps the 24-unit sidebar mark across the 36-unit image canvas without double padding', () => {

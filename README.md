@@ -37,19 +37,19 @@
 
 ### 1. 安装插件
 
-> 💡 **版本提示**：当前仓库最新版本为 **`0.5.3`**（含会话主力、左侧额度切换和设置文案更新）。若 npm 源尚未同步最新版，建议优先使用下方 **方式 A** 安装仓库根目录附带的 [`dsh-opencode-go-0.5.3.tgz`](dsh-opencode-go-0.5.3.tgz)。
+> 💡 **版本提示**：当前仓库是 **`0.5.4` 正式版**：DSH Go 原生端新增「Go 控制台」统一页与输入框上方常驻额度条（账号 + `5h xx% · 周 xx% · 月 xx%`，自动刷新），并修复首次切号后额度不自动加载的问题。安装包就是仓库根目录的 [`dsh-opencode-go-0.5.4.tgz`](dsh-opencode-go-0.5.4.tgz)。
 
 #### 方式 A：通过 `.tgz` 离线包安装（获取最新版本 / DS Bot 与桌面端推荐）
 
-1. **下载安装包**：下载仓库根目录的 [`dsh-opencode-go-0.5.3.tgz`](dsh-opencode-go-0.5.3.tgz)（[Raw 直链](https://github.com/Duskriver/dsh-opencode-go/raw/main/dsh-opencode-go-0.5.3.tgz)）至无空格本地路径（如 `~/Downloads/dsh-opencode-go-0.5.3.tgz`）。若已 `git clone` 仓库，根目录已自带该文件。
+1. **下载安装包**：下载仓库根目录的 [`dsh-opencode-go-0.5.4.tgz`](dsh-opencode-go-0.5.4.tgz)（[Raw 直链](https://github.com/Duskriver/dsh-opencode-go/raw/main/dsh-opencode-go-0.5.4.tgz)）至无空格本地路径（如 `~/Downloads/dsh-opencode-go-0.5.4.tgz`）。若已 `git clone` 仓库，根目录已自带该文件。
 2. **图形界面安装**：打开 DSH（Web / Desktop）或 **DS Bot** → **插件 → 添加插件**（若已装旧版建议先移除，已保存的 API Key 与配置会保留），填入本地 `.tgz` 完整绝对路径，点击 **安装** → **立即启用**，随后**彻底重启客户端或 `dsh web`**。
 3. **命令行安装**：
    ```sh
    # Web profile（请替换为实际的本地 .tgz 路径）
-   dsh plugin --profile web add ./dsh-opencode-go-0.5.3.tgz
+   dsh plugin --profile web add ./dsh-opencode-go-0.5.4.tgz
 
    # Headless profile
-   dsh plugin --profile headless add ./dsh-opencode-go-0.5.3.tgz
+   dsh plugin --profile headless add ./dsh-opencode-go-0.5.4.tgz
    ```
    *更多离线升级与 `ERR_PNPM_MISSING_TARBALL_INTEGRITY` 排查细节见[高级使用指南](docs/advanced.md#手动安装与离线升级tgz)。*
 
@@ -62,10 +62,28 @@
 
 ### 2. 首次配置
 
-1. 重启后打开 **设置 → OpenCode Go**，确认版本为 `0.5.3`。
+1. 重启后打开 **设置 → OpenCode Go**，确认版本为 `0.5.4`。
 2. 在 **账号** 中点击 **添加账号**，填写名称与 OpenCode Go API Key，并按实际订阅选择**套餐档位**（用于界面换算模型调用次数）。
 3. *（可选）* 在 **概览** 中打开 **侧边栏入口**，即可在 DSH 左侧栏通过手绘 `go` 图标直达完整 7 子页控制台。
 4. 在任意对话的模型选择器中选用 **DSH OpenCode Go** 下的模型，输入区下方即可看到实时用量胶囊。
+
+## 📱 DSH Go 手机端（0.5.4）
+
+在 DSH Go 的原生界面里：
+
+- 输入框上方常驻一行 **`账号 5h xx% · 周 xx% · 月 xx%`**（账号名 + 三个额度窗口的已用百分比，默认开启；100% 等长数值时自动收紧分隔符以适配 24 字上限）；点按它打开原生控制台。额度条图标使用插件自己的透明单色包标记（原生次级图标观感）。
+- 也可以点 **「Go 控制台」** 胶囊进入同一个原生页面（胶囊保留为管理入口和老 App 回退）：
+  - **额度**：默认/会话账号的 5 小时、每周、每月已用百分比、相对重置时间、80% 警告/限流提示和刷新；控制台打开期间每 60 秒自动刷新，切号/删除账号后立即读取新账号；
+  - **账号**：当前账号下拉切换、套餐、自动容灾；添加账号/删除当前账号收进折叠区；
+  - **模型**：搜索模型、每页 8 个模型的多选开关、上一页/下一页、全部开启/全部关闭、刷新目录。
+  - 三个功能区用页签收纳，账号/模型操作不再用带 `>` 的行，避免“点一下是切换还是展开”的歧义。
+- 原生设置页新增 **「额度在输入框常驻显示」** 开关（默认开启）：关闭后只隐藏输入框上方额度条，「Go 控制台」胶囊与网页版用量胶囊都不受影响。
+- API Key 输入框是**明文**（DSH Go 视图没有密码框）：Key 只在提交时写入主机凭据服务，成功后立即清空、不回显、不写日志；建议在私密环境输入。若希望避开明文输入，可继续使用网页版设置。
+- 原生设置页做了简化：Web 专属的外观/胶囊风格等字段、以及已由「Go 控制台」接管的账号/模型可见性字段不再显示；连接、代理、超时、图片限制等运行参数仍可在设置页修改。
+- DSH Go 的**完整网页版**（或桌面 DSH）保持原有的全部能力：用量胶囊、侧栏额度卡、设置页、7 页控制台、外观/风格设置都不受影响。
+- 需要 **本机引擎 + dsh-go bridge**；SSH / 中转主机暂时没有原生插槽，请从网页版入口使用。
+
+安装（0.5.4）：下载 [`dsh-opencode-go-0.5.4.tgz`](dsh-opencode-go-0.5.4.tgz)，在 DSH Go 的 **插件 → 添加插件 → 本地路径** 中选择该文件安装并启用，按提示重启引擎即可。
 
 > **单一保存手势**：只有 **高级设置**（网关地址、代理、超时、图片预算等）需要点击底部「保存」；其余开关、外观、套餐、模型可见性与容量改动均**即时生效**。
 
@@ -231,7 +249,7 @@ OpenCode Go 网关支持基于会话粘性的 Prompt Cache 复用。插件会将
 <details>
 <summary><strong>Q: 为什么按包名安装后版本仍是旧版（如 0.4.0），或在 DS Bot 中设置面板高度塌陷？</strong></summary>
 
-若 npm 仓库暂未同步最新源码，直接按包名 `dsh-opencode-go` 安装可能拿到旧版。请使用上文 **方式 A** 下载仓库根目录的 [`dsh-opencode-go-0.5.3.tgz`](dsh-opencode-go-0.5.3.tgz)，在插件列表移除旧版（不会清空已保存 Key 与设置）后通过本地 `.tgz` 路径重新安装启用，并**彻底退出重启客户端 / `dsh web`**。详见[手动安装与离线升级说明](docs/advanced.md#手动安装与离线升级tgz)。
+若 npm 仓库暂未同步最新源码，直接按包名 `dsh-opencode-go` 安装可能拿到旧版。请使用上文 **方式 A** 下载仓库根目录的 [`dsh-opencode-go-0.5.4.tgz`](dsh-opencode-go-0.5.4.tgz)，在插件列表移除旧版（不会清空已保存 Key 与设置）后通过本地 `.tgz` 路径重新安装启用，并**彻底退出重启客户端 / `dsh web`**。详见[手动安装与离线升级说明](docs/advanced.md#手动安装与离线升级tgz)。
 </details>
 
 <details>
@@ -283,11 +301,11 @@ Free 通道默认关闭，需在 **概览 → 启用免费通道** 显式开启�
 
 ### 通过 `.tgz` 离线升级（npm 未同步新版时推荐）
 
-下载最新 [`dsh-opencode-go-0.5.3.tgz`](dsh-opencode-go-0.5.3.tgz) 到本地，先移除旧包再安装本地路径（保留已存 Key 与配置）：
+下载最新 [`dsh-opencode-go-0.5.4.tgz`](dsh-opencode-go-0.5.4.tgz) 到本地，先移除旧包再安装本地路径（保留已存 Key 与配置）：
 
 ```sh
 dsh plugin --profile web remove dsh-opencode-go
-dsh plugin --profile web add /path/to/dsh-opencode-go-0.5.3.tgz
+dsh plugin --profile web add /path/to/dsh-opencode-go-0.5.4.tgz
 ```
 
 *图形界面用户可在 **插件** 页移除旧版后通过本地 `.tgz` 路径安装启用，操作完毕请彻底重启客户端或 `dsh web`。*
