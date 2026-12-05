@@ -12,8 +12,27 @@
  * Older hosts never declare the seat: `slots.inject` simply never calls the
  * factory, so nothing is registered and nothing changes there.
  */
-import type { ReactNode } from 'react';
+import { type ReactNode } from 'react';
 import type { Context as ClientContext } from '@deepseek-ai/cordis';
+/** Marks the one host provider card this plugin owns on the Models page. */
+export declare const SETTINGS_MODELS_CARD_MARKER = "data-opencode-go-models-card";
+/**
+ * The host paints its generic provider editor affordance (a secondary "Edit"
+ * button) in every Models row and has no declaration flag to opt out. This
+ * plugin's profile is its whole settings document, so that editor can only
+ * render the host's read-only "edit the config file" fallback — a dead end the
+ * user reached from a row that already carries the real entry. The rule hides
+ * that one control inside the card we own, identified through the host's own
+ * accessible label format, `"<Edit> <displayName> (<provider>)"`.
+ * @param displayName - the provider name the host prints in that label.
+ * @returns the stylesheet text; empty when the identity cannot be matched.
+ */
+export declare function settingsModelsEntryCss(displayName?: string): string;
+/**
+ * Install the card stylesheet once for the lifetime of the slot registration.
+ * @returns a cleanup that removes the stylesheet.
+ */
+export declare function installSettingsModelsEntryStyles(): () => void;
 /** Copy resolved at render time, so a locale switch needs no re-registration. */
 export interface SettingsModelsEntryCopy {
     readonly open: string;
