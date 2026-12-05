@@ -7,6 +7,7 @@
  */
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
+import { inflateSync } from 'node:zlib'
 import { cleanup, render } from '@testing-library/react'
 import { afterEach, describe, expect, it } from 'vitest'
 import { GO_ROW_GEOMETRY, GoLogo, GoMark, GoRowIcon } from '../src/client/GoMark.tsx'
@@ -15,6 +16,70 @@ afterEach(() => { cleanup() })
 
 /** The hand-drawn g outline + descender the sidebar row ships. */
 const HAND_DRAWN_GO = 'M12.15 4.25C6.45 3.45 2.5 6.8 2.5 11.85c0 4.92 3.3 7.95 8.02 7.95 1.17 0 2.3-.15 3.13-.55M10.52 14.25v5.55'
+
+/**
+ * Minimal 8-bit RGBA PNG decode. The package-icon contract is "brand colour on
+ * a transparent canvas" — the two surfaces that read this file (the Host's
+ * plugin list and DSH Go's native avatar) each need one half of it — so the
+ * test reads pixels instead of trusting the file name.
+ * @param bytes - PNG file bytes.
+ * @returns decoded dimensions and unfiltered RGBA pixels.
+ */
+function decodeRgbaPng(bytes: Buffer): { width: number; height: number; pixels: Buffer } {
+  let offset = 8
+  let width = 0
+  let height = 0
+  let colorType = 0
+  let bitDepth = 0
+  const data: Buffer[] = []
+  while (offset + 8 <= bytes.length) {
+    const length = bytes.readUInt32BE(offset)
+    const type = bytes.toString('ascii', offset + 4, offset + 8)
+    if (type === 'IHDR') {
+      width = bytes.readUInt32BE(offset + 8)
+      height = bytes.readUInt32BE(offset + 12)
+      bitDepth = bytes[offset + 16]!
+      colorType = bytes[offset + 17]!
+    } else if (type === 'IDAT') {
+      data.push(bytes.subarray(offset + 8, offset + 8 + length))
+    } else if (type === 'IEND') break
+    offset += 12 + length
+  }
+  if (bitDepth !== 8) throw new Error(`unsupported PNG bit depth ${bitDepth}`)
+  const channels = colorType === 6 ? 4 : colorType === 2 ? 3 : 0
+  if (channels === 0) throw new Error(`unsupported PNG colour type ${colorType}`)
+  const stride = width * channels
+  const raw = inflateSync(Buffer.concat(data))
+  const pixels = Buffer.alloc(height * stride)
+  let cursor = 0
+  for (let y = 0; y < height; y += 1) {
+    const filter = raw[cursor]!
+    cursor += 1
+    const source = raw.subarray(cursor, cursor + stride)
+    cursor += stride
+    const row = pixels.subarray(y * stride, (y + 1) * stride)
+    const previous = y === 0 ? Buffer.alloc(stride) : pixels.subarray((y - 1) * stride, y * stride)
+    for (let x = 0; x < stride; x += 1) {
+      const left = x >= channels ? row[x - channels]! : 0
+      const above = previous[x]!
+      const upperLeft = x >= channels ? previous[x - channels]! : 0
+      const value = source[x]!
+      if (filter === 0) row[x] = value
+      else if (filter === 1) row[x] = (value + left) & 0xff
+      else if (filter === 2) row[x] = (value + above) & 0xff
+      else if (filter === 3) row[x] = (value + ((left + above) >> 1)) & 0xff
+      else {
+        const estimate = left + above - upperLeft
+        const toLeft = Math.abs(estimate - left)
+        const toAbove = Math.abs(estimate - above)
+        const toUpperLeft = Math.abs(estimate - upperLeft)
+        const predictor = toLeft <= toAbove && toLeft <= toUpperLeft ? left : toAbove <= toUpperLeft ? above : upperLeft
+        row[x] = (value + predictor) & 0xff
+      }
+    }
+  }
+  return { width, height, pixels }
+}
 
 describe('sidebar row mark', () => {
   it('renders the hand-drawn go mark in a 24-unit box', () => {
@@ -141,6 +206,29 @@ describe('package icon', () => {
     // DSH Go's PluginAvatar accepts data:image/png; the Host caps icons at 256 KiB.
     expect(png.subarray(0, 8).toString('hex')).toBe('89504e470d0a1a0a')
     expect(Buffer.byteLength(png)).toBeLessThanOrEqual(256 * 1024)
+  })
+
+  it('keeps the brand colour on a transparent canvas for both icon surfaces', () => {
+    const decoded = decodeRgbaPng(png)
+    expect(decoded.width).toBe(512)
+    expect(decoded.height).toBe(512)
+    // DSH Go's native avatar draws the PNG as-is: a transparent corner keeps
+    // the dark tile out of the strip.
+    expect(decoded.pixels[3]).toBe(0)
+    let opaque = 0
+    let coloured = 0
+    for (let index = 0; index < decoded.pixels.length; index += 4) {
+      const red = decoded.pixels[index]!
+      const green = decoded.pixels[index + 1]!
+      const blue = decoded.pixels[index + 2]!
+      if (decoded.pixels[index + 3]! <= 16) continue
+      opaque += 1
+      if (Math.max(red, green, blue) - Math.min(red, green, blue) > 8) coloured += 1
+    }
+    // The Host paints this file in the plugin list; a flattened grey mark is
+    // the regression that shipped in 0.5.4.
+    expect(opaque).toBeGreaterThan(0)
+    expect(coloured / opaque).toBeGreaterThan(0.9)
   })
 
   it('maps the 24-unit sidebar mark across the 36-unit image canvas without double padding', () => {
