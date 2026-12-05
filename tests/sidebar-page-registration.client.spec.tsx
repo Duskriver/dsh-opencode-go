@@ -333,6 +333,8 @@ describe('console page slot contract', () => {
     host.events.splice(0)
     await host.dispose()
     expect(host.selectPanel).toHaveBeenCalledWith(null)
-    expect(host.events).toEqual(['select:null', 'dispose:sidebar.panellist', 'dispose:main'])
+    // The Models-page card registration unwinds with the same fiber; it must
+    // not outlive the section that owns its copy.
+    expect(host.events).toEqual(['dispose:settings.models.provider-card', 'select:null', 'dispose:sidebar.panellist', 'dispose:main'])
   })
 })

@@ -1172,3 +1172,50 @@ describe("independent provider identity and durable continuation", () => {
     expect(stale).toHaveBeenCalledTimes(1)
   })
 })
+
+describe('Models settings provider entry', () => {
+  afterEach(async () => {
+    vi.unstubAllEnvs()
+    await closeMockGateways()
+  })
+
+  it('declares the route on the official configurable-provider directory', async () => {
+    vi.stubEnv('OPENCODE_API_KEY', 'test-key')
+    const gateway = await mockGateway({ status: 200, body: listingBody(['model-a']) })
+    const ctx = new Context()
+    await ctx.plugin(LlmRuntime)
+    try {
+      apply(ctx, configOf(gateway.url))
+      // The Models page lists this directory; the client card keys off
+      // `settingsNs` and renders the jump into the plugin settings page.
+      expect(ctx.llm.listConfigurableProviders()).toContainEqual(expect.objectContaining({
+        provider: 'dsh-opencode-go',
+        displayName: 'DSH OpenCode Go',
+        settingsNs: 'opencode-go',
+        settingsPath: [],
+        declared: false,
+        defaultBaseURL: 'https://opencode.ai/inference/go/v1',
+      }))
+    } finally {
+      await ctx.fiber.dispose()
+    }
+  })
+
+  it('withdraws the directory entry when the plugin unloads', async () => {
+    vi.stubEnv('OPENCODE_API_KEY', 'test-key')
+    const gateway = await mockGateway({ status: 200, body: listingBody(['model-a']) })
+    const ctx = new Context()
+    await ctx.plugin(LlmRuntime)
+    const host = new Context()
+    await host.plugin(LlmRuntime)
+    try {
+      apply(ctx, configOf(gateway.url))
+      apply(host, configOf(gateway.url))
+      expect(ctx.llm.listConfigurableProviders().some(entry => entry.provider === 'dsh-opencode-go')).toBe(true)
+      await ctx.fiber.dispose()
+      expect(host.llm.listConfigurableProviders().some(entry => entry.provider === 'dsh-opencode-go')).toBe(true)
+    } finally {
+      await host.fiber.dispose()
+    }
+  })
+})

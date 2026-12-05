@@ -146,6 +146,8 @@ export declare const en: {
     analyticsExportHint: string;
     analyticsKicker: string;
     nav: string;
+    modelsEntryOpen: string;
+    modelsEntryHint: string;
     title: string;
     titleLabel: string;
     intro: string;
