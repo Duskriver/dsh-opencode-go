@@ -63,9 +63,9 @@ All test imports target current modules directly. `tests/setup.ts` gives each te
 | Free backoff, error classification and transport | `free-channel.ts`, `free-policy.ts`, `free-transport.ts`, `free-http-worker.ts`, `socks-tunnel.ts` |
 | Browser-safe configuration and RPC contracts | `contracts.ts` |
 | HTTP, proxy transport and redacted errors | `transport.ts` |
-| Browser registration and state | `client/index.ts`, `client/controller.ts`, `client/host-slots.ts`, `client/model-catalog-store.ts`, `client/quota-badge.ts`, `client/pages/nav.ts` |
+| Browser registration and state | `client/index.ts`, `client/controller.ts`, `client/host-slots.ts`, `client/model-catalog-store.ts`, `client/quota-badge.ts`, `client/sidebar-quota-placement.ts`, `client/settings-navigation.ts`, `client/pages/nav.ts` |
 | Sidebar console page (7 tabs) | `client/pages/Page.tsx`, `client/pages/OverviewPage.tsx`, `client/pages/UsagePage.tsx`, `client/pages/AccountsPage.tsx`, `client/pages/ModelsPage.tsx`, `client/pages/AppearancePage.tsx`, `client/pages/AdvancedPage.tsx`, `client/pages/AboutPage.tsx`, `client/pages/types.ts`, `client/GoMark.tsx`, `client/build-info.ts` |
-| UI and presentation | `client/Section.tsx`, `client/UsagePill.tsx`, `client/ModelLabel.tsx`, `client/AnalyticsDialog.tsx`, `client/settings-nav-icon.tsx`, `client/presentation.ts` |
+| UI and presentation | `client/Section.tsx`, `client/UsagePill.tsx`, `client/SidebarQuota.tsx`, `client/SidebarFloatingFrame.tsx`, `client/usage-shared.tsx`, `client/ModelLabel.tsx`, `client/AnalyticsDialog.tsx`, `client/settings-nav-icon.tsx`, `client/settings-models-entry.tsx`, `client/presentation.ts` |
 
 ### Settings save model
 

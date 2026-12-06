@@ -30,7 +30,7 @@ import { Context } from '@deepseek-ai/cordis'
 import * as primitives from '@deepseek-ai/dsh-client-ui-primitives'
 import type { LocaleRuntime as HostLocaleRuntime, LocaleSettings } from '@deepseek-ai/dsh-client-locale/client'
 import type { ModelDirectoryState } from '@deepseek-ai/dsh-client-ui-model-selection/client'
-import { UsagePill, SidebarQuota, type UsagePillProps, type SidebarQuotaProps } from '../src/client/UsagePill.tsx'
+import { UsagePill, SidebarQuota, SidebarQuotaOverlay, type UsagePillProps, type SidebarQuotaProps } from '../src/client/UsagePill.tsx'
 
 describe("settings page and typed capacity editing", () => {
 
@@ -89,7 +89,7 @@ describe("settings page and typed capacity editing", () => {
       usagePillBorder: field('true'),
       appearanceTheme: field('native'),
       goPlan: field('go'),
-      showSidebarQuota: field('false'),
+      showSidebarQuota: field('true'),
       showModelMultiplier: field('true'),
       freeEnabled: field('false'),
       freeBaseURL: field('https://opencode.ai/inference/v1'),
@@ -211,6 +211,10 @@ describe("settings page and typed capacity editing", () => {
       expect(panel.textContent).toContain(en.usageDisplaySummary)
       expect(within(panel).getByRole('button', { name: en.usageDisplayHint })).toBeTruthy()
       expect(within(panel).getByRole('button', { name: en.showSidebarQuotaHint })).toBeTruthy()
+      expect(en.showSidebarQuotaHint).toContain('dragged by its header')
+      expect(en.showSidebarQuotaHint).toContain('compact floating pill')
+      expect(zh.showSidebarQuotaHint).toContain('标题栏')
+      expect(zh.showSidebarQuotaHint).toContain('悬浮胶囊')
       expect(within(panel).getByRole('button', { name: en.showModelMultiplierHint })).toBeTruthy()
       expect(panel.textContent).toContain(en.usagePillBorderSummary)
       expect(panel.textContent).toContain(en.showSidebarQuotaSummary)
@@ -221,9 +225,9 @@ describe("settings page and typed capacity editing", () => {
       fireEvent.click(within(theme).getByRole('radio', { name: en.appearanceTheme_classic }))
       expect(reading.edit).toHaveBeenCalledWith('appearanceTheme', 'classic')
       const toggle = screen.getByRole('switch', { name: en.showSidebarQuotaLabel })
-      expect(toggle.getAttribute('aria-checked')).toBe('false')
+      expect(toggle.getAttribute('aria-checked')).toBe('true')
       fireEvent.click(toggle)
-      expect(reading.edit).toHaveBeenCalledWith('showSidebarQuota', 'true')
+      expect(reading.edit).toHaveBeenCalledWith('showSidebarQuota', 'false')
       const group = screen.getByRole('radiogroup', { name: en.usagePillStyleLabel })
       expect(within(group).getAllByRole('radio')).toHaveLength(5)
       expect(within(group).getByRole<HTMLInputElement>('radio', { name: en.usagePillStyle_badge }).checked).toBe(true)
@@ -1730,8 +1734,8 @@ describe("installed Host localization", () => {
     // container queries can hide them independently; the label text is therefore no longer a single text node
     // and getByText's own-text match no longer applies. Match the trigger's textContent instead, which still
     // concatenates to exactly this string.
-    expect(screen.getByRole('button', { name: `${copy.usageTitle}: ${copy.usageRollingShort} 0% · ${copy.usageWeekShort} 10%` }).textContent)
-      .toBe(`${copy.usageRollingShort} 0% · ${copy.usageWeekShort} 10%`)
+    expect(screen.getByRole('button', { name: `${copy.usageTitle}: ${copy.usageRollingShort} 0% · ${copy.usageWeekShort} 10% · ${copy.accountDefault}` }).textContent)
+      .toBe(`${copy.usageRollingShort} 0% · ${copy.usageWeekShort} 10% · ${copy.accountDefault}`)
   }
 
   it.each([
@@ -1746,7 +1750,7 @@ describe("installed Host localization", () => {
     expectCopy(active)
     expect(host.set).not.toHaveBeenCalled()
     const copy = active === 'zh' ? zh : en
-    fireEvent.click(screen.getByRole('button', { name: `${copy.usageTitle}: ${copy.usageRollingShort} 0% · ${copy.usageWeekShort} 10%` }))
+    fireEvent.click(screen.getByRole('button', { name: `${copy.usageTitle}: ${copy.usageRollingShort} 0% · ${copy.usageWeekShort} 10% · ${copy.accountDefault}` }))
     expect(screen.getByRole('dialog', { name: copy.usageTitle })).toBeTruthy()
     expect(screen.getByRole('progressbar', { name: copy.usage_monthly })).toBeTruthy()
     // Panel timestamps stop at minutes: seconds only add noise at this size.
@@ -1770,7 +1774,7 @@ describe("installed Host localization", () => {
     fireEvent.click(document.getElementById('opencode-go-tab-advanced') as HTMLElement)
     const refreshInput = screen.getByLabelText(zh.refreshMinutesLabel)
     fireEvent.change(refreshInput, { target: { value: '30' } })
-    fireEvent.click(screen.getByRole('button', { name: `${zh.usageTitle}: ${zh.usageRollingShort} 0% · ${zh.usageWeekShort} 10%` }))
+    fireEvent.click(screen.getByRole('button', { name: `${zh.usageTitle}: ${zh.usageRollingShort} 0% · ${zh.usageWeekShort} 10% · ${zh.accountDefault}` }))
     expect(snapshot().dirty).toBe(true)
 
     await act(async () => { locale.setLocale('en') })
@@ -2027,7 +2031,7 @@ describe('typed ConfigForm immediate writes and advanced drafts', () => {
     const value = { apiKeyEnv: 'ACCOUNT_A', freeEnabled: true, usageDisplay: 'always' as const,
       showSidebarQuota: true, usagePillStyle: 'concentric' as const, usagePillBorder: false, appearanceTheme: 'classic' as const, goPlan: 'go-plus' as const }
     const { host, controller, actions, snapshot } = setup(value)
-    const base = { freeEnabled: false, usageDisplay: 'auto' as const, showSidebarQuota: false,
+    const base = { freeEnabled: false, usageDisplay: 'auto' as const, showSidebarQuota: true,
       usagePillStyle: 'badge' as const, usagePillBorder: true, appearanceTheme: 'native' as const, goPlan: 'go' as const }
     host.publish({ base, user: value })
     for (const field of ['freeEnabled', 'usageDisplay', 'showSidebarQuota', 'usagePillStyle', 'usagePillBorder', 'appearanceTheme', 'goPlan'] as const) {
@@ -2037,7 +2041,7 @@ describe('typed ConfigForm immediate writes and advanced drafts', () => {
     expect(host.mutate).not.toHaveBeenCalled()
     expect(snapshot()).toMatchObject({
       freeEnabled: { text: 'false', overridden: false }, usageDisplay: { text: 'auto' },
-      showSidebarQuota: { text: 'false' }, usagePillStyle: { text: 'badge' },
+      showSidebarQuota: { text: 'true' }, usagePillStyle: { text: 'badge' },
       usagePillBorder: { text: 'true' },
       appearanceTheme: { text: 'native' }, appliedAppearanceTheme: 'native',
     })
@@ -2315,7 +2319,9 @@ describe('client registration and remote lifecycle', () => {
         opencodeGoModels: { read: vi.fn(async () => ({ ok: true, value: { models: [], stale: false } })) },
         opencodeGoAccounts: { execute: vi.fn(async () => ({ ok: true, value: 'applied' })) },
         opencodeGoAnalytics: { read: analyticsRead, exportCsv: analyticsExport },
-        credentials: { describe: vi.fn(async () => ({ ok: true, value: {} })) },
+        credentials: { describe: vi.fn(async (refs: string[]) => ({ ok: true, value: Object.fromEntries(
+      refs.map(ref => [ref, { configured: true, writable: true }]),
+    ) })) },
         llm: { discoverModels: vi.fn(async () => ({ ok: true, value: [] })) },
       },
       slots: { inject: slotsInject, register: slotsRegister },
@@ -2468,6 +2474,10 @@ describe('client registration and remote lifecycle', () => {
     const face = registration.inject('session-a')
     expect(face.directory).toBe(directory)
     expect(face.settings).toBe(harness.settings.form)
+    // Sidebar-only placement and credential state must not reach the composer face.
+    expect(face.placement).toBeUndefined()
+    expect(face.describeCredentials).toBeUndefined()
+    expect(face.openSettings).toBeUndefined()
     await expect(face.readUsage()).resolves.toEqual(quota)
     expect(face.credentialChanges!.getSnapshot()).toBe(0)
     for (const listener of harness.listeners) listener('SOME_OTHER_KEY')
@@ -2495,6 +2505,7 @@ describe('client registration and remote lifecycle', () => {
     Object.assign(harness.ctx.remote, { opencodeGoUsage: { read, readAccount } })
     apply(harness.ctx as never)
     expect(harness.slotsInject).toHaveBeenCalledWith('sidebar.footer.action', expect.any(Function))
+    expect(harness.slotsInject).toHaveBeenCalledWith('shell.overlay', expect.any(Function))
     expect(harness.slotsInject).not.toHaveBeenCalledWith('conversation.input.right', expect.any(Function))
     const registrations = harness.slotsRegister.mock.calls as unknown as Array<[
       { id: string; name: string; inject: () => Omit<SidebarQuotaProps, 'wide'> }, unknown,
@@ -2502,7 +2513,15 @@ describe('client registration and remote lifecycle', () => {
     const [registration, component] = registrations.find(([entry]) => entry.id === 'opencode-go-sidebar-quota')!
     expect(registration.name).toBe('sidebar.footer.action')
     expect(component).toBe(SidebarQuota)
+    const overlay = registrations.find(([entry]) => entry.id === 'opencode-go-sidebar-quota-overlay')!
+    expect(overlay[0].name).toBe('shell.overlay')
+    expect(overlay[1]).toBe(SidebarQuotaOverlay)
     const props = registration.inject()
+    expect(props.describeCredentials).toBeTypeOf('function')
+    expect(props.openSettings).toBeTypeOf('function')
+    expect(props.placement).toBeDefined()
+    harness.ctx.remote.credentials.describe.mockResolvedValueOnce({ ok: false, error: new Error('credentials unavailable') })
+    await expect(props.describeCredentials!(['ACCOUNT_A'])).rejects.toThrow('credentials unavailable')
     let view!: ReturnType<typeof render>
     await act(async () => { view = render(<SidebarQuota {...props} wide />) })
     expect(screen.getByText('OpenCode Go')).toBeTruthy()
@@ -2520,6 +2539,35 @@ describe('client registration and remote lifecycle', () => {
     await harness.dispose()
     expect(harness.listeners.size).toBe(0)
   })
+
+  it('withdraws the sidebar quota overlay when the native island marker arrives', async () => {
+    const harness = clientHarness()
+    harness.settings.publish({ value: { showSidebarQuota: true, apiKeyEnv: 'ACCOUNT_A', accounts: [
+      { id: 'a', name: 'Primary', apiKeyEnv: 'ACCOUNT_A' },
+    ] } })
+    Object.assign(harness.ctx.remote, { opencodeGoUsage: {
+      read: vi.fn(async () => ({ ok: true, value: { rolling: { status: 'ok', percent: 1, resetsAt: '2026-12-01T00:00:00Z' },
+        weekly: { status: 'ok', percent: 2, resetsAt: '2026-12-01T00:00:00Z' },
+        monthly: { status: 'ok', percent: 3, resetsAt: '2026-12-01T00:00:00Z' } } })),
+      readAccount: vi.fn(async () => ({ ok: true, value: { rolling: { status: 'ok', percent: 1, resetsAt: '2026-12-01T00:00:00Z' },
+        weekly: { status: 'ok', percent: 2, resetsAt: '2026-12-01T00:00:00Z' },
+        monthly: { status: 'ok', percent: 3, resetsAt: '2026-12-01T00:00:00Z' } } })),
+    } })
+    apply(harness.ctx as never)
+    const registrations = harness.slotsRegister.mock.calls as unknown as Array<[
+      { id: string; inject: () => Omit<SidebarQuotaProps, 'wide'> }, unknown,
+    ]>
+    const props = registrations.find(([entry]) => entry.id === 'opencode-go-sidebar-quota')![0].inject()
+    expect(props.placement!.getSnapshot().overlayReady).toBe(true)
+    ;(globalThis as Record<string, unknown>).__dshGoIsland = {}
+    try {
+      await vi.waitFor(() => { expect(props.placement!.getSnapshot().overlayReady).toBe(false) }, { timeout: 1000 })
+    } finally {
+      delete (globalThis as Record<string, unknown>).__dshGoIsland
+    }
+    await harness.dispose()
+  })
+
 
   it('uses the account RPC from its injected scope and shares selection with the root quota', async () => {
     const harness = clientHarness({ guardAccountNamespace: true })

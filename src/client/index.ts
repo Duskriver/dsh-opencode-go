@@ -26,20 +26,24 @@ import { GoRowIcon } from './GoMark.tsx'
 import { GoPage } from './pages/Page.tsx'
 import { setPageTab } from './pages/nav.ts'
 import type { PageInjected, PageReaders, PageTab } from './pages/types.ts'
-import { PAGE_PANEL_ID, PAGE_SIDEBAR_ORDER, SETTINGS_SECTION_ID, type GoLayoutService } from './host-slots.ts'
+import { PAGE_PANEL_ID, PAGE_SIDEBAR_ORDER, SETTINGS_SECTION_ID, SHELL_OVERLAY_SLOT, type GoLayoutService } from './host-slots.ts'
 import { isDshGoIslandContext, watchDshGoIsland } from './dsh-go-context.ts'
 import { installSettingsNavIcon } from './settings-nav-icon.tsx'
+import { openOpencodeGoSettings } from './settings-navigation.ts'
 import { installSettingsModelsEntry } from './settings-models-entry.tsx'
 import { ModelLabel } from './ModelLabel.tsx'
 import { createSharedModelCatalog, type SharedModelCatalog } from './model-catalog-store.ts'
 import { createSharedUsageStore, type SharedUsageStore } from './usage-store.ts'
+import { createSidebarQuotaPlacement } from './sidebar-quota-placement.ts'
 import {
   OpencodeGoSectionController,
   type OpencodeGoSettings,
   type ExecuteAccountCommand,
 } from './controller.ts'
 import { en, zh, type OpencodeGoKey } from './presentation.ts'
-import { UsagePill, SidebarQuota, type UsagePillProps } from './UsagePill.tsx'
+import { UsagePill, type UsagePillProps } from './UsagePill.tsx'
+import { SidebarQuota, SidebarQuotaOverlay, type SidebarQuotaProps } from './SidebarQuota.tsx'
+import type { SidebarCredentialReader } from './usage-shared.tsx'
 import { createSnapshotStore } from '@deepseek-ai/dsh-client-store'
 
 declare module '@deepseek-ai/dsh-client-ui-slots' {
@@ -179,7 +183,15 @@ function mountSettings(ctx: ClientContext, scope: ConfigForm<OpencodeGoSettings>
     ...(pageRegistered() ? { openPage } : {}),
   })
   pageRegistered = registerSidebarPage(ctx, pageInjected, () => layout, scope)
-  registerUsagePill(ctx, scope, undefined, readers, openPage, pageRegistered, readModelsCatalog, sharedCatalog)
+  const placement = createSidebarQuotaPlacement()
+  const describeCredentials: SidebarCredentialReader = async refs => {
+    const result = await ctx.remote.credentials.describe([...refs])
+    if (!result.ok) throw result.error
+    return result.value
+  }
+  const openAccountSettings = (): Promise<boolean> => openOpencodeGoSettings({ label: t('nav') })
+  registerUsagePill(ctx, scope, undefined, readers, openPage, pageRegistered, readModelsCatalog, sharedCatalog,
+    describeCredentials, openAccountSettings, placement)
 
   ctx.effect(() => {
     const refresh = (ref: string): void => {
@@ -460,6 +472,11 @@ export function accountCommands(ctx: Context): ExecuteAccountCommand {
  * @param openPage - open the console page, or undefined on hosts without it.
  * @param canOpenPage - whether the opt-in console page is registered right now;
  * read at click time so withdrawing the entry restores the in-place dialog.
+ * @param readModels - model catalog reader for the pill's active-model estimate.
+ * @param catalog - shared model catalog cache.
+ * @param describeCredentials - batch credential-state reader for the sidebar board.
+ * @param openSettings - open Settings → OpenCode Go for the setup guidance.
+ * @param placement - shared dock/floating state for the footer and overlay.
  */
 export function registerUsagePill(
   ctx: Context,
@@ -470,6 +487,9 @@ export function registerUsagePill(
   canOpenPage: () => boolean = () => false,
   readModels?: () => Promise<GoModelCatalog>,
   catalog?: SharedModelCatalog,
+  describeCredentials?: SidebarCredentialReader,
+  openSettings?: () => Promise<boolean>,
+  placement?: ReturnType<typeof createSidebarQuotaPlacement>,
 ): void {
   // DSH Go renders the Web half only inside islands for its native UI. The
   // native console owns quota/accounts/models there; keep the desktop pill and
@@ -479,13 +499,17 @@ export function registerUsagePill(
   ctx.inject(['remote.opencodeGoUsage'], ready => {
     let nativeSurface = false
     let disposeFooter: (() => void) | undefined
+    let disposeOverlay: (() => void) | undefined
     let disposePill: (() => void) | undefined
     const dropNativeSlots = (): void => {
       const footer = disposeFooter
+      const overlay = disposeOverlay
       const pill = disposePill
       disposeFooter = undefined
+      disposeOverlay = undefined
       disposePill = undefined
       footer?.()
+      overlay?.()
       pill?.()
     }
     const stopNativeWatch = watchDshGoIsland(() => { nativeSurface = true; dropNativeSlots() })
@@ -624,15 +648,45 @@ export function registerUsagePill(
       getLocale: () => ready.locale.getLocale().active,
       t: (key: string, params?: Record<string, unknown>) => translate(key as OpencodeGoKey, params),
     })
+    // Sidebar-only state stays out of the composer face: floating the board must
+    // never unmount or gate the input quota pill.
+    const sidebarProps = (): Omit<SidebarQuotaProps, 'wide' | 'surface'> => ({
+      ...usageProps(),
+      readAccountUsage,
+      activeConversation,
+      ...(describeCredentials ? { describeCredentials } : {}),
+      ...(openSettings ? { openSettings } : {}),
+      ...(placement ? { placement } : {}),
+    })
     ready.slots.inject('sidebar.footer.action', () => {
       if (nativeSurface) return () => {}
       const dispose = ready.slots.register({
         name: 'sidebar.footer.action', id: 'opencode-go-sidebar-quota', order: 1000,
-        inject: () => ({ ...usageProps(), readAccountUsage, activeConversation }),
+        inject: () => ({ ...sidebarProps(), surface: 'docked' as const }),
       }, SidebarQuota)
       if (nativeSurface) { dispose(); return () => {} }
       disposeFooter = dispose
       return () => { if (disposeFooter === dispose) disposeFooter = undefined; dispose() }
+    })
+    // The app frame's root overlay is additive and exists only when the host
+    // declares it. Its absence keeps the docked card and hides the float action.
+    ready.slots.inject(SHELL_OVERLAY_SLOT, () => {
+      if (nativeSurface) return () => {}
+      placement?.setOverlayReady(true)
+      const dispose = ready.slots.register({
+        name: SHELL_OVERLAY_SLOT, id: 'opencode-go-sidebar-quota-overlay', order: 1000,
+        inject: () => sidebarProps(),
+      }, SidebarQuotaOverlay)
+      let disposed = false
+      const teardown = (): void => {
+        if (disposed) return
+        disposed = true
+        if (disposeOverlay === teardown) disposeOverlay = undefined
+        placement?.setOverlayReady(false)
+        dispose()
+      }
+      disposeOverlay = teardown
+      return teardown
     })
     // The session id and the composer slot contract are already available at
     // registration; only the model-directory service is read from this scope.

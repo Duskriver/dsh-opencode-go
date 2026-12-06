@@ -16,6 +16,7 @@ import {
   USAGE_PILL_STYLES,
   DEFAULT_USAGE_PILL_BORDER,
   DEFAULT_SHOW_MODEL_MULTIPLIER,
+  DEFAULT_SHOW_SIDEBAR_QUOTA,
   LEGACY_USAGE_PILL_STYLE,
   resolveUsagePillAppearance,
   type UsagePillStyle,
@@ -59,7 +60,7 @@ const fields = {
   // The console page is opt-in: a plugin install must not grow the sidebar.
   sidebarEntry: z.boolean().default(false),
   usageDisplay: z.union(USAGE_DISPLAY_MODES.map(mode => z.const(mode))).default(DEFAULT_USAGE_DISPLAY),
-  showSidebarQuota: z.boolean().default(false),
+  showSidebarQuota: z.boolean().default(DEFAULT_SHOW_SIDEBAR_QUOTA),
   // Native-only: the DSH Go composer strip. Localized descriptions are accepted by
   // the runtime but the installed schemastery type still declares string only.
   showComposerQuota: z.boolean().default(true)

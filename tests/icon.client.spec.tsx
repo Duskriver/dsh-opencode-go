@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 /**
  * Contract tests for the OpenCode Go marks: the sidebar row icon, the page brand
- * tile and the SVG package icon. The sidebar icon is the hand-drawn `go` mark (a
+ * tile and the package icons. The sidebar icon is the hand-drawn `go` mark (a
  * `g` outline plus the filled and hollow stone pair); pinning its geometry keeps
  * a later refactor from silently reverting to the old wave glyph.
  */
@@ -40,20 +40,23 @@ function decodeRgbaPng(bytes: Buffer): { width: number; height: number; pixels: 
       height = bytes.readUInt32BE(offset + 12)
       bitDepth = bytes[offset + 16]!
       colorType = bytes[offset + 17]!
+      if (bytes[offset + 20] !== 0) throw new Error('unsupported PNG interlace method')
     } else if (type === 'IDAT') {
       data.push(bytes.subarray(offset + 8, offset + 8 + length))
     } else if (type === 'IEND') break
     offset += 12 + length
   }
   if (bitDepth !== 8) throw new Error(`unsupported PNG bit depth ${bitDepth}`)
-  const channels = colorType === 6 ? 4 : colorType === 2 ? 3 : 0
-  if (channels === 0) throw new Error(`unsupported PNG colour type ${colorType}`)
+  if (colorType !== 6) throw new Error(`unsupported PNG colour type ${colorType}`)
+  const channels = 4
   const stride = width * channels
   const raw = inflateSync(Buffer.concat(data))
+  if (raw.length !== height * (stride + 1)) throw new Error('unexpected PNG scanline data length')
   const pixels = Buffer.alloc(height * stride)
   let cursor = 0
   for (let y = 0; y < height; y += 1) {
     const filter = raw[cursor]!
+    if (filter > 4) throw new Error(`unsupported PNG filter ${filter}`)
     cursor += 1
     const source = raw.subarray(cursor, cursor + stride)
     cursor += stride

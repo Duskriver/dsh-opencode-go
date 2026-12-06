@@ -50,7 +50,7 @@ export function pageStateOf(overrides: Partial<OpencodeGoSectionState> = {}): Op
     usagePillBorder: field('true'),
     appearanceTheme: field('native'),
     goPlan: field('go'),
-    showSidebarQuota: field('false'),
+    showSidebarQuota: field('true'),
     showModelMultiplier: field('true'),
     freeEnabled: field('false'),
     freeBaseURL: field('https://opencode.ai/inference/v1'),
