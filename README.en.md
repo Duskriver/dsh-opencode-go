@@ -37,7 +37,7 @@ Requires DSH `0.2.1-rc.5` or later. See [development](docs/development.md) for t
 
 ### 1. Install the plugin
 
-> 💡 **Release note**: The repository carries the **`0.5.6` release**: a native DSH Go console plus a resident quota line above the composer (account + `5h xx% · W xx% · M xx%`, auto-refreshed), including the fix for quota not loading after the first account switch. The Web sidebar quota board is now docked by default and can float, be dragged inside the DSH window, and remember its local position. The package is the tracked [`dsh-opencode-go-0.5.6.tgz`](dsh-opencode-go-0.5.6.tgz) at the repository root.
+> 💡 **Release note**: The repository carries the **`0.5.6` release**: includes the **Configure OpenCode models** entry under DSH 0.2.2 **Settings → Models**, the redesigned Web sidebar quota board (docked by default with setup guidance, detachable into a floating window with direct header drag, silent horizontal width resize, and collapsible single-row floating pill remembered locally), plus the native DSH Go console and resident quota strip. The package is the tracked [`dsh-opencode-go-0.5.6.tgz`](dsh-opencode-go-0.5.6.tgz) at the repository root.
 
 #### Option A: Manual install from the tracked `.tgz` tarball (recommended for latest release / DS Bot & Desktop)
 
