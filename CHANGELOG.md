@@ -5,13 +5,7 @@
 
 ## [Unreleased]
 
-### Fixed
-
-- 「设置 → 模型」页 OpenCode Go 条目的位置与首次使用入口（#133 的审查后续）：宿主的 `joinProviderDirectory` 只把 `deepseek-account` 与 `deepseek-official` 钉在列表顶部，其余行按目录 Map 的注册顺序排列，后注册的提供商会把本插件挤到中间。模型列表是纵向 flex，「添加模型提供商」在列表之外；带 `data-opencode-go-models-card` 的 `li` 现在使用 `order: 1`，排在其它卡片之后、添加按钮之前。首次使用且还没有其它可用提供商时，宿主不画行卡，而是把只读 `ProviderEditor` 直接放进同一个 `ul` 里的 `li.setupCard`，用户只能点取消；隐藏规则现在同样盖住这张卡里的只读编辑器，只留下「配置 OpenCode 模型」。
-- DSH Go 岛标记晚于注册到达时，设置分区会撤下，但模型页入口还留着：导航行已经没了，点「配置 OpenCode 模型」没有反应，宿主的「编辑」按钮也被藏起来。岛标记到达时现在连同模型页入口一起撤下。
-- 模型页「编辑」按钮的隐藏选择器改为身份后缀匹配（`aria-label$="DSH OpenCode Go (dsh-opencode-go)"`），并排除带 `dangerButton` 的移除按钮，避免误伤其它控件。找不到设置导航行时，入口会说明没能打开设置页，不再静默失败。样式表按 `data-plugin-css` 去重，重复挂载不再叠两份。
-
-## [0.5.5-pre] - 2026-12-05
+## [0.5.5] - 2026-12-06
 
 ### Added
 
@@ -20,6 +14,9 @@
 ### Fixed
 
 - 修复「已安装插件」列表里本插件图标变成灰白的问题：包图标恢复为**带品牌渐变的透明 PNG**（蓝色 `g` 轮廓 + 绿色棋子），插件列表与 DSH Go 原生头像都显示品牌色；透明背景保留，不再出现深色底贴片。
+- 「设置 → 模型」页 OpenCode Go 条目的位置与首次使用入口（#133 的审查后续）：宿主的 `joinProviderDirectory` 只把 `deepseek-account` 与 `deepseek-official` 钉在列表顶部，其余行按目录 Map 的注册顺序排列，后注册的提供商会把本插件挤到中间。模型列表是纵向 flex，「添加模型提供商」在列表之外；带 `data-opencode-go-models-card` 的 `li` 现在使用 `order: 1`，排在其它卡片之后、添加按钮之前。首次使用且还没有其它可用提供商时，宿主不画行卡，而是把只读 `ProviderEditor` 直接放进同一个 `ul` 里的 `li.setupCard`，用户只能点取消；隐藏规则现在同样盖住这张卡里的只读编辑器，只留下「配置 OpenCode 模型」。
+- DSH Go 岛标记晚于注册到达时，设置分区会撤下，但模型页入口还留着：导航行已经没了，点「配置 OpenCode 模型」没有反应，宿主的「编辑」按钮也被藏起来。岛标记到达时现在连同模型页入口一起撤下。
+- 模型页「编辑」按钮的隐藏选择器改为身份后缀匹配（`aria-label$="DSH OpenCode Go (dsh-opencode-go)"`），并排除带 `dangerButton` 的移除按钮，避免误伤其它控件。找不到设置导航行时，入口会说明没能打开设置页，不再静默失败。样式表按 `data-plugin-css` 去重，重复挂载不再叠两份。
 
 ## [0.5.4] - 2026-12-01
 
