@@ -49,6 +49,8 @@ export declare const en: {
     sidebarCredentialRetry: string;
     sidebarQuotaFloat: string;
     sidebarQuotaDock: string;
+    sidebarQuotaCollapse: string;
+    sidebarQuotaExpand: string;
     sidebarQuotaDragHandle: string;
     sidebarQuotaResizeHandle: string;
     settingsNavigationUnavailable: string;

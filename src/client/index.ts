@@ -40,14 +40,9 @@ import {
   type ExecuteAccountCommand,
 } from './controller.ts'
 import { en, zh, type OpencodeGoKey } from './presentation.ts'
-import {
-  UsagePill,
-  SidebarQuota,
-  SidebarQuotaOverlay,
-  type SidebarCredentialReader,
-  type SidebarQuotaProps,
-  type UsagePillProps,
-} from './UsagePill.tsx'
+import { UsagePill, type UsagePillProps } from './UsagePill.tsx'
+import { SidebarQuota, SidebarQuotaOverlay, type SidebarQuotaProps } from './SidebarQuota.tsx'
+import type { SidebarCredentialReader } from './usage-shared.tsx'
 import { createSnapshotStore } from '@deepseek-ai/dsh-client-store'
 
 declare module '@deepseek-ai/dsh-client-ui-slots' {

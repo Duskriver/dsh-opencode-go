@@ -2,12 +2,12 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   clampSidebarQuotaPosition,
-  clampSidebarQuotaSize,
+  clampSidebarQuotaWidth,
   createSidebarQuotaPlacement,
   isSidebarQuotaFloating,
   parseSidebarQuotaPlacement,
   readSidebarQuotaPlacement,
-  resizeSidebarQuotaRect,
+  resizeSidebarQuotaWidth,
   SIDEBAR_QUOTA_PLACEMENT_STORAGE_KEY,
   sidebarQuotaTopMargin,
   writeSidebarQuotaPlacement,
@@ -112,75 +112,56 @@ describe('sidebar quota placement', () => {
     expect(JSON.parse(storage.getItem(SIDEBAR_QUOTA_PLACEMENT_STORAGE_KEY)!)).toEqual({ mode: 'docked' })
   })
 
-  it('commits only the resized axes and skips no-op geometry writes', () => {
+  it('persists collapsed state, ignores legacy height and skips no-op writes', () => {
+    expect(parseSidebarQuotaPlacement({ mode: 'floating', x: 10, y: 20, width: 420, height: 300 }))
+      .toEqual({ mode: 'floating', x: 10, y: 20, width: 420 })
+    expect(parseSidebarQuotaPlacement({ mode: 'floating', collapsed: true }))
+      .toEqual({ mode: 'floating', collapsed: true })
+    expect(parseSidebarQuotaPlacement({ mode: 'floating', width: Number.NaN, collapsed: 'yes' }))
+      .toEqual({ mode: 'floating' })
+
     const storage = memoryStorage()
     const placement = createSidebarQuotaPlacement(storage)
     placement.setGeometry({ x: 24, y: 34 }, { width: 420 })
     expect(placement.getSnapshot()).toMatchObject({ x: 24, y: 34, width: 420 })
-    expect(placement.getSnapshot().height).toBeUndefined()
     expect(JSON.parse(storage.getItem(SIDEBAR_QUOTA_PLACEMENT_STORAGE_KEY)!))
       .toEqual({ mode: 'docked', x: 24, y: 34, width: 420 })
-    placement.setGeometry({ x: 24, y: 34 }, { height: 300 })
-    expect(placement.getSnapshot()).toMatchObject({ width: 420, height: 300 })
-    expect(JSON.parse(storage.getItem(SIDEBAR_QUOTA_PLACEMENT_STORAGE_KEY)!))
-      .toEqual({ mode: 'docked', x: 24, y: 34, width: 420, height: 300 })
+
     const setItem = vi.spyOn(storage, 'setItem')
     placement.setGeometry({ x: 24, y: 34 }, {})
     expect(setItem).not.toHaveBeenCalled()
-  })
 
-  it('keeps old placement data valid and restores a stored floating size', () => {
-    expect(parseSidebarQuotaPlacement({ mode: 'floating', x: 10, y: 20 }))
-      .toEqual({ mode: 'floating', x: 10, y: 20 })
-    expect(parseSidebarQuotaPlacement({ mode: 'floating', x: 10, y: 20, width: 480, height: 360 }))
-      .toEqual({ mode: 'floating', x: 10, y: 20, width: 480, height: 360 })
-    expect(parseSidebarQuotaPlacement({ mode: 'floating', width: Number.NaN, height: -2 }))
-      .toEqual({ mode: 'floating' })
-    const storage = memoryStorage({
-      [SIDEBAR_QUOTA_PLACEMENT_STORAGE_KEY]: JSON.stringify({ mode: 'floating', x: 10, y: 20, width: 420, height: 300 }),
-    })
-    const placement = createSidebarQuotaPlacement(storage)
-    expect(placement.getSnapshot()).toMatchObject({ mode: 'floating', x: 10, y: 20, width: 420, height: 300 })
-    placement.setGeometry({ x: 44, y: 55 }, { width: 500, height: 330 })
-    expect(placement.getSnapshot()).toMatchObject({ x: 44, y: 55, width: 500, height: 330 })
+    placement.setCollapsed(true)
+    expect(placement.getSnapshot().collapsed).toBe(true)
     expect(JSON.parse(storage.getItem(SIDEBAR_QUOTA_PLACEMENT_STORAGE_KEY)!))
-      .toEqual({ mode: 'floating', x: 44, y: 55, width: 500, height: 330 })
+      .toEqual({ mode: 'docked', x: 24, y: 34, width: 420, collapsed: true })
+    placement.setCollapsed(false)
+    expect(placement.getSnapshot().collapsed).toBeUndefined()
+    expect(JSON.parse(storage.getItem(SIDEBAR_QUOTA_PLACEMENT_STORAGE_KEY)!))
+      .toEqual({ mode: 'docked', x: 24, y: 34, width: 420 })
   })
 
-  it('clamps a floating size to its content minimum and the viewport', () => {
-    expect(clampSidebarQuotaSize({ width: 120, height: 40 }, { width: 280, height: 96 }, { width: 1024, height: 768 }))
-      .toEqual({ width: 280, height: 96 })
-    expect(clampSidebarQuotaSize({ width: 1200, height: 900 }, { width: 280, height: 96 }, { width: 1024, height: 768 }))
-      .toEqual({ width: 1000, height: 744 })
-    expect(clampSidebarQuotaSize({ width: 600 }, { width: 280, height: 96 }, { width: 1024, height: 768 }))
-      .toEqual({ width: 600 })
-    expect(clampSidebarQuotaSize({ width: 600, height: 500 }, { width: 280, height: 96 }, { width: 300, height: 220 }, 60))
-      .toEqual({ width: 276, height: 148 })
+  it('clamps expanded width to comfortable bounds and the viewport', () => {
+    expect(clampSidebarQuotaWidth(120, { width: 1024, height: 768 })).toBe(260)
+    expect(clampSidebarQuotaWidth(900, { width: 1024, height: 768 })).toBe(480)
+    expect(clampSidebarQuotaWidth(360, { width: 1024, height: 768 })).toBe(360)
+    expect(clampSidebarQuotaWidth(400, { width: 220, height: 768 })).toBe(196)
   })
 
-  it('anchors the opposite edge when resizing from the left or top', () => {
-    const start = { x: 200, y: 180, width: 320, height: 240 }
-    expect(resizeSidebarQuotaRect(start, { x: -40, y: 0 }, 'w', { width: 280, height: 96 },
-      { width: 1024, height: 768 }))
-      .toEqual({ x: 160, y: 180, width: 360, height: 240 })
-    expect(resizeSidebarQuotaRect(start, { x: 0, y: -30 }, 'n', { width: 280, height: 96 },
-      { width: 1024, height: 768 }))
-      .toEqual({ x: 200, y: 150, width: 320, height: 270 })
-    expect(resizeSidebarQuotaRect(start, { x: -40, y: -30 }, 'nw', { width: 280, height: 96 },
-      { width: 1024, height: 768 }))
-      .toEqual({ x: 160, y: 150, width: 360, height: 270 })
-  })
-
-  it('clamps resizing to the content minimum and the viewport', () => {
-    const start = { x: 200, y: 180, width: 320, height: 240 }
-    expect(resizeSidebarQuotaRect(start, { x: 1000, y: 1000 }, 'se', { width: 280, height: 96 },
-      { width: 1024, height: 768 }))
-      .toEqual({ x: 200, y: 180, width: 812, height: 576 })
-    expect(resizeSidebarQuotaRect(start, { x: -500, y: -500 }, 'nw', { width: 280, height: 96 },
-      { width: 1024, height: 768 }, 60))
-      .toEqual({ x: 12, y: 60, width: 508, height: 360 })
-    expect(resizeSidebarQuotaRect(start, { x: -1000, y: -1000 }, 'se', { width: 280, height: 96 },
-      { width: 1024, height: 768 }, 60))
-      .toEqual({ x: 200, y: 180, width: 280, height: 96 })
+  it('resizes horizontally from west or east while anchoring the opposite edge', () => {
+    const start = { x: 200, width: 320 }
+    expect(resizeSidebarQuotaWidth(start, -40, 'w', { width: 1024, height: 768 }))
+      .toEqual({ x: 160, width: 360 })
+    expect(resizeSidebarQuotaWidth(start, 60, 'e', { width: 1024, height: 768 }))
+      .toEqual({ x: 200, width: 380 })
+    // Clamps to max width 480 and min width 260 while preserving the anchored edge.
+    expect(resizeSidebarQuotaWidth(start, 500, 'e', { width: 1024, height: 768 }))
+      .toEqual({ x: 200, width: 480 })
+    expect(resizeSidebarQuotaWidth(start, -500, 'e', { width: 1024, height: 768 }))
+      .toEqual({ x: 200, width: 260 })
+    expect(resizeSidebarQuotaWidth(start, -500, 'w', { width: 1024, height: 768 }))
+      .toEqual({ x: 40, width: 480 })
+    expect(resizeSidebarQuotaWidth(start, 500, 'w', { width: 1024, height: 768 }))
+      .toEqual({ x: 260, width: 260 })
   })
 })

@@ -6,7 +6,7 @@ import { type SharedModelCatalog } from './model-catalog-store.ts';
 import { createSidebarQuotaPlacement } from './sidebar-quota-placement.ts';
 import { type OpencodeGoSettings, type ExecuteAccountCommand } from './controller.ts';
 import { en } from './presentation.ts';
-import { type SidebarCredentialReader } from './UsagePill.tsx';
+import type { SidebarCredentialReader } from './usage-shared.tsx';
 declare module '@deepseek-ai/dsh-client-ui-slots' {
     interface SlotMap {
         'sidebar.footer.action': {
