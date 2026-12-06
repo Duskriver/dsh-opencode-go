@@ -48,8 +48,8 @@ export interface SidebarQuotaPlacement {
   setMode(mode: SidebarQuotaPlacementMode, anchor?: SidebarQuotaPoint): void
   /** Commit a floating position (also while docked, to retain the last one). */
   setPosition(point: SidebarQuotaPoint): void
-  /** Commit a floating rectangle after an edge/corner resize. */
-  setGeometry(point: SidebarQuotaPoint, size: SidebarQuotaCardSize): void
+  /** Commit a floating rectangle after an edge/corner resize. Omitted axes keep their mode. */
+  setGeometry(point: SidebarQuotaPoint, size: { width?: number; height?: number }): void
   /** Track the overlay slot declaration; withdrawal falls back to docked. */
   setOverlayReady(ready: boolean): void
 }
@@ -268,18 +268,21 @@ export function createSidebarQuotaPlacement(
       save(store.getSnapshot())
     },
     setGeometry(point, size) {
-      if (!finiteCoordinate(point.x) || !finiteCoordinate(point.y)
-        || !finiteCoordinate(size.width) || !finiteCoordinate(size.height)
-        || size.width <= 0 || size.height <= 0) return
+      if (!finiteCoordinate(point.x) || !finiteCoordinate(point.y)) return
+      if (size.width !== undefined && (!finiteCoordinate(size.width) || size.width <= 0)) return
+      if (size.height !== undefined && (!finiteCoordinate(size.height) || size.height <= 0)) return
       const current = store.getSnapshot()
-      store.set({
+      const next = {
         ...current,
         x: Math.round(point.x),
         y: Math.round(point.y),
-        width: Math.round(size.width),
-        height: Math.round(size.height),
-      })
-      save(store.getSnapshot())
+        ...(size.width !== undefined ? { width: Math.round(size.width) } : {}),
+        ...(size.height !== undefined ? { height: Math.round(size.height) } : {}),
+      }
+      if (next.x === current.x && next.y === current.y
+        && next.width === current.width && next.height === current.height) return
+      store.set(next)
+      save(next)
     },
     setOverlayReady(ready) {
       if (store.getSnapshot().overlayReady === ready) return

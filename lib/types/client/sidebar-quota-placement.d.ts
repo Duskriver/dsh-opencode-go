@@ -31,8 +31,11 @@ export interface SidebarQuotaPlacement {
     setMode(mode: SidebarQuotaPlacementMode, anchor?: SidebarQuotaPoint): void;
     /** Commit a floating position (also while docked, to retain the last one). */
     setPosition(point: SidebarQuotaPoint): void;
-    /** Commit a floating rectangle after an edge/corner resize. */
-    setGeometry(point: SidebarQuotaPoint, size: SidebarQuotaCardSize): void;
+    /** Commit a floating rectangle after an edge/corner resize. Omitted axes keep their mode. */
+    setGeometry(point: SidebarQuotaPoint, size: {
+        width?: number;
+        height?: number;
+    }): void;
     /** Track the overlay slot declaration; withdrawal falls back to docked. */
     setOverlayReady(ready: boolean): void;
 }

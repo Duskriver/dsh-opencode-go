@@ -108,6 +108,23 @@ describe('sidebar quota placement', () => {
     expect(JSON.parse(storage.getItem(SIDEBAR_QUOTA_PLACEMENT_STORAGE_KEY)!)).toEqual({ mode: 'docked' })
   })
 
+  it('commits only the resized axes and skips no-op geometry writes', () => {
+    const storage = memoryStorage()
+    const placement = createSidebarQuotaPlacement(storage)
+    placement.setGeometry({ x: 24, y: 34 }, { width: 420 })
+    expect(placement.getSnapshot()).toMatchObject({ x: 24, y: 34, width: 420 })
+    expect(placement.getSnapshot().height).toBeUndefined()
+    expect(JSON.parse(storage.getItem(SIDEBAR_QUOTA_PLACEMENT_STORAGE_KEY)!))
+      .toEqual({ mode: 'docked', x: 24, y: 34, width: 420 })
+    placement.setGeometry({ x: 24, y: 34 }, { height: 300 })
+    expect(placement.getSnapshot()).toMatchObject({ width: 420, height: 300 })
+    expect(JSON.parse(storage.getItem(SIDEBAR_QUOTA_PLACEMENT_STORAGE_KEY)!))
+      .toEqual({ mode: 'docked', x: 24, y: 34, width: 420, height: 300 })
+    const setItem = vi.spyOn(storage, 'setItem')
+    placement.setGeometry({ x: 24, y: 34 }, {})
+    expect(setItem).not.toHaveBeenCalled()
+  })
+
   it('keeps old placement data valid and restores a stored floating size', () => {
     expect(parseSidebarQuotaPlacement({ mode: 'floating', x: 10, y: 20 }))
       .toEqual({ mode: 'floating', x: 10, y: 20 })

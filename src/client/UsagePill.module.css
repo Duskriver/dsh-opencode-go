@@ -264,7 +264,7 @@ button.accChip:disabled { opacity: .5; cursor: default; }
 .sidebarSetupAction:disabled { opacity: .55; cursor: default; }
 .sidebarSetupAction:focus-visible { outline: var(--go-focus-width) solid var(--go-accent); outline-offset: 2px; }
 .sidebarSetupStatus { margin: 0; color: var(--go-warning); font-size: 11px; line-height: 16px; }
-.sidebarCard[data-floating] { max-height: calc(100vh - 24px); overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; }
+.sidebarCard[data-floating] { max-height: var(--sidebar-quota-max-height, calc(100vh - 24px)); overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; }
 .sidebarCard[data-floating] .sidebarHead { position: sticky; top: 0; z-index: 3; padding-bottom: 4px; background: var(--go-surface); }
 .sidebarIconIdle { color: var(--go-muted); }
 /* The root overlay is click-through; only the floating card opts into pointer events. */
