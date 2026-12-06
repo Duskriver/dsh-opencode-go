@@ -198,9 +198,17 @@ function mountSettings(ctx: ClientContext, scope: ConfigForm<OpencodeGoSettings>
     // Settings → Models lists configurable providers (DSH 0.2.2+) and renders
     // our card inside the plugin's row; the card opens this plugin's own
     // settings page, where accounts, keys and model switches actually live.
-    installSettingsModelsEntry(
+    // Both disposers are withdrawn together. The island can arrive after the
+    // section is registered; leaving the Models card up would hide the host
+    // Edit button and point at a navigation row that no longer exists.
+    let disposeModelsEntry: (() => void) | undefined
+    disposeModelsEntry = installSettingsModelsEntry(
       ctx,
-      () => ({ open: t('modelsEntryOpen'), hint: t('modelsEntryHint') }),
+      () => ({
+        open: t('modelsEntryOpen'),
+        hint: t('modelsEntryHint'),
+        unavailable: t('modelsEntryUnavailable'),
+      }),
       () => t('nav'),
     )
     let disposeSection: (() => void) | undefined
@@ -215,6 +223,9 @@ function mountSettings(ctx: ClientContext, scope: ConfigForm<OpencodeGoSettings>
       const dispose = disposeSection
       disposeSection = undefined
       dispose?.()
+      const disposeEntry = disposeModelsEntry
+      disposeModelsEntry = undefined
+      disposeEntry?.()
     })
     ctx.effect(() => () => stopIslandWatch())
   }

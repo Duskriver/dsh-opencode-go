@@ -212,9 +212,30 @@ describe('package icon', () => {
     const decoded = decodeRgbaPng(png)
     expect(decoded.width).toBe(512)
     expect(decoded.height).toBe(512)
-    // DSH Go's native avatar draws the PNG as-is: a transparent corner keeps
-    // the dark tile out of the strip.
-    expect(decoded.pixels[3]).toBe(0)
+    const pixel = (x: number, y: number): number[] => {
+      const index = (y * decoded.width + x) * 4
+      return [
+        decoded.pixels[index]!,
+        decoded.pixels[index + 1]!,
+        decoded.pixels[index + 2]!,
+        decoded.pixels[index + 3]!,
+      ]
+    }
+    // DSH Go's native avatar draws the PNG as-is: every corner stays
+    // transparent so the dark tile stays out of the strip.
+    expect(pixel(0, 0)).toEqual([0, 0, 0, 0])
+    expect(pixel(decoded.width - 1, 0)).toEqual([0, 0, 0, 0])
+    expect(pixel(0, decoded.height - 1)).toEqual([0, 0, 0, 0])
+    expect(pixel(decoded.width - 1, decoded.height - 1)).toEqual([0, 0, 0, 0])
+    // Fixed samples of the SVG gradients. #69B9FF is the top of gradient `a`
+    // (the g outline); the descender is the same gradient further toward
+    // #324DE2. The filled stone samples gradient `b` (#45E7A4 toward #05909D),
+    // and the hollow stone's stroke is gradient `a` again.
+    expect(pixel(259, 91)).toEqual([105, 185, 255, 255])
+    expect(pixel(224, 420)).toEqual([74, 124, 238, 255])
+    expect(pixel(227, 220)).toEqual([56, 213, 163, 255])
+    expect(pixel(227, 340)).toEqual([42, 194, 161, 255])
+    expect(pixel(460, 257)).toEqual([90, 155, 247, 255])
     let opaque = 0
     let coloured = 0
     for (let index = 0; index < decoded.pixels.length; index += 4) {

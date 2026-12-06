@@ -148,6 +148,7 @@ export declare const en: {
     nav: string;
     modelsEntryOpen: string;
     modelsEntryHint: string;
+    modelsEntryUnavailable: string;
     title: string;
     titleLabel: string;
     intro: string;

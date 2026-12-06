@@ -1201,21 +1201,36 @@ describe('Models settings provider entry', () => {
     }
   })
 
-  it('withdraws the directory entry when the plugin unloads', async () => {
+  it('withdraws the directory entry from the same runtime when the plugin unloads', async () => {
     vi.stubEnv('OPENCODE_API_KEY', 'test-key')
     const gateway = await mockGateway({ status: 200, body: listingBody(['model-a']) })
     const ctx = new Context()
     await ctx.plugin(LlmRuntime)
-    const host = new Context()
-    await host.plugin(LlmRuntime)
+    const llm = ctx.llm
     try {
       apply(ctx, configOf(gateway.url))
-      apply(host, configOf(gateway.url))
-      expect(ctx.llm.listConfigurableProviders().some(entry => entry.provider === 'dsh-opencode-go')).toBe(true)
-      await ctx.fiber.dispose()
-      expect(host.llm.listConfigurableProviders().some(entry => entry.provider === 'dsh-opencode-go')).toBe(true)
+      expect(llm.listConfigurableProviders().some(entry => entry.provider === 'dsh-opencode-go')).toBe(true)
     } finally {
-      await host.fiber.dispose()
+      await ctx.fiber.dispose()
+    }
+    // The context drops the service, but the same runtime withdraws its own entry.
+    expect(llm.listConfigurableProviders().some(entry => entry.provider === 'dsh-opencode-go')).toBe(false)
+  })
+
+  it('keeps the first directory entry when the plugin is applied twice on the same context', async () => {
+    vi.stubEnv('OPENCODE_API_KEY', 'test-key')
+    const gateway = await mockGateway({ status: 200, body: listingBody(['model-a']) })
+    const ctx = new Context()
+    await ctx.plugin(LlmRuntime)
+    const errors: string[] = []
+    try {
+      apply(ctx, configOf(gateway.url))
+      ctx.logger.error = ((message: string) => { errors.push(message) }) as typeof ctx.logger.error
+      apply(ctx, configOf(gateway.url))
+      expect(errors.some(message => message.includes('not declaring the Models provider entry') && message.includes('already declared'))).toBe(true)
+      expect(ctx.llm.listConfigurableProviders().filter(entry => entry.provider === 'dsh-opencode-go')).toHaveLength(1)
+    } finally {
+      await ctx.fiber.dispose()
     }
   })
 })

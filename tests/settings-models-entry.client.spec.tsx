@@ -13,6 +13,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   SETTINGS_MODELS_CARD_MARKER,
   installSettingsModelsEntry,
+  installSettingsModelsEntryStyles,
   findSettingsNavRow,
   openSettingsSection,
   settingsModelsEntryCss,
@@ -28,7 +29,9 @@ const CARD_STYLE_SELECTOR = 'style[data-plugin-css="dsh-opencode-go/settings-mod
 const COPY: SettingsModelsEntryCopy = {
   open: '配置 OpenCode 模型',
   hint: '账号、API Key、额度与模型开关都在 OpenCode Go 设置页管理。',
+  unavailable: '没能打开 OpenCode Go 设置。请在设置导航里选择 OpenCode Go。',
 }
+const EDIT_SUFFIX = `${DISPLAY_NAME} (dsh-opencode-go)`
 
 /** A settings dialog fixture: one nav row per section label. */
 function mountNav(labels: readonly string[]): HTMLElement[] {
@@ -126,6 +129,37 @@ describe('settings models entry: host seat', () => {
     expect(entry.getAttribute('aria-label')).toBeNull()
     fireEvent.click(entry)
     expect(pressed).toHaveBeenCalledTimes(1)
+    expect(view.queryByRole('status')).toBeNull()
+  })
+
+  it('tells the user when the settings navigation row is not there', () => {
+    const host = harness({ seat: true })
+    installSettingsModelsEntry(host.ctx as never, () => COPY, () => LABEL)
+    const component = host.registrations[0]!.component as () => ReactElement
+    const view = render(createElement(component))
+    fireEvent.click(view.getByRole('button', { name: /配置 OpenCode 模型/ }))
+    expect(view.getByRole('status').textContent).toBe(COPY.unavailable)
+  })
+
+  it('returns a disposer that withdraws the entry, and a second call is a no-op', () => {
+    const host = harness({ seat: true })
+    const stop = installSettingsModelsEntry(host.ctx as never, () => COPY, () => LABEL)
+    expect(host.registrations).toHaveLength(1)
+    expect(document.querySelectorAll(CARD_STYLE_SELECTOR)).toHaveLength(1)
+    stop()
+    expect(document.querySelectorAll(CARD_STYLE_SELECTOR)).toHaveLength(0)
+    stop()
+    expect(document.querySelectorAll(CARD_STYLE_SELECTOR)).toHaveLength(0)
+  })
+
+  it('reuses one stylesheet when the rules are installed twice', () => {
+    const first = installSettingsModelsEntryStyles()
+    const second = installSettingsModelsEntryStyles()
+    expect(document.querySelectorAll(CARD_STYLE_SELECTOR)).toHaveLength(1)
+    first()
+    expect(document.querySelectorAll(CARD_STYLE_SELECTOR)).toHaveLength(1)
+    second()
+    expect(document.querySelectorAll(CARD_STYLE_SELECTOR)).toHaveLength(0)
   })
 
   it('installs the hide rule once and withdraws it with the effect', () => {
@@ -150,15 +184,81 @@ describe('settings models entry: generic host editor', () => {
     expect(card.hasAttribute(SETTINGS_MODELS_CARD_MARKER)).toBe(true)
     expect(other.hasAttribute(SETTINGS_MODELS_CARD_MARKER)).toBe(false)
     expect(card.querySelector('button[aria-label]')!.getAttribute('aria-label')).toContain(DISPLAY_NAME)
-    expect(settingsModelsEntryCss()).toContain(
-      '[' + SETTINGS_MODELS_CARD_MARKER + '] button[aria-label*="' + DISPLAY_NAME + '"]',
-    )
+    expect(settingsModelsEntryCss()).toContain(`button[aria-label$="${EDIT_SUFFIX}"]:not([class*="dangerButton"])`)
+    expect(settingsModelsEntryCss()).not.toContain('aria-label*')
   })
 
-  it('scopes the hide rule to the marked card and the host label format', () => {
-    expect(settingsModelsEntryCss()).toContain('[' + SETTINGS_MODELS_CARD_MARKER + '] button[aria-label*="' + DISPLAY_NAME + '"]')
-    expect(settingsModelsEntryCss()).toContain('display: none !important')
+  it('scopes the hide rule to the marked card and the host label suffix', () => {
+    const sheet = settingsModelsEntryCss()
+    expect(sheet).toContain(`[${SETTINGS_MODELS_CARD_MARKER}] { order: 1; }`)
+    expect(sheet).toContain(`button[aria-label$="${EDIT_SUFFIX}"]:not([class*="dangerButton"])`)
+    expect(sheet).toContain(`:not([data-slot="${SETTINGS_MODELS_PROVIDER_CARD_SLOT}"]):has(button)`)
+    expect(sheet).toContain('display: none !important')
     expect(settingsModelsEntryCss('')).toBe('')
+  })
+
+  it('hides only the host edit control and the first-use editor, and pins the card last', () => {
+    installSettingsModelsEntryStyles()
+    const host = harness({ seat: true })
+    installSettingsModelsEntry(host.ctx as never, () => COPY, () => LABEL)
+    const component = host.registrations[0]!.component as () => ReactElement
+    const list = document.createElement('ul')
+    list.style.display = 'flex'
+    list.style.flexDirection = 'column'
+    const other = document.createElement('li')
+    other.textContent = 'other'
+    const row = document.createElement('li')
+    const edit = document.createElement('button')
+    edit.type = 'button'
+    edit.setAttribute('aria-label', HOST_EDIT_LABEL)
+    edit.className = 'secondaryButton'
+    edit.textContent = '编辑'
+    const danger = document.createElement('button')
+    danger.type = 'button'
+    danger.setAttribute('aria-label', `移除 ${EDIT_SUFFIX}`)
+    danger.className = 'ModelsSection_dangerButton_hash'
+    danger.textContent = '移除'
+    const loose = document.createElement('button')
+    loose.type = 'button'
+    loose.setAttribute('aria-label', `编辑 ${DISPLAY_NAME} 备注`)
+    loose.textContent = '其它'
+    const head = document.createElement('div')
+    head.append(edit, danger, loose)
+    const slot = document.createElement('div')
+    slot.setAttribute('data-slot', SETTINGS_MODELS_PROVIDER_CARD_SLOT)
+    row.append(head, slot)
+    const setup = document.createElement('li')
+    setup.className = 'setupCard'
+    const error = document.createElement('p')
+    error.textContent = 'entry error'
+    const setupSlot = document.createElement('div')
+    setupSlot.setAttribute('data-slot', SETTINGS_MODELS_PROVIDER_CARD_SLOT)
+    const editor = document.createElement('div')
+    const cancel = document.createElement('button')
+    cancel.type = 'button'
+    cancel.textContent = '取消'
+    editor.append(cancel)
+    setup.append(error, setupSlot, editor)
+    const stray = document.createElement('div')
+    stray.className = 'hash_rowCard_x'
+    list.append(other, row, setup)
+    document.body.append(list, stray)
+    const rowView = render(createElement(component), { container: slot })
+    const setupView = render(createElement(component), { container: setupSlot })
+    render(createElement(component), { container: stray })
+    expect(row.hasAttribute(SETTINGS_MODELS_CARD_MARKER)).toBe(true)
+    expect(setup.hasAttribute(SETTINGS_MODELS_CARD_MARKER)).toBe(true)
+    expect(stray.hasAttribute(SETTINGS_MODELS_CARD_MARKER)).toBe(false)
+    expect(getComputedStyle(edit).display).toBe('none')
+    expect(getComputedStyle(danger).display).not.toBe('none')
+    expect(getComputedStyle(loose).display).not.toBe('none')
+    expect(getComputedStyle(rowView.getByRole('button', { name: /配置 OpenCode 模型/ })).display).not.toBe('none')
+    expect(getComputedStyle(editor).display).toBe('none')
+    expect(getComputedStyle(error).display).not.toBe('none')
+    expect(getComputedStyle(setupView.getByRole('button', { name: /配置 OpenCode 模型/ })).display).not.toBe('none')
+    expect(getComputedStyle(row).order).toBe('1')
+    expect(getComputedStyle(setup).order).toBe('1')
+    expect(getComputedStyle(other).order).toBe('0')
   })
 
   it('marks its host card and clears the marker on unmount', () => {

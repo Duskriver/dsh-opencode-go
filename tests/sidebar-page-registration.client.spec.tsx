@@ -337,4 +337,25 @@ describe('console page slot contract', () => {
     // not outlive the section that owns its copy.
     expect(host.events).toEqual(['dispose:settings.models.provider-card', 'select:null', 'dispose:sidebar.panellist', 'dispose:main'])
   })
+
+  it('withdraws the models card together with the settings section when the island arrives late', async () => {
+    vi.useFakeTimers()
+    delete (globalThis as Record<string, unknown>).__dshGoIsland
+    const host = harness()
+    try {
+      apply(host.ctx as never)
+      expect(host.liveRegistrationNames()).toEqual(expect.arrayContaining([
+        'settings.section',
+        'settings.models.provider-card',
+      ]))
+      ;(globalThis as Record<string, unknown>).__dshGoIsland = {}
+      await vi.advanceTimersByTimeAsync(100)
+      expect(host.registration('settings.section')?.disposed).toBe(true)
+      expect(host.registration('settings.models.provider-card')?.disposed).toBe(true)
+    } finally {
+      delete (globalThis as Record<string, unknown>).__dshGoIsland
+      vi.useRealTimers()
+      await host.dispose()
+    }
+  })
 })
