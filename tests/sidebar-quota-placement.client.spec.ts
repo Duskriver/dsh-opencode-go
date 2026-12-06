@@ -86,6 +86,8 @@ describe('sidebar quota placement', () => {
   it('adds the desktop frame clearance and ignores it in fullscreen', () => {
     document.documentElement.style.setProperty('--dsh-frame-top-clearance', '48px')
     expect(sidebarQuotaTopMargin(12)).toBe(68)
+    document.documentElement.style.setProperty('--dsh-frame-top-clearance', '48.25px')
+    expect(sidebarQuotaTopMargin(12)).toBe(69)
     document.documentElement.setAttribute('data-fullscreen', '')
     expect(sidebarQuotaTopMargin(12)).toBe(20)
     document.documentElement.style.removeProperty('--dsh-frame-top-clearance')
@@ -95,6 +97,8 @@ describe('sidebar quota placement', () => {
   it('clamps into a small viewport and handles a card larger than the viewport', () => {
     expect(clampSidebarQuotaPosition({ x: 500, y: 400 }, { width: 320, height: 220 }, { width: 360, height: 280 }, 60))
       .toEqual({ x: 28, y: 60 })
+    expect(clampSidebarQuotaPosition({ x: 500, y: 400 }, { width: 320.25, height: 180.25 }, { width: 360, height: 280 }, 60))
+      .toEqual({ x: 27, y: 87 })
     expect(clampSidebarQuotaPosition({ x: 50, y: 50 }, { width: 500, height: 400 }, { width: 320, height: 240 }, 40))
       .toEqual({ x: 12, y: 40 })
   })

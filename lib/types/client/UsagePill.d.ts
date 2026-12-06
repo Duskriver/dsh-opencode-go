@@ -72,8 +72,7 @@ export declare function SidebarQuota({ wide, activeConversation, ...props }: Sid
 export declare function SidebarQuotaOverlay({ activeConversation, ...props }: SidebarQuotaOverlayProps): import("react").JSX.Element;
 /**
  * Measure the smallest readable floating card from real content: the title row
- * (title, float/dock, account and refresh controls) sets the width; the setup
- * copy/action/status are then allowed to wrap at that width and contribute only
- * their wrapped height. Quota rows stay excluded so they can scroll.
+ * sets the minimum width. Measure the setup copy, action and status at the
+ * width the card is displaying. Quota rows stay excluded so they can scroll.
  */
 export declare function measureSidebarQuotaMinSize(root: HTMLElement | null): SidebarQuotaCardSize;

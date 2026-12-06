@@ -77,14 +77,15 @@ describe("conversation usage", () => {
     toJSON: () => ({}),
   }) as DOMRect
 
-  const mockFloatingGeometry = (naturalHeight = 220): void => {
+  const mockFloatingGeometry = (naturalHeight: number | ((width: number) => number) = 220): void => {
     vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
       if (this.classList.contains(css.sidebarFloatCard)) {
         const left = Number.parseFloat(this.style.left) || 12
         const top = Number.parseFloat(this.style.top) || 12
         const width = Number.parseFloat(this.style.width) || 320
-        const maxHeight = Number.parseFloat(this.style.maxHeight) || naturalHeight
-        const height = Number.parseFloat(this.style.height) || Math.min(naturalHeight, maxHeight)
+        const contentHeight = typeof naturalHeight === 'number' ? naturalHeight : naturalHeight(width)
+        const maxHeight = Number.parseFloat(this.style.maxHeight) || contentHeight
+        const height = Number.parseFloat(this.style.height) || Math.min(contentHeight, maxHeight)
         return rectOf(left, top, width, height)
       }
       if (this.classList.contains(css.sidebarFloatLayer)) return rectOf(0, 0, 1024, 768)
@@ -92,7 +93,7 @@ describe("conversation usage", () => {
       if (this.classList.contains(css.sidebarSetupText)) return rectOf(0, 0, 240, 18)
       if (this.classList.contains(css.sidebarSetupAction)) return rectOf(0, 0, 110, 28)
       if (this.classList.contains(css.sidebarSetupStatus)) return rectOf(0, 0, 220, 16)
-      return rectOf(0, 0, 320, naturalHeight)
+      return rectOf(0, 0, 320, 220)
     })
   }
 
@@ -504,7 +505,7 @@ describe("conversation usage", () => {
       .closest('[class*="sidebarFloatCard"]') as HTMLElement
     // The minimum follows the measured title row, not the 240px fallback.
     expect(parseFloat(card.style.minWidth)).toBeGreaterThanOrEqual(260)
-    expect(parseFloat(card.style.minHeight)).toBeGreaterThanOrEqual(22)
+    expect(card.style.minHeight).toBe('')
     const capture = vi.fn(), release = vi.fn()
     const prototype = HTMLElement.prototype as unknown as {
       setPointerCapture?: (pointerId: number) => void
@@ -735,6 +736,68 @@ describe("conversation usage", () => {
     fireEvent.pointerUp(handle, pointer)
     expect(card.style.height).toBe('')
     expect(localStorage.getItem(key)).toBe(saved)
+  })
+
+  it('keeps a horizontal preview and its saved position inside the viewport as natural content grows', async () => {
+    const viewportWidth = vi.spyOn(window, 'innerWidth', 'get').mockReturnValue(780)
+    vi.spyOn(window, 'innerHeight', 'get').mockReturnValue(500)
+    const key = 'dsh-opencode-go:sidebar-quota-placement:v1'
+    const saved = JSON.stringify({ mode: 'floating', x: 20, y: 408 })
+    localStorage.setItem(key, saved)
+    const placement = createSidebarQuotaPlacement()
+    placement.setOverlayReady(true)
+    const host = usageSettings({ showSidebarQuota: true, accounts: [twoAccounts[0]!], apiKeyEnv: 'ACCOUNT_A' })
+    let completeCheck!: (result: { ACCOUNT_A: { configured: boolean } }) => void
+    const credentials = new Promise<{ ACCOUNT_A: { configured: boolean } }>(resolve => { completeCheck = resolve })
+    let contentReady = false
+    mockFloatingGeometry(width => contentReady ? (width <= 265 ? 160.25 : 132.25) : 80)
+
+    const resizeCallbacks = new Map<Element, ResizeObserverCallback>()
+    class MockResizeObserver {
+      private readonly targets: Element[] = []
+      constructor(private readonly callback: ResizeObserverCallback) {}
+      observe(target: Element): void { this.targets.push(target); resizeCallbacks.set(target, this.callback) }
+      disconnect(): void { for (const target of this.targets) resizeCallbacks.delete(target) }
+    }
+    vi.stubGlobal('ResizeObserver', MockResizeObserver)
+    try {
+      await act(async () => {
+        render(<SidebarQuotaOverlay settings={host.form} placement={placement} readUsage={vi.fn()} t={t}
+          describeCredentials={() => credentials} />)
+      })
+      const card = sidebarQuota().closest<HTMLElement>('[class*="sidebarFloatCard"]')!
+      const handle = screen.getAllByRole('separator', { name: en.sidebarQuotaResizeHandle })
+        .find(element => element.dataset.resize === 'e')!
+      Object.assign(handle, { setPointerCapture: vi.fn(), releasePointerCapture: vi.fn() })
+      const pointer = { pointerId: 25, button: 0, clientX: 320, clientY: 430 }
+      const moved = { ...pointer, clientX: 280 }
+      fireEvent.pointerDown(handle, pointer)
+      fireEvent.pointerMove(handle, moved)
+      expect(card.getBoundingClientRect().bottom).toBe(488)
+
+      await act(async () => { contentReady = true; completeCheck({ ACCOUNT_A: { configured: true } }) })
+      act(() => { resizeCallbacks.get(card)!([], {} as ResizeObserver) })
+      expect(card.getBoundingClientRect().bottom).toBeLessThanOrEqual(488)
+      expect(localStorage.getItem(key)).toBe(saved)
+
+      for (const width of [290, 780]) {
+        viewportWidth.mockReturnValue(width)
+        act(() => { window.dispatchEvent(new Event('resize')) })
+        expect(card.getBoundingClientRect().bottom).toBeLessThanOrEqual(488)
+        expect(card.getBoundingClientRect().right).toBeLessThanOrEqual(width - 12)
+      }
+
+      // The final pointer sample makes the card narrower again, so saving must
+      // wait for that width's taller layout.
+      fireEvent.pointerUp(handle, { ...pointer, clientX: 260 })
+      const rect = card.getBoundingClientRect()
+      expect(rect.height).toBe(160.25)
+      expect(rect.bottom).toBeLessThanOrEqual(488)
+      expect(JSON.parse(localStorage.getItem(key)!)).toEqual({ mode: 'floating', x: 20, y: rect.top, width: 260 })
+    } finally {
+      cleanup()
+      vi.unstubAllGlobals()
+    }
   })
 
   it('does not commit height from zero movement, pointercancel or lost capture', async () => {
@@ -968,13 +1031,16 @@ describe("conversation usage", () => {
 
 
   it.each([
-    { headingWidth: 200, minWidth: 215, minHeight: 126 },
-    { headingWidth: 370, minWidth: 385, minHeight: 90 },
-  ])('measures a $headingWidth px heading independently and wraps setup at the usable width',
-    async ({ headingWidth, minWidth, minHeight }) => {
-      const placement = createSidebarQuotaPlacement({ getItem: () => null, setItem: () => {} })
+    { headingWidth: 200, minWidth: 215, width: 320, height: undefined, minHeight: '', visibleHeight: 90 },
+    { headingWidth: 200, minWidth: 215, width: 215, height: undefined, minHeight: '', visibleHeight: 108 },
+    { headingWidth: 200, minWidth: 215, width: 320, height: 40, minHeight: '90px', visibleHeight: 90 },
+    { headingWidth: 200, minWidth: 215, width: 215, height: 40, minHeight: '126px', visibleHeight: 126 },
+    { headingWidth: 370, minWidth: 385, width: 385, height: 40, minHeight: '90px', visibleHeight: 90 },
+  ])('aligns the card and handle at $width px (stored height $height) and measures the usable setup width',
+    async ({ headingWidth, minWidth, width, height, minHeight, visibleHeight }) => {
+      const placement = createSidebarQuotaPlacement({ getItem: () => null, setItem: () => {} },
+        { mode: 'floating', x: 20, y: 30, width: headingWidth > 320 ? undefined : width, height })
       placement.setOverlayReady(true)
-      placement.setMode('floating', { x: 20, y: 30 })
       const host = usageSettings({ showSidebarQuota: true, accounts: [twoAccounts[0]!], apiKeyEnv: 'ACCOUNT_A' })
       const props = {
         settings: host.form, readUsage: vi.fn(),
@@ -983,7 +1049,16 @@ describe("conversation usage", () => {
       const hintWidth = 280
       const scrollbar = (card: HTMLElement) => card.style.overflowY === 'scroll' ? 15 : 0
       const cardWidth = (card: HTMLElement) => card.style.width === 'max-content'
-        ? Math.max(headingWidth, hintWidth) : Number.parseFloat(card.style.width) || 320
+        ? Math.max(headingWidth, hintWidth)
+        : Number.parseFloat(card.style.width || card.closest<HTMLElement>(`.${css.sidebarFloatCard}`)?.style.width || '320')
+      const hintHeight = (width: number) => width <= 200 ? 54 : width < hintWidth ? 36 : 18
+      const layout = (wrapper: HTMLElement) => {
+        const width = parseFloat(wrapper.style.width)
+        const height = parseFloat(wrapper.style.height)
+        const inner = Number.isFinite(height) ? height : 72 + hintHeight(width)
+        const outer = Math.max(inner, parseFloat(wrapper.style.minHeight) || 0)
+        return { width, inner, outer }
+      }
       vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockImplementation(function (this: HTMLElement) {
         return cardWidth(this)
       })
@@ -998,12 +1073,18 @@ describe("conversation usage", () => {
         }
         if (this.classList.contains(css.sidebarSetupText) && card !== null) {
           const width = card.clientWidth
-          return rectOf(0, 0, width, width <= 200 ? 54 : width < hintWidth ? 36 : 18)
+          return rectOf(0, 0, width, hintHeight(width))
         }
         if (this.classList.contains(css.sidebarSetupAction)) return rectOf(0, 0, 110, 28)
         if (this.classList.contains(css.sidebarSetupStatus)) return rectOf(0, 0, 220, 16)
         if (this.classList.contains(css.sidebarFloatLayer)) return rectOf(0, 0, 1024, 768)
-        if (this.classList.contains(css.sidebarFloatCard)) return rectOf(12, 12, 320, 220)
+        const wrapper = this.closest<HTMLElement>(`.${css.sidebarFloatCard}`)
+        if (wrapper !== null) {
+          const { width, inner, outer } = layout(wrapper)
+          if (this === wrapper) return rectOf(20, 30, width, outer)
+          if (this === card) return rectOf(20, 30, width, inner)
+          if (this.dataset.resize === 's') return rectOf(30, 30 + outer - 3, width - 20, 6)
+        }
         return rectOf(0, 0, 320, 220)
       })
       await act(async () => {
@@ -1018,8 +1099,15 @@ describe("conversation usage", () => {
       expect(within(card).getByText(en.sidebarQuotaSetupHint)).toBeTruthy()
       expect(within(card).getByRole('button', { name: en.sidebarQuotaConfigure })).toBeTruthy()
       expect(card.style.minWidth).toBe(`${minWidth}px`)
-      expect(card.style.minHeight).toBe(`${minHeight}px`)
-      expect(card.style.width).toBe(`${Math.max(320, minWidth)}px`)
+      expect(card.style.width).toBe(`${width}px`)
+      const visibleCard = sidebarQuota().getBoundingClientRect()
+      const outer = card.getBoundingClientRect()
+      const south = within(card).getAllByRole('separator').find(element => element.dataset.resize === 's')!
+      const handle = south.getBoundingClientRect()
+      expect(visibleCard.height).toBe(visibleHeight)
+      expect(outer.bottom).toBe(visibleCard.bottom)
+      expect(handle.top + handle.height / 2).toBe(visibleCard.bottom)
+      expect(card.style.minHeight).toBe(minHeight)
       expect(sidebarQuota().style.overflowY).toBe('')
       expect(sidebarQuota().querySelector<HTMLElement>(`.${css.sidebarHead}`)!.style.width).toBe('')
     })

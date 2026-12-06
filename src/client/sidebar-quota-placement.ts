@@ -123,7 +123,7 @@ export function sidebarQuotaTopMargin(
   const styles = typeof getComputedStyle === 'function' ? getComputedStyle(root) : undefined
   const clearance = Number.parseFloat(styles?.getPropertyValue('--dsh-frame-top-clearance') ?? '')
   if (!Number.isFinite(clearance)) return margin
-  return Math.max(margin, (root.hasAttribute('data-fullscreen') ? 0 : clearance) + 20)
+  return Math.ceil(Math.max(margin, (root.hasAttribute('data-fullscreen') ? 0 : clearance) + 20))
 }
 
 export interface SidebarQuotaCardSize {
@@ -149,11 +149,13 @@ export function clampSidebarQuotaPosition(
 ): SidebarQuotaPoint {
   const width = Math.max(0, finiteCoordinate(card.width) ? card.width : 0)
   const height = Math.max(0, finiteCoordinate(card.height) ? card.height : 0)
-  const maxX = Math.max(margin, viewport.width - width - margin)
-  const maxY = Math.max(topMargin, viewport.height - height - margin)
+  const minX = Math.ceil(margin)
+  const minY = Math.ceil(topMargin)
+  const maxX = Math.max(minX, Math.floor(viewport.width - width - margin))
+  const maxY = Math.max(minY, Math.floor(viewport.height - height - margin))
   return {
-    x: Math.round(Math.min(maxX, Math.max(margin, point.x))),
-    y: Math.round(Math.min(maxY, Math.max(topMargin, point.y))),
+    x: Math.min(maxX, Math.max(minX, Math.round(point.x))),
+    y: Math.min(maxY, Math.max(minY, Math.round(point.y))),
   }
 }
 

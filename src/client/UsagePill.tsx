@@ -633,9 +633,8 @@ function cssPixels(value: string): number {
 
 /**
  * Measure the smallest readable floating card from real content: the title row
- * (title, float/dock, account and refresh controls) sets the width; the setup
- * copy/action/status are then allowed to wrap at that width and contribute only
- * their wrapped height. Quota rows stay excluded so they can scroll.
+ * sets the minimum width. Measure the setup copy, action and status at the
+ * width the card is displaying. Quota rows stay excluded so they can scroll.
  */
 export function measureSidebarQuotaMinSize(root: HTMLElement | null): SidebarQuotaCardSize {
   const card = root?.querySelector<HTMLElement>(`.${css.sidebarCard}`)
@@ -652,7 +651,6 @@ export function measureSidebarQuotaMinSize(root: HTMLElement | null): SidebarQuo
   const borderWidth = cssPixels(styles?.borderLeftWidth ?? '') + cssPixels(styles?.borderRightWidth ?? '')
   const borderHeight = cssPixels(styles?.borderTopWidth ?? '') + cssPixels(styles?.borderBottomWidth ?? '')
   const gap = cssPixels(styles?.rowGap ?? '') || 11
-  const previousWidth = card.style.width
   const previousOverflow = card.style.overflowY
   const previousHeadWidth = head.style.width
   try {
@@ -664,8 +662,6 @@ export function measureSidebarQuotaMinSize(root: HTMLElement | null): SidebarQuo
     head.style.width = previousHeadWidth
     if (headerWidth <= 0) return FALLBACK_MIN_FLOATING_SIZE
     const width = Math.ceil(headerWidth + horizontalPadding + borderWidth + scrollbar)
-    const availableWidth = Math.max(1, sidebarQuotaViewport().width - SIDEBAR_QUOTA_VIEWPORT_MARGIN * 2)
-    card.style.width = `${Math.min(width, availableWidth)}px`
     const measured = [head, ...setupElements].map(element => {
       const elementStyles = typeof getComputedStyle === 'function' ? getComputedStyle(element) : undefined
       return {
@@ -679,7 +675,6 @@ export function measureSidebarQuotaMinSize(root: HTMLElement | null): SidebarQuo
     if (height <= 0) return FALLBACK_MIN_FLOATING_SIZE
     return { width, height }
   } finally {
-    card.style.width = previousWidth
     card.style.overflowY = previousOverflow
     head.style.width = previousHeadWidth
   }
@@ -743,6 +738,8 @@ function UsageSurface({
       ? mode === 'always' || mode === 'auto' && provider === PROVIDER_ID
       : config.value?.showSidebarQuota ?? DEFAULT_SHOW_SIDEBAR_QUOTA)
   const overlayFloating = placementSnapshot !== undefined && isSidebarQuotaFloating(placementSnapshot)
+  const { width: viewportWidth, height: viewportHeight } = sidebarQuotaViewport()
+  const frameTop = surface === 'overlay' ? sidebarQuotaTopMargin() : SIDEBAR_QUOTA_VIEWPORT_MARGIN
   // Exactly one sidebar board renders: a usable overlay owns the floating board
   // and the footer leaves its slot empty; a missing/withdrawn overlay falls back
   // to the docked card even if the remembered mode says floating. The composer
@@ -847,8 +844,13 @@ function UsageSurface({
     startSize: { width: number; height?: number }
     delta: SidebarQuotaPoint
   } | null>(null)
+  const pendingResizeCommit = useRef<Partial<SidebarQuotaCardSize>>()
   const pointRef = useRef<SidebarQuotaPoint>()
   const sizeRef = useRef<{ width: number; height?: number }>()
+  const applyFloatingPoint = useCallback((point: SidebarQuotaPoint): void => {
+    pointRef.current = point
+    setFloatPoint(point)
+  }, [])
   const clampToViewport = useCallback((point: SidebarQuotaPoint): SidebarQuotaPoint => {
     const rect = (cardRef.current ?? root.current)?.getBoundingClientRect()
     const layer = layerRef.current?.getBoundingClientRect()
@@ -862,10 +864,9 @@ function UsageSurface({
       height: rect !== undefined && rect.height > 0 ? rect.height : sizeRef.current?.height ?? 200,
     }
     const clamped = clampSidebarQuotaPosition(point, card, viewport, sidebarQuotaTopMargin())
-    pointRef.current = clamped
-    setFloatPoint(clamped)
+    applyFloatingPoint(clamped)
     return clamped
-  }, [])
+  }, [applyFloatingPoint])
   const applyFloatingSize = useCallback((next: { width: number; height?: number }): void => {
     sizeRef.current = next
     setFloatSize(previous => previous !== undefined && previous.width === next.width && previous.height === next.height
@@ -882,13 +883,12 @@ function UsageSurface({
     if (resize.delta.x !== 0 && next.width !== start.width) adjustedSize.width = next.width
     if (resize.delta.y !== 0 && next.height !== start.height) adjustedSize.height = next.height
     const size = { ...clampSidebarQuotaSize(resize.startSize, minSize, viewport, topMargin), ...adjustedSize }
-    const point = clampSidebarQuotaPosition(next, { width: size.width, height: size.height ?? next.height },
-      viewport, topMargin)
-    pointRef.current = point
-    setFloatPoint(point)
+    const renderedHeight = cardRef.current?.getBoundingClientRect().height
+    const height = size.height ?? (renderedHeight || next.height)
+    applyFloatingPoint(clampSidebarQuotaPosition(next, { width: size.width, height }, viewport, topMargin))
     applyFloatingSize(size)
-    return { point, adjustedSize }
-  }, [minSize, applyFloatingSize])
+    return adjustedSize
+  }, [minSize, applyFloatingPoint, applyFloatingSize])
   const measureMinimum = useCallback((): void => {
     const next = measureSidebarQuotaMinSize(root.current)
     setMinSize(previous => previous.width === next.width && previous.height === next.height ? previous : next)
@@ -911,8 +911,11 @@ function UsageSurface({
     }, minSize, sidebarQuotaViewport(), sidebarQuotaTopMargin()))
   }, [surface, overlayFloating, storedWidth, storedHeight, minSize, applyFloatingSize, applyResize])
   useLayoutEffect(() => {
+    if (surface === 'overlay' && overlayFloating) measureMinimum()
+  }, [surface, overlayFloating, measureMinimum, viewportWidth, floatSize?.width, credentialState.status, accountNamesKey,
+    navigationFailed, settingsPending, appearanceTheme])
+  useLayoutEffect(() => {
     if (surface !== 'overlay' || !overlayFloating) return
-    measureMinimum()
     const card = root.current?.querySelector<HTMLElement>(`.${css.sidebarCard}`)
     const targets = [
       card?.querySelector<HTMLElement>(`.${css.sidebarHead}`),
@@ -942,8 +945,14 @@ function UsageSurface({
   }, [surface, overlayFloating, storedX, storedY, anchorX, anchorY, clampToViewport])
   useLayoutEffect(() => {
     if (surface !== 'overlay' || !overlayFloating || pointRef.current === undefined) return
-    clampToViewport(pointRef.current)
-  }, [surface, overlayFloating, floatSize?.width, floatSize?.height, minSize, clampToViewport])
+    const point = clampToViewport(pointRef.current)
+    const adjustedSize = pendingResizeCommit.current
+    if (adjustedSize !== undefined) {
+      pendingResizeCommit.current = undefined
+      placement?.setGeometry(point, adjustedSize)
+    }
+  }, [surface, overlayFloating, viewportWidth, viewportHeight, frameTop, floatSize?.width, floatSize?.height, minSize, resizing,
+    credentialState.status, clampToViewport, placement])
   useLayoutEffect(() => {
     if (surface !== 'overlay' || !overlayFloating) { setFloatReady(false); return }
     const measure = (): void => {
@@ -1088,9 +1097,11 @@ function UsageSurface({
       resizeRef.current = null
       setResizing(false)
       event.currentTarget.releasePointerCapture?.(event.pointerId)
-      const { point, adjustedSize } = applyResize(resize)
+      const adjustedSize = applyResize(resize)
       if (adjustedSize.width !== undefined || adjustedSize.height !== undefined) {
-        placement?.setGeometry(point, adjustedSize)
+        // The release sample may change width and reflow natural-height content.
+        // Save the position only after the final size has been laid out.
+        pendingResizeCommit.current = adjustedSize
       }
     },
     onPointerCancel(event: ReactPointerEvent<HTMLElement>): void {
@@ -1152,9 +1163,7 @@ function UsageSurface({
     chrome={placementChrome} iconRef={iconRef} rootRef={root} />
   if (!renderable) return null
   if (surface !== 'overlay') return content
-  const viewportWidth = typeof window === 'undefined' ? 1024 : window.innerWidth || 1024
-  const viewportHeight = typeof window === 'undefined' ? 768 : window.innerHeight || 768
-  const availableHeight = Math.max(1, viewportHeight - sidebarQuotaTopMargin() - SIDEBAR_QUOTA_VIEWPORT_MARGIN)
+  const availableHeight = Math.max(1, viewportHeight - frameTop - SIDEBAR_QUOTA_VIEWPORT_MARGIN)
   const appliedMinWidth = Math.min(minSize.width, Math.max(1, viewportWidth - SIDEBAR_QUOTA_VIEWPORT_MARGIN * 2))
   const appliedMinHeight = Math.min(minSize.height, availableHeight)
   const cardStyle = {
@@ -1164,9 +1173,8 @@ function UsageSurface({
     width: floatSize?.width ?? SIDEBAR_QUOTA_DEFAULT_WIDTH,
     maxHeight: availableHeight,
     minWidth: appliedMinWidth,
-    minHeight: appliedMinHeight,
     '--sidebar-quota-max-height': `${availableHeight}px`,
-    ...(floatSize?.height !== undefined ? { height: floatSize.height } : {}),
+    ...(floatSize?.height !== undefined ? { height: floatSize.height, minHeight: appliedMinHeight } : {}),
     visibility: floatReady ? 'visible' : 'hidden',
     pointerEvents: 'auto',
   } as CSSProperties
