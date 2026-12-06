@@ -70,6 +70,8 @@ describe("conversation usage", () => {
 
   const accountSuffix = (name: string) => ` · ${name}`
 
+  const defaultAccountSuffix = accountSuffix(en.accountDefault)
+
   const twoAccounts = [
     { id: 'a', name: 'Primary', apiKeyEnv: 'ACCOUNT_A' },
     { id: 'b', name: 'Backup', apiKeyEnv: 'ACCOUNT_B' },
@@ -316,7 +318,7 @@ describe("conversation usage", () => {
     expect(readAccountUsage).toHaveBeenCalledTimes(calls)
   })
 
-  it('drags only through the floating title and persists the released point', async () => {
+  it('drags only through the centered grip and persists the released point', async () => {
     const storage = new Map<string, string>()
     const placement = createSidebarQuotaPlacement({
       getItem: key => storage.get(key) ?? null,
@@ -339,7 +341,9 @@ describe("conversation usage", () => {
     vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue(rect)
     fireEvent.click(screen.getByRole('button', { name: en.sidebarQuotaFloat }))
     await act(async () => { await vi.advanceTimersByTimeAsync(0) })
+    const grip = screen.getByTitle(en.sidebarQuotaDragHandle)
     const title = screen.getByText('OpenCode Go', { selector: 'strong' })
+    const body = screen.getByText('Primary')
     const capture = vi.fn(), release = vi.fn()
     const prototype = HTMLElement.prototype as unknown as {
       setPointerCapture?: (pointerId: number) => void
@@ -350,18 +354,27 @@ describe("conversation usage", () => {
     prototype.setPointerCapture = capture
     prototype.releasePointerCapture = release
     try {
-      fireEvent.pointerDown(title, { pointerId: 7, button: 0, clientX: 100, clientY: 100 })
-      fireEvent.pointerMove(title, { pointerId: 7, clientX: 180, clientY: 150 })
-      fireEvent.pointerUp(title, { pointerId: 7, clientX: 180, clientY: 150 })
+      const before = placement.getSnapshot()
+      // Title and body are not drag hot zones.
+      for (const target of [title, body]) {
+        fireEvent.pointerDown(target, { pointerId: 6, button: 0, clientX: 80, clientY: 80 })
+        fireEvent.pointerMove(target, { pointerId: 6, clientX: 140, clientY: 120 })
+        fireEvent.pointerUp(target, { pointerId: 6, clientX: 140, clientY: 120 })
+      }
+      expect(capture).not.toHaveBeenCalled()
+      expect(placement.getSnapshot()).toEqual(before)
+      fireEvent.pointerDown(grip, { pointerId: 7, button: 0, clientX: 100, clientY: 100 })
+      fireEvent.pointerMove(grip, { pointerId: 7, clientX: 180, clientY: 150 })
+      fireEvent.pointerUp(grip, { pointerId: 7, clientX: 180, clientY: 150 })
       expect(capture).toHaveBeenCalledWith(7)
       expect(release).toHaveBeenCalledWith(7)
       expect(placement.getSnapshot()).toMatchObject({ mode: 'floating', x: 92, y: 62 })
       expect(JSON.parse(storage.get('dsh-opencode-go:sidebar-quota-placement:v1')!))
         .toMatchObject({ mode: 'floating', x: 92, y: 62 })
       // A cancelled drag restores the point it started from instead of committing.
-      fireEvent.pointerDown(title, { pointerId: 8, button: 0, clientX: 200, clientY: 200 })
-      fireEvent.pointerMove(title, { pointerId: 8, clientX: 300, clientY: 250 })
-      fireEvent.pointerCancel(title, { pointerId: 8 })
+      fireEvent.pointerDown(grip, { pointerId: 8, button: 0, clientX: 200, clientY: 200 })
+      fireEvent.pointerMove(grip, { pointerId: 8, clientX: 300, clientY: 250 })
+      fireEvent.pointerCancel(grip, { pointerId: 8 })
       expect(placement.getSnapshot()).toMatchObject({ mode: 'floating', x: 92, y: 62 })
     } finally {
       prototype.setPointerCapture = previousCapture
@@ -369,6 +382,33 @@ describe("conversation usage", () => {
     }
   })
 
+
+  it('keeps the composer pill mounted while the sidebar board floats', async () => {
+    const placement = createSidebarQuotaPlacement({ getItem: () => null, setItem: () => {} })
+    placement.setOverlayReady(true)
+    placement.setMode('floating', { x: 40, y: 50 })
+    const host = usageSettings({ usageDisplay: 'always', showSidebarQuota: true,
+      accounts: [twoAccounts[0]!], apiKeyEnv: 'ACCOUNT_A' })
+    const composerRead = vi.fn().mockResolvedValue(usage)
+    const sidebarRead = vi.fn(async () => ({ ...usage, source: 'ACCOUNT_A' }))
+    const props = {
+      settings: host.form, readUsage: sidebarRead, readAccountUsage: sidebarRead,
+      describeCredentials: vi.fn(async () => ({ ACCOUNT_A: { configured: true } })), t,
+    }
+    await act(async () => {
+      render(<>
+        <UsagePill settings={host.form} directory={directory('dsh-opencode-go')}
+          readUsage={composerRead} placement={placement} t={t} />
+        <SidebarQuota {...props} placement={placement} wide />
+        <SidebarQuotaOverlay {...props} placement={placement} />
+      </>)
+    })
+    expect(trigger()).toBeTruthy()
+    expect(composerRead).toHaveBeenCalledOnce()
+    expect(trigger().textContent).toContain(accountSuffix('Primary'))
+    const board = screen.getByRole('group', { name: /OpenCode Go quota/i })
+    expect(board.closest('[class*="sidebarFloatCard"]')).toBeTruthy()
+  })
 
   it('keeps a floating setup card open when the account becomes configured', async () => {
     const placement = createSidebarQuotaPlacement({
@@ -836,13 +876,13 @@ describe("conversation usage", () => {
     await act(async () => { store.set({ ...store.getSnapshot(), current: { provider: 'dsh-opencode-go', model: 'deepseek-v4-pro' } }) })
     expect(trigger().textContent).toContain(percentageLabel(usage))
     // The label stays one string for accessibility and for textContent, but renders as addressable spans
-    // for the narrow-composer tiers: reading (with a stale flag) and two unit words. No stale or
-    // account segment while a single account is configured.
-    expect(trigger().title).toBe(percentageLabel(usage))
+    // for the narrow-composer tiers: reading (with a stale flag), two unit words and the
+    // single account's name.
+    expect(trigger().title).toBe(percentageLabel(usage) + defaultAccountSuffix)
     expect(trigger().querySelectorAll(`.${css.unit}`)).toHaveLength(2)
     expect(trigger().querySelector(`.${css.reading}`)?.hasAttribute('data-stale')).toBe(false)
     expect(trigger().querySelector(`.${css.stale}`)).toBeNull()
-    expect(trigger().querySelector(`.${css.account}`)).toBeNull()
+    expect(trigger().querySelector(`.${css.account}`)?.textContent).toBe(en.accountDefault)
     showDetails()
     expect(screen.getByRole('progressbar', { name: en.usage_monthly }).getAttribute('value')).toBe('7')
     await tick()
@@ -866,7 +906,7 @@ describe("conversation usage", () => {
     await tick()
     expect(trigger().textContent).toContain(percentageLabel(usage))
     expect(trigger().textContent).toContain(en.usageStaleShort)
-    expect(trigger().title).toBe(`${percentageLabel(usage)} · ${en.usageStaleShort}`)
+    expect(trigger().title).toBe(`${percentageLabel(usage)} · ${en.usageStaleShort}${defaultAccountSuffix}`)
     expect(trigger().querySelector(`.${css.reading}`)?.getAttribute('data-stale')).toBe('')
     expect(trigger().querySelector(`.${css.stale}`)?.textContent).toContain(en.usageStaleShort)
     expect(lastUpdated()).toBe(firstUpdated)
@@ -888,7 +928,7 @@ describe("conversation usage", () => {
     await act(async () => { finishRetry(updated) })
     expect(trigger().textContent).toContain(percentageLabel(updated))
     expect(trigger().textContent).not.toContain(en.usageStaleShort)
-    expect(trigger().title).toBe(percentageLabel(updated))
+    expect(trigger().title).toBe(percentageLabel(updated) + defaultAccountSuffix)
     expect(trigger().querySelector(`.${css.stale}`)).toBeNull()
     expect(trigger().querySelector(`.${css.reading}`)?.hasAttribute('data-stale')).toBe(false)
     expect(screen.queryByText(en.usageStaleHint)).toBeNull()
@@ -930,7 +970,7 @@ describe("conversation usage", () => {
     expect(trigger().textContent).toContain(en.usageUnavailable)
     expect(trigger().textContent).not.toContain(en.usageStaleShort)
     expect(trigger().title).toBe(trigger().textContent)
-    expect(trigger().querySelector(`.${css.account}`)).toBeNull()
+    expect(trigger().querySelector(`.${css.account}`)?.textContent).toBe(en.accountDefault)
     showDetails()
     expect(screen.queryByRole('progressbar')).toBeNull()
     expect(screen.getByText(transientMessage)).toBeTruthy()
@@ -979,7 +1019,7 @@ describe("conversation usage", () => {
     const read = vi.fn().mockImplementationOnce(() => new Promise<GoUsage>(() => {})).mockResolvedValue(updated)
     await act(async () => { render(<UsagePill settings={settings} directory={directory('dsh-opencode-go')} readUsage={read} t={t} />) })
     expect(read).toHaveBeenCalledTimes(1)
-    expect(trigger().textContent).toBe('…')
+    expect(trigger().textContent).toBe('…' + defaultAccountSuffix)
     // Just before the sentinel, the minute timer stays latched out behind the hung read.
     await tick(29_000)
     expect(read).toHaveBeenCalledTimes(1)
@@ -988,12 +1028,12 @@ describe("conversation usage", () => {
     // next minute cycle can recover.
     await tick(1_000)
     expect(read).toHaveBeenCalledTimes(1)
-    expect(trigger().textContent).toBe('…')
+    expect(trigger().textContent).toBe('…' + defaultAccountSuffix)
     expect(trigger().hasAttribute('data-stale')).toBe(true)
     expect(screen.queryByText(en.usageUnavailable)).toBeNull()
     await tick(30_000)
     expect(read).toHaveBeenCalledTimes(2)
-    expect(trigger().textContent).toBe(percentageLabel(updated))
+    expect(trigger().textContent).toBe(percentageLabel(updated) + defaultAccountSuffix)
     expect(trigger().hasAttribute('data-stale')).toBe(false)
   })
 
@@ -1003,14 +1043,14 @@ describe("conversation usage", () => {
       .mockResolvedValue(updated)
     await act(async () => { render(<UsagePill settings={settings} directory={directory('dsh-opencode-go')} readUsage={read} t={t} />) })
     expect(read).toHaveBeenCalledTimes(1)
-    expect(trigger().textContent).toBe(percentageLabel(usage))
+    expect(trigger().textContent).toBe(percentageLabel(usage) + defaultAccountSuffix)
     // The minute cycle's read hangs; the 30s sentinel must flag the retained data stale
     // instead of leaving it indistinguishable from a fresh reading.
     await tick(60_000)
     expect(read).toHaveBeenCalledTimes(2)
     await tick(30_000)
     expect(read).toHaveBeenCalledTimes(2)
-    expect(trigger().textContent).toBe(`${percentageLabel(usage)} · ${en.usageStaleShort}`)
+    expect(trigger().textContent).toBe(`${percentageLabel(usage)} · ${en.usageStaleShort}${defaultAccountSuffix}`)
     expect(trigger().title).toContain(en.usageStaleShort)
     expect(trigger().title).toContain(en.usageLastUpdated)
     expect(trigger().title).toMatch(/\d{1,2}:\d{2}/)
@@ -1025,8 +1065,8 @@ describe("conversation usage", () => {
     // The next minute cycle succeeds: fresh percentages replace the stale ones.
     await tick(30_000)
     expect(read).toHaveBeenCalledTimes(3)
-    expect(trigger().textContent).toBe(percentageLabel(updated))
-    expect(trigger().title).toBe(percentageLabel(updated))
+    expect(trigger().textContent).toBe(percentageLabel(updated) + defaultAccountSuffix)
+    expect(trigger().title).toBe(percentageLabel(updated) + defaultAccountSuffix)
     expect(trigger().hasAttribute('data-stale')).toBe(false)
     expect(trigger().querySelector(`.${css.stale}`)).toBeNull()
   })
@@ -1140,8 +1180,25 @@ describe("conversation usage", () => {
     expect(trigger().querySelector(`.${css.unit}`)).toBeNull()
   })
 
-  it('omits the account segment when at most one account is configured', async () => {
+  it('shows the default account name even for a single legacy account', async () => {
     const host = usageSettings({ usageDisplay: 'always', apiKeyEnv: 'OPENCODE_API_KEY' })
+    const read = vi.fn().mockResolvedValue(usage)
+    await act(async () => { render(<UsagePill settings={host.form} directory={directory('dsh-opencode-go')} readUsage={read} t={t} />) })
+    expect(trigger().textContent).toBe(percentageLabel(usage) + defaultAccountSuffix)
+    expect(trigger().querySelector(`.${css.account}`)?.textContent).toBe(en.accountDefault)
+  })
+
+  it('shows a single named account on the composer pill', async () => {
+    const host = usageSettings({ usageDisplay: 'always', accounts: [twoAccounts[0]!], apiKeyEnv: 'ACCOUNT_A' })
+    const read = vi.fn().mockResolvedValue(usage)
+    await act(async () => { render(<UsagePill settings={host.form} directory={directory('dsh-opencode-go')} readUsage={read} t={t} />) })
+    expect(trigger().textContent).toBe(percentageLabel(usage) + accountSuffix('Primary'))
+    expect(trigger().title).toContain('Primary')
+    expect(trigger().querySelector(`.${css.account}`)?.textContent).toBe('Primary')
+  })
+
+  it('omits the account name when the roster is explicitly empty', async () => {
+    const host = usageSettings({ usageDisplay: 'always', accounts: [], apiKeyEnv: 'OPENCODE_API_KEY' })
     const read = vi.fn().mockResolvedValue(usage)
     await act(async () => { render(<UsagePill settings={host.form} directory={directory('dsh-opencode-go')} readUsage={read} t={t} />) })
     expect(trigger().textContent).toBe(percentageLabel(usage))

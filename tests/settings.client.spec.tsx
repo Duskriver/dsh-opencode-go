@@ -1730,8 +1730,8 @@ describe("installed Host localization", () => {
     // container queries can hide them independently; the label text is therefore no longer a single text node
     // and getByText's own-text match no longer applies. Match the trigger's textContent instead, which still
     // concatenates to exactly this string.
-    expect(screen.getByRole('button', { name: `${copy.usageTitle}: ${copy.usageRollingShort} 0% · ${copy.usageWeekShort} 10%` }).textContent)
-      .toBe(`${copy.usageRollingShort} 0% · ${copy.usageWeekShort} 10%`)
+    expect(screen.getByRole('button', { name: `${copy.usageTitle}: ${copy.usageRollingShort} 0% · ${copy.usageWeekShort} 10% · ${copy.accountDefault}` }).textContent)
+      .toBe(`${copy.usageRollingShort} 0% · ${copy.usageWeekShort} 10% · ${copy.accountDefault}`)
   }
 
   it.each([
@@ -1746,7 +1746,7 @@ describe("installed Host localization", () => {
     expectCopy(active)
     expect(host.set).not.toHaveBeenCalled()
     const copy = active === 'zh' ? zh : en
-    fireEvent.click(screen.getByRole('button', { name: `${copy.usageTitle}: ${copy.usageRollingShort} 0% · ${copy.usageWeekShort} 10%` }))
+    fireEvent.click(screen.getByRole('button', { name: `${copy.usageTitle}: ${copy.usageRollingShort} 0% · ${copy.usageWeekShort} 10% · ${copy.accountDefault}` }))
     expect(screen.getByRole('dialog', { name: copy.usageTitle })).toBeTruthy()
     expect(screen.getByRole('progressbar', { name: copy.usage_monthly })).toBeTruthy()
     // Panel timestamps stop at minutes: seconds only add noise at this size.
@@ -1770,7 +1770,7 @@ describe("installed Host localization", () => {
     fireEvent.click(document.getElementById('opencode-go-tab-advanced') as HTMLElement)
     const refreshInput = screen.getByLabelText(zh.refreshMinutesLabel)
     fireEvent.change(refreshInput, { target: { value: '30' } })
-    fireEvent.click(screen.getByRole('button', { name: `${zh.usageTitle}: ${zh.usageRollingShort} 0% · ${zh.usageWeekShort} 10%` }))
+    fireEvent.click(screen.getByRole('button', { name: `${zh.usageTitle}: ${zh.usageRollingShort} 0% · ${zh.usageWeekShort} 10% · ${zh.accountDefault}` }))
     expect(snapshot().dirty).toBe(true)
 
     await act(async () => { locale.setLocale('en') })
@@ -2470,6 +2470,10 @@ describe('client registration and remote lifecycle', () => {
     const face = registration.inject('session-a')
     expect(face.directory).toBe(directory)
     expect(face.settings).toBe(harness.settings.form)
+    // Sidebar-only placement and credential state must not reach the composer face.
+    expect(face.placement).toBeUndefined()
+    expect(face.describeCredentials).toBeUndefined()
+    expect(face.openSettings).toBeUndefined()
     await expect(face.readUsage()).resolves.toEqual(quota)
     expect(face.credentialChanges!.getSnapshot()).toBe(0)
     for (const listener of harness.listeners) listener('SOME_OTHER_KEY')

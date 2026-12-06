@@ -501,8 +501,7 @@ interface SidebarPlacementChrome {
   dragging: boolean
   toggle: () => void
   toggleRef: RefObject<HTMLButtonElement>
-  titleRef: RefObject<HTMLElement>
-  titleHandlers: {
+  dragHandlers: {
     onPointerDown: (event: ReactPointerEvent<HTMLElement>) => void
     onPointerMove: (event: ReactPointerEvent<HTMLElement>) => void
     onPointerUp: (event: ReactPointerEvent<HTMLElement>) => void
@@ -511,12 +510,18 @@ interface SidebarPlacementChrome {
   }
 }
 
-function SidebarPlacementTitle({ chrome, t }: { chrome?: SidebarPlacementChrome; t: UsagePillProps['t'] }) {
-  return <strong ref={chrome?.titleRef} className={css.sidebarTitle}
-    data-drag-handle={chrome?.floating ? '' : undefined}
-    data-dragging={chrome?.dragging ? '' : undefined}
-    title={chrome?.floating ? t('sidebarQuotaDragHint') : undefined}
-    {...(chrome?.floating ? chrome.titleHandlers : {})}>OpenCode Go</strong>
+function SidebarPlacementTitle() {
+  return <strong className={css.sidebarTitle}>OpenCode Go</strong>
+}
+
+/** The floating card's only drag hot zone: a centered three-line grip. */
+function SidebarDragGrip({ chrome, t }: { chrome?: SidebarPlacementChrome; t: UsagePillProps['t'] }) {
+  if (chrome === undefined || !chrome.floating) return null
+  return <span className={css.sidebarDragGrip} role="img"
+    aria-label={t('sidebarQuotaDragHandle')} title={t('sidebarQuotaDragHandle')}
+    data-dragging={chrome.dragging ? '' : undefined} {...chrome.dragHandlers}>
+    <i aria-hidden="true" /><i aria-hidden="true" /><i aria-hidden="true" />
+  </span>
 }
 
 function SidebarPlacementToggle({ chrome, t }: { chrome?: SidebarPlacementChrome; t: UsagePillProps['t'] }) {
@@ -564,7 +569,7 @@ function SidebarSetup({ state, variant, t, appearanceTheme, openSettings, retry,
     <div className={css.sidebarCard} data-floating={chrome?.floating ? '' : undefined}
       role="group" aria-label={t('usageTitle')} aria-busy={state === 'loading'}>
       <span className={css.sidebarHead}>
-        <SidebarPlacementTitle chrome={chrome} t={t} />
+        <SidebarPlacementTitle />
         <span className={css.sidebarHeadRight}>
           <SidebarPlacementToggle chrome={chrome} t={t} />
         </span>
@@ -625,18 +630,23 @@ function UsageSurface({
   const [settingsPending, setSettingsPending] = useState(false)
   const mode = config.value?.usageDisplay ?? DEFAULT_USAGE_DISPLAY
   const appearanceTheme = config.value?.appearanceTheme ?? DEFAULT_OPENCODE_GO_THEME
+  // The floating wrapper paints the grip, which sits outside the card's own
+  // themed root; publish the same tokens on the wrapper for that one control.
+  const tokens = useGoThemeTokens(appearanceTheme)
   const sidebar = variant !== 'pill'
   const visible = config.status === 'ready' && config.value?.enabled !== false
     && (variant === 'pill'
       ? mode === 'always' || mode === 'auto' && provider === PROVIDER_ID
       : config.value?.showSidebarQuota ?? DEFAULT_SHOW_SIDEBAR_QUOTA)
   const overlayFloating = placementSnapshot !== undefined && isSidebarQuotaFloating(placementSnapshot)
-  // Exactly one mount renders: a usable overlay owns the floating board and the
-  // footer leaves its slot empty; a missing/withdrawn overlay falls back to the
-  // docked card even if the remembered mode says floating.
-  const shouldRender = surface === 'overlay'
+  // Exactly one sidebar board renders: a usable overlay owns the floating board
+  // and the footer leaves its slot empty; a missing/withdrawn overlay falls back
+  // to the docked card even if the remembered mode says floating. The composer
+  // pill has no dock/overlay surface and is never gated by placement state.
+  const sidebarSurface = surface === 'docked' || surface === 'overlay'
+  const shouldRender = !sidebarSurface || (surface === 'overlay'
     ? placement === undefined || overlayFloating
-    : !(placement !== undefined && overlayFloating)
+    : !(placement !== undefined && overlayFloating))
   const renderable = visible && shouldRender
   const accounts = accountsOf(config.value ?? {})
   const defaultRef = accountRefOf(config.value ?? {})
@@ -709,7 +719,6 @@ function UsageSurface({
   const layerRef = useRef<HTMLDivElement>(null)
   const toggleRef = useRef<HTMLButtonElement>(null)
   const iconRef = useRef<HTMLButtonElement>(null)
-  const titleRef = useRef<HTMLElement>(null)
   const [floatPoint, setFloatPoint] = useState<SidebarQuotaPoint>()
   const [floatReady, setFloatReady] = useState(false)
   const [layerOrigin, setLayerOrigin] = useState<SidebarQuotaPoint>({ x: 0, y: 0 })
@@ -797,7 +806,7 @@ function UsageSurface({
     x: start.x + event.clientX - dragRef.current!.pointerX,
     y: start.y + event.clientY - dragRef.current!.pointerY,
   })
-  const titleHandlers: SidebarPlacementChrome['titleHandlers'] = {
+  const dragHandlers: SidebarPlacementChrome['dragHandlers'] = {
     onPointerDown: event => {
       if (!overlayFloating || event.button !== 0 || pointRef.current === undefined) return
       event.preventDefault()
@@ -854,8 +863,7 @@ function UsageSurface({
       dragging,
       toggle: togglePlacement,
       toggleRef,
-      titleRef,
-      titleHandlers,
+      dragHandlers,
     }
     : undefined
   const setupState = credentialState.status === 'failed' ? 'failed'
@@ -897,7 +905,10 @@ function UsageSurface({
     pointerEvents: 'auto',
   }
   return <SidebarFloatingLayer layerRef={layerRef}>
-    <div className={css.sidebarFloatCard} data-dragging={dragging ? '' : undefined} style={cardStyle}>{content}</div>
+    <div className={css.sidebarFloatCard} data-dragging={dragging ? '' : undefined} style={{ ...themeStyle(tokens), ...cardStyle }}>
+      <SidebarDragGrip chrome={placementChrome} t={props.t} />
+      {content}
+    </div>
   </SidebarFloatingLayer>
 }
 
@@ -1220,8 +1231,8 @@ function ActiveUsage({ readUsage, readAccountUsage, readModels, catalog, readAna
     : ''
   const monthlyAlert = Boolean(usage && windowTone(usage.monthly) !== 'normal')
   const label = usage
-    ? `${t('usageRollingShort')} ${usage.rolling.percent}% · ${t('usageWeekShort')} ${usage.weekly.percent}%${sidebar ? ` · ${t('usage_monthly')} ${usage.monthly.percent}%` : monthlyAlert ? ` · ${t('usageMonthShort')} ${usage.monthly.percent}%` : ''}${failure || stale ? ` · ${t('usageStaleShort')}` : ''}${staleUpdated}${notice ? ` · ${t('usageFallbackShort')}` : ''}${accounts.length > 1 ? ` · ${accountName}` : ''}`
-    : `${failure ? t('usageUnavailable') : '…'}${notice ? ` · ${t('usageFallbackShort')}` : ''}${accounts.length > 1 ? ` · ${accountName}` : ''}`
+    ? `${t('usageRollingShort')} ${usage.rolling.percent}% · ${t('usageWeekShort')} ${usage.weekly.percent}%${sidebar ? ` · ${t('usage_monthly')} ${usage.monthly.percent}%` : monthlyAlert ? ` · ${t('usageMonthShort')} ${usage.monthly.percent}%` : ''}${failure || stale ? ` · ${t('usageStaleShort')}` : ''}${staleUpdated}${notice ? ` · ${t('usageFallbackShort')}` : ''}${accounts.length > 0 ? ` · ${accountName}` : ''}`
+    : `${failure ? t('usageUnavailable') : '…'}${notice ? ` · ${t('usageFallbackShort')}` : ''}${accounts.length > 0 ? ` · ${accountName}` : ''}`
   /** The pill's segments concatenate to exactly `label`: the two readings, the optional stale and
    *  fallback wording, and the active account's full name once a second account exists. The
    *  @container tiers in UsagePill.module.css can hide the unit words and the stale/fallback
@@ -1232,7 +1243,7 @@ function ActiveUsage({ readUsage, readAccountUsage, readModels, catalog, readAna
     <span className={css.pillStatus} data-warning={failure || stale || notice ? '' : undefined} aria-hidden="true" />
     {failure ? t('usageUnavailable') : '…'}
     {notice ? <span className={css.fallback}> · {t('usageFallbackShort')}</span> : null}
-    {accounts.length > 1 ? <>{' · '}<span className={css.account}>{accountName}</span></> : null}
+    {accounts.length > 0 ? <>{' · '}<span className={css.account}>{accountName}</span></> : null}
   </>
   const triggerClass = variant === 'sidebar' ? css.sidebarCard : variant === 'sidebar-icon' ? css.sidebarIcon
     : [css.trigger, !pillBorder ? css.plain : undefined].filter(Boolean).join(' ')
@@ -1255,7 +1266,7 @@ function ActiveUsage({ readUsage, readAccountUsage, readModels, catalog, readAna
       }}>
       {variant === 'sidebar' ? <>
         <span className={css.sidebarHead}>
-          <SidebarPlacementTitle chrome={placementChrome} t={t} />
+          <SidebarPlacementTitle />
           <span className={css.sidebarHeadRight}>
             <SidebarPlacementToggle chrome={placementChrome} t={t} />
             {onViewAccount ? <SidebarAccountPicker accounts={accounts} activeRef={activeRef} callingRef={callingRef}
@@ -1284,7 +1295,7 @@ function ActiveUsage({ readUsage, readAccountUsage, readModels, catalog, readAna
       </> : variant === 'sidebar-icon' ? <ChartIcon />
         : usage ? <UsageTriggerContent style={pillStyle} rolling={usage.rolling} weekly={usage.weekly} monthly={usage.monthly}
           rollingShort={t('usageRollingShort')} weekShort={t('usageWeekShort')} monthShort={t('usageMonthShort')}
-          accountName={accounts.length > 1 ? accountName : undefined}
+          accountName={accounts.length > 0 ? accountName : undefined}
           stale={Boolean(failure || stale)} staleLabel={t('usageStaleShort')}
           fallback={Boolean(notice)} fallbackLabel={t('usageFallbackShort')} />
         : unavailableSegments}

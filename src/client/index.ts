@@ -45,6 +45,7 @@ import {
   SidebarQuota,
   SidebarQuotaOverlay,
   type SidebarCredentialReader,
+  type SidebarQuotaProps,
   type UsagePillProps,
 } from './UsagePill.tsx'
 import { createSnapshotStore } from '@deepseek-ai/dsh-client-store'
@@ -631,6 +632,13 @@ export function registerUsagePill(
       } : {}),
       getLocale: () => ready.locale.getLocale().active,
       t: (key: string, params?: Record<string, unknown>) => translate(key as OpencodeGoKey, params),
+    })
+    // Sidebar-only state stays out of the composer face: floating the board must
+    // never unmount or gate the input quota pill.
+    const sidebarProps = (): Omit<SidebarQuotaProps, 'wide' | 'surface'> => ({
+      ...usageProps(),
+      readAccountUsage,
+      activeConversation,
       ...(describeCredentials ? { describeCredentials } : {}),
       ...(openSettings ? { openSettings } : {}),
       ...(placement ? { placement } : {}),
@@ -639,7 +647,7 @@ export function registerUsagePill(
       if (nativeSurface) return () => {}
       const dispose = ready.slots.register({
         name: 'sidebar.footer.action', id: 'opencode-go-sidebar-quota', order: 1000,
-        inject: () => ({ ...usageProps(), readAccountUsage, activeConversation, surface: 'docked' as const }),
+        inject: () => ({ ...sidebarProps(), surface: 'docked' as const }),
       }, SidebarQuota)
       if (nativeSurface) { dispose(); return () => {} }
       disposeFooter = dispose
@@ -652,7 +660,7 @@ export function registerUsagePill(
       placement?.setOverlayReady(true)
       const dispose = ready.slots.register({
         name: SHELL_OVERLAY_SLOT, id: 'opencode-go-sidebar-quota-overlay', order: 1000,
-        inject: () => ({ ...usageProps(), readAccountUsage, activeConversation }),
+        inject: () => sidebarProps(),
       }, SidebarQuotaOverlay)
       let disposed = false
       const teardown = (): void => {

@@ -49,7 +49,7 @@ export declare const en: {
     sidebarCredentialRetry: string;
     sidebarQuotaFloat: string;
     sidebarQuotaDock: string;
-    sidebarQuotaDragHint: string;
+    sidebarQuotaDragHandle: string;
     settingsNavigationUnavailable: string;
     accountFallbackQuota: string;
     accountFallbackRateLimit: string;
