@@ -266,11 +266,16 @@ button.accChip:disabled { opacity: .5; cursor: default; }
 .sidebarSetupStatus { margin: 0; color: var(--go-warning); font-size: 11px; line-height: 16px; }
 .sidebarCard[data-floating] { max-height: var(--sidebar-quota-max-height, calc(100vh - 24px)); overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; }
 .sidebarCard[data-floating] .sidebarHead { position: sticky; top: 0; z-index: 3; padding-bottom: 4px; background: var(--go-surface); }
+.sidebarCard[data-floating] .sidebarTitle { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.sidebarCard[data-floating] .sidebarHeadRight { min-width: 22px; }
+.sidebarCard[data-floating] .sidebarHeadRight:has(.sidebarRefresh) { min-width: 64px; }
 .sidebarCard[data-floating] .sidebarSetupAction { box-sizing: border-box; max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
 .sidebarIconIdle { color: var(--go-muted); }
 /* The root overlay is click-through; only the floating card opts into pointer events. */
 .sidebarFloatLayer { position: fixed; inset: 0; z-index: 30; pointer-events: none; }
-.sidebarFloatCard { width: 320px; max-width: calc(100vw - 24px); pointer-events: auto; }
+/* Use this frame's own height for the bottom clamp, even before React or ResizeObserver runs. */
+.sidebarFloatCard { width: 320px; max-width: calc(100vw - 24px); max-height: var(--sidebar-quota-max-height);
+  transform: translateY(min(0px, calc(var(--sidebar-quota-bottom-room) - 100%))); pointer-events: auto; }
 .sidebarFloatCard .sidebarRoot { width: 100%; }
 .sidebarFloatCard[data-sized] .sidebarRoot { height: 100%; min-height: 0; }
 .sidebarFloatCard[data-sized] .sidebarRoot > .sidebarCard { height: 100%; }

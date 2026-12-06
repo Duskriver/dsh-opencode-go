@@ -607,12 +607,20 @@ const SIDEBAR_RESIZE_DIRECTIONS: readonly SidebarQuotaResizeDirection[] = ['n', 
 
 /** Fallback until the real title/account content can be measured. */
 const FALLBACK_MIN_FLOATING_SIZE: SidebarQuotaCardSize = { width: 240, height: 64 }
+// Room for borders/padding, the header controls and a scrollable setup action.
+// The account and title can ellipsize before these fixed controls run out of room.
+const MIN_FLOATING_CHROME: SidebarQuotaCardSize = { width: 110, height: 78 }
 
 function sidebarQuotaViewport() {
   return {
     width: typeof window === 'undefined' ? 1024 : window.innerWidth || 1024,
     height: typeof window === 'undefined' ? 768 : window.innerHeight || 768,
   }
+}
+
+function fitsFloatingChrome(viewport: SidebarQuotaCardSize, topMargin: number): boolean {
+  return viewport.width - SIDEBAR_QUOTA_VIEWPORT_MARGIN * 2 >= MIN_FLOATING_CHROME.width
+    && viewport.height - topMargin - SIDEBAR_QUOTA_VIEWPORT_MARGIN >= MIN_FLOATING_CHROME.height
 }
 
 function clampResizeRect(
@@ -738,15 +746,17 @@ function UsageSurface({
       ? mode === 'always' || mode === 'auto' && provider === PROVIDER_ID
       : config.value?.showSidebarQuota ?? DEFAULT_SHOW_SIDEBAR_QUOTA)
   const overlayFloating = placementSnapshot !== undefined && isSidebarQuotaFloating(placementSnapshot)
-  const { width: viewportWidth, height: viewportHeight } = sidebarQuotaViewport()
+  const viewport = sidebarQuotaViewport()
+  const { width: viewportWidth, height: viewportHeight } = viewport
   const frameTop = surface === 'overlay' ? sidebarQuotaTopMargin() : SIDEBAR_QUOTA_VIEWPORT_MARGIN
+  const hasFloatingRoom = surface !== 'overlay' || fitsFloatingChrome(viewport, frameTop)
   // Exactly one sidebar board renders: a usable overlay owns the floating board
   // and the footer leaves its slot empty; a missing/withdrawn overlay falls back
   // to the docked card even if the remembered mode says floating. The composer
   // pill has no dock/overlay surface and is never gated by placement state.
   const sidebarSurface = surface === 'docked' || surface === 'overlay'
   const shouldRender = !sidebarSurface || (surface === 'overlay'
-    ? placement === undefined || overlayFloating
+    ? hasFloatingRoom && (placement === undefined || overlayFloating)
     : !(placement !== undefined && overlayFloating))
   const renderable = visible && shouldRender
   const accounts = accountsOf(config.value ?? {})
@@ -847,6 +857,18 @@ function UsageSurface({
   const pendingResizeCommit = useRef<Partial<SidebarQuotaCardSize>>()
   const pointRef = useRef<SidebarQuotaPoint>()
   const sizeRef = useRef<{ width: number; height?: number }>()
+  const dockForViewport = useCallback((): void => {
+    dragRef.current = null
+    resizeRef.current = null
+    pendingResizeCommit.current = undefined
+    pointRef.current = undefined
+    setDragging(false)
+    setResizing(false)
+    placement?.setMode('docked')
+  }, [placement])
+  useLayoutEffect(() => {
+    if (surface === 'overlay' && overlayFloating && !hasFloatingRoom) dockForViewport()
+  }, [surface, overlayFloating, hasFloatingRoom, dockForViewport])
   const applyFloatingPoint = useCallback((point: SidebarQuotaPoint): void => {
     pointRef.current = point
     setFloatPoint(point)
@@ -900,7 +922,7 @@ function UsageSurface({
   const anchorX = placementSnapshot?.anchor?.x
   const anchorY = placementSnapshot?.anchor?.y
   useLayoutEffect(() => {
-    if (surface !== 'overlay' || !overlayFloating) return
+    if (surface !== 'overlay' || !overlayFloating || !hasFloatingRoom) return
     if (resizeRef.current !== null) {
       applyResize(resizeRef.current)
       return
@@ -909,7 +931,7 @@ function UsageSurface({
       width: typeof storedWidth === 'number' ? storedWidth : SIDEBAR_QUOTA_DEFAULT_WIDTH,
       height: storedHeight,
     }, minSize, sidebarQuotaViewport(), sidebarQuotaTopMargin()))
-  }, [surface, overlayFloating, storedWidth, storedHeight, minSize, applyFloatingSize, applyResize])
+  }, [surface, overlayFloating, hasFloatingRoom, storedWidth, storedHeight, minSize, applyFloatingSize, applyResize])
   useLayoutEffect(() => {
     if (surface === 'overlay' && overlayFloating) measureMinimum()
   }, [surface, overlayFloating, measureMinimum, viewportWidth, floatSize?.width, credentialState.status, accountNamesKey,
@@ -935,27 +957,33 @@ function UsageSurface({
   }, [surface, overlayFloating, measureMinimum, credentialState.status, accountNamesKey,
     navigationFailed, settingsPending, appearanceTheme])
   useLayoutEffect(() => {
-    if (surface !== 'overlay' || !overlayFloating) return
+    if (surface !== 'overlay' || !overlayFloating || !hasFloatingRoom) return
     const remembered = pointRef.current
       ?? (typeof storedX === 'number' && typeof storedY === 'number' ? { x: storedX, y: storedY } : undefined)
       ?? (typeof anchorX === 'number' && typeof anchorY === 'number' ? { x: anchorX, y: anchorY } : undefined)
       ?? { x: SIDEBAR_QUOTA_VIEWPORT_MARGIN, y: (typeof window === 'undefined' ? 768 : window.innerHeight || 768) - 220 }
     clampToViewport(remembered)
     setFloatReady(true)
-  }, [surface, overlayFloating, storedX, storedY, anchorX, anchorY, clampToViewport])
+  }, [surface, overlayFloating, hasFloatingRoom, storedX, storedY, anchorX, anchorY, clampToViewport])
   useLayoutEffect(() => {
-    if (surface !== 'overlay' || !overlayFloating || pointRef.current === undefined) return
+    if (surface !== 'overlay' || !overlayFloating || !hasFloatingRoom || pointRef.current === undefined) return
     const point = clampToViewport(pointRef.current)
     const adjustedSize = pendingResizeCommit.current
     if (adjustedSize !== undefined) {
       pendingResizeCommit.current = undefined
       placement?.setGeometry(point, adjustedSize)
     }
-  }, [surface, overlayFloating, viewportWidth, viewportHeight, frameTop, floatSize?.width, floatSize?.height, minSize, resizing,
-    credentialState.status, clampToViewport, placement])
+  }, [surface, overlayFloating, hasFloatingRoom, viewportWidth, viewportHeight, frameTop, floatSize?.width, floatSize?.height,
+    minSize, resizing, credentialState.status, clampToViewport, placement])
   useLayoutEffect(() => {
     if (surface !== 'overlay' || !overlayFloating) { setFloatReady(false); return }
     const measure = (): void => {
+      const viewport = sidebarQuotaViewport()
+      const topMargin = sidebarQuotaTopMargin()
+      if (!fitsFloatingChrome(viewport, topMargin)) {
+        dockForViewport()
+        return
+      }
       const layer = layerRef.current?.getBoundingClientRect()
       if (layer !== undefined) {
         setLayerOrigin(previous => previous.x === layer.left && previous.y === layer.top
@@ -968,7 +996,7 @@ function UsageSurface({
       applyFloatingSize(clampSidebarQuotaSize({
         width: typeof storedWidth === 'number' ? storedWidth : SIDEBAR_QUOTA_DEFAULT_WIDTH,
         height: storedHeight,
-      }, minSize, sidebarQuotaViewport(), sidebarQuotaTopMargin()))
+      }, minSize, viewport, topMargin))
       if (pointRef.current !== undefined) clampToViewport(pointRef.current)
     }
     window.addEventListener('resize', measure)
@@ -983,7 +1011,8 @@ function UsageSurface({
       document.removeEventListener('fullscreenchange', measure)
       observer?.disconnect()
     }
-  }, [surface, overlayFloating, clampToViewport, minSize, applyFloatingSize, applyResize, storedWidth, storedHeight])
+  }, [surface, overlayFloating, clampToViewport, minSize, applyFloatingSize, applyResize, storedWidth, storedHeight,
+    dockForViewport])
   const lastFocusToken = useRef(placementSnapshot?.focusToken ?? 0)
   useLayoutEffect(() => {
     const token = placementSnapshot?.focusToken ?? 0
@@ -1016,7 +1045,7 @@ function UsageSurface({
         pointerId: event.pointerId,
         pointerX: event.clientX,
         pointerY: event.clientY,
-        start: pointRef.current,
+        start: clampToViewport(pointRef.current),
       }
       setDragging(true)
     },
@@ -1118,6 +1147,7 @@ function UsageSurface({
   const togglePlacement = (): void => {
     if (placement === undefined) return
     if (overlayFloating) { placement.setMode('docked'); return }
+    if (!fitsFloatingChrome(sidebarQuotaViewport(), sidebarQuotaTopMargin())) return
     const rect = root.current?.getBoundingClientRect()
     placement.setMode('floating', rect !== undefined ? { x: rect.left, y: rect.top } : undefined)
   }
@@ -1163,17 +1193,19 @@ function UsageSurface({
     chrome={placementChrome} iconRef={iconRef} rootRef={root} />
   if (!renderable) return null
   if (surface !== 'overlay') return content
-  const availableHeight = Math.max(1, viewportHeight - frameTop - SIDEBAR_QUOTA_VIEWPORT_MARGIN)
+  const verticalInsets = frameTop + SIDEBAR_QUOTA_VIEWPORT_MARGIN
+  const availableHeight = viewportHeight - verticalInsets
   const appliedMinWidth = Math.min(minSize.width, Math.max(1, viewportWidth - SIDEBAR_QUOTA_VIEWPORT_MARGIN * 2))
   const appliedMinHeight = Math.min(minSize.height, availableHeight)
+  const top = Math.max(frameTop, floatPoint?.y ?? frameTop)
   const cardStyle = {
     position: 'absolute',
     left: (floatPoint?.x ?? 0) - layerOrigin.x,
-    top: (floatPoint?.y ?? 0) - layerOrigin.y,
+    top: top - layerOrigin.y,
     width: floatSize?.width ?? SIDEBAR_QUOTA_DEFAULT_WIDTH,
-    maxHeight: availableHeight,
     minWidth: appliedMinWidth,
-    '--sidebar-quota-max-height': `${availableHeight}px`,
+    '--sidebar-quota-max-height': `max(0px, calc(100vh - ${verticalInsets}px))`,
+    '--sidebar-quota-bottom-room': `calc(100vh - ${top + SIDEBAR_QUOTA_VIEWPORT_MARGIN}px)`,
     ...(floatSize?.height !== undefined ? { height: floatSize.height, minHeight: appliedMinHeight } : {}),
     visibility: floatReady ? 'visible' : 'hidden',
     pointerEvents: 'auto',
