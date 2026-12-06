@@ -59,6 +59,25 @@ declare module '@deepseek-ai/dsh-client-ui-slots' {
             kind: 'list';
             scope: 'root';
         };
+        /**
+         * One provider card inside the official Models settings page (DSH 0.2.2+).
+         * The host renders the seat in every directory row, addressed by that
+         * provider's settings namespace; hosts before 0.2.2 never declare it and
+         * the registration in `settings-models-entry.tsx` stays dormant.
+         */
+        'settings.models.provider-card': {
+            kind: 'keyed';
+            scope: 'root';
+            owner: {
+                provider: {
+                    provider: string;
+                    displayName: string;
+                    settingsNs: string;
+                };
+                configured: boolean;
+                keyConfigured: boolean;
+            };
+        };
     }
 }
 /** Identity shared by the sidebar row and the \`main\` panel it opens. */
@@ -69,6 +88,8 @@ export declare const SETTINGS_SECTION_ID = "opencode-go";
 export declare const SETTINGS_SECTION_ICON_SLOT = "settings.section.icon";
 /** Root list slot the app frame offers for in-app floating surfaces. */
 export declare const SHELL_OVERLAY_SLOT = "shell.overlay";
+/** Provider-card seat of the official Models settings page (DSH 0.2.2+). */
+export declare const SETTINGS_MODELS_PROVIDER_CARD_SLOT = "settings.models.provider-card";
 /**
  * Directly below the plugin market (order 1) and above Scheduled tasks
  * (order 10): the console page sits with the other plugin destinations.
