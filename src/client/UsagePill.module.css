@@ -266,6 +266,7 @@ button.accChip:disabled { opacity: .5; cursor: default; }
 .sidebarSetupStatus { margin: 0; color: var(--go-warning); font-size: 11px; line-height: 16px; }
 .sidebarCard[data-floating] { max-height: var(--sidebar-quota-max-height, calc(100vh - 24px)); overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; }
 .sidebarCard[data-floating] .sidebarHead { position: sticky; top: 0; z-index: 3; padding-bottom: 4px; background: var(--go-surface); }
+.sidebarCard[data-floating] .sidebarSetupAction { box-sizing: border-box; max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
 .sidebarIconIdle { color: var(--go-muted); }
 /* The root overlay is click-through; only the floating card opts into pointer events. */
 .sidebarFloatLayer { position: fixed; inset: 0; z-index: 30; pointer-events: none; }
