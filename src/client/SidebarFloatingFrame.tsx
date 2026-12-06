@@ -51,7 +51,7 @@ export interface SidebarPlacementChrome {
   dragHandlers?: DragSurfaceHandlers
 }
 
-const INTERACTIVE_CONTROL_SELECTOR = 'button, input, select, textarea, a, [role="option"]'
+const INTERACTIVE_CONTROL_SELECTOR = 'button, input, select, textarea, a, [role="option"], [data-no-drag]'
 
 function isInteractiveTarget(target: EventTarget | null): boolean {
   return target instanceof Element && target.closest(INTERACTIVE_CONTROL_SELECTOR) !== null
@@ -151,7 +151,7 @@ export function SidebarFloatingFrame({
   const [layerOrigin, setLayerOrigin] = useState<SidebarQuotaPoint>({ x: 0, y: 0 })
   const [ready, setReady] = useState(false)
   const [dragging, setDragging] = useState(false)
-  const [resizing, setResizing] = useState(false)
+  const [resizingDirection, setResizingDirection] = useState<SidebarQuotaResizeDirection | null>(null)
 
   const pointRef = useRef<SidebarQuotaPoint>()
   const widthRef = useRef<number>(SIDEBAR_QUOTA_DEFAULT_WIDTH)
@@ -191,7 +191,7 @@ export function SidebarFloatingFrame({
     pendingWidthCommit.current = undefined
     pointRef.current = undefined
     setDragging(false)
-    setResizing(false)
+    setResizingDirection(null)
     placement?.setMode('docked')
   }, [placement])
 
@@ -255,7 +255,7 @@ export function SidebarFloatingFrame({
 
   useLayoutEffect(() => {
     syncGeometry()
-  }, [syncGeometry, viewport.width, viewport.height, frameTop, width, collapsed, resizing])
+  }, [syncGeometry, viewport.width, viewport.height, frameTop, width, collapsed, resizingDirection])
 
   useLayoutEffect(() => {
     window.addEventListener('resize', syncGeometry)
@@ -347,7 +347,7 @@ export function SidebarFloatingFrame({
 
   const cancelResize = (session: WidthResizeSession): void => {
     resizeRef.current = null
-    setResizing(false)
+    setResizingDirection(null)
     session.deltaX = 0
     applyWidthResize(session)
   }
@@ -370,7 +370,7 @@ export function SidebarFloatingFrame({
         startWidth: rect.width,
         deltaX: 0,
       }
-      setResizing(true)
+      setResizingDirection(direction)
     },
     onPointerMove: event => {
       const session = resizeRef.current
@@ -384,7 +384,7 @@ export function SidebarFloatingFrame({
       if (session === null || session.pointerId !== event.pointerId) return
       session.deltaX = event.clientX - session.pointerX
       resizeRef.current = null
-      setResizing(false)
+      setResizingDirection(null)
       event.currentTarget.releasePointerCapture?.(event.pointerId)
       const adjustedWidth = applyWidthResize(session)
       if (adjustedWidth !== undefined) pendingWidthCommit.current = adjustedWidth
@@ -420,7 +420,7 @@ export function SidebarFloatingFrame({
     <div ref={cardRef} className={css.sidebarFloatCard}
       data-collapsed={collapsed ? '' : undefined}
       data-dragging={dragging ? '' : undefined}
-      data-resizing={resizing ? '' : undefined}
+      data-resizing={resizingDirection ?? undefined}
       style={{ ...themeStyle(tokens), ...cardStyle }}>
       {!collapsed ? <SidebarWidthHandles t={t} handlers={resizeHandlers} /> : null}
       {children({ dragging, dragHandlers })}

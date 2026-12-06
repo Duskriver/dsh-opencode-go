@@ -216,17 +216,19 @@ function SidebarSetup({
           <SidebarPlacementToggle chrome={chrome} t={t} />
         </span>
       </span>
-      {state === 'loading' ? <p className={css.sidebarSetupText} role="status">{t('sidebarCredentialChecking')}</p> : null}
-      {state === 'unconfigured' ? <>
-        <p className={css.sidebarSetupText}>{t('sidebarQuotaSetupHint')}</p>
-        <button type="button" className={css.sidebarSetupAction} disabled={openPending}
-          onClick={openSettings}>{t(openPending ? 'sidebarQuotaOpeningSettings' : 'sidebarQuotaConfigure')}</button>
-      </> : null}
-      {state === 'failed' ? <>
-        <p className={css.sidebarSetupText} role="alert">{t('sidebarCredentialFailed')}</p>
-        <button type="button" className={css.sidebarSetupAction} onClick={retry}>{t('sidebarCredentialRetry')}</button>
-      </> : null}
-      {navigationFailed ? <p className={css.sidebarSetupStatus} role="status">{t('settingsNavigationUnavailable')}</p> : null}
+      <div className={css.sidebarCardBody}>
+        {state === 'loading' ? <p className={css.sidebarSetupText} role="status">{t('sidebarCredentialChecking')}</p> : null}
+        {state === 'unconfigured' ? <>
+          <p className={css.sidebarSetupText}>{t('sidebarQuotaSetupHint')}</p>
+          <button type="button" className={css.sidebarSetupAction} disabled={openPending}
+            onClick={openSettings}>{t(openPending ? 'sidebarQuotaOpeningSettings' : 'sidebarQuotaConfigure')}</button>
+        </> : null}
+        {state === 'failed' ? <>
+          <p className={css.sidebarSetupText} role="alert">{t('sidebarCredentialFailed')}</p>
+          <button type="button" className={css.sidebarSetupAction} onClick={retry}>{t('sidebarCredentialRetry')}</button>
+        </> : null}
+        {navigationFailed ? <p className={css.sidebarSetupStatus} role="status">{t('settingsNavigationUnavailable')}</p> : null}
+      </div>
     </div>
   </span>
 }
@@ -280,7 +282,7 @@ function SidebarAccountPicker({ accounts, activeRef, callingRef, accountName, t,
     account, index, name: account.name || t('accountDefault'),
   })).filter(({ name }) => name.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()))
   const following = activeRef === callingRef
-  return <span className={css.sidebarPicker} ref={picker} onKeyDown={event => {
+  return <span className={css.sidebarPicker} ref={picker} data-no-drag="" onKeyDown={event => {
     if (!open) return
     if (event.key === 'Escape') {
       event.preventDefault()
@@ -422,18 +424,20 @@ function SidebarQuotaCard({
             <SidebarPlacementToggle chrome={placementChrome} t={t} />
           </span>
         </span>
-        {(['rolling', 'weekly', 'monthly'] as const).map(key => <span className={css.sidebarWindow} key={key}>
-          <span>{t(`usage_${key}`)}</span>
-          <progress aria-label={t(`usage_${key}`)} max={100} value={usage ? Math.min(100, Math.max(0, usage[key].percent)) : 0}
-            className={[key === 'rolling' ? css.progressRolling : key === 'weekly' ? css.progressWeekly : css.progressMonthly, usage ? usageLevel(usage[key]) : undefined].filter(Boolean).join(' ')} />
-          <strong>{usage ? `${usage[key].percent}%` : failure ? '—' : '…'}</strong>
-        </span>)}
-        {failure ? <span className={css.sidebarStatus} role="status" title={failure.message}>{t('usageUnavailable')}</span> : null}
-        {!failure && stale && current ? <span className={css.sidebarStatus} data-stale="">{t('usageStaleShort')}</span> : null}
-        {readAnalytics ? <button type="button" className={css.sidebarHistory} aria-label={t('sidebarAnalytics')} aria-haspopup="dialog"
-          onClick={() => { onAnalyticsOpenChange(true) }}>
-          <ChartIcon /><span>{t('analyticsOpen')}</span><ChevronRight />
-        </button> : null}
+        <span className={css.sidebarCardBody}>
+          {(['rolling', 'weekly', 'monthly'] as const).map(key => <span className={css.sidebarWindow} key={key}>
+            <span>{t(`usage_${key}`)}</span>
+            <progress aria-label={t(`usage_${key}`)} max={100} value={usage ? Math.min(100, Math.max(0, usage[key].percent)) : 0}
+              className={[key === 'rolling' ? css.progressRolling : key === 'weekly' ? css.progressWeekly : css.progressMonthly, usage ? usageLevel(usage[key]) : undefined].filter(Boolean).join(' ')} />
+            <strong>{usage ? `${usage[key].percent}%` : failure ? '—' : '…'}</strong>
+          </span>)}
+          {failure ? <span className={css.sidebarStatus} role="status" title={failure.message}>{t('usageUnavailable')}</span> : null}
+          {!failure && stale && current ? <span className={css.sidebarStatus} data-stale="">{t('usageStaleShort')}</span> : null}
+          {readAnalytics ? <button type="button" className={css.sidebarHistory} aria-label={t('sidebarAnalytics')} aria-haspopup="dialog"
+            onClick={() => { onAnalyticsOpenChange(true) }}>
+            <ChartIcon /><span>{t('analyticsOpen')}</span><ChevronRight />
+          </button> : null}
+        </span>
       </> : <ChartIcon />}
     </Trigger>
   </span>
@@ -521,35 +525,45 @@ function SidebarQuotaBoard({
     return Promise.reject(new Error('Quota is unavailable for the selected account'))
   }, [readAccountUsage, defaultRef, props.readUsage])
 
+  const collapsed = placement !== undefined ? placementSnapshot?.collapsed === true : localCollapsed
+  const setCollapsedState = useCallback((next: boolean): void => {
+    if (placement !== undefined) placement.setCollapsed(next)
+    else setLocalCollapsed(next)
+  }, [placement])
+
   const openSettingsPage = useCallback(async (): Promise<void> => {
-    if (openSettings === undefined) { setNavigationFailed(true); return }
+    const fail = (): void => {
+      setNavigationFailed(true)
+      // Expand a collapsed floating setup pill so the manual navigation notice is visible.
+      if (surface === 'overlay' && collapsed) setCollapsedState(false)
+    }
+    if (openSettings === undefined) { fail(); return }
     setSettingsPending(true)
     try {
-      setNavigationFailed((await openSettings()) !== true)
+      const opened = (await openSettings()) === true
+      if (opened) setNavigationFailed(false)
+      else fail()
     } catch {
-      setNavigationFailed(true)
+      fail()
     } finally {
       setSettingsPending(false)
     }
-  }, [openSettings])
+  }, [collapsed, openSettings, setCollapsedState, surface])
   const retryCredentials = useCallback((): void => { setCredentialRetry(value => value + 1) }, [])
 
   const focusActive = surface === 'overlay' ? overlayFloating : !overlayFloating
   const focusTarget = surface === 'docked' && variant === 'sidebar-icon' ? iconRef : toggleRef
   usePlacementFocusHandoff(placementSnapshot?.focusToken ?? 0, focusActive, focusTarget)
 
-  const collapsed = placement !== undefined ? placementSnapshot?.collapsed === true : localCollapsed
   const toggleCollapsed = useCallback((): void => {
     const restoreFocus = document.activeElement === collapseRef.current
-    const next = !collapsed
-    if (placement !== undefined) placement.setCollapsed(next)
-    else setLocalCollapsed(next)
+    setCollapsedState(!collapsed)
     if (restoreFocus) {
       setTimeout(() => {
         if (collapseRef.current?.isConnected) collapseRef.current.focus()
       }, 0)
     }
-  }, [collapsed, placement])
+  }, [collapsed, setCollapsedState])
 
   const togglePlacement = (): void => {
     if (placement === undefined) return

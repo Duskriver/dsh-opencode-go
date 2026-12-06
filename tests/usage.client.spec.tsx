@@ -775,6 +775,66 @@ describe("conversation usage", () => {
     expect(screen.getByRole('button', { name: en.sidebarQuotaDock })).toBeTruthy()
   })
 
+  it('keeps the floating account picker unclipped, blocks drag/collapse inside it, tracks active resize edge and expands on failed setup navigation', async () => {
+    const placement = createSidebarQuotaPlacement({ getItem: () => null, setItem: () => {} })
+    placement.setOverlayReady(true)
+    const host = usageSettings({ showSidebarQuota: true, accounts: twoAccounts, apiKeyEnv: 'ACCOUNT_A' })
+    const readAccountUsage = vi.fn(async () => ({ ...usage, source: 'ACCOUNT_A' }))
+    const openSettings = vi.fn(async () => false)
+    let configured = true
+    const changes = createSnapshotStore(0)
+    const props = {
+      settings: host.form, readUsage: vi.fn(), readAccountUsage, openSettings,
+      describeCredentials: vi.fn(async () => ({ ACCOUNT_A: { configured }, ACCOUNT_B: { configured } })),
+      credentialChanges: changes, t,
+    }
+    mockFloatingGeometry()
+    await act(async () => {
+      render(<>
+        <SidebarQuota {...props} placement={placement} wide />
+        <SidebarQuotaOverlay {...props} placement={placement} />
+      </>)
+    })
+    fireEvent.click(screen.getByRole('button', { name: en.sidebarQuotaFloat }))
+    await act(async () => { await vi.advanceTimersByTimeAsync(0) })
+
+    // Floating body sits in its own scroll container so the card stays overflow:visible for the picker menu.
+    const floatingCard = sidebarQuota()
+    expect(floatingCard.querySelector(`.${css.sidebarCardBody}`)).toBeTruthy()
+
+    // Clicking/dragging/double-clicking inside the open picker menu must not drag or collapse the floating card.
+    fireEvent.click(within(floatingCard).getByRole('button', { name: new RegExp(en.sidebarChooseAccount) }))
+    const menu = within(floatingCard).getByRole('group', { name: en.sidebarChooseAccount })
+    const before = placement.getSnapshot()
+    fireEvent.pointerDown(menu, { pointerId: 41, button: 0, clientX: 120, clientY: 120 })
+    fireEvent.pointerMove(menu, { pointerId: 41, clientX: 200, clientY: 180 })
+    fireEvent.pointerUp(menu, { pointerId: 41, clientX: 200, clientY: 180 })
+    fireEvent.doubleClick(menu)
+    expect(placement.getSnapshot()).toEqual(before)
+    expect(placement.getSnapshot().collapsed).toBeUndefined()
+
+    // Active resize edge is recorded explicitly on data-resizing so only the dragged edge highlights.
+    const wrapper = floatingCard.closest<HTMLElement>(`.${css.sidebarFloatCard}`)!
+    const east = screen.getAllByRole('separator', { name: en.sidebarQuotaResizeHandle })
+      .find(element => element.dataset.resize === 'e')!
+    Object.assign(east, { setPointerCapture: vi.fn(), releasePointerCapture: vi.fn() })
+    fireEvent.pointerDown(east, { pointerId: 42, button: 0, clientX: 200, clientY: 200 })
+    expect(wrapper.dataset.resizing).toBe('e')
+    fireEvent.pointerUp(east, { pointerId: 42, clientX: 200, clientY: 200 })
+    expect(wrapper.dataset.resizing).toBeUndefined()
+
+    // Collapsed unconfigured pill expands automatically when settings navigation fails so the fallback hint is shown.
+    configured = false
+    await act(async () => { changes.set(1) })
+    await act(async () => {})
+    fireEvent.click(screen.getByRole('button', { name: en.sidebarQuotaCollapse }))
+    expect(sidebarQuota().classList.contains(css.sidebarCompactPill)).toBe(true)
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: en.sidebarQuotaConfigure })) })
+    expect(openSettings).toHaveBeenCalledOnce()
+    expect(sidebarQuota().classList.contains(css.sidebarCompactPill)).toBe(false)
+    expect(within(sidebarQuota()).getByText(en.settingsNavigationUnavailable)).toBeTruthy()
+  })
+
   it('opens history on the viewed account without changing routing', async () => {
     const host = usageSettings({ usageDisplay: 'off', showSidebarQuota: true, accounts: twoAccounts, apiKeyEnv: 'ACCOUNT_A' })
     const original = host.form.getSnapshot()
