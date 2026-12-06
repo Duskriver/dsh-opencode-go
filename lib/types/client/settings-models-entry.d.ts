@@ -33,10 +33,9 @@ export declare const SETTINGS_MODELS_CARD_MARKER = "data-opencode-go-models-card
  * user reached from a row that already carries the real entry. The rule hides
  * that one control inside the card we own.
  *
- * The accessible name is `"<Edit> <displayName> (<provider>)"`. Matching the
- * suffix keeps a translated verb from mattering and avoids a substring hit on
- * a shorter label. The host's remove control uses the same suffix with a
- * `dangerButton` class, so it stays visible.
+ * The accessible name puts the full provider identity at the end in English
+ * and at the start in Japanese. The host's remove control uses the same
+ * identity with a `dangerButton` class, so it stays visible.
  * @param displayName - the provider name the host prints in that label.
  * @param provider - the route id the host prints in parentheses.
  * @returns the stylesheet text; empty when the identity cannot be matched.

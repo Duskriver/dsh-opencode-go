@@ -42,10 +42,9 @@ const CARD_STYLE_ID = 'dsh-opencode-go/settings-models-entry'
  * user reached from a row that already carries the real entry. The rule hides
  * that one control inside the card we own.
  *
- * The accessible name is `"<Edit> <displayName> (<provider>)"`. Matching the
- * suffix keeps a translated verb from mattering and avoids a substring hit on
- * a shorter label. The host's remove control uses the same suffix with a
- * `dangerButton` class, so it stays visible.
+ * The accessible name puts the full provider identity at the end in English
+ * and at the start in Japanese. The host's remove control uses the same
+ * identity with a `dangerButton` class, so it stays visible.
  * @param displayName - the provider name the host prints in that label.
  * @param provider - the route id the host prints in parentheses.
  * @returns the stylesheet text; empty when the identity cannot be matched.
@@ -54,14 +53,12 @@ export function settingsModelsEntryCss(displayName: string = DISPLAY_NAME, provi
   const name = cssString(displayName)
   const id = cssString(provider)
   if (name.length === 0 || id.length === 0) return ''
-  const suffix = `${name} (${id})`
+  const identity = `${name} (${id})`
   const card = `[${SETTINGS_MODELS_CARD_MARKER}]`
-  const edit = `${card} button[aria-label$="${suffix}"]:not([class*="dangerButton"])`
-  // The setup card has no Edit control: the read-only editor is a sibling of
-  // the slot and its Cancel button is the only action. Hide that sibling.
-  // A row that still has the Edit button (even while this rule hides it) is
-  // not a setup card, so its title row stays.
-  const setupEditor = `${card}:not(:has(button[aria-label$="${suffix}"])) > :not([data-slot="${SETTINGS_MODELS_PROVIDER_CARD_SLOT}"]):has(button)`
+  const edit = `${card} button:is([aria-label$="${identity}"], [aria-label^="${identity}"]):not([class*="dangerButton"])`
+  // The host renders ProviderEditor as a direct child of li.setupCard, next
+  // to the slot. The CSS module preserves those class names in its output.
+  const setupEditor = `${card}[class*="setupCard"] > [class*="editor"]`
   return [
     `${card} { order: 1; }`,
     `${edit} { display: none !important; }`,

@@ -31,7 +31,7 @@ const COPY: SettingsModelsEntryCopy = {
   hint: '账号、API Key、额度与模型开关都在 OpenCode Go 设置页管理。',
   unavailable: '没能打开 OpenCode Go 设置。请在设置导航里选择 OpenCode Go。',
 }
-const EDIT_SUFFIX = `${DISPLAY_NAME} (dsh-opencode-go)`
+const PROVIDER_LABEL = `${DISPLAY_NAME} (dsh-opencode-go)`
 
 /** A settings dialog fixture: one nav row per section label. */
 function mountNav(labels: readonly string[]): HTMLElement[] {
@@ -184,17 +184,49 @@ describe('settings models entry: generic host editor', () => {
     expect(card.hasAttribute(SETTINGS_MODELS_CARD_MARKER)).toBe(true)
     expect(other.hasAttribute(SETTINGS_MODELS_CARD_MARKER)).toBe(false)
     expect(card.querySelector('button[aria-label]')!.getAttribute('aria-label')).toContain(DISPLAY_NAME)
-    expect(settingsModelsEntryCss()).toContain(`button[aria-label$="${EDIT_SUFFIX}"]:not([class*="dangerButton"])`)
     expect(settingsModelsEntryCss()).not.toContain('aria-label*')
   })
 
-  it('scopes the hide rule to the marked card and the host label suffix', () => {
+  it('scopes the hide rules to the marked card and returns no rules for an empty identity', () => {
     const sheet = settingsModelsEntryCss()
     expect(sheet).toContain(`[${SETTINGS_MODELS_CARD_MARKER}] { order: 1; }`)
-    expect(sheet).toContain(`button[aria-label$="${EDIT_SUFFIX}"]:not([class*="dangerButton"])`)
-    expect(sheet).toContain(`:not([data-slot="${SETTINGS_MODELS_PROVIDER_CARD_SLOT}"]):has(button)`)
-    expect(sheet).toContain('display: none !important')
     expect(settingsModelsEntryCss('')).toBe('')
+  })
+
+  it.each([
+    ['English', `Edit ${PROVIDER_LABEL}`, `Delete ${PROVIDER_LABEL}`],
+    ['Japanese', `${PROVIDER_LABEL}を編集`, `${PROVIDER_LABEL}を削除`],
+  ])('keeps the %s row header visible while hiding its Edit button', (_locale, editLabel, removeLabel) => {
+    const host = harness({ seat: true })
+    installSettingsModelsEntry(host.ctx as never, () => COPY, () => LABEL)
+    const component = host.registrations[0]!.component as () => ReactElement
+    const view = render(<ul>
+      <li className="zGbnIq_rowCard">
+        <div className="zGbnIq_rowHead" data-testid="row-header">
+          <span className="zGbnIq_rowIdentity">
+            <span>{DISPLAY_NAME}</span>
+            <span role="img" aria-label="Credential configured" />
+          </span>
+          <span className="zGbnIq_rowActions" data-testid="row-actions">
+            <button className="zGbnIq_secondaryButton" aria-label={editLabel}>Edit</button>
+            <button className="zGbnIq_dangerButton" aria-label={removeLabel}>Delete</button>
+          </span>
+        </div>
+        <div data-slot={SETTINGS_MODELS_PROVIDER_CARD_SLOT}>{createElement(component)}</div>
+      </li>
+      <li className="zGbnIq_rowCard">
+        <button aria-label={editLabel} data-testid="unmarked-edit">Edit</button>
+      </li>
+    </ul>)
+    expect(getComputedStyle(view.getByTestId('row-header')).display).not.toBe('none')
+    expect(view.getByText(DISPLAY_NAME)).toBeTruthy()
+    expect(view.getByRole('img', { name: 'Credential configured' })).toBeTruthy()
+    expect(getComputedStyle(view.getByTestId('row-actions')).display).not.toBe('none')
+    const [edit, remove] = view.getByTestId('row-actions').querySelectorAll('button')
+    expect(getComputedStyle(edit!).display).toBe('none')
+    expect(getComputedStyle(remove!).display).not.toBe('none')
+    expect(getComputedStyle(view.getByTestId('unmarked-edit')).display).not.toBe('none')
+    expect(view.getByRole('button', { name: /配置 OpenCode 模型/ })).toBeTruthy()
   })
 
   it('hides only the host edit control and the first-use editor, and pins the card last', () => {
@@ -215,7 +247,7 @@ describe('settings models entry: generic host editor', () => {
     edit.textContent = '编辑'
     const danger = document.createElement('button')
     danger.type = 'button'
-    danger.setAttribute('aria-label', `移除 ${EDIT_SUFFIX}`)
+    danger.setAttribute('aria-label', `移除 ${PROVIDER_LABEL}`)
     danger.className = 'ModelsSection_dangerButton_hash'
     danger.textContent = '移除'
     const loose = document.createElement('button')
@@ -228,17 +260,18 @@ describe('settings models entry: generic host editor', () => {
     slot.setAttribute('data-slot', SETTINGS_MODELS_PROVIDER_CARD_SLOT)
     row.append(head, slot)
     const setup = document.createElement('li')
-    setup.className = 'setupCard'
+    setup.className = 'zGbnIq_setupCard'
     const error = document.createElement('p')
     error.textContent = 'entry error'
     const setupSlot = document.createElement('div')
     setupSlot.setAttribute('data-slot', SETTINGS_MODELS_PROVIDER_CARD_SLOT)
     const editor = document.createElement('div')
+    editor.className = 'zGbnIq_editor'
     const cancel = document.createElement('button')
     cancel.type = 'button'
     cancel.textContent = '取消'
     editor.append(cancel)
-    setup.append(error, setupSlot, editor)
+    setup.append(error, editor, setupSlot)
     const stray = document.createElement('div')
     stray.className = 'hash_rowCard_x'
     list.append(other, row, setup)
