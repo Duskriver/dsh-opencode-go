@@ -42,6 +42,16 @@ declare module '@deepseek-ai/dsh-client-ui-slots' {
       scope: 'root'
       owner: { size?: number }
     }
+    /**
+     * Root-level overlay layer declared by the app frame. Entries are additive
+     * and click-through until they opt into pointer events. Older or custom
+     * compositions may not declare it; the sidebar quota board then stays
+     * docked and hides its float action.
+     */
+    'shell.overlay': {
+      kind: 'list'
+      scope: 'root'
+    }
   }
 }
 
@@ -53,6 +63,9 @@ export const SETTINGS_SECTION_ID = 'opencode-go'
 
 /** Host slot that supplies a settings-section nav glyph (DSH 0.2.2+). */
 export const SETTINGS_SECTION_ICON_SLOT = 'settings.section.icon'
+
+/** Root list slot the app frame offers for in-app floating surfaces. */
+export const SHELL_OVERLAY_SLOT = 'shell.overlay'
 
 /**
  * Directly below the plugin market (order 1) and above Scheduled tasks

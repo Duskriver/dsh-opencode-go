@@ -15,6 +15,7 @@ import {
   USAGE_PILL_STYLES,
   DEFAULT_USAGE_PILL_BORDER,
   DEFAULT_SHOW_MODEL_MULTIPLIER,
+  DEFAULT_SHOW_SIDEBAR_QUOTA,
   LEGACY_USAGE_PILL_STYLE,
   type UsagePillStyle,
   DEFAULT_OPENCODE_GO_THEME,
@@ -141,7 +142,8 @@ function formatField(field: TextField, value: unknown): string {
   if (field === 'showModelMultiplier') return String(typeof value === 'boolean' ? value : DEFAULT_SHOW_MODEL_MULTIPLIER)
   if (field === 'appearanceTheme') return typeof value === 'string' ? value : DEFAULT_OPENCODE_GO_THEME
   if (field === 'goPlan') return typeof value === 'string' && (GO_PLANS as readonly string[]).includes(value) ? value : DEFAULT_GO_PLAN
-  if (field === 'showSidebarQuota' || field === 'freeEnabled') return String(value === true)
+  if (field === 'showSidebarQuota') return String(typeof value === 'boolean' ? value : DEFAULT_SHOW_SIDEBAR_QUOTA)
+  if (field === 'freeEnabled') return String(value === true)
   return typeof value === 'string' || typeof value === 'number' ? String(value) : ''
 }
 

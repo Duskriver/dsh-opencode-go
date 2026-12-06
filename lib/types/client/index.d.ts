@@ -3,8 +3,10 @@ import type { ConfigForm } from '@deepseek-ai/dsh-client-ui-settings/client';
 import { type GoModelCatalog } from '../contracts.ts';
 import type { PageReaders, PageTab } from './pages/types.ts';
 import { type SharedModelCatalog } from './model-catalog-store.ts';
+import { createSidebarQuotaPlacement } from './sidebar-quota-placement.ts';
 import { type OpencodeGoSettings, type ExecuteAccountCommand } from './controller.ts';
 import { en } from './presentation.ts';
+import { type SidebarCredentialReader } from './UsagePill.tsx';
 declare module '@deepseek-ai/dsh-client-ui-slots' {
     interface SlotMap {
         'sidebar.footer.action': {
@@ -53,5 +55,10 @@ export declare function accountCommands(ctx: Context): ExecuteAccountCommand;
  * @param openPage - open the console page, or undefined on hosts without it.
  * @param canOpenPage - whether the opt-in console page is registered right now;
  * read at click time so withdrawing the entry restores the in-place dialog.
+ * @param readModels - model catalog reader for the pill's active-model estimate.
+ * @param catalog - shared model catalog cache.
+ * @param describeCredentials - batch credential-state reader for the sidebar board.
+ * @param openSettings - open Settings → OpenCode Go for the setup guidance.
+ * @param placement - shared dock/floating state for the footer and overlay.
  */
-export declare function registerUsagePill(ctx: Context, settings: ConfigForm<OpencodeGoSettings>, selectAccount?: (ref: string) => Promise<boolean>, readers?: PageReaders, openPage?: (tab?: PageTab) => void, canOpenPage?: () => boolean, readModels?: () => Promise<GoModelCatalog>, catalog?: SharedModelCatalog): void;
+export declare function registerUsagePill(ctx: Context, settings: ConfigForm<OpencodeGoSettings>, selectAccount?: (ref: string) => Promise<boolean>, readers?: PageReaders, openPage?: (tab?: PageTab) => void, canOpenPage?: () => boolean, readModels?: () => Promise<GoModelCatalog>, catalog?: SharedModelCatalog, describeCredentials?: SidebarCredentialReader, openSettings?: () => Promise<boolean>, placement?: ReturnType<typeof createSidebarQuotaPlacement>): void;

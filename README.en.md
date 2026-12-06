@@ -37,7 +37,7 @@ Requires DSH `0.2.1-rc.5` or later. See [development](docs/development.md) for t
 
 ### 1. Install the plugin
 
-> 💡 **Release note**: The repository carries the **`0.5.4` release**: a native DSH Go console plus a resident quota line above the composer (account + `5h xx% · W xx% · M xx%`, auto-refreshed), including the fix for quota not loading after the first account switch. The package is the tracked [`dsh-opencode-go-0.5.4.tgz`](dsh-opencode-go-0.5.4.tgz) at the repository root.
+> 💡 **Release note**: The repository carries the **`0.5.4` release**: a native DSH Go console plus a resident quota line above the composer (account + `5h xx% · W xx% · M xx%`, auto-refreshed), including the fix for quota not loading after the first account switch. The Web sidebar quota board is now docked by default and can float, be dragged inside the DSH window, and remember its local position. The package is the tracked [`dsh-opencode-go-0.5.4.tgz`](dsh-opencode-go-0.5.4.tgz) at the repository root.
 
 #### Option A: Manual install from the tracked `.tgz` tarball (recommended for latest release / DS Bot & Desktop)
 
@@ -137,7 +137,7 @@ Open **Appearance** (in the console or Settings — all changes apply immediatel
 
 - **5 input quota styles + independent border toggle**: Choose from **Badge (default)**, **Concentric rings**, **Level fill**, **Dual mini-bars**, and **Minimal rings** with live previews, and combine any style with **Show border** (framed pill fill vs. borderless transparent look).
 - **Display modes & smart polling**: **Auto (default)** shows the pill only for **DSH OpenCode Go** models; **Always** keeps it visible with other providers; **Off** hides it and stops polling. Polls quietly every minute while visible, pauses when hidden, and refreshes immediately on return. Click the account chip in the popover to switch accounts in place.
-- **Independent sidebar quota card**: Enable **Show quota in the sidebar** to see all three windows in the expanded sidebar (or a compact icon when collapsed); open the account chip to search and preview any account read-only, and use the chip’s return segment to switch the view back to the conversation’s main account.
+- **Independent sidebar quota card (docked by default)**: The bottom-left corner shows the three-window card when expanded, or a compact icon when collapsed. Without a configured key, both the card and the icon offer **Configure account** and open **Settings → OpenCode Go** on Overview instead of drawing empty progress bars; the normal readings return automatically after a key is configured. The button beside the title floats the board inside the DSH window; drag the **OpenCode Go** title to move it, then press the same button to dock it again. The docked slot stays empty while floating, and the position is remembered locally across reloads. Hosts without `shell.overlay` keep the board docked and hide the float action. To turn it off: **Settings → OpenCode Go → Appearance → Show quota in the sidebar**.
 - **Two cohesive themes (`appearanceTheme`)**: **DSH Native (default)** follows DSH and third-party themes via public Host semantic tokens while keeping strong control borders and chart series on WCAG 1.4.11 (≥ 3:1) contrast values; **OpenCode Go Classic** keeps warm paper / charcoal surfaces and terracotta accents while following the Host's light/dark scheme.
 
 ---

@@ -4,6 +4,11 @@ import { type GoModelCatalog, type GoUsage, type UsageWindow, type UsagePillStyl
 import type { ConfigForm } from '@deepseek-ai/dsh-client-ui-settings/client';
 import type { OpencodeGoSettings } from './controller.ts';
 import type { SharedModelCatalog } from './model-catalog-store.ts';
+import { type SidebarQuotaPlacement } from './sidebar-quota-placement.ts';
+/** Batch credential-state reader shared by both sidebar quota mount points. */
+export type SidebarCredentialReader = (refs: readonly string[]) => Promise<Readonly<Record<string, {
+    configured?: boolean;
+} | undefined>>>;
 export interface UsagePillProps {
     directory: SnapshotStore<ModelDirectoryState>;
     settings: ConfigForm<OpencodeGoSettings>;
@@ -28,6 +33,12 @@ export interface UsagePillProps {
      * so a page withdrawn since the face was built still opens the dialog.
      */
     openUsagePage?: () => boolean;
+    /** Batch credential-state reader; omitted embedded faces keep their old usage-only behaviour. */
+    describeCredentials?: SidebarCredentialReader;
+    /** Bring the reader to Settings → OpenCode Go; false means navigation was unavailable. */
+    openSettings?: () => boolean | Promise<boolean>;
+    /** Shared local dock/floating state; omitted surfaces stay docked and never float. */
+    placement?: SidebarQuotaPlacement;
 }
 /** A root sidebar entry receives its width mode from the host slot owner. */
 export type SidebarQuotaProps = Omit<UsagePillProps, 'directory'> & {
@@ -36,7 +47,11 @@ export type SidebarQuotaProps = Omit<UsagePillProps, 'directory'> & {
         id: string;
         account?: GoSessionAccount;
     } | undefined>;
+    /** Which mount point renders this face: the footer or the root overlay. */
+    surface?: 'docked' | 'overlay';
 };
+/** The standalone overlay mount omits the footer-only width mode. */
+export type SidebarQuotaOverlayProps = Omit<SidebarQuotaProps, 'wide' | 'surface'>;
 /** Render a live, non-interactive quota trigger sample for Settings and Console appearance cards. */
 export declare function UsageTriggerPreview({ style, border, rollingShort, weekShort, monthShort, rolling, weekly, monthly, accountName, className, }: {
     style: UsagePillStyle;
@@ -53,3 +68,5 @@ export declare function UsageTriggerPreview({ style, border, rollingShort, weekS
 /** Only a visible, enabled input indicator mounts the usage poller. */
 export declare function UsagePill({ directory, ...props }: UsagePillProps): import("react").JSX.Element;
 export declare function SidebarQuota({ wide, activeConversation, ...props }: SidebarQuotaProps): import("react").JSX.Element;
+/** The root overlay face: expanded and floating, sharing the footer's state. */
+export declare function SidebarQuotaOverlay({ activeConversation, ...props }: SidebarQuotaOverlayProps): import("react").JSX.Element;

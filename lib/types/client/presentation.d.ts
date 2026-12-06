@@ -41,6 +41,16 @@ export declare const en: {
     sidebarReturnToMain: string;
     accountSessionMain: string;
     sidebarAnalytics: string;
+    sidebarQuotaSetupHint: string;
+    sidebarQuotaConfigure: string;
+    sidebarQuotaOpeningSettings: string;
+    sidebarCredentialChecking: string;
+    sidebarCredentialFailed: string;
+    sidebarCredentialRetry: string;
+    sidebarQuotaFloat: string;
+    sidebarQuotaDock: string;
+    sidebarQuotaDragHint: string;
+    settingsNavigationUnavailable: string;
     accountFallbackQuota: string;
     accountFallbackRateLimit: string;
     accountFallbackCredential: string;

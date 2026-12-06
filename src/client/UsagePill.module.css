@@ -196,6 +196,9 @@ button.accChip:disabled { opacity: .5; cursor: default; }
 .sidebarCard { position: relative; display: flex; flex-direction: column; align-items: stretch; gap: 11px; width: 100%; min-width: 0; padding: 14px 12px 6px; border-radius: var(--go-radius-card); text-align: left; }
 .sidebarHead { display: flex; align-items: center; gap: 6px; min-width: 0; margin-bottom: 1px; }
 .sidebarHead > strong { flex: none; font-family: var(--go-display-font); font-size: 15px; font-weight: var(--go-display-weight); white-space: nowrap; letter-spacing: var(--go-display-tracking); }
+.sidebarTitle[data-drag-handle] { cursor: grab; touch-action: none; user-select: none; }
+.sidebarTitle[data-dragging] { cursor: grabbing; }
+.sidebarTitle:focus-visible { outline: var(--go-focus-width) solid var(--go-accent); outline-offset: 2px; }
 .sidebarHeadRight { display: inline-flex; align-items: center; gap: 4px; margin-left: auto; min-width: 0; }
 .sidebarBadge { display: inline-flex; align-items: center; gap: 4px; min-width: 0; padding: 1px 5px; border: 1px solid var(--go-border); border-radius: var(--go-radius-small);
   background: transparent; color: var(--go-muted); font-size: 11px; line-height: 1.7; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -210,6 +213,23 @@ button.accChip:disabled { opacity: .5; cursor: default; }
 .sidebarRefresh:disabled { opacity: .45; cursor: default; }
 .sidebarRefresh:focus-visible { outline: var(--go-focus-width) solid var(--go-accent); outline-offset: 1px; }
 .sidebarRefresh .icon { width: 12px; height: 12px; }
+.sidebarFloat { flex: none; display: inline-grid; place-items: center; width: 22px; height: 22px; padding: 0; border: 0; border-radius: var(--go-radius-small); background: transparent; color: var(--go-muted); cursor: pointer; }
+.sidebarFloat:hover { color: var(--go-text); background: var(--go-surface-2); }
+.sidebarFloat:focus-visible { outline: var(--go-focus-width) solid var(--go-accent); outline-offset: 1px; }
+.sidebarFloat .icon { width: 13px; height: 13px; }
+.sidebarSetupText { margin: 2px 0 0; color: var(--go-muted); font-size: 12px; line-height: 18px; }
+.sidebarSetupAction { align-self: flex-start; padding: 5px 9px; border: 1px solid var(--go-border); border-radius: var(--go-radius-control); background: transparent; color: var(--go-accent); font: inherit; font-size: 12px; line-height: 17px; cursor: pointer; }
+.sidebarSetupAction:hover:not(:disabled) { background: var(--go-surface-2); border-color: var(--go-accent); }
+.sidebarSetupAction:disabled { opacity: .55; cursor: default; }
+.sidebarSetupAction:focus-visible { outline: var(--go-focus-width) solid var(--go-accent); outline-offset: 2px; }
+.sidebarSetupStatus { margin: 0; color: var(--go-warning); font-size: 11px; line-height: 16px; }
+.sidebarCard[data-floating] { max-height: calc(100vh - 24px); overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; }
+.sidebarCard[data-floating] .sidebarHead { position: sticky; top: 0; z-index: 3; padding-bottom: 4px; background: var(--go-surface); }
+.sidebarIconIdle { color: var(--go-muted); }
+/* The root overlay is click-through; only the floating card opts into pointer events. */
+.sidebarFloatLayer { position: fixed; inset: 0; z-index: 30; pointer-events: none; }
+.sidebarFloatCard { width: 320px; max-width: calc(100vw - 24px); pointer-events: auto; }
+.sidebarFloatCard .sidebarRoot { width: 100%; }
 /* Proposal A: the account chip gains a main-account tag while following the
    session main, and splits into picker + return segments once a backup is viewed. */
 .sidebarAccountGroup { display: inline-flex; align-items: stretch; min-width: 0; }
@@ -226,6 +246,7 @@ button.accChip:disabled { opacity: .5; cursor: default; }
 .sidebarReturn .icon { width: 12px; height: 12px; }
 .sidebarPickerMenu { position: absolute; inset: auto 0 calc(100% + 5px); z-index: 10; display: grid; gap: 6px; padding: 8px;
   border: 1px solid var(--go-border-strong); border-radius: var(--go-radius-popover); background: var(--go-surface); box-shadow: var(--go-shadow); }
+.sidebarPickerMenu[data-drop='below'] { inset: calc(100% + 5px) 0 auto; }
 .sidebarPickerMenu input { min-width: 0; width: 100%; box-sizing: border-box; padding: 6px 8px; border: 1px solid var(--go-border);
   border-radius: var(--go-radius-control); background: var(--go-surface-2); color: var(--go-text); font: inherit; font-size: 12px; }
 .sidebarPickerOptions { display: grid; gap: 2px; max-height: min(216px, 35vh); overflow-y: auto; overscroll-behavior: contain; }

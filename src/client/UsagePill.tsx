@@ -1,6 +1,7 @@
 /** Conversation and sidebar quota indicators, account selection and analytics. */
 import css from './UsagePill.module.css'
-import { Fragment, useCallback, useEffect, useId, useRef, useState, useSyncExternalStore } from 'react'
+import { Fragment, useCallback, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
+import type { CSSProperties, PointerEvent as ReactPointerEvent, ReactNode, RefObject } from 'react'
 import type { SnapshotStore } from '@deepseek-ai/dsh-client-store'
 import type { ModelDirectoryState } from '@deepseek-ai/dsh-client-ui-model-selection/client'
 import {
@@ -15,6 +16,7 @@ import {
   type UsageWindow,
   PROVIDER_ID,
   DEFAULT_USAGE_DISPLAY,
+  DEFAULT_SHOW_SIDEBAR_QUOTA,
   resolveUsagePillAppearance,
   DEFAULT_OPENCODE_GO_THEME,
   type OpencodeGoTheme,
@@ -33,7 +35,21 @@ import type { OpencodeGoSettings } from './controller.ts'
 import { AnalyticsDialog } from './AnalyticsDialog.tsx'
 import type { SharedModelCatalog } from './model-catalog-store.ts'
 import { formatDateTime, formatTokenCount, themeStyle, useGoThemeTokens } from './presentation.ts'
+import {
+  clampSidebarQuotaPosition,
+  isSidebarQuotaFloating,
+  sidebarQuotaTopMargin,
+  SIDEBAR_QUOTA_VIEWPORT_MARGIN,
+  type SidebarQuotaPlacement,
+  type SidebarQuotaPoint,
+} from './sidebar-quota-placement.ts'
 import { estimateModelQuota } from '../quota-estimate.ts'
+
+/** Batch credential-state reader shared by both sidebar quota mount points. */
+export type SidebarCredentialReader = (
+  refs: readonly string[],
+) => Promise<Readonly<Record<string, { configured?: boolean } | undefined>>>
+
 
 export interface UsagePillProps {
   directory: SnapshotStore<ModelDirectoryState>
@@ -59,13 +75,24 @@ export interface UsagePillProps {
    * so a page withdrawn since the face was built still opens the dialog.
    */
   openUsagePage?: () => boolean
+  /** Batch credential-state reader; omitted embedded faces keep their old usage-only behaviour. */
+  describeCredentials?: SidebarCredentialReader
+  /** Bring the reader to Settings → OpenCode Go; false means navigation was unavailable. */
+  openSettings?: () => boolean | Promise<boolean>
+  /** Shared local dock/floating state; omitted surfaces stay docked and never float. */
+  placement?: SidebarQuotaPlacement
 }
 
 /** A root sidebar entry receives its width mode from the host slot owner. */
 export type SidebarQuotaProps = Omit<UsagePillProps, 'directory'> & {
   wide: boolean
   activeConversation?: SnapshotStore<{ id: string; account?: GoSessionAccount } | undefined>
+  /** Which mount point renders this face: the footer or the root overlay. */
+  surface?: 'docked' | 'overlay'
 }
+
+/** The standalone overlay mount omits the footer-only width mode. */
+export type SidebarQuotaOverlayProps = Omit<SidebarQuotaProps, 'wide' | 'surface'>
 
 type UsageVariant = 'pill' | 'sidebar' | 'sidebar-icon'
 
@@ -372,6 +399,14 @@ function RefreshIcon() {
   return <svg className={css.icon} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M13 7.5A5 5 0 1 1 11.2 4" /><path d="M13 3v3.5H9.5" /></svg>
 }
 
+function FloatIcon() {
+  return <svg className={css.icon} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><rect x="2.5" y="2.5" width="7" height="7" rx="1" /><path d="M6.5 13.5h6a1 1 0 0 0 1-1v-6" /></svg>
+}
+
+function DockIcon() {
+  return <svg className={css.icon} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><rect x="2.5" y="2.5" width="11" height="11" rx="1.5" /><path d="M2.5 10.5h11M6 6l2 2 2-2" /></svg>
+}
+
 /** Only a visible, enabled input indicator mounts the usage poller. */
 export function UsagePill({ directory, ...props }: UsagePillProps) {
   const state = useSyncExternalStore(directory.subscribe, directory.getSnapshot, directory.getSnapshot)
@@ -381,14 +416,193 @@ export function UsagePill({ directory, ...props }: UsagePillProps) {
 export function SidebarQuota({ wide, activeConversation, ...props }: SidebarQuotaProps) {
   const active = useSyncExternalStore(activeConversation?.subscribe ?? noSubscription,
     activeConversation?.getSnapshot ?? noConversation, activeConversation?.getSnapshot ?? noConversation)
-  return <UsageSurface {...props} sessionId={active?.id} sessionAccount={active?.account} variant={wide ? 'sidebar' : 'sidebar-icon'} />
+  return <UsageSurface {...props} sessionId={active?.id} sessionAccount={active?.account}
+    variant={wide ? 'sidebar' : 'sidebar-icon'} surface="docked" />
 }
 
-/** The sidebar's viewed account is independent of the profile's request order. */
-function UsageSurface({ settings, credentialChanges, variant, provider, selectedModel, readAccountUsage, openUsagePage, sessionId, sessionAccount, ...props }:
-  Omit<UsagePillProps, 'directory'> & {
-    variant: UsageVariant; provider?: string; selectedModel?: string
+/** The root overlay face: expanded and floating, sharing the footer's state. */
+export function SidebarQuotaOverlay({ activeConversation, ...props }: SidebarQuotaOverlayProps) {
+  const active = useSyncExternalStore(activeConversation?.subscribe ?? noSubscription,
+    activeConversation?.getSnapshot ?? noConversation, activeConversation?.getSnapshot ?? noConversation)
+  return <UsageSurface {...props} sessionId={active?.id} sessionAccount={active?.account}
+    variant="sidebar" surface="overlay" />
+}
+
+type SidebarCredentialState =
+  | { status: 'idle' | 'loading' | 'unconfigured' | 'failed' }
+  | { status: 'ready'; configured: readonly string[] }
+
+const credentialRefreshTimeoutMs = 15_000
+const credentialTimedOut = Symbol('sidebar-credential-timeout')
+
+/** Resolve candidates once per ref set so polling does not restart on re-render. */
+function candidateRefsOf(accounts: readonly GoAccount[]): string[] {
+  return [...new Set(accounts.map(account => account.apiKeyEnv))]
+}
+
+/**
+ * Describe every candidate reference as one batch. Missing accounts answer
+ * immediately; a failed or timed-out describe is a retryable state, never an
+ * unconfigured verdict.
+ */
+function useSidebarCredentials(
+  active: boolean,
+  accounts: readonly GoAccount[],
+  credentialRevision: number,
+  describe: SidebarCredentialReader | undefined,
+  retryToken: number,
+): SidebarCredentialState {
+  const refsKey = candidateRefsOf(accounts).sort().join('\n')
+  const [state, setState] = useState<SidebarCredentialState>({ status: 'idle' })
+  const generation = useRef(0)
+  useEffect(() => {
+    const generationId = ++generation.current
+    const refs = refsKey.length === 0 ? [] : refsKey.split('\n')
+    if (!active) {
+      setState({ status: 'idle' })
+      return
+    }
+    if (refs.length === 0) {
+      setState({ status: 'unconfigured' })
+      return
+    }
+    // Embedded/test faces without a credential reader keep the historical
+    // usage-only behaviour; the plugin registration always supplies one.
+    if (describe === undefined) {
+      setState({ status: 'ready', configured: refs })
+      return
+    }
+    setState({ status: 'loading' })
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const timeout = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => { reject(credentialTimedOut) }, credentialRefreshTimeoutMs)
+    })
+    Promise.race([describe(refs), timeout]).then(
+      value => {
+        if (generation.current !== generationId) return
+        const configured = refs.filter(ref => value[ref]?.configured === true)
+        setState(configured.length > 0 ? { status: 'ready', configured } : { status: 'unconfigured' })
+      },
+      () => {
+        if (generation.current === generationId) setState({ status: 'failed' })
+      },
+    ).finally(() => { if (timer !== undefined) clearTimeout(timer) })
+    return () => {
+      if (generation.current === generationId) generation.current++
+      if (timer !== undefined) clearTimeout(timer)
+    }
+  }, [active, refsKey, credentialRevision, describe, retryToken])
+  return state
+}
+
+interface SidebarPlacementChrome {
+  floating: boolean
+  canFloat: boolean
+  dragging: boolean
+  toggle: () => void
+  toggleRef: RefObject<HTMLButtonElement>
+  titleRef: RefObject<HTMLElement>
+  titleHandlers: {
+    onPointerDown: (event: ReactPointerEvent<HTMLElement>) => void
+    onPointerMove: (event: ReactPointerEvent<HTMLElement>) => void
+    onPointerUp: (event: ReactPointerEvent<HTMLElement>) => void
+    onPointerCancel: (event: ReactPointerEvent<HTMLElement>) => void
+    onLostPointerCapture: (event: ReactPointerEvent<HTMLElement>) => void
+  }
+}
+
+function SidebarPlacementTitle({ chrome, t }: { chrome?: SidebarPlacementChrome; t: UsagePillProps['t'] }) {
+  return <strong ref={chrome?.titleRef} className={css.sidebarTitle}
+    data-drag-handle={chrome?.floating ? '' : undefined}
+    data-dragging={chrome?.dragging ? '' : undefined}
+    title={chrome?.floating ? t('sidebarQuotaDragHint') : undefined}
+    {...(chrome?.floating ? chrome.titleHandlers : {})}>OpenCode Go</strong>
+}
+
+function SidebarPlacementToggle({ chrome, t }: { chrome?: SidebarPlacementChrome; t: UsagePillProps['t'] }) {
+  if (chrome === undefined || !chrome.canFloat) return null
+  return <button ref={chrome.toggleRef} type="button" className={css.sidebarFloat}
+    aria-label={t(chrome.floating ? 'sidebarQuotaDock' : 'sidebarQuotaFloat')}
+    title={t(chrome.floating ? 'sidebarQuotaDock' : 'sidebarQuotaFloat')}
+    onClick={chrome.toggle}>
+    {chrome.floating ? <DockIcon /> : <FloatIcon />}
+  </button>
+}
+
+function SidebarSetup({ state, variant, t, appearanceTheme, openSettings, retry, navigationFailed, openPending, chrome, iconRef, rootRef }:
+  {
+    state: 'loading' | 'unconfigured' | 'failed'
+    variant: UsageVariant
+    t: UsagePillProps['t']
+    appearanceTheme: OpencodeGoTheme
+    openSettings?: () => void
+    retry: () => void
+    navigationFailed: boolean
+    openPending: boolean
+    chrome?: SidebarPlacementChrome
+    iconRef: RefObject<HTMLButtonElement>
+    rootRef: RefObject<HTMLSpanElement>
   }) {
+  const tokens = useGoThemeTokens(appearanceTheme)
+  if (variant === 'sidebar-icon') {
+    if (state === 'loading') {
+      return <span ref={rootRef} className={css.root} style={themeStyle(tokens)}>
+        <span className={[css.sidebarIcon, css.sidebarIconIdle].join(' ')} role="img"
+          aria-label={t('sidebarCredentialChecking')} aria-busy="true"><ChartIcon /></span>
+      </span>
+    }
+    const label = state === 'failed' ? t('sidebarCredentialRetry')
+      : navigationFailed ? t('settingsNavigationUnavailable') : t('sidebarQuotaConfigure')
+    return <span ref={rootRef} className={css.root} style={themeStyle(tokens)}>
+      <button ref={iconRef} type="button" className={css.sidebarIcon} aria-label={label} title={label}
+        disabled={openPending} onClick={state === 'failed' ? retry : openSettings}>
+        {state === 'failed' ? <RefreshIcon /> : <ChartIcon />}
+      </button>
+    </span>
+  }
+  return <span ref={rootRef} className={[css.root, css.sidebarRoot].filter(Boolean).join(' ')} data-wide="true" style={themeStyle(tokens)}>
+    <div className={css.sidebarCard} data-floating={chrome?.floating ? '' : undefined}
+      role="group" aria-label={t('usageTitle')} aria-busy={state === 'loading'}>
+      <span className={css.sidebarHead}>
+        <SidebarPlacementTitle chrome={chrome} t={t} />
+        <span className={css.sidebarHeadRight}>
+          <SidebarPlacementToggle chrome={chrome} t={t} />
+        </span>
+      </span>
+      {state === 'loading' ? <p className={css.sidebarSetupText} role="status">{t('sidebarCredentialChecking')}</p> : null}
+      {state === 'unconfigured' ? <>
+        <p className={css.sidebarSetupText}>{t('sidebarQuotaSetupHint')}</p>
+        <button type="button" className={css.sidebarSetupAction} disabled={openPending}
+          onClick={openSettings}>{t(openPending ? 'sidebarQuotaOpeningSettings' : 'sidebarQuotaConfigure')}</button>
+      </> : null}
+      {state === 'failed' ? <>
+        <p className={css.sidebarSetupText} role="alert">{t('sidebarCredentialFailed')}</p>
+        <button type="button" className={css.sidebarSetupAction} onClick={retry}>{t('sidebarCredentialRetry')}</button>
+      </> : null}
+      {navigationFailed ? <p className={css.sidebarSetupStatus} role="status">{t('settingsNavigationUnavailable')}</p> : null}
+    </div>
+  </span>
+}
+
+/** The overlay's viewport layer; the card alone opts back into pointer events. */
+function SidebarFloatingLayer({ layerRef, children }: {
+  layerRef: RefObject<HTMLDivElement>
+  children: ReactNode
+}) {
+  return <div ref={layerRef} className={css.sidebarFloatLayer} style={{ pointerEvents: 'none' }}>{children}</div>
+}
+
+
+/** The sidebar's viewed account is independent of the profile's request order. */
+function UsageSurface({
+  settings, credentialChanges, variant, provider, selectedModel, readAccountUsage, openUsagePage,
+  sessionId, sessionAccount, describeCredentials, openSettings, placement, surface, ...props
+}: Omit<UsagePillProps, 'directory'> & {
+  variant: UsageVariant
+  provider?: string
+  selectedModel?: string
+  surface?: 'docked' | 'overlay'
+}) {
   // The Host scope is a class instance whose methods read their own state, so
   // React has to reach them through this receiver: a reference handed over as a
   // plain value loses it and throws on the pill's first render.
@@ -398,29 +612,59 @@ function UsageSurface({ settings, credentialChanges, variant, provider, selected
   const readChanges = useCallback(() => credentialChanges?.getSnapshot() ?? unchanged(), [credentialChanges])
   const subscribeChanges = useCallback((listener: () => void) => credentialChanges?.subscribe(listener) ?? noSubscription(), [credentialChanges])
   const credentialRevision = useSyncExternalStore(subscribeChanges, readChanges, readChanges)
+  const readPlacement = useCallback(() => placement?.getSnapshot(), [placement])
+  const subscribePlacement = useCallback((listener: () => void) => placement?.subscribe(listener) ?? noSubscription(), [placement])
+  const placementSnapshot = useSyncExternalStore(subscribePlacement, readPlacement, readPlacement)
   // The dashboard's open state lives above the remount key: a credential, account,
   // endpoint or roster change remounts the polling subtree, and that must not close
   // an open dashboard or drop its in-flight report.
   const [analyticsOpen, setAnalyticsOpen] = useState(false)
   const [view, setView] = useState<{ id: string; context: string }>()
+  const [credentialRetry, setCredentialRetry] = useState(0)
+  const [navigationFailed, setNavigationFailed] = useState(false)
+  const [settingsPending, setSettingsPending] = useState(false)
   const mode = config.value?.usageDisplay ?? DEFAULT_USAGE_DISPLAY
   const appearanceTheme = config.value?.appearanceTheme ?? DEFAULT_OPENCODE_GO_THEME
+  const sidebar = variant !== 'pill'
   const visible = config.status === 'ready' && config.value?.enabled !== false
     && (variant === 'pill'
       ? mode === 'always' || mode === 'auto' && provider === PROVIDER_ID
-      : config.value?.showSidebarQuota === true)
+      : config.value?.showSidebarQuota ?? DEFAULT_SHOW_SIDEBAR_QUOTA)
+  const overlayFloating = placementSnapshot !== undefined && isSidebarQuotaFloating(placementSnapshot)
+  // Exactly one mount renders: a usable overlay owns the floating board and the
+  // footer leaves its slot empty; a missing/withdrawn overlay falls back to the
+  // docked card even if the remembered mode says floating.
+  const shouldRender = surface === 'overlay'
+    ? placement === undefined || overlayFloating
+    : !(placement !== undefined && overlayFloating)
+  const renderable = visible && shouldRender
   const accounts = accountsOf(config.value ?? {})
   const defaultRef = accountRefOf(config.value ?? {})
-  const callingRef = sessionAccount && accounts.some(account => account.apiKeyEnv === sessionAccount.ref)
+  // Both mount points keep credential state current even while one is hidden,
+  // so switching dock/floating cannot flash or restart the status read.
+  const credentialState = useSidebarCredentials(
+    visible && sidebar, accounts, credentialRevision, describeCredentials, credentialRetry,
+  )
+  const configured = credentialState.status === 'ready'
+    ? new Set(credentialState.configured) : undefined
+  const displayAccounts = configured === undefined ? accounts : accounts.filter(account => configured.has(account.apiKeyEnv))
+  const sessionCallingRef = sessionAccount && accounts.some(account => account.apiKeyEnv === sessionAccount.ref)
     ? sessionAccount.ref : defaultRef
+  // Mixed rosters show a configured account: preview, then session main/default,
+  // then the first configured in profile order. This never reorders the roster.
+  const callingRef = !sidebar || configured === undefined ? sessionCallingRef
+    : displayAccounts.some(account => account.apiKeyEnv === sessionCallingRef) ? sessionCallingRef
+      : displayAccounts.some(account => account.apiKeyEnv === defaultRef) ? defaultRef
+        : displayAccounts[0]?.apiKeyEnv ?? sessionCallingRef
   const viewContext = JSON.stringify([sessionId, callingRef, config.value?.baseURL, config.value?.proxyURL])
   const viewedAccount = variant === 'sidebar' && readAccountUsage && view?.context === viewContext
-    ? accounts.find(account => account.id === view.id) : undefined
+    ? displayAccounts.find(account => account.id === view.id) : undefined
   const activeRef = viewedAccount?.apiKeyEnv ?? callingRef
   useEffect(() => {
     setView(previous => previous?.context === viewContext ? previous : undefined)
   }, [viewContext])
-  const explicitRef = (variant !== 'pill' || sessionId !== undefined) && accounts.length ? activeRef : undefined
+  useEffect(() => { setNavigationFailed(false) }, [openSettings])
+  const explicitRef = (variant !== 'pill' || sessionId !== undefined) && displayAccounts.length ? activeRef : undefined
   const readSurfaceUsage = useCallback((force?: boolean) => explicitRef && readAccountUsage
     ? (force ? readAccountUsage(explicitRef, true) : readAccountUsage(explicitRef))
     : (force ? props.readUsage(true) : props.readUsage()), [explicitRef, readAccountUsage, props.readUsage])
@@ -444,20 +688,191 @@ function UsageSurface({ settings, credentialChanges, variant, provider, selected
   )
   const configPlan: GoPlan = (GO_PLANS as readonly string[]).includes(config.value?.goPlan ?? '')
     ? (config.value!.goPlan as GoPlan) : DEFAULT_GO_PLAN
-  const goPlan = accountPlanOf(accounts.find(account => account.apiKeyEnv === activeRef), activeRef === defaultRef ? configPlan : DEFAULT_GO_PLAN)
+  const goPlan = accountPlanOf(displayAccounts.find(account => account.apiKeyEnv === activeRef),
+    activeRef === defaultRef ? configPlan : DEFAULT_GO_PLAN)
   const endpointKey = JSON.stringify([config.value?.baseURL ?? '', config.value?.freeBaseURL ?? '', config.value?.proxyURL ?? ''])
-  return visible ? <>
-    <ActiveUsage key={JSON.stringify([variant === 'pill' ? activeRef : sessionId, config.value?.baseURL, config.value?.proxyURL, credentialRevision, accounts.map(a => [a.id, a.apiKeyEnv])])}
+
+  const openSettingsPage = useCallback(async (): Promise<void> => {
+    if (openSettings === undefined) { setNavigationFailed(true); return }
+    setSettingsPending(true)
+    try {
+      setNavigationFailed((await openSettings()) !== true)
+    } catch {
+      setNavigationFailed(true)
+    } finally {
+      setSettingsPending(false)
+    }
+  }, [openSettings])
+  const retryCredentials = useCallback((): void => { setCredentialRetry(value => value + 1) }, [])
+
+  const root = useRef<HTMLSpanElement>(null)
+  const layerRef = useRef<HTMLDivElement>(null)
+  const toggleRef = useRef<HTMLButtonElement>(null)
+  const iconRef = useRef<HTMLButtonElement>(null)
+  const titleRef = useRef<HTMLElement>(null)
+  const [floatPoint, setFloatPoint] = useState<SidebarQuotaPoint>()
+  const [floatReady, setFloatReady] = useState(false)
+  const [layerOrigin, setLayerOrigin] = useState<SidebarQuotaPoint>({ x: 0, y: 0 })
+  const [dragging, setDragging] = useState(false)
+  const dragRef = useRef<{
+    pointerId: number
+    pointerX: number
+    pointerY: number
+    start: SidebarQuotaPoint
+  } | null>(null)
+  const pointRef = useRef<SidebarQuotaPoint>()
+  const clampToViewport = useCallback((point: SidebarQuotaPoint): SidebarQuotaPoint => {
+    const rect = root.current?.getBoundingClientRect()
+    const layer = layerRef.current?.getBoundingClientRect()
+    if (layer !== undefined && (layer.left !== 0 || layer.top !== 0)) {
+      setLayerOrigin(previous => previous.x === layer.left && previous.y === layer.top
+        ? previous : { x: layer.left, y: layer.top })
+    }
+    const viewport = {
+      width: typeof window === 'undefined' ? 1024 : window.innerWidth || 1024,
+      height: typeof window === 'undefined' ? 768 : window.innerHeight || 768,
+    }
+    const card = {
+      width: rect !== undefined && rect.width > 0 ? rect.width : 320,
+      height: rect !== undefined && rect.height > 0 ? rect.height : 200,
+    }
+    const clamped = clampSidebarQuotaPosition(point, card, viewport, sidebarQuotaTopMargin())
+    pointRef.current = clamped
+    setFloatPoint(clamped)
+    return clamped
+  }, [])
+  const storedX = placementSnapshot?.x
+  const storedY = placementSnapshot?.y
+  const anchorX = placementSnapshot?.anchor?.x
+  const anchorY = placementSnapshot?.anchor?.y
+  useLayoutEffect(() => {
+    if (surface !== 'overlay' || !overlayFloating) { setFloatReady(false); return }
+    const measure = (): void => {
+      const layer = layerRef.current?.getBoundingClientRect()
+      if (layer !== undefined) {
+        setLayerOrigin(previous => previous.x === layer.left && previous.y === layer.top
+          ? previous : { x: layer.left, y: layer.top })
+      }
+      const remembered = pointRef.current
+        ?? (typeof storedX === 'number' && typeof storedY === 'number' ? { x: storedX, y: storedY } : undefined)
+        ?? (typeof anchorX === 'number' && typeof anchorY === 'number' ? { x: anchorX, y: anchorY } : undefined)
+        ?? { x: SIDEBAR_QUOTA_VIEWPORT_MARGIN, y: (typeof window === 'undefined' ? 768 : window.innerHeight || 768) - 220 }
+      clampToViewport(remembered)
+      setFloatReady(true)
+    }
+    measure()
+    window.addEventListener('resize', measure)
+    window.visualViewport?.addEventListener('resize', measure)
+    document.addEventListener('fullscreenchange', measure)
+    const observer = typeof ResizeObserver === 'function' && root.current !== null
+      ? new ResizeObserver(measure) : undefined
+    if (root.current !== null) observer?.observe(root.current)
+    return () => {
+      window.removeEventListener('resize', measure)
+      window.visualViewport?.removeEventListener('resize', measure)
+      document.removeEventListener('fullscreenchange', measure)
+      observer?.disconnect()
+    }
+  }, [surface, overlayFloating, storedX, storedY, anchorX, anchorY, clampToViewport])
+  const lastFocusToken = useRef(placementSnapshot?.focusToken ?? 0)
+  useLayoutEffect(() => {
+    const token = placementSnapshot?.focusToken ?? 0
+    if (token === lastFocusToken.current) return
+    lastFocusToken.current = token
+    let target: HTMLElement | null = null
+    if (surface === 'overlay' && overlayFloating) target = toggleRef.current
+    else if (surface !== 'overlay' && !overlayFloating) {
+      target = variant === 'sidebar' ? toggleRef.current : iconRef.current
+    }
+    if (target === null) return
+    // The surface that owned focus unmounts in this same commit; focus the
+    // target after React has removed it so the browser cannot drop focus to body.
+    const timer = setTimeout(() => {
+      if (target.isConnected) target.focus()
+    }, 0)
+    return () => { clearTimeout(timer) }
+  }, [placementSnapshot?.focusToken, overlayFloating, surface, variant])
+  useEffect(() => () => { dragRef.current = null }, [])
+  const dragPoint = (event: ReactPointerEvent<HTMLElement>, start: SidebarQuotaPoint): SidebarQuotaPoint => ({
+    x: start.x + event.clientX - dragRef.current!.pointerX,
+    y: start.y + event.clientY - dragRef.current!.pointerY,
+  })
+  const titleHandlers: SidebarPlacementChrome['titleHandlers'] = {
+    onPointerDown: event => {
+      if (!overlayFloating || event.button !== 0 || pointRef.current === undefined) return
+      event.preventDefault()
+      event.currentTarget.setPointerCapture?.(event.pointerId)
+      dragRef.current = {
+        pointerId: event.pointerId,
+        pointerX: event.clientX,
+        pointerY: event.clientY,
+        start: pointRef.current,
+      }
+      setDragging(true)
+    },
+    onPointerMove: event => {
+      const drag = dragRef.current
+      if (drag === null || drag.pointerId !== event.pointerId) return
+      event.preventDefault()
+      clampToViewport(dragPoint(event, drag.start))
+    },
+    onPointerUp: event => {
+      const drag = dragRef.current
+      if (drag === null || drag.pointerId !== event.pointerId) return
+      const point = clampToViewport(dragPoint(event, drag.start))
+      dragRef.current = null
+      setDragging(false)
+      event.currentTarget.releasePointerCapture?.(event.pointerId)
+      placement?.setPosition(point)
+    },
+    onPointerCancel: event => {
+      const drag = dragRef.current
+      if (drag === null || drag.pointerId !== event.pointerId) return
+      dragRef.current = null
+      setDragging(false)
+      clampToViewport(drag.start)
+    },
+    onLostPointerCapture: event => {
+      const drag = dragRef.current
+      if (drag === null || drag.pointerId !== event.pointerId) return
+      dragRef.current = null
+      setDragging(false)
+      clampToViewport(drag.start)
+    },
+  }
+  const togglePlacement = (): void => {
+    if (placement === undefined) return
+    if (overlayFloating) { placement.setMode('docked'); return }
+    const rect = root.current?.getBoundingClientRect()
+    placement.setMode('floating', rect !== undefined ? { x: rect.left, y: rect.top } : undefined)
+  }
+  const canFloat = placement !== undefined && (surface === 'overlay' || placementSnapshot?.overlayReady === true)
+  const placementChrome: SidebarPlacementChrome | undefined = sidebar && variant === 'sidebar'
+    ? {
+      floating: surface === 'overlay',
+      canFloat,
+      dragging,
+      toggle: togglePlacement,
+      toggleRef,
+      titleRef,
+      titleHandlers,
+    }
+    : undefined
+  const setupState = credentialState.status === 'failed' ? 'failed'
+    : credentialState.status === 'unconfigured' ? 'unconfigured' : 'loading'
+  const content = !sidebar || credentialState.status === 'ready' ? <>
+    <ActiveUsage key={JSON.stringify([variant === 'pill' ? activeRef : sessionId, config.value?.baseURL, config.value?.proxyURL, credentialRevision, displayAccounts.map(a => [a.id, a.apiKeyEnv])])}
       {...props} readUsage={readSurfaceUsage}
       readAccountUsage={readAccountUsage}
-      accounts={accounts} activeRef={activeRef} callingRef={callingRef} writable={config.writable}
+      accounts={displayAccounts} activeRef={activeRef} callingRef={callingRef} writable={config.writable}
       sessionNotice={variant === 'pill' ? sessionAccount?.notice : undefined}
-      onViewAccount={variant === 'sidebar' && readAccountUsage && accounts.length > 1
+      onViewAccount={variant === 'sidebar' && readAccountUsage && displayAccounts.length > 1
         ? account => { setView(account && account.apiKeyEnv !== callingRef ? { id: account.id, context: viewContext } : undefined) }
         : undefined}
       variant={variant} pillStyle={pillAppearance.style} pillBorder={pillAppearance.border}
       appearanceTheme={appearanceTheme} analyticsOpen={analyticsOpen} onAnalyticsOpenChange={openAnalytics}
-      goPlan={goPlan} endpointKey={endpointKey} activeModelId={provider === PROVIDER_ID ? selectedModel : undefined} />
+      goPlan={goPlan} endpointKey={endpointKey} activeModelId={provider === PROVIDER_ID ? selectedModel : undefined}
+      placementChrome={placementChrome} iconRef={iconRef} rootRef={root} />
     {/* Mounted outside the keyed subtree so remounts cannot unmount it; it paints
         its own theme tokens, so leaving the pill's themed span costs no styling.
         It must stay mounted even when the console page offers itself: a page
@@ -465,10 +880,25 @@ function UsageSurface({ settings, credentialChanges, variant, provider, selected
         and falls back to this dialog, which could not appear if it were absent. */}
     {props.readAnalytics ? <AnalyticsDialog open={analyticsOpen} onClose={() => { setAnalyticsOpen(false) }}
       readAnalytics={props.readAnalytics} exportAnalytics={props.exportAnalytics} readQuota={readDialogQuota}
-      accounts={accounts} activeRef={analyticsRef}
+      accounts={displayAccounts} activeRef={analyticsRef}
       contextKey={JSON.stringify([credentialRevision, config.value?.baseURL, config.value?.proxyURL])}
       theme={appearanceTheme} t={props.t} getLocale={props.getLocale} /> : null}
-  </> : null
+  </> : <SidebarSetup state={setupState} variant={variant} t={props.t} appearanceTheme={appearanceTheme}
+    openSettings={() => { void openSettingsPage() }} retry={retryCredentials}
+    navigationFailed={navigationFailed} openPending={settingsPending}
+    chrome={placementChrome} iconRef={iconRef} rootRef={root} />
+  if (!renderable) return null
+  if (surface !== 'overlay') return content
+  const cardStyle: CSSProperties = {
+    position: 'absolute',
+    left: (floatPoint?.x ?? 0) - layerOrigin.x,
+    top: (floatPoint?.y ?? 0) - layerOrigin.y,
+    visibility: floatReady ? 'visible' : 'hidden',
+    pointerEvents: 'auto',
+  }
+  return <SidebarFloatingLayer layerRef={layerRef}>
+    <div className={css.sidebarFloatCard} data-dragging={dragging ? '' : undefined} style={cardStyle}>{content}</div>
+  </SidebarFloatingLayer>
 }
 
 function formatTranslated(t: UsagePillProps['t'], key: string, params: Record<string, unknown>): string {
@@ -490,6 +920,7 @@ function SidebarAccountPicker({ accounts, activeRef, callingRef, accountName, t,
   onReturnToMain?: () => void
 }) {
   const [open, setOpen] = useState(false)
+  const [openUp, setOpenUp] = useState(true)
   const [query, setQuery] = useState('')
   const trigger = useRef<HTMLButtonElement>(null)
   const picker = useRef<HTMLSpanElement>(null)
@@ -498,6 +929,18 @@ function SidebarAccountPicker({ accounts, activeRef, callingRef, accountName, t,
   const close = (restore: boolean) => {
     setOpen(false)
     if (restore) trigger.current?.focus()
+  }
+  /** A floating card near the top opens its picker downward; the docked footer opens upward. */
+  const toggle = (): void => {
+    if (!open && typeof window !== 'undefined') {
+      const rect = trigger.current?.getBoundingClientRect()
+      if (rect !== undefined) {
+        const below = window.innerHeight - rect.bottom
+        setOpenUp(rect.top >= Math.min(216, window.innerHeight * 0.35) || below < rect.top)
+      }
+    }
+    setQuery('')
+    setOpen(!open)
   }
   useEffect(() => {
     if (!open) return
@@ -541,7 +984,7 @@ function SidebarAccountPicker({ accounts, activeRef, callingRef, accountName, t,
     <span className={css.sidebarAccountGroup} data-split={following ? undefined : ''}>
       <button type="button" className={`${css.sidebarBadge} ${css.sidebarAccountButton}`} ref={trigger}
         aria-label={`${t('sidebarChooseAccount')}: ${accountName}`} aria-expanded={open} aria-controls={open ? id : undefined}
-        title={accountName} onClick={() => { setQuery(''); setOpen(!open) }}>
+        title={accountName} onClick={toggle}>
         <span className={css.sidebarBadgeText}>{accountName}</span>
         {following ? <span className={css.sidebarBadgeTag}>{t('accountSessionMain')}</span> : null}
         <ChevronDown />
@@ -552,7 +995,8 @@ function SidebarAccountPicker({ accounts, activeRef, callingRef, accountName, t,
         <ReturnIcon />
       </button> : null}
     </span>
-    {open ? <span role="group" className={css.sidebarPickerMenu} id={id} aria-label={t('sidebarChooseAccount')}>
+    {open ? <span role="group" className={css.sidebarPickerMenu} id={id} aria-label={t('sidebarChooseAccount')}
+      data-drop={openUp ? 'above' : 'below'}>
       <input ref={search} type="search" aria-label={t('sidebarSearchAccounts')} placeholder={t('sidebarSearchAccounts')}
         value={query} onChange={event => { setQuery(event.target.value) }} />
       <span className={css.sidebarPickerOptions}>
@@ -569,13 +1013,16 @@ function SidebarAccountPicker({ accounts, activeRef, callingRef, accountName, t,
   </span>
 }
 
-function ActiveUsage({ readUsage, readAccountUsage, readModels, catalog, readAnalytics, t, getLocale, accounts, activeRef, callingRef, sessionNotice, writable, selectAccount, analyticsOpen, onAnalyticsOpenChange, onViewAccount, variant, pillStyle, pillBorder, appearanceTheme, goPlan, endpointKey, activeModelId }:
+function ActiveUsage({ readUsage, readAccountUsage, readModels, catalog, readAnalytics, t, getLocale, accounts, activeRef, callingRef, sessionNotice, writable, selectAccount, analyticsOpen, onAnalyticsOpenChange, onViewAccount, variant, pillStyle, pillBorder, appearanceTheme, goPlan, endpointKey, activeModelId, placementChrome, iconRef, rootRef }:
   Omit<UsagePillProps, 'directory' | 'settings'> & {
     accounts: readonly GoAccount[]; activeRef: string; callingRef: string; sessionNotice?: GoAccountSwitch; writable: boolean
     analyticsOpen: boolean; onAnalyticsOpenChange: (open: boolean) => void
     onViewAccount?: (account?: GoAccount) => void
     variant: UsageVariant; pillStyle: UsagePillStyle; pillBorder: boolean; appearanceTheme: OpencodeGoTheme
     goPlan: GoPlan; endpointKey: string; activeModelId?: string
+    placementChrome?: SidebarPlacementChrome
+    iconRef?: RefObject<HTMLButtonElement>
+    rootRef?: RefObject<HTMLSpanElement>
   }) {
   const sidebar = variant !== 'pill'
   const [snapshot, setSnapshot] = useState<{ reader: typeof readUsage; usage: GoUsage; updatedAt: number } | null>(null)
@@ -792,11 +1239,12 @@ function ActiveUsage({ readUsage, readAccountUsage, readModels, catalog, readAna
   const iconOpensHistory = variant === 'sidebar-icon' && readAnalytics !== undefined
   const Trigger = !sidebar || iconOpensHistory ? 'button' : 'span'
   return <span className={[css.root, sidebar ? css.sidebarRoot : undefined].filter(Boolean).join(' ')}
-    data-wide={sidebar ? String(variant === 'sidebar') : undefined} ref={root} style={themeStyle(tokens)}>
+    data-wide={sidebar ? String(variant === 'sidebar') : undefined} ref={rootRef ?? root} style={themeStyle(tokens)}>
     <Trigger type={!sidebar || iconOpensHistory ? 'button' : undefined} role={sidebar && !iconOpensHistory ? 'group' : undefined}
-      ref={!sidebar ? triggerRef : undefined} className={triggerClass}
+      ref={!sidebar ? triggerRef : iconOpensHistory ? iconRef : undefined} className={triggerClass}
       data-pill-style={!sidebar ? pillStyle : undefined}
       data-pill-border={!sidebar ? String(pillBorder) : undefined}
+      data-floating={placementChrome?.floating ? '' : undefined}
       aria-expanded={iconOpensHistory ? analyticsOpen : sidebar ? undefined : open}
       aria-controls={!sidebar ? panelId : undefined}
       aria-haspopup={!sidebar || iconOpensHistory ? 'dialog' : undefined} data-fallback={notice ? '' : undefined}
@@ -807,8 +1255,9 @@ function ActiveUsage({ readUsage, readAccountUsage, readModels, catalog, readAna
       }}>
       {variant === 'sidebar' ? <>
         <span className={css.sidebarHead}>
-          <strong>OpenCode Go</strong>
+          <SidebarPlacementTitle chrome={placementChrome} t={t} />
           <span className={css.sidebarHeadRight}>
+            <SidebarPlacementToggle chrome={placementChrome} t={t} />
             {onViewAccount ? <SidebarAccountPicker accounts={accounts} activeRef={activeRef} callingRef={callingRef}
               accountName={accountName} onSelect={onViewAccount} onReturnToMain={() => onViewAccount()} t={t} />
               : <span className={css.sidebarBadge} title={accountName}>{accounts.length ? accountName : 'Go'}</span>}

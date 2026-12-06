@@ -33,6 +33,12 @@ export declare const DEFAULT_USAGE_PILL_STYLE: UsagePillStyle;
 export declare const DEFAULT_USAGE_PILL_BORDER = true;
 /** Default visibility of per-model quota multipliers in the conversation model selector. */
 export declare const DEFAULT_SHOW_MODEL_MULTIPLIER = true;
+/**
+ * Draw the sidebar quota board by default so a fresh install can guide the
+ * reader to account setup. A profile that explicitly stored `false` keeps the
+ * board hidden.
+ */
+export declare const DEFAULT_SHOW_SIDEBAR_QUOTA = true;
 /** Accepted in profiles saved before 0.4.5 and mapped to `badge` without a border. */
 export declare const LEGACY_USAGE_PILL_STYLE: "plain";
 /** Resolve stored pill style and border flag, migrating legacy `'plain'` to borderless `'badge'`. */

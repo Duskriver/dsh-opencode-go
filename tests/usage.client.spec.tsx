@@ -6,7 +6,8 @@ import { flushSync } from 'react-dom'
 import { createSnapshotStore } from '@deepseek-ai/dsh-client-store'
 import type { ModelDirectoryState } from '@deepseek-ai/dsh-client-ui-model-selection/client'
 import type { GoUsage, AnalyticsQuery, GoSessionAccount, OpencodeGoTheme } from '../src/contracts.ts'
-import { UsagePill, SidebarQuota } from '../src/client/UsagePill.tsx'
+import { UsagePill, SidebarQuota, SidebarQuotaOverlay } from '../src/client/UsagePill.tsx'
+import { createSidebarQuotaPlacement } from '../src/client/sidebar-quota-placement.ts'
 import {
   en,
   GO_THEME_TOKENS,
@@ -133,17 +134,274 @@ describe("conversation usage", () => {
   })
 
   it.each([
-    { enabled: true, showSidebarQuota: undefined },
-    { enabled: true, showSidebarQuota: false },
-    { enabled: false, showSidebarQuota: true },
-  ])('keeps sidebar quota hidden and idle unless explicitly enabled: %j', async value => {
+    { enabled: true, showSidebarQuota: undefined, shown: true },
+    { enabled: true, showSidebarQuota: false, shown: false },
+    { enabled: false, showSidebarQuota: true, shown: false },
+  ])('defaults sidebar quota on for an old snapshot and preserves an explicit false: %j', async ({ shown, ...value }) => {
     const host = usageSettings({ usageDisplay: 'always', ...value })
     const read = vi.fn().mockResolvedValue(usage)
     await act(async () => { render(<SidebarQuota wide settings={host.form} readUsage={read} t={t} />) })
-    expect(screen.queryByRole('group', { name: new RegExp(en.usageTitle) })).toBeNull()
-    await tick()
+    if (!shown) {
+      expect(screen.queryByRole('group', { name: new RegExp(en.usageTitle) })).toBeNull()
+      await tick()
+      expect(read).not.toHaveBeenCalled()
+      return
+    }
+    expect(sidebarQuota()).toBeTruthy()
+    expect(read).toHaveBeenCalledOnce()
+  })
+
+  it('shows setup for an undescribed legacy key only after describe succeeds', async () => {
+    const host = usageSettings({ showSidebarQuota: true })
+    const read = vi.fn().mockResolvedValue(usage)
+    let describeResult!: (value: Readonly<Record<string, { configured?: boolean }>>) => void
+    const describe = vi.fn(() => new Promise<Readonly<Record<string, { configured?: boolean }>>>(resolve => { describeResult = resolve }))
+    const openSettings = vi.fn(async () => true)
+    const changes = createSnapshotStore(0)
+    await act(async () => {
+      render(<SidebarQuota wide settings={host.form} readUsage={read} describeCredentials={describe}
+        credentialChanges={changes} openSettings={openSettings} t={t} />)
+    })
+    expect(within(sidebarQuota()).getByText(en.sidebarCredentialChecking)).toBeTruthy()
+    expect(within(sidebarQuota()).queryAllByRole('progressbar')).toHaveLength(0)
+    expect(read).not.toHaveBeenCalled()
+    await act(async () => { describeResult({ OPENCODE_API_KEY: { configured: false } }) })
+    expect(within(sidebarQuota()).getByText(en.sidebarQuotaSetupHint)).toBeTruthy()
+    expect(within(sidebarQuota()).queryAllByRole('progressbar')).toHaveLength(0)
+    expect(read).not.toHaveBeenCalled()
+    fireEvent.click(within(sidebarQuota()).getByRole('button', { name: en.sidebarQuotaConfigure }))
+    expect(openSettings).toHaveBeenCalledOnce()
+
+    // The same legacy reference reads quotas once describe says it is configured.
+    describe.mockResolvedValue({ OPENCODE_API_KEY: { configured: true } })
+    await act(async () => { changes.set(1) })
+    await act(async () => {})
+    expect(read).toHaveBeenCalledOnce()
+    expect(within(sidebarQuota()).getAllByRole('progressbar')).toHaveLength(3)
+  })
+
+  it('treats an explicit empty account list as unconfigured without describing or polling', async () => {
+    const host = usageSettings({ showSidebarQuota: true, accounts: [] })
+    const read = vi.fn().mockResolvedValue(usage)
+    const describe = vi.fn(async () => ({}))
+    const openSettings = vi.fn(async () => false)
+    await act(async () => {
+      render(<SidebarQuota wide settings={host.form} readUsage={read} describeCredentials={describe}
+        openSettings={openSettings} t={t} />)
+    })
+    expect(within(sidebarQuota()).getByText(en.sidebarQuotaSetupHint)).toBeTruthy()
+    expect(within(sidebarQuota()).queryAllByRole('progressbar')).toHaveLength(0)
+    expect(describe).not.toHaveBeenCalled()
+    expect(read).not.toHaveBeenCalled()
+    fireEvent.click(within(sidebarQuota()).getByRole('button', { name: en.sidebarQuotaConfigure }))
+    await act(async () => {})
+    expect(openSettings).toHaveBeenCalledOnce()
+    expect(within(sidebarQuota()).getByText(en.settingsNavigationUnavailable)).toBeTruthy()
+  })
+
+  it('routes the collapsed unconfigured icon to configuration and retries a failed status read', async () => {
+    const host = usageSettings({ showSidebarQuota: true, accounts: twoAccounts, apiKeyEnv: 'ACCOUNT_A' })
+    const read = vi.fn().mockResolvedValue(usage)
+    const openSettings = vi.fn(async () => true)
+    const describe = vi.fn()
+      .mockRejectedValueOnce(new Error('credentials unavailable'))
+      .mockResolvedValue({ ACCOUNT_A: { configured: false }, ACCOUNT_B: { configured: false } })
+    await act(async () => {
+      render(<SidebarQuota wide={false} settings={host.form} readUsage={read}
+        describeCredentials={describe} openSettings={openSettings} t={t} />)
+    })
+    const retry = screen.getByRole('button', { name: en.sidebarCredentialRetry })
+    fireEvent.click(retry)
+    await act(async () => {})
+    fireEvent.click(screen.getByRole('button', { name: en.sidebarQuotaConfigure }))
+    expect(openSettings).toHaveBeenCalledOnce()
     expect(read).not.toHaveBeenCalled()
   })
+
+  it('distinguishes credential describe failure from quota failure', async () => {
+    const host = usageSettings({ showSidebarQuota: true, accounts: twoAccounts, apiKeyEnv: 'ACCOUNT_A' })
+    const describe = vi.fn()
+      .mockRejectedValueOnce(new Error('credentials unavailable'))
+      .mockResolvedValue({ ACCOUNT_A: { configured: true }, ACCOUNT_B: { configured: true } })
+    const readAccountUsage = vi.fn().mockRejectedValue(usageError())
+    await act(async () => {
+      render(<SidebarQuota wide settings={host.form} readUsage={vi.fn()} readAccountUsage={readAccountUsage}
+        describeCredentials={describe} t={t} />)
+    })
+    expect(within(sidebarQuota()).getByText(en.sidebarCredentialFailed)).toBeTruthy()
+    expect(within(sidebarQuota()).queryByText(en.sidebarQuotaConfigure)).toBeNull()
+    fireEvent.click(within(sidebarQuota()).getByRole('button', { name: en.sidebarCredentialRetry }))
+    await act(async () => {})
+    expect(readAccountUsage).toHaveBeenCalledOnce()
+    expect(within(sidebarQuota()).getByText(en.usageUnavailable)).toBeTruthy()
+    expect(within(sidebarQuota()).queryByText(en.sidebarQuotaConfigure)).toBeNull()
+  })
+
+  it('updates setup after roster changes without applying stale describe responses', async () => {
+    const host = usageSettings({ showSidebarQuota: true, accounts: [twoAccounts[0]!], apiKeyEnv: 'ACCOUNT_A' })
+    const pending: Array<{ refs: string[]; resolve: (value: Readonly<Record<string, { configured?: boolean }>>) => void }> = []
+    const describe = vi.fn((refs: readonly string[]) => new Promise<Readonly<Record<string, { configured?: boolean }>>>(
+      resolve => { pending.push({ refs: [...refs], resolve }) },
+    ))
+    const readAccountUsage = vi.fn(async (ref: string) => ({ ...usage, source: ref }))
+    await act(async () => {
+      render(<SidebarQuota wide settings={host.form} readUsage={vi.fn()} readAccountUsage={readAccountUsage}
+        describeCredentials={describe} t={t} />)
+    })
+    expect(pending[0]?.refs).toEqual(['ACCOUNT_A'])
+    const value = host.form.getSnapshot().value ?? {}
+    await act(async () => { host.publish({ value: { ...value, accounts: [twoAccounts[1]!], apiKeyEnv: 'ACCOUNT_B' } }) })
+    expect(pending[1]?.refs).toEqual(['ACCOUNT_B'])
+    await act(async () => { pending[0]!.resolve({ ACCOUNT_A: { configured: false } }) })
+    expect(within(sidebarQuota()).getByText(en.sidebarCredentialChecking)).toBeTruthy()
+    expect(within(sidebarQuota()).queryByText(en.sidebarQuotaConfigure)).toBeNull()
+    await act(async () => { pending[1]!.resolve({ ACCOUNT_B: { configured: true } }) })
+    expect(within(sidebarQuota()).getByText('Backup')).toBeTruthy()
+    expect(readAccountUsage).toHaveBeenLastCalledWith('ACCOUNT_B')
+    await act(async () => { host.publish({ value: { ...host.form.getSnapshot().value, accounts: [] } }) })
+    expect(within(sidebarQuota()).getByText(en.sidebarQuotaSetupHint)).toBeTruthy()
+    expect(within(sidebarQuota()).queryAllByRole('progressbar')).toHaveLength(0)
+  })
+
+  it('moves the only quota board between the footer and the shell overlay', async () => {
+    const storage = new Map<string, string>()
+    const placement = createSidebarQuotaPlacement({
+      getItem: key => storage.get(key) ?? null,
+      setItem: (key, value) => { storage.set(key, value) },
+    })
+    placement.setOverlayReady(true)
+    const host = usageSettings({ showSidebarQuota: true, accounts: [twoAccounts[0]!], apiKeyEnv: 'ACCOUNT_A' })
+    const readAccountUsage = vi.fn(async () => ({ ...usage, source: 'ACCOUNT_A' }))
+    const readAnalytics = vi.fn(async (query: AnalyticsQuery) => createAnalyticsReport(query))
+    const props = {
+      settings: host.form, readUsage: vi.fn(), readAccountUsage, readAnalytics,
+      describeCredentials: vi.fn(async () => ({ ACCOUNT_A: { configured: true } })), t,
+    }
+    let view!: ReturnType<typeof render>
+    await act(async () => {
+      view = render(<>
+        <SidebarQuota {...props} placement={placement} wide />
+        <SidebarQuotaOverlay {...props} placement={placement} />
+      </>)
+    })
+    expect(screen.getAllByRole('group', { name: /OpenCode Go quota/i })).toHaveLength(1)
+    expect(screen.getByRole('group', { name: /OpenCode Go quota/i }).closest('[class*="sidebarFloatCard"]')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: en.sidebarQuotaFloat }))
+    await act(async () => { await vi.advanceTimersByTimeAsync(0) })
+    expect(screen.getAllByRole('group', { name: /OpenCode Go quota/i })).toHaveLength(1)
+    const floating = screen.getByRole('group', { name: /OpenCode Go quota/i })
+    expect(floating.closest('[class*="sidebarFloatCard"]')).toBeTruthy()
+    const dock = screen.getByRole('button', { name: en.sidebarQuotaDock })
+    expect(document.activeElement).toBe(dock)
+    await act(async () => { placement.setOverlayReady(false) })
+    expect(screen.getByRole('group', { name: /OpenCode Go quota/i }).closest('[class*="sidebarFloatCard"]')).toBeNull()
+    await act(async () => { placement.setOverlayReady(true) })
+    expect(screen.getByRole('group', { name: /OpenCode Go quota/i }).closest('[class*="sidebarFloatCard"]')).toBeTruthy()
+    await act(async () => { view.rerender(<>
+      <SidebarQuota {...props} placement={placement} wide={false} />
+      <SidebarQuotaOverlay {...props} placement={placement} />
+    </>) })
+    const activeDock = screen.getByRole('button', { name: en.sidebarQuotaDock })
+    fireEvent.click(activeDock)
+    await act(async () => { await vi.advanceTimersByTimeAsync(0) })
+    expect(screen.queryByRole('group', { name: /OpenCode Go quota/i })).toBeNull()
+    expect(document.querySelector('[class*="sidebarFloatCard"]')).toBeNull()
+    const icon = screen.getByRole('button', { name: en.sidebarAnalytics })
+    expect(document.activeElement).toBe(icon)
+    await act(async () => { host.publish({ value: { ...host.form.getSnapshot().value, showSidebarQuota: false } }) })
+    expect(screen.queryByRole('group', { name: /OpenCode Go quota/i })).toBeNull()
+    expect(screen.queryByRole('button', { name: en.sidebarAnalytics })).toBeNull()
+    const calls = readAccountUsage.mock.calls.length
+    await tick()
+    expect(readAccountUsage).toHaveBeenCalledTimes(calls)
+  })
+
+  it('drags only through the floating title and persists the released point', async () => {
+    const storage = new Map<string, string>()
+    const placement = createSidebarQuotaPlacement({
+      getItem: key => storage.get(key) ?? null,
+      setItem: (key, value) => { storage.set(key, value) },
+    })
+    placement.setOverlayReady(true)
+    const host = usageSettings({ showSidebarQuota: true, accounts: [twoAccounts[0]!], apiKeyEnv: 'ACCOUNT_A' })
+    const props = {
+      settings: host.form, readUsage: vi.fn(),
+      readAccountUsage: vi.fn(async () => ({ ...usage, source: 'ACCOUNT_A' })),
+      describeCredentials: vi.fn(async () => ({ ACCOUNT_A: { configured: true } })), t,
+    }
+    await act(async () => {
+      render(<>
+        <SidebarQuota {...props} placement={placement} wide />
+        <SidebarQuotaOverlay {...props} placement={placement} />
+      </>)
+    })
+    const rect = { x: 0, y: 0, left: 0, top: 0, right: 320, bottom: 220, width: 320, height: 220, toJSON: () => ({}) } as DOMRect
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue(rect)
+    fireEvent.click(screen.getByRole('button', { name: en.sidebarQuotaFloat }))
+    await act(async () => { await vi.advanceTimersByTimeAsync(0) })
+    const title = screen.getByText('OpenCode Go', { selector: 'strong' })
+    const capture = vi.fn(), release = vi.fn()
+    const prototype = HTMLElement.prototype as unknown as {
+      setPointerCapture?: (pointerId: number) => void
+      releasePointerCapture?: (pointerId: number) => void
+    }
+    const previousCapture = prototype.setPointerCapture
+    const previousRelease = prototype.releasePointerCapture
+    prototype.setPointerCapture = capture
+    prototype.releasePointerCapture = release
+    try {
+      fireEvent.pointerDown(title, { pointerId: 7, button: 0, clientX: 100, clientY: 100 })
+      fireEvent.pointerMove(title, { pointerId: 7, clientX: 180, clientY: 150 })
+      fireEvent.pointerUp(title, { pointerId: 7, clientX: 180, clientY: 150 })
+      expect(capture).toHaveBeenCalledWith(7)
+      expect(release).toHaveBeenCalledWith(7)
+      expect(placement.getSnapshot()).toMatchObject({ mode: 'floating', x: 92, y: 62 })
+      expect(JSON.parse(storage.get('dsh-opencode-go:sidebar-quota-placement:v1')!))
+        .toMatchObject({ mode: 'floating', x: 92, y: 62 })
+      // A cancelled drag restores the point it started from instead of committing.
+      fireEvent.pointerDown(title, { pointerId: 8, button: 0, clientX: 200, clientY: 200 })
+      fireEvent.pointerMove(title, { pointerId: 8, clientX: 300, clientY: 250 })
+      fireEvent.pointerCancel(title, { pointerId: 8 })
+      expect(placement.getSnapshot()).toMatchObject({ mode: 'floating', x: 92, y: 62 })
+    } finally {
+      prototype.setPointerCapture = previousCapture
+      prototype.releasePointerCapture = previousRelease
+    }
+  })
+
+
+  it('keeps a floating setup card open when the account becomes configured', async () => {
+    const placement = createSidebarQuotaPlacement({
+      getItem: () => null,
+      setItem: () => {},
+    })
+    placement.setOverlayReady(true)
+    const changes = createSnapshotStore(0)
+    let configured = false
+    const host = usageSettings({ showSidebarQuota: true, accounts: [twoAccounts[0]!], apiKeyEnv: 'ACCOUNT_A' })
+    const readAccountUsage = vi.fn(async () => ({ ...usage, source: 'ACCOUNT_A' }))
+    const describe = vi.fn(async () => ({ ACCOUNT_A: { configured } }))
+    const props = { settings: host.form, readUsage: vi.fn(), readAccountUsage, describeCredentials: describe,
+      credentialChanges: changes, t }
+    await act(async () => {
+      render(<>
+        <SidebarQuota {...props} placement={placement} wide />
+        <SidebarQuotaOverlay {...props} placement={placement} />
+      </>)
+    })
+    expect(within(sidebarQuota()).getByText(en.sidebarQuotaSetupHint)).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: en.sidebarQuotaFloat }))
+    await act(async () => {})
+    expect(screen.getByRole('group', { name: /OpenCode Go quota/i }).closest('[class*="sidebarFloatCard"]')).toBeTruthy()
+    configured = true
+    await act(async () => { changes.set(1) })
+    await act(async () => {})
+    expect(within(sidebarQuota()).getAllByRole('progressbar')).toHaveLength(3)
+    expect(readAccountUsage).toHaveBeenCalledWith('ACCOUNT_A')
+    expect(screen.getByRole('group', { name: /OpenCode Go quota/i }).closest('[class*="sidebarFloatCard"]')).toBeTruthy()
+    expect(screen.getByRole('button', { name: en.sidebarQuotaDock })).toBeTruthy()
+  })
+
 
   it('opens history on the viewed account without changing routing', async () => {
     const host = usageSettings({ usageDisplay: 'off', showSidebarQuota: true, accounts: twoAccounts, apiKeyEnv: 'ACCOUNT_A' })
@@ -440,10 +698,10 @@ describe("conversation usage", () => {
   })
 
   it('stops sidebar polling on disable and restarts it after live settings and credential changes', async () => {
-    const host = usageSettings({ usageDisplay: 'off', showSidebarQuota: true, accounts: [] })
+    const host = usageSettings({ usageDisplay: 'off', showSidebarQuota: true, accounts: twoAccounts, apiKeyEnv: 'ACCOUNT_A' })
     const changes = createSnapshotStore(0), read = vi.fn().mockResolvedValue(usage)
     await act(async () => { render(<SidebarQuota wide settings={host.form} credentialChanges={changes} readUsage={read} t={t} />) })
-    expect(within(sidebarQuota()).getByText('Go')).toBeTruthy()
+    expect(within(sidebarQuota()).getByText('Primary')).toBeTruthy()
     expect(read).toHaveBeenCalledOnce()
     await act(async () => { changes.set(1) })
     expect(read).toHaveBeenCalledTimes(2)
