@@ -72,6 +72,11 @@ describe("conversation usage", () => {
 
   const defaultAccountSuffix = accountSuffix(en.accountDefault)
 
+  const rectOf = (left: number, top: number, width: number, height: number): DOMRect => ({
+    x: left, y: top, left, top, right: left + width, bottom: top + height, width, height,
+    toJSON: () => ({}),
+  }) as DOMRect
+
   const twoAccounts = [
     { id: 'a', name: 'Primary', apiKeyEnv: 'ACCOUNT_A' },
     { id: 'b', name: 'Backup', apiKeyEnv: 'ACCOUNT_B' },
@@ -288,9 +293,11 @@ describe("conversation usage", () => {
     })
     expect(screen.getAllByRole('group', { name: /OpenCode Go quota/i })).toHaveLength(1)
     expect(screen.getByRole('group', { name: /OpenCode Go quota/i }).closest('[class*="sidebarFloatCard"]')).toBeNull()
+    expect(screen.queryAllByRole('separator', { name: en.sidebarQuotaResizeHandle })).toHaveLength(0)
     fireEvent.click(screen.getByRole('button', { name: en.sidebarQuotaFloat }))
     await act(async () => { await vi.advanceTimersByTimeAsync(0) })
     expect(screen.getAllByRole('group', { name: /OpenCode Go quota/i })).toHaveLength(1)
+    expect(screen.getAllByRole('separator', { name: en.sidebarQuotaResizeHandle })).toHaveLength(8)
     const floating = screen.getByRole('group', { name: /OpenCode Go quota/i })
     expect(floating.closest('[class*="sidebarFloatCard"]')).toBeTruthy()
     const dock = screen.getByRole('button', { name: en.sidebarQuotaDock })
@@ -408,6 +415,199 @@ describe("conversation usage", () => {
     expect(trigger().textContent).toContain(accountSuffix('Primary'))
     const board = screen.getByRole('group', { name: /OpenCode Go quota/i })
     expect(board.closest('[class*="sidebarFloatCard"]')).toBeTruthy()
+  })
+
+  it('keeps old stored placement data at the default width and natural height', async () => {
+    const storage = new Map<string, string>([[ 'dsh-opencode-go:sidebar-quota-placement:v1',
+      JSON.stringify({ mode: 'floating', x: 30, y: 40 }) ]])
+    const placement = createSidebarQuotaPlacement({
+      getItem: key => storage.get(key) ?? null,
+      setItem: (key, value) => { storage.set(key, value) },
+    })
+    placement.setOverlayReady(true)
+    const host = usageSettings({ showSidebarQuota: true, accounts: [twoAccounts[0]!], apiKeyEnv: 'ACCOUNT_A' })
+    const props = {
+      settings: host.form, readUsage: vi.fn(),
+      readAccountUsage: vi.fn(async () => ({ ...usage, source: 'ACCOUNT_A' })),
+      describeCredentials: vi.fn(async () => ({ ACCOUNT_A: { configured: true } })), t,
+    }
+    await act(async () => {
+      render(<>
+        <SidebarQuota {...props} placement={placement} wide />
+        <SidebarQuotaOverlay {...props} placement={placement} />
+      </>)
+    })
+    const card = screen.getByRole('group', { name: /OpenCode Go quota/i })
+      .closest('[class*="sidebarFloatCard"]') as HTMLElement
+    expect(card).toBeTruthy()
+    expect(card.style.width).toBe('320px')
+    expect(card.style.height).toBe('')
+    expect(screen.getAllByRole('separator', { name: en.sidebarQuotaResizeHandle })).toHaveLength(8)
+  })
+
+  it('resizes the floating card from its handles, preserves the opposite edge and clamps to content minimum', async () => {
+    const storage = new Map<string, string>()
+    const placement = createSidebarQuotaPlacement({
+      getItem: key => storage.get(key) ?? null,
+      setItem: (key, value) => { storage.set(key, value) },
+    })
+    placement.setOverlayReady(true)
+    const host = usageSettings({ showSidebarQuota: true, accounts: [twoAccounts[0]!], apiKeyEnv: 'ACCOUNT_A' })
+    const props = {
+      settings: host.form, readUsage: vi.fn(),
+      readAccountUsage: vi.fn(async () => ({ ...usage, source: 'ACCOUNT_A' })),
+      describeCredentials: vi.fn(async () => ({ ACCOUNT_A: { configured: true } })), t,
+    }
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      if (this.classList.contains(css.sidebarFloatCard)) {
+        const left = Number.parseFloat(this.style.left) || 12
+        const top = Number.parseFloat(this.style.top) || 12
+        const width = Number.parseFloat(this.style.width) || 320
+        const height = Number.parseFloat(this.style.height) || 220
+        return rectOf(left, top, width, height)
+      }
+      if (this.classList.contains(css.sidebarFloatLayer)) return rectOf(0, 0, 1024, 768)
+      if (this.classList.contains(css.sidebarHead)) return rectOf(0, 0, 260, 22)
+      if (this.classList.contains(css.sidebarSetupText)) return rectOf(0, 0, 240, 18)
+      if (this.classList.contains(css.sidebarSetupAction)) return rectOf(0, 0, 110, 28)
+      if (this.classList.contains(css.sidebarSetupStatus)) return rectOf(0, 0, 220, 16)
+      return rectOf(0, 0, 320, 220)
+    })
+    await act(async () => {
+      render(<>
+        <SidebarQuota {...props} placement={placement} wide />
+        <SidebarQuotaOverlay {...props} placement={placement} />
+      </>)
+    })
+    fireEvent.click(screen.getByRole('button', { name: en.sidebarQuotaFloat }))
+    await act(async () => { await vi.advanceTimersByTimeAsync(0) })
+    const card = screen.getByRole('group', { name: /OpenCode Go quota/i })
+      .closest('[class*="sidebarFloatCard"]') as HTMLElement
+    // The minimum follows the measured title row, not the 240px fallback.
+    expect(parseFloat(card.style.minWidth)).toBeGreaterThanOrEqual(260)
+    expect(parseFloat(card.style.minHeight)).toBeGreaterThanOrEqual(22)
+    const capture = vi.fn(), release = vi.fn()
+    const prototype = HTMLElement.prototype as unknown as {
+      setPointerCapture?: (pointerId: number) => void
+      releasePointerCapture?: (pointerId: number) => void
+    }
+    const previousCapture = prototype.setPointerCapture
+    const previousRelease = prototype.releasePointerCapture
+    prototype.setPointerCapture = capture
+    prototype.releasePointerCapture = release
+    try {
+      const handle = (direction: string): HTMLElement => screen.getAllByRole('separator', { name: en.sidebarQuotaResizeHandle })
+        .find(element => element.dataset.resize === direction)!
+      const drag = (direction: string, pointerId: number, dx: number, dy: number): void => {
+        const target = handle(direction)
+        fireEvent.pointerDown(target, { pointerId, button: 0, clientX: 200, clientY: 200 })
+        fireEvent.pointerMove(target, { pointerId, clientX: 200 + dx, clientY: 200 + dy })
+        fireEvent.pointerUp(target, { pointerId, clientX: 200 + dx, clientY: 200 + dy })
+      }
+      expect(card.style.width).toBe('320px')
+      expect(card.style.height).toBe('')
+      drag('se', 11, 100, 50)
+      expect(capture).toHaveBeenCalledWith(11)
+      expect(release).toHaveBeenCalledWith(11)
+      expect(parseFloat(card.style.width)).toBe(420)
+      expect(parseFloat(card.style.height)).toBe(270)
+      expect(JSON.parse(storage.get('dsh-opencode-go:sidebar-quota-placement:v1')!))
+        .toMatchObject({ mode: 'floating', width: 420, height: 270 })
+
+      // Shrinking below the measured title/account content stops at the minimum.
+      drag('se', 12, -1000, -1000)
+      expect(parseFloat(card.style.width)).toBeGreaterThanOrEqual(260)
+      expect(parseFloat(card.style.height)).toBeGreaterThanOrEqual(22)
+      expect(within(card).getByText('OpenCode Go', { selector: 'strong' })).toBeTruthy()
+      expect(within(card).getByText('Primary')).toBeTruthy()
+      expect(within(card).getByRole('button', { name: en.usageRefresh })).toBeTruthy()
+
+      // Grow again, then drag the north-west corner: right/bottom stay anchored.
+      drag('se', 13, 400, 300)
+      const right = parseFloat(card.style.left) + parseFloat(card.style.width)
+      const bottom = parseFloat(card.style.top) + parseFloat(card.style.height)
+      drag('nw', 14, 40, 30)
+      expect(parseFloat(card.style.left)).toBeGreaterThan(12)
+      expect(parseFloat(card.style.top)).toBeGreaterThan(12)
+      expect(parseFloat(card.style.left) + parseFloat(card.style.width)).toBeCloseTo(right, 0)
+      expect(parseFloat(card.style.top) + parseFloat(card.style.height)).toBeCloseTo(bottom, 0)
+
+      // Title, body and the move grip never resize.
+      const size = [parseFloat(card.style.width), parseFloat(card.style.height)]
+      for (const target of [
+        within(card).getByText('OpenCode Go', { selector: 'strong' }),
+        within(card).getByText('Primary'),
+        within(card).getByTitle(en.sidebarQuotaDragHandle),
+      ]) {
+        fireEvent.pointerDown(target, { pointerId: 15, button: 0, clientX: 100, clientY: 100 })
+        fireEvent.pointerMove(target, { pointerId: 15, clientX: 180, clientY: 150 })
+        fireEvent.pointerUp(target, { pointerId: 15, clientX: 180, clientY: 150 })
+      }
+      expect([parseFloat(card.style.width), parseFloat(card.style.height)]).toEqual(size)
+    } finally {
+      prototype.setPointerCapture = previousCapture
+      prototype.releasePointerCapture = previousRelease
+    }
+  })
+
+  it('clamps a stored oversized floating size to the viewport', async () => {
+    const storage = new Map<string, string>([[ 'dsh-opencode-go:sidebar-quota-placement:v1',
+      JSON.stringify({ mode: 'floating', x: 10, y: 10, width: 2000, height: 2000 }) ]])
+    const placement = createSidebarQuotaPlacement({
+      getItem: key => storage.get(key) ?? null,
+      setItem: (key, value) => { storage.set(key, value) },
+    })
+    placement.setOverlayReady(true)
+    const host = usageSettings({ showSidebarQuota: true, accounts: [twoAccounts[0]!], apiKeyEnv: 'ACCOUNT_A' })
+    const props = {
+      settings: host.form, readUsage: vi.fn(),
+      readAccountUsage: vi.fn(async () => ({ ...usage, source: 'ACCOUNT_A' })),
+      describeCredentials: vi.fn(async () => ({ ACCOUNT_A: { configured: true } })), t,
+    }
+    await act(async () => {
+      render(<>
+        <SidebarQuota {...props} placement={placement} wide />
+        <SidebarQuotaOverlay {...props} placement={placement} />
+      </>)
+    })
+    const card = screen.getByRole('group', { name: /OpenCode Go quota/i })
+      .closest('[class*="sidebarFloatCard"]') as HTMLElement
+    expect(parseFloat(card.style.width)).toBeLessThanOrEqual(window.innerWidth - 24)
+    expect(parseFloat(card.style.height)).toBeLessThanOrEqual(window.innerHeight - 24)
+  })
+
+
+  it('includes the unconfigured setup guidance in the measured floating minimum', async () => {
+    const placement = createSidebarQuotaPlacement({ getItem: () => null, setItem: () => {} })
+    placement.setOverlayReady(true)
+    placement.setMode('floating', { x: 20, y: 30 })
+    const host = usageSettings({ showSidebarQuota: true, accounts: [twoAccounts[0]!], apiKeyEnv: 'ACCOUNT_A' })
+    const props = {
+      settings: host.form, readUsage: vi.fn(),
+      describeCredentials: vi.fn(async () => ({ ACCOUNT_A: { configured: false } })), t,
+    }
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      if (this.classList.contains(css.sidebarHead)) return rectOf(0, 0, 260, 22)
+      if (this.classList.contains(css.sidebarSetupText)) return rectOf(0, 0, 240, 18)
+      if (this.classList.contains(css.sidebarSetupAction)) return rectOf(0, 0, 110, 28)
+      if (this.classList.contains(css.sidebarSetupStatus)) return rectOf(0, 0, 220, 16)
+      if (this.classList.contains(css.sidebarFloatLayer)) return rectOf(0, 0, 1024, 768)
+      if (this.classList.contains(css.sidebarFloatCard)) return rectOf(12, 12, 320, 220)
+      return rectOf(0, 0, 320, 220)
+    })
+    await act(async () => {
+      render(<>
+        <SidebarQuota {...props} placement={placement} wide />
+        <SidebarQuotaOverlay {...props} placement={placement} />
+      </>)
+    })
+    await act(async () => { await vi.advanceTimersByTimeAsync(0) })
+    const card = screen.getByRole('group', { name: /OpenCode Go quota/i })
+      .closest('[class*="sidebarFloatCard"]') as HTMLElement
+    expect(within(card).getByText(en.sidebarQuotaSetupHint)).toBeTruthy()
+    expect(within(card).getByRole('button', { name: en.sidebarQuotaConfigure })).toBeTruthy()
+    expect(parseFloat(card.style.minWidth)).toBeGreaterThanOrEqual(260)
+    expect(parseFloat(card.style.minHeight)).toBeGreaterThanOrEqual(68)
   })
 
   it('keeps a floating setup card open when the account becomes configured', async () => {

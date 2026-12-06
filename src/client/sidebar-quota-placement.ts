@@ -12,6 +12,9 @@ export const SIDEBAR_QUOTA_PLACEMENT_STORAGE_KEY = 'dsh-opencode-go:sidebar-quot
 
 export const SIDEBAR_QUOTA_VIEWPORT_MARGIN = 12
 
+/** Default floating width; natural content height stays in charge until resized. */
+export const SIDEBAR_QUOTA_DEFAULT_WIDTH = 320
+
 export type SidebarQuotaPlacementMode = 'docked' | 'floating'
 
 export interface SidebarQuotaPoint {
@@ -23,6 +26,10 @@ export interface SidebarQuotaStoredPlacement {
   mode: SidebarQuotaPlacementMode
   x?: number
   y?: number
+  /** Explicit floating width; omission keeps the 320px default. */
+  width?: number
+  /** Explicit floating height; omission keeps the content's natural height. */
+  height?: number
 }
 
 export interface SidebarQuotaPlacementSnapshot extends SidebarQuotaStoredPlacement {
@@ -41,6 +48,8 @@ export interface SidebarQuotaPlacement {
   setMode(mode: SidebarQuotaPlacementMode, anchor?: SidebarQuotaPoint): void
   /** Commit a floating position (also while docked, to retain the last one). */
   setPosition(point: SidebarQuotaPoint): void
+  /** Commit a floating rectangle after an edge/corner resize. */
+  setGeometry(point: SidebarQuotaPoint, size: SidebarQuotaCardSize): void
   /** Track the overlay slot declaration; withdrawal falls back to docked. */
   setOverlayReady(ready: boolean): void
 }
@@ -58,8 +67,14 @@ export function parseSidebarQuotaPlacement(value: unknown): SidebarQuotaStoredPl
   if (value === null || typeof value !== 'object' || Array.isArray(value)) return { mode: 'docked' }
   const row = value as Record<string, unknown>
   const mode: SidebarQuotaPlacementMode = row.mode === 'floating' ? 'floating' : 'docked'
-  if (!finiteCoordinate(row.x) || !finiteCoordinate(row.y)) return { mode }
-  return { mode, x: Math.round(row.x), y: Math.round(row.y) }
+  const placement: SidebarQuotaStoredPlacement = { mode }
+  if (finiteCoordinate(row.x) && finiteCoordinate(row.y)) {
+    placement.x = Math.round(row.x)
+    placement.y = Math.round(row.y)
+  }
+  if (finiteCoordinate(row.width) && row.width > 0) placement.width = Math.round(row.width)
+  if (finiteCoordinate(row.height) && row.height > 0) placement.height = Math.round(row.height)
+  return placement
 }
 
 /** Read the local placement, tolerating disabled or throwing storage. */
@@ -85,6 +100,8 @@ export function writeSidebarQuotaPlacement(
     mode: value.mode,
     ...(finiteCoordinate(value.x) && finiteCoordinate(value.y)
       ? { x: Math.round(value.x), y: Math.round(value.y) } : {}),
+    ...(finiteCoordinate(value.width) && value.width > 0 ? { width: Math.round(value.width) } : {}),
+    ...(finiteCoordinate(value.height) && value.height > 0 ? { height: Math.round(value.height) } : {}),
   }
   try { target.setItem(SIDEBAR_QUOTA_PLACEMENT_STORAGE_KEY, JSON.stringify(next)) } catch { /* Memory state remains usable. */ }
 }
@@ -141,6 +158,75 @@ export function clampSidebarQuotaPosition(
 }
 
 /**
+ * Clamp an explicit floating size to the content minimum and the visible area.
+ * An omitted height stays natural.
+ */
+export function clampSidebarQuotaSize(
+  size: { width: number; height?: number },
+  minimum: SidebarQuotaCardSize,
+  viewport: SidebarQuotaViewport,
+  topMargin: number = SIDEBAR_QUOTA_VIEWPORT_MARGIN,
+  margin: number = SIDEBAR_QUOTA_VIEWPORT_MARGIN,
+): { width: number; height?: number } {
+  const availableWidth = Math.max(1, viewport.width - margin * 2)
+  const availableHeight = Math.max(1, viewport.height - topMargin - margin)
+  const width = Math.min(Math.max(Math.max(1, size.width), minimum.width), availableWidth)
+  if (size.height === undefined) return { width: Math.round(width) }
+  const height = Math.min(Math.max(Math.max(1, size.height), minimum.height), availableHeight)
+  return { width: Math.round(width), height: Math.round(height) }
+}
+
+export type SidebarQuotaResizeDirection = 'n' | 's' | 'e' | 'w' | 'ne' | 'nw' | 'se' | 'sw'
+
+export interface SidebarQuotaRect extends SidebarQuotaPoint, SidebarQuotaCardSize {}
+
+/**
+ * Resize one floating rectangle from an edge or corner. West/north sides move
+ * the opposite edge's anchor only for the axis being dragged; the result stays
+ * inside the viewport and no smaller than the measured content minimum.
+ */
+export function resizeSidebarQuotaRect(
+  start: SidebarQuotaRect,
+  delta: SidebarQuotaPoint,
+  direction: SidebarQuotaResizeDirection,
+  minimum: SidebarQuotaCardSize,
+  viewport: SidebarQuotaViewport,
+  topMargin: number = SIDEBAR_QUOTA_VIEWPORT_MARGIN,
+  margin: number = SIDEBAR_QUOTA_VIEWPORT_MARGIN,
+): SidebarQuotaRect {
+  const availableWidth = Math.max(1, viewport.width - margin * 2)
+  const availableHeight = Math.max(1, viewport.height - topMargin - margin)
+  const minWidth = Math.min(Math.max(1, minimum.width), availableWidth)
+  const minHeight = Math.min(Math.max(1, minimum.height), availableHeight)
+  let left = start.x
+  let top = start.y
+  let right = start.x + start.width
+  let bottom = start.y + start.height
+  if (direction.includes('w')) {
+    left = Math.min(Math.max(start.x + delta.x, margin), right - minWidth)
+    left = Math.max(margin, left)
+  }
+  if (direction.includes('e')) {
+    right = Math.max(Math.min(start.x + start.width + delta.x, viewport.width - margin), left + minWidth)
+    right = Math.min(viewport.width - margin, right)
+  }
+  if (direction.includes('n')) {
+    top = Math.min(Math.max(start.y + delta.y, topMargin), bottom - minHeight)
+    top = Math.max(topMargin, top)
+  }
+  if (direction.includes('s')) {
+    bottom = Math.max(Math.min(start.y + start.height + delta.y, viewport.height - margin), top + minHeight)
+    bottom = Math.min(viewport.height - margin, bottom)
+  }
+  return {
+    x: Math.round(left),
+    y: Math.round(top),
+    width: Math.round(right - left),
+    height: Math.round(bottom - top),
+  }
+}
+
+/**
  * Create the shared placement store. Both the footer and the overlay subscribe
  * to this one instance so exactly one of them owns the visible board.
  */
@@ -179,6 +265,20 @@ export function createSidebarQuotaPlacement(
       if (!finiteCoordinate(point.x) || !finiteCoordinate(point.y)) return
       const current = store.getSnapshot()
       store.set({ ...current, x: Math.round(point.x), y: Math.round(point.y) })
+      save(store.getSnapshot())
+    },
+    setGeometry(point, size) {
+      if (!finiteCoordinate(point.x) || !finiteCoordinate(point.y)
+        || !finiteCoordinate(size.width) || !finiteCoordinate(size.height)
+        || size.width <= 0 || size.height <= 0) return
+      const current = store.getSnapshot()
+      store.set({
+        ...current,
+        x: Math.round(point.x),
+        y: Math.round(point.y),
+        width: Math.round(size.width),
+        height: Math.round(size.height),
+      })
       save(store.getSnapshot())
     },
     setOverlayReady(ready) {

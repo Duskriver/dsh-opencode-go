@@ -4,7 +4,7 @@ import { type GoModelCatalog, type GoUsage, type UsageWindow, type UsagePillStyl
 import type { ConfigForm } from '@deepseek-ai/dsh-client-ui-settings/client';
 import type { OpencodeGoSettings } from './controller.ts';
 import type { SharedModelCatalog } from './model-catalog-store.ts';
-import { type SidebarQuotaPlacement } from './sidebar-quota-placement.ts';
+import { type SidebarQuotaCardSize, type SidebarQuotaPlacement } from './sidebar-quota-placement.ts';
 /** Batch credential-state reader shared by both sidebar quota mount points. */
 export type SidebarCredentialReader = (refs: readonly string[]) => Promise<Readonly<Record<string, {
     configured?: boolean;
@@ -70,3 +70,9 @@ export declare function UsagePill({ directory, ...props }: UsagePillProps): impo
 export declare function SidebarQuota({ wide, activeConversation, ...props }: SidebarQuotaProps): import("react").JSX.Element;
 /** The root overlay face: expanded and floating, sharing the footer's state. */
 export declare function SidebarQuotaOverlay({ activeConversation, ...props }: SidebarQuotaOverlayProps): import("react").JSX.Element;
+/**
+ * Measure the smallest readable floating card from real content: the title row
+ * (title, float/dock, account and refresh controls) plus the setup copy/action
+ * or setup status. Quota rows are intentionally excluded so they can scroll.
+ */
+export declare function measureSidebarQuotaMinSize(root: HTMLElement | null): SidebarQuotaCardSize;

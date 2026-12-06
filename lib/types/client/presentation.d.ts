@@ -50,6 +50,7 @@ export declare const en: {
     sidebarQuotaFloat: string;
     sidebarQuotaDock: string;
     sidebarQuotaDragHandle: string;
+    sidebarQuotaResizeHandle: string;
     settingsNavigationUnavailable: string;
     accountFallbackQuota: string;
     accountFallbackRateLimit: string;

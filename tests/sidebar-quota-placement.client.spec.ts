@@ -2,10 +2,12 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   clampSidebarQuotaPosition,
+  clampSidebarQuotaSize,
   createSidebarQuotaPlacement,
   isSidebarQuotaFloating,
   parseSidebarQuotaPlacement,
   readSidebarQuotaPlacement,
+  resizeSidebarQuotaRect,
   SIDEBAR_QUOTA_PLACEMENT_STORAGE_KEY,
   sidebarQuotaTopMargin,
   writeSidebarQuotaPlacement,
@@ -104,5 +106,60 @@ describe('sidebar quota placement', () => {
       .toEqual({ mode: 'floating', x: 30, y: 45 })
     writeSidebarQuotaPlacement({ mode: 'docked', x: Number.NaN, y: 10 }, storage)
     expect(JSON.parse(storage.getItem(SIDEBAR_QUOTA_PLACEMENT_STORAGE_KEY)!)).toEqual({ mode: 'docked' })
+  })
+
+  it('keeps old placement data valid and restores a stored floating size', () => {
+    expect(parseSidebarQuotaPlacement({ mode: 'floating', x: 10, y: 20 }))
+      .toEqual({ mode: 'floating', x: 10, y: 20 })
+    expect(parseSidebarQuotaPlacement({ mode: 'floating', x: 10, y: 20, width: 480, height: 360 }))
+      .toEqual({ mode: 'floating', x: 10, y: 20, width: 480, height: 360 })
+    expect(parseSidebarQuotaPlacement({ mode: 'floating', width: Number.NaN, height: -2 }))
+      .toEqual({ mode: 'floating' })
+    const storage = memoryStorage({
+      [SIDEBAR_QUOTA_PLACEMENT_STORAGE_KEY]: JSON.stringify({ mode: 'floating', x: 10, y: 20, width: 420, height: 300 }),
+    })
+    const placement = createSidebarQuotaPlacement(storage)
+    expect(placement.getSnapshot()).toMatchObject({ mode: 'floating', x: 10, y: 20, width: 420, height: 300 })
+    placement.setGeometry({ x: 44, y: 55 }, { width: 500, height: 330 })
+    expect(placement.getSnapshot()).toMatchObject({ x: 44, y: 55, width: 500, height: 330 })
+    expect(JSON.parse(storage.getItem(SIDEBAR_QUOTA_PLACEMENT_STORAGE_KEY)!))
+      .toEqual({ mode: 'floating', x: 44, y: 55, width: 500, height: 330 })
+  })
+
+  it('clamps a floating size to its content minimum and the viewport', () => {
+    expect(clampSidebarQuotaSize({ width: 120, height: 40 }, { width: 280, height: 96 }, { width: 1024, height: 768 }))
+      .toEqual({ width: 280, height: 96 })
+    expect(clampSidebarQuotaSize({ width: 1200, height: 900 }, { width: 280, height: 96 }, { width: 1024, height: 768 }))
+      .toEqual({ width: 1000, height: 744 })
+    expect(clampSidebarQuotaSize({ width: 600 }, { width: 280, height: 96 }, { width: 1024, height: 768 }))
+      .toEqual({ width: 600 })
+    expect(clampSidebarQuotaSize({ width: 600, height: 500 }, { width: 280, height: 96 }, { width: 300, height: 220 }, 60))
+      .toEqual({ width: 276, height: 148 })
+  })
+
+  it('anchors the opposite edge when resizing from the left or top', () => {
+    const start = { x: 200, y: 180, width: 320, height: 240 }
+    expect(resizeSidebarQuotaRect(start, { x: -40, y: 0 }, 'w', { width: 280, height: 96 },
+      { width: 1024, height: 768 }))
+      .toEqual({ x: 160, y: 180, width: 360, height: 240 })
+    expect(resizeSidebarQuotaRect(start, { x: 0, y: -30 }, 'n', { width: 280, height: 96 },
+      { width: 1024, height: 768 }))
+      .toEqual({ x: 200, y: 150, width: 320, height: 270 })
+    expect(resizeSidebarQuotaRect(start, { x: -40, y: -30 }, 'nw', { width: 280, height: 96 },
+      { width: 1024, height: 768 }))
+      .toEqual({ x: 160, y: 150, width: 360, height: 270 })
+  })
+
+  it('clamps resizing to the content minimum and the viewport', () => {
+    const start = { x: 200, y: 180, width: 320, height: 240 }
+    expect(resizeSidebarQuotaRect(start, { x: 1000, y: 1000 }, 'se', { width: 280, height: 96 },
+      { width: 1024, height: 768 }))
+      .toEqual({ x: 200, y: 180, width: 812, height: 576 })
+    expect(resizeSidebarQuotaRect(start, { x: -500, y: -500 }, 'nw', { width: 280, height: 96 },
+      { width: 1024, height: 768 }, 60))
+      .toEqual({ x: 12, y: 60, width: 508, height: 360 })
+    expect(resizeSidebarQuotaRect(start, { x: -1000, y: -1000 }, 'se', { width: 280, height: 96 },
+      { width: 1024, height: 768 }, 60))
+      .toEqual({ x: 200, y: 180, width: 280, height: 96 })
   })
 })

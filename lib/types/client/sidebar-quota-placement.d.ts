@@ -1,5 +1,7 @@
 export declare const SIDEBAR_QUOTA_PLACEMENT_STORAGE_KEY = "dsh-opencode-go:sidebar-quota-placement:v1";
 export declare const SIDEBAR_QUOTA_VIEWPORT_MARGIN = 12;
+/** Default floating width; natural content height stays in charge until resized. */
+export declare const SIDEBAR_QUOTA_DEFAULT_WIDTH = 320;
 export type SidebarQuotaPlacementMode = 'docked' | 'floating';
 export interface SidebarQuotaPoint {
     x: number;
@@ -9,6 +11,10 @@ export interface SidebarQuotaStoredPlacement {
     mode: SidebarQuotaPlacementMode;
     x?: number;
     y?: number;
+    /** Explicit floating width; omission keeps the 320px default. */
+    width?: number;
+    /** Explicit floating height; omission keeps the content's natural height. */
+    height?: number;
 }
 export interface SidebarQuotaPlacementSnapshot extends SidebarQuotaStoredPlacement {
     /** Whether the host currently declares `shell.overlay`. */
@@ -25,6 +31,8 @@ export interface SidebarQuotaPlacement {
     setMode(mode: SidebarQuotaPlacementMode, anchor?: SidebarQuotaPoint): void;
     /** Commit a floating position (also while docked, to retain the last one). */
     setPosition(point: SidebarQuotaPoint): void;
+    /** Commit a floating rectangle after an edge/corner resize. */
+    setGeometry(point: SidebarQuotaPoint, size: SidebarQuotaCardSize): void;
     /** Track the overlay slot declaration; withdrawal falls back to docked. */
     setOverlayReady(ready: boolean): void;
 }
@@ -57,6 +65,26 @@ export interface SidebarQuotaViewport {
  * Cards larger than the viewport pin to the top-left margin.
  */
 export declare function clampSidebarQuotaPosition(point: SidebarQuotaPoint, card: SidebarQuotaCardSize, viewport: SidebarQuotaViewport, topMargin?: number, margin?: number): SidebarQuotaPoint;
+/**
+ * Clamp an explicit floating size to the content minimum and the visible area.
+ * An omitted height stays natural.
+ */
+export declare function clampSidebarQuotaSize(size: {
+    width: number;
+    height?: number;
+}, minimum: SidebarQuotaCardSize, viewport: SidebarQuotaViewport, topMargin?: number, margin?: number): {
+    width: number;
+    height?: number;
+};
+export type SidebarQuotaResizeDirection = 'n' | 's' | 'e' | 'w' | 'ne' | 'nw' | 'se' | 'sw';
+export interface SidebarQuotaRect extends SidebarQuotaPoint, SidebarQuotaCardSize {
+}
+/**
+ * Resize one floating rectangle from an edge or corner. West/north sides move
+ * the opposite edge's anchor only for the axis being dragged; the result stays
+ * inside the viewport and no smaller than the measured content minimum.
+ */
+export declare function resizeSidebarQuotaRect(start: SidebarQuotaRect, delta: SidebarQuotaPoint, direction: SidebarQuotaResizeDirection, minimum: SidebarQuotaCardSize, viewport: SidebarQuotaViewport, topMargin?: number, margin?: number): SidebarQuotaRect;
 /**
  * Create the shared placement store. Both the footer and the overlay subscribe
  * to this one instance so exactly one of them owns the visible board.

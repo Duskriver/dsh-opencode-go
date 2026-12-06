@@ -197,7 +197,7 @@ button.accChip:disabled { opacity: .5; cursor: default; }
 .sidebarHead { display: flex; align-items: center; gap: 6px; min-width: 0; margin-bottom: 1px; }
 .sidebarHead > strong { flex: none; font-family: var(--go-display-font); font-size: 15px; font-weight: var(--go-display-weight); white-space: nowrap; letter-spacing: var(--go-display-tracking); }
 .sidebarTitle { flex: none; }
-.sidebarDragGrip { position: absolute; top: 0; left: 50%; z-index: 4; display: inline-flex; flex-direction: column; align-items: center;
+.sidebarDragGrip { position: absolute; top: 0; left: 50%; z-index: 6; display: inline-flex; flex-direction: column; align-items: center;
   justify-content: center; gap: 2px; width: 42px; height: 16px; padding: 0; border: 1px solid var(--go-border);
   border-radius: 99px; background: var(--go-surface); color: var(--go-muted); box-shadow: var(--go-card-shadow);
   cursor: grab; touch-action: none; user-select: none; transform: translate(-50%, -50%);
@@ -207,6 +207,39 @@ button.accChip:disabled { opacity: .5; cursor: default; }
 .sidebarDragGrip[data-dragging] { opacity: 1; visibility: visible; pointer-events: auto; }
 .sidebarDragGrip[data-dragging] { cursor: grabbing; }
 .sidebarDragGrip:focus-visible { outline: var(--go-focus-width) solid var(--go-accent); outline-offset: 2px; }
+/* Floating-only edge/corner resize hot zones. The grip keeps move duty. */
+.sidebarResizeHandle { position: absolute; z-index: 5; touch-action: none; background: transparent; }
+.sidebarResizeHandle[data-resize='n'] { top: -3px; left: 10px; right: 10px; height: 6px; cursor: ns-resize; }
+.sidebarResizeHandle[data-resize='s'] { bottom: -3px; left: 10px; right: 10px; height: 6px; cursor: ns-resize; }
+.sidebarResizeHandle[data-resize='e'] { top: 10px; right: -3px; bottom: 10px; width: 6px; cursor: ew-resize; }
+.sidebarResizeHandle[data-resize='w'] { top: 10px; left: -3px; bottom: 10px; width: 6px; cursor: ew-resize; }
+.sidebarResizeHandle[data-resize='ne'] { top: -3px; right: -3px; width: 12px; height: 12px; cursor: nesw-resize; }
+.sidebarResizeHandle[data-resize='nw'] { top: -3px; left: -3px; width: 12px; height: 12px; cursor: nwse-resize; }
+.sidebarResizeHandle[data-resize='se'] { right: -3px; bottom: -3px; width: 12px; height: 12px; cursor: nwse-resize; }
+.sidebarResizeHandle[data-resize='sw'] { bottom: -3px; left: -3px; width: 12px; height: 12px; cursor: nesw-resize; }
+.sidebarFloatCard:hover .sidebarResizeHandle[data-resize='n'],
+.sidebarFloatCard:hover .sidebarResizeHandle[data-resize='s'],
+.sidebarFloatCard:hover .sidebarResizeHandle[data-resize='e'],
+.sidebarFloatCard:hover .sidebarResizeHandle[data-resize='w'],
+.sidebarFloatCard[data-resizing] .sidebarResizeHandle[data-resize='n'],
+.sidebarFloatCard[data-resizing] .sidebarResizeHandle[data-resize='s'],
+.sidebarFloatCard[data-resizing] .sidebarResizeHandle[data-resize='e'],
+.sidebarFloatCard[data-resizing] .sidebarResizeHandle[data-resize='w'] {
+  background: color-mix(in srgb, var(--go-accent) 28%, transparent);
+}
+.sidebarResizeHandle[data-resize='ne']::after,
+.sidebarResizeHandle[data-resize='nw']::after,
+.sidebarResizeHandle[data-resize='se']::after,
+.sidebarResizeHandle[data-resize='sw']::after {
+  content: ''; position: absolute; width: 6px; height: 6px; border-radius: 50%;
+  background: var(--go-muted); opacity: 0; transition: opacity .12s ease;
+}
+.sidebarResizeHandle[data-resize='ne']::after { top: 2px; right: 2px; }
+.sidebarResizeHandle[data-resize='nw']::after { top: 2px; left: 2px; }
+.sidebarResizeHandle[data-resize='se']::after { right: 2px; bottom: 2px; }
+.sidebarResizeHandle[data-resize='sw']::after { bottom: 2px; left: 2px; }
+.sidebarFloatCard:hover .sidebarResizeHandle::after,
+.sidebarFloatCard[data-resizing] .sidebarResizeHandle::after { opacity: 1; }
 .sidebarHeadRight { display: inline-flex; align-items: center; gap: 4px; margin-left: auto; min-width: 0; }
 .sidebarBadge { display: inline-flex; align-items: center; gap: 4px; min-width: 0; padding: 1px 5px; border: 1px solid var(--go-border); border-radius: var(--go-radius-small);
   background: transparent; color: var(--go-muted); font-size: 11px; line-height: 1.7; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -238,6 +271,9 @@ button.accChip:disabled { opacity: .5; cursor: default; }
 .sidebarFloatLayer { position: fixed; inset: 0; z-index: 30; pointer-events: none; }
 .sidebarFloatCard { width: 320px; max-width: calc(100vw - 24px); pointer-events: auto; }
 .sidebarFloatCard .sidebarRoot { width: 100%; }
+.sidebarFloatCard[data-sized] .sidebarRoot { height: 100%; min-height: 0; }
+.sidebarFloatCard[data-sized] .sidebarRoot > .sidebarCard { height: 100%; }
+.sidebarFloatCard[data-resizing] .sidebarDragGrip { opacity: 1; visibility: visible; pointer-events: auto; }
 /* Proposal A: the account chip gains a main-account tag while following the
    session main, and splits into picker + return segments once a backup is viewed. */
 .sidebarAccountGroup { display: inline-flex; align-items: stretch; min-width: 0; }
