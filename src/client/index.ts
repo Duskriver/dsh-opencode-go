@@ -29,6 +29,7 @@ import type { PageInjected, PageReaders, PageTab } from './pages/types.ts'
 import { PAGE_PANEL_ID, PAGE_SIDEBAR_ORDER, SETTINGS_SECTION_ID, type GoLayoutService } from './host-slots.ts'
 import { isDshGoIslandContext, watchDshGoIsland } from './dsh-go-context.ts'
 import { installSettingsNavIcon } from './settings-nav-icon.tsx'
+import { installSettingsModelsEntry } from './settings-models-entry.tsx'
 import { ModelLabel } from './ModelLabel.tsx'
 import { createSharedModelCatalog, type SharedModelCatalog } from './model-catalog-store.ts'
 import { createSharedUsageStore, type SharedUsageStore } from './usage-store.ts'
@@ -194,6 +195,22 @@ function mountSettings(ctx: ClientContext, scope: ConfigForm<OpencodeGoSettings>
   // the Web settings section inside its islands so the native settings page is
   // the only settings surface; full Web mode (no island marker) keeps it.
   if (!isDshGoIslandContext()) {
+    // Settings → Models lists configurable providers (DSH 0.2.2+) and renders
+    // our card inside the plugin's row; the card opens this plugin's own
+    // settings page, where accounts, keys and model switches actually live.
+    // Both disposers are withdrawn together. The island can arrive after the
+    // section is registered; leaving the Models card up would hide the host
+    // Edit button and point at a navigation row that no longer exists.
+    let disposeModelsEntry: (() => void) | undefined
+    disposeModelsEntry = installSettingsModelsEntry(
+      ctx,
+      () => ({
+        open: t('modelsEntryOpen'),
+        hint: t('modelsEntryHint'),
+        unavailable: t('modelsEntryUnavailable'),
+      }),
+      () => t('nav'),
+    )
     let disposeSection: (() => void) | undefined
     disposeSection = ctx.slots.inject('settings.section', () => ctx.slots.register({
       name: 'settings.section',
@@ -206,6 +223,9 @@ function mountSettings(ctx: ClientContext, scope: ConfigForm<OpencodeGoSettings>
       const dispose = disposeSection
       disposeSection = undefined
       dispose?.()
+      const disposeEntry = disposeModelsEntry
+      disposeModelsEntry = undefined
+      disposeEntry?.()
     })
     ctx.effect(() => () => stopIslandWatch())
   }

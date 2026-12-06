@@ -9,10 +9,12 @@ import {
   LlmError,
   resolveImageAttachmentAccess,
   type AdapterRegistrationHandle,
+  type DirectoryRegistrationHandle,
   type LlmModelDiscoveryRequest,
 } from '@deepseek-ai/dsh-llm'
 import { OpencodeGoAdapter } from './adapter.ts'
 import {
+  DEFAULT_BASE_URL,
   DISPLAY_NAME,
   PROVIDER_ID,
   FREE_DISPLAY_NAME,
@@ -155,6 +157,28 @@ export function apply(ctx: Context, raw?: OpencodeGoConfig | LiveConfig): void {
     lastSwitch: () => accountManager.lastSwitch(),
   })
   installDshGoConsole(ctx, { current, accountManager })
+  // The official Models settings page (DSH 0.2.2+) lists configurable providers
+  // from this directory. Declaring the route keeps it visible there, where the
+  // client card opens this plugin's own settings page (#124, #133).
+  // `settingsPath: []` keeps the generic host editor read-only: the profile is
+  // this plugin's whole settings document, and accounts/keys are edited by the
+  // plugin, never by a provider form.
+  let providerDirectory: DirectoryRegistrationHandle | undefined
+  try {
+    providerDirectory = ctx.llm.registerConfigurableProviders([{
+      provider: PROVIDER_ID,
+      displayName: DISPLAY_NAME,
+      settingsNs: PROFILE_ENTRY_ID,
+      settingsPath: [],
+      declared: false,
+      defaultBaseURL: DEFAULT_BASE_URL,
+    }])
+  } catch (error) {
+    // A duplicate mount may already hold the declaration; the surviving one
+    // keeps serving the Models row and everything else keeps working.
+    ctx.logger.error(`llm-opencode-go: not declaring the Models provider entry (${String(error)})`)
+  }
+  ctx.effect(() => () => { providerDirectory?.(); providerDirectory = undefined })
   const logger = {
     fallback: ({ url, error }: { url: string; error: unknown; kept: number }): void => {
       ctx.logger.warn(`llm-opencode-go: could not refresh ${url}; using last-known model data (${String(error)})`)

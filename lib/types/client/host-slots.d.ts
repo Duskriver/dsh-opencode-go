@@ -49,6 +49,25 @@ declare module '@deepseek-ai/dsh-client-ui-slots' {
                 size?: number;
             };
         };
+        /**
+         * One provider card inside the official Models settings page (DSH 0.2.2+).
+         * The host renders the seat in every directory row, addressed by that
+         * provider's settings namespace; hosts before 0.2.2 never declare it and
+         * the registration in `settings-models-entry.tsx` stays dormant.
+         */
+        'settings.models.provider-card': {
+            kind: 'keyed';
+            scope: 'root';
+            owner: {
+                provider: {
+                    provider: string;
+                    displayName: string;
+                    settingsNs: string;
+                };
+                configured: boolean;
+                keyConfigured: boolean;
+            };
+        };
     }
 }
 /** Identity shared by the sidebar row and the \`main\` panel it opens. */
@@ -57,6 +76,8 @@ export declare const PAGE_PANEL_ID = "opencode-go";
 export declare const SETTINGS_SECTION_ID = "opencode-go";
 /** Host slot that supplies a settings-section nav glyph (DSH 0.2.2+). */
 export declare const SETTINGS_SECTION_ICON_SLOT = "settings.section.icon";
+/** Provider-card seat of the official Models settings page (DSH 0.2.2+). */
+export declare const SETTINGS_MODELS_PROVIDER_CARD_SLOT = "settings.models.provider-card";
 /**
  * Directly below the plugin market (order 1) and above Scheduled tasks
  * (order 10): the console page sits with the other plugin destinations.
