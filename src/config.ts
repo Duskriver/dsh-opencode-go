@@ -80,8 +80,11 @@ const fields = {
     id: z.string().required(), name: z.string().required(),
     apiKeyEnv: z.string().role('credential-ref').pattern(ACCOUNT_REF_PATTERN).required(),
     plan: z.union(GO_PLANS.map(plan => z.const(plan))),
+    participateInSubagentPool: z.boolean(),
   })).max(MAX_ACCOUNTS)]).default(null),
   autoSwitch: z.boolean().default(false),
+  autoAssignSubagents: z.boolean().default(false),
+  excludeDefaultFromSubagentPool: z.boolean().default(false),
   // Settings rebuild and serialize this schema before sending it to clients.
   // Keep it data-only: a rehydrated transform loses its callback on forwarding.
   baseURL: z.string().default(DEFAULT_BASE_URL),
@@ -142,7 +145,7 @@ const DSH_GO_HIDDEN_FIELDS = new Set<keyof typeof fields>([
   'sidebarEntry', 'usageDisplay', 'showSidebarQuota', 'showModelMultiplier',
   'usagePillStyle', 'usagePillBorder', 'appearanceTheme',
   // Managed by the native console page instead of the native settings form.
-  'accounts', 'autoSwitch', 'modelVisibility',
+  'accounts', 'autoSwitch', 'autoAssignSubagents', 'excludeDefaultFromSubagentPool', 'modelVisibility',
   // Advanced Web-only editors; Web mode keeps the full settings page.
   'modelLimits', 'retryPolicy',
 ])

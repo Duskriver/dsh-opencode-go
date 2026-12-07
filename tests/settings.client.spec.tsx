@@ -2449,13 +2449,17 @@ describe('client registration and remote lifecycle', () => {
     let connect!: (ready: unknown) => void
     let disconnect!: () => void
     const execute = vi.fn(async () => ({ ok: true, value: 'applied' }))
-    const command = accountCommands({ inject: (_services: unknown, install: typeof connect) => { connect = install } } as never)
+    const read = vi.fn(async () => ({ ok: true, value: { accounts: [], eligibleRefs: [], configuredCount: 0, ready: false } }))
+    const poolConnection = vi.fn()
+    const command = accountCommands({ inject: (_services: unknown, install: typeof connect) => { connect = install } } as never, poolConnection)
     await expect(command({ kind: 'auto-switch', value: true })).resolves.toBe('unknown')
-    connect({ remote: { opencodeGoAccounts: { execute } }, effect: (install: () => () => void) => { disconnect = install() } })
+    connect({ remote: { opencodeGoAccounts: { execute, readSubagentPool: read } }, effect: (install: () => () => void) => { disconnect = install() } })
     await expect(command({ kind: 'auto-switch', value: true })).resolves.toBe('applied')
+    await expect(poolConnection.mock.lastCall?.[0]()).resolves.toMatchObject({ ok: true, value: { ready: false } })
     disconnect()
     await expect(command({ kind: 'auto-switch', value: false })).resolves.toBe('unknown')
     expect(execute).toHaveBeenCalledExactlyOnceWith({ kind: 'auto-switch', value: true })
+    expect(poolConnection).toHaveBeenLastCalledWith(undefined)
   })
   it('registers the conversation pill without falling back to profile writes and filters credential invalidations', async () => {
     const harness = clientHarness()

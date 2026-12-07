@@ -101,7 +101,8 @@ export function apply(ctx: ClientContext): void {
 }
 
 function mountSettings(ctx: ClientContext, scope: ConfigForm<OpencodeGoSettings>, modelsReady: Promise<unknown>): void {
-  const executeAccountCommand = accountCommands(ctx)
+  let readSubagentPool: ClientContext['remote']['opencodeGoAccounts']['readSubagentPool'] | undefined
+  const executeAccountCommand = accountCommands(ctx, read => { readSubagentPool = read })
   const endpointKey = (): string => {
     const value = scope.getSnapshot().value
     return JSON.stringify([value?.baseURL ?? '', value?.freeBaseURL ?? '', value?.proxyURL ?? ''])
@@ -162,7 +163,10 @@ function mountSettings(ctx: ClientContext, scope: ConfigForm<OpencodeGoSettings>
     // of reaching for a context that never injected it.
     if (readAccount === undefined) throw new Error('OpenCode Go account usage is unavailable in this session')
     return readAccount(ref)
-  }, executeAccountCommand)
+  }, executeAccountCommand, async () => {
+    await modelsReady
+    return readSubagentPool?.()
+  })
   ctx.effect(() => () => controller.dispose())
   const t = ctx.locale.bind(NS) as OpencodeGoSectionInjected['t']
   const localeOf = (): string => ctx.locale.getLocale().active
@@ -448,7 +452,9 @@ function registerModelLabel(
   }, 'llm-opencode-go: model label opt-in')
 }
 
-export function accountCommands(ctx: Context): ExecuteAccountCommand {
+export function accountCommands(ctx: Context,
+  poolReader?: (read: ClientContext['remote']['opencodeGoAccounts']['readSubagentPool'] | undefined) => void,
+): ExecuteAccountCommand {
   const unavailable: ExecuteAccountCommand = async () => 'unknown'
   let execute = unavailable
   ctx.inject(['remote.opencodeGoAccounts'], ready => {
@@ -458,7 +464,13 @@ export function accountCommands(ctx: Context): ExecuteAccountCommand {
         return result.ok ? result.value : 'unknown'
       }
       execute = connected
-      return () => { if (execute === connected) execute = unavailable }
+      const remote = ready.remote.opencodeGoAccounts
+      poolReader?.(typeof remote.readSubagentPool === 'function' ? () => remote.readSubagentPool() : undefined)
+      return () => {
+        if (execute !== connected) return
+        execute = unavailable
+        poolReader?.(undefined)
+      }
     })
   })
   return command => execute(command)

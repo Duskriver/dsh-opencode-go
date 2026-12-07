@@ -43,6 +43,7 @@ import {
   type GoUsage,
   type AccountCommand,
   type SettingsWriteResult,
+  type SubagentPoolStatus,
 } from '../contracts.ts'
 
 export type { OpencodeGoSettings, OpencodeGoModelLimit, OpencodeGoModelLimits } from '../contracts.ts'
@@ -243,10 +244,26 @@ export interface GoAccountsState {
   entries: readonly GoAccountView[]
   activeRef: string
   autoSwitch: boolean
+  autoAssignSubagents: boolean
+  excludeDefaultFromSubagentPool: boolean
+  subagentPool?: SubagentPoolStatus
   busy: boolean
   blocked: boolean
   refreshing: boolean
   failure?: 'write' | 'cleanup' | 'remove' | 'read'
+}
+
+export function subagentPoolProblem(state: GoAccountsState, writable: boolean) {
+  if (!writable) return 'subagentPoolReadOnly'
+  const pool = state.subagentPool
+  if (!pool || pool.accounts.some(account => account.state === 'unknown')) return 'subagentPoolPending'
+  if (pool.ready) return undefined
+  return pool.configuredCount < 2 ? 'subagentPoolNeedsAccounts' : 'subagentPoolNeedsSelection'
+}
+
+export function subagentPoolCooling(state: GoAccountsState): boolean {
+  const pool = state.subagentPool
+  return state.autoAssignSubagents && pool?.ready === true && pool.coolingRefs?.length === pool.eligibleRefs.length
 }
 
 function operationId(): string {
@@ -262,6 +279,9 @@ export interface GoAccountsActions {
   removeAccount: (ref: string) => Promise<boolean>
   selectAccount: (ref: string) => Promise<boolean>
   setAutoSwitch: (next: boolean) => Promise<boolean>
+  setAutoAssignSubagents?: (next: boolean) => Promise<boolean>
+  setExcludeDefaultFromSubagentPool?: (next: boolean) => Promise<boolean>
+  setSubagentPoolParticipation?: (ref: string, next: boolean) => Promise<boolean>
   replaceAccountKey: (ref: string, key: string) => Promise<boolean>
   /** Move one account to a new position; the first row becomes the preferred account. */
   moveAccount: (ref: string, toIndex: number) => Promise<boolean>
@@ -344,6 +364,10 @@ export class OpencodeGoSectionController {
   private accountEpoch = 0
   private accountsIdentity = ''
   private accountsLoaded = false
+  private poolRequest = 0
+  private poolIdentity = ''
+  private poolStatus: SubagentPoolStatus | undefined
+  private poolRetry: ReturnType<typeof setTimeout> | undefined
   private disposed = false
   private addition: { name: string; id: string } | undefined
 
@@ -362,6 +386,8 @@ export class OpencodeGoSectionController {
       const result = await ctx.remote.opencodeGoAccounts.execute(command)
       return result.ok ? result.value : 'unknown'
     },
+    private readonly readSubagentPool: () => Promise<RemoteResult<SubagentPoolStatus> | undefined> = async () =>
+      ctx.remote.opencodeGoAccounts?.readSubagentPool?.(),
   ) {
     this.syncAccounts()
     this.store = createSnapshotStore(this.projection())
@@ -383,6 +409,7 @@ export class OpencodeGoSectionController {
     this.disposed = true
     this.accountEpoch++
     this.modelsRequest++
+    this.cancelPoolRetry()
     this.unsubscribe()
   }
 
@@ -776,23 +803,37 @@ export class OpencodeGoSectionController {
     return {
       entries: accountsOf(config).map(account => ({ ...this.accountRows.get(account.apiKeyEnv), ...account })),
       activeRef: accountRefOf(config), autoSwitch: config.autoSwitch === true,
+      autoAssignSubagents: config.autoAssignSubagents === true,
+      excludeDefaultFromSubagentPool: config.excludeDefaultFromSubagentPool === true,
+      ...(this.poolStatus ? { subagentPool: this.poolStatus } : {}),
       busy: this.accountBusy, blocked: this.blocked(), refreshing: this.accountRefreshing, failure: this.accountFailure,
     }
   }
 
   syncAccounts(): void {
     const config = this.scope.getSnapshot().value ?? {}
+    const accounts = accountsOf(config)
+    const poolIdentity = JSON.stringify([accounts.map(account => [account.id, account.apiKeyEnv, account.participateInSubagentPool === true]),
+      config.excludeDefaultFromSubagentPool === true])
+    const poolChanged = poolIdentity !== this.poolIdentity
+    if (poolChanged) {
+      this.poolIdentity = poolIdentity
+      this.poolStatus = undefined
+    }
     // Order is presentation, not identity: a reorder keeps every row's quota and
     // status, so the comparison sorts the accounts and a reorder refetches
     // nothing. A name is presentation too: renaming renders from the settings
     // snapshot while the row keeps its quota, so it also refetches nothing.
     const identity = JSON.stringify([
-      accountsOf(config).map(account => [account.id, account.apiKeyEnv])
+      accounts.map(account => [account.id, account.apiKeyEnv])
         .sort((left, right) => left[1]! < right[1]! ? -1 : left[1]! > right[1]! ? 1 : 0),
       config.baseURL,
       config.proxyURL,
     ])
-    if (identity === this.accountsIdentity) return
+    if (identity === this.accountsIdentity) {
+      if (poolChanged && this.accountsLoaded) this.refreshSubagentPool()
+      return
+    }
     this.accountsIdentity = identity
     this.accountEpoch++
     this.accountRows.clear()
@@ -804,12 +845,14 @@ export class OpencodeGoSectionController {
     if (!accountsOf(this.scope.getSnapshot().value ?? {}).some(account => account.apiKeyEnv === ref)) return
     this.accountEpoch++
     this.accountRows.delete(ref)
+    this.poolStatus = undefined
     this.publish()
     if (this.accountsLoaded) void this.refreshAccounts()
   }
 
   async refreshAccounts(): Promise<void> {
     this.accountsLoaded = true
+    this.refreshSubagentPool()
     const epoch = ++this.accountEpoch
     const accounts = [...accountsOf(this.scope.getSnapshot().value ?? {})]
     this.accountRefreshing = true
@@ -870,6 +913,48 @@ export class OpencodeGoSectionController {
     finally { if (!this.disposed && epoch === this.accountEpoch) { this.accountRefreshing = false; this.publish() } }
   }
 
+  private cancelPoolRetry(): void {
+    if (this.poolRetry !== undefined) clearTimeout(this.poolRetry)
+    this.poolRetry = undefined
+  }
+
+  private refreshSubagentPool(): void {
+    const request = ++this.poolRequest
+    this.cancelPoolRetry()
+    const config = this.scope.getSnapshot().value ?? {}
+    const accounts = accountsOf(config)
+    const excluded = config.excludeDefaultFromSubagentPool ? accountRefOf(config) : undefined
+    const delays = [150, 500, 1200]
+    const read = async (attempt: number): Promise<void> => {
+      try {
+        const result = await this.readSubagentPool()
+        if (this.disposed || request !== this.poolRequest) return
+        const delay = delays[attempt]
+        if (!result?.ok) {
+          this.poolStatus = undefined
+          this.publish()
+          if (result === undefined && delay !== undefined) this.poolRetry = setTimeout(() => { void read(attempt + 1) }, delay)
+          return
+        }
+        const pool = result.value
+        const matchingRows = sameValue(pool.accounts.map(row => row.ref), accounts.map(account => account.apiKeyEnv))
+        const expectedEligible = matchingRows ? pool.accounts.flatMap((row, index) => row.state === 'configured'
+          && row.duplicateOf === undefined && row.ref !== excluded && accounts[index]?.participateInSubagentPool ? [row.ref] : []) : []
+        const matching = matchingRows && sameValue(pool.eligibleRefs, expectedEligible)
+        this.poolStatus = matching ? pool : undefined
+        this.publish()
+        // The host resolves credentials in the background after a key change.
+        // Let the safe summary converge without rereading account quotas.
+        if (delay !== undefined && (!matching || pool.accounts.some(row => row.state === 'unknown'))) {
+          this.poolRetry = setTimeout(() => { void read(attempt + 1) }, delay)
+        }
+      } catch {
+        if (!this.disposed && request === this.poolRequest) { this.poolStatus = undefined; this.publish() }
+      }
+    }
+    void read(0)
+  }
+
   /** Mark every account row as unreadable with the Host's own diagnostic. */
   private markUnreadable(accounts: readonly GoAccount[], message: string): void {
     const problem = message.length > 200 ? message.slice(0, 200) + '…' : message
@@ -897,6 +982,9 @@ export class OpencodeGoSectionController {
       }),
       selectAccount: ref => this.runAccountAction(() => command({ kind: 'select', ref })),
       setAutoSwitch: value => this.runAccountAction(() => command({ kind: 'auto-switch', value })),
+      setAutoAssignSubagents: value => this.runAccountAction(() => command({ kind: 'set-auto-assign-subagents', value })),
+      setExcludeDefaultFromSubagentPool: value => this.runAccountAction(() => command({ kind: 'set-exclude-default-from-subagent-pool', value })),
+      setSubagentPoolParticipation: (ref, value) => this.runAccountAction(() => command({ kind: 'set-subagent-pool-participation', ref, value })),
       replaceAccountKey: (ref, key) => this.runAccountAction(async () => {
         if (!key.trim() || this.accountRows.get(ref)?.writable === false) return false
         const accepted = await command({ kind: 'replace-key', ref, key })

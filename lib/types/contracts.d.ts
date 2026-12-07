@@ -62,6 +62,7 @@ export type GoAccount = {
     apiKeyEnv: string;
     /** Optional display-only subscription tier used to convert quota percentages into call/token estimates. */
     plan?: GoPlan;
+    participateInSubagentPool?: boolean;
 };
 /** Resolve one account's display-only Go tier, falling back to the profile default. */
 export declare function accountPlanOf(account: Pick<GoAccount, 'plan'> | undefined, fallback?: GoPlan): GoPlan;
@@ -81,6 +82,8 @@ export interface AccountSettings {
     /** Omission/null preserves legacy credentials; an explicit empty list removes all accounts. */
     accounts?: readonly GoAccount[] | null;
     autoSwitch?: boolean;
+    autoAssignSubagents?: boolean;
+    excludeDefaultFromSubagentPool?: boolean;
     goPlan?: GoPlan;
 }
 export declare function accountRefOf(settings: AccountSettings): string;
@@ -218,6 +221,8 @@ export interface OpencodeGoConfig {
     accounts?: GoAccount[] | null;
     /** Try other saved accounts on quota/credential rejection before any content is emitted. */
     autoSwitch?: boolean;
+    autoAssignSubagents?: boolean;
+    excludeDefaultFromSubagentPool?: boolean;
     /** Discovery/usage base; the official Go gateway selects inference endpoints by protocol. */
     baseURL: string;
     /** Platform discovery base; only explicitly free chat models are served. */
@@ -423,15 +428,38 @@ export type AccountCommand = {
     kind: 'auto-switch';
     value: boolean;
 } | {
+    kind: 'set-auto-assign-subagents';
+    value: boolean;
+} | {
+    kind: 'set-exclude-default-from-subagent-pool';
+    value: boolean;
+} | {
+    kind: 'set-subagent-pool-participation';
+    ref: string;
+    value: boolean;
+} | {
     kind: 'set-plan';
     ref: string;
     plan: GoPlan;
 };
 export declare function parseAccountCommand(value: unknown): AccountCommand;
+/** Account eligibility for settings surfaces. Credential fingerprints remain on the host. */
+export interface SubagentPoolStatus {
+    accounts: {
+        ref: string;
+        state: 'configured' | 'unavailable' | 'unknown';
+        duplicateOf?: string;
+    }[];
+    eligibleRefs: string[];
+    configuredCount: number;
+    ready: boolean;
+    coolingRefs?: string[];
+}
 declare module '@deepseek-ai/dsh-typert-protocol' {
     interface TypertRemoteNamespaceMap {
         opencodeGoAccounts: {
             execute(command: AccountCommand): Promise<RemoteResult<SettingsWriteResult>>;
+            readSubagentPool(): Promise<RemoteResult<SubagentPoolStatus>>;
             readSession(sessionId: string): Promise<RemoteResult<GoSessionAccount>>;
             selectSession(sessionId: string, ref: string): Promise<RemoteResult<GoSessionAccount>>;
         };

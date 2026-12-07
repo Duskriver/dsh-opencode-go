@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import type { GoModel, GoModelCatalog, GoUsage } from '../src/contracts.ts'
+import { accountsOf, type GoModel, type GoModelCatalog, type GoUsage, type SubagentPoolStatus } from '../src/contracts.ts'
 import { OpencodeGoSection, AccountsCard } from '../src/client/Section.tsx'
 import { en } from '../src/client/presentation.ts'
 import { OpencodeGoSectionController, type OpencodeGoSettings } from '../src/client/controller.ts'
@@ -736,11 +736,148 @@ describe("account cards, quota rows and ordering", () => {
     }
     const read = vi.fn(async (ref: string) => usage(ref))
     const execute = vi.fn(command => server.manager.execute(command))
+    const readPool = vi.fn(async (): Promise<{ ok: true; value: SubagentPoolStatus }> => {
+      const config = server.value()
+      server.health.reconcile(config)
+      for (const { apiKeyEnv: ref } of accountsOf(config)) {
+        const key = server.secrets.get(ref)
+        server.health.publish(ref, server.health.version(ref), key ? { key } : 'unavailable')
+      }
+      return { ok: true, value: server.manager.subagentPool() }
+    })
     const controller = new OpencodeGoSectionController(host.form, { remote: { credentials } } as never,
-      async () => ({ ok: true, value: { models: [], stale: false } }), read, execute)
+      async () => ({ ok: true, value: { models: [], stale: false } }), read, execute, readPool)
     controllers.push(controller)
-    return { host, server, credentials, secrets: server.secrets, read, execute, controller, actions: controller.accountActions() }
+    return { host, server, credentials, secrets: server.secrets, read, readPool, execute, controller, actions: controller.accountActions() }
   }
+
+  function mountAccounts(fixture: ReturnType<typeof setup>) {
+    const useSnapshot = bindSnapshotSelector(fixture.controller.inject().hooks.opencodeGo)
+    function LiveAccounts() {
+      const snapshot = useSnapshot(state => state)
+      return <AccountsCard defaultOpen state={snapshot.accounts} actions={fixture.actions} writable={snapshot.writable} t={t} />
+    }
+    return render(<LiveAccounts />)
+  }
+
+  it('renders independent account policies, opts in per row, and preserves the default row choice when excluded', async () => {
+    const fixture = setup()
+    mountAccounts(fixture)
+    const assignment = screen.getByRole<HTMLButtonElement>('switch', { name: en.subagentAutoAssign })
+    const fallback = screen.getByRole('switch', { name: en.accountAutoSwitch })
+    await screen.findByText(en.subagentPoolNeedsSelection)
+    expect(assignment.disabled).toBe(true)
+    expect(assignment.getAttribute('aria-checked')).toBe('false')
+    await act(async () => fireEvent.click(fallback))
+    expect(fixture.server.value()).toMatchObject({ autoSwitch: true, autoAssignSubagents: false })
+    for (const name of ['Primary', 'Backup']) fireEvent.click(screen.getByRole('button', { name: t('accountsDetails', { name }) }))
+    const row = (ref: string) => within(document.querySelector(`[data-account-row="${ref}"]`) as HTMLElement)
+    const primary = row('ACCOUNT_A').getByRole<HTMLInputElement>('checkbox', { name: en.subagentPoolInclude })
+    const backup = row('ACCOUNT_B').getByRole<HTMLInputElement>('checkbox', { name: en.subagentPoolInclude })
+    expect(primary.checked).toBe(false)
+    expect(backup.checked).toBe(false)
+    backup.focus()
+    expect(document.activeElement).toBe(backup)
+    await act(async () => fireEvent.click(backup))
+    expect(row('ACCOUNT_B').getByRole('button', { name: t('accountsDetailsHide', { name: 'Backup' }) }).getAttribute('aria-expanded')).toBe('true')
+    expect(fixture.server.value().apiKeyEnv).toBe('ACCOUNT_A')
+    expect(assignment.disabled).toBe(false)
+    await act(async () => fireEvent.click(assignment))
+    expect(assignment.getAttribute('aria-checked')).toBe('true')
+    await act(async () => fireEvent.click(primary))
+    await act(async () => fireEvent.click(screen.getByRole('checkbox', { name: en.subagentPoolExcludeDefault })))
+    expect(primary.checked).toBe(true)
+    expect(row('ACCOUNT_A').getByText(en.subagentPoolDefaultExcluded)).toBeTruthy()
+    expect(screen.getByText(t('subagentPoolCount', { count: 1 }))).toBeTruthy()
+    expect(fixture.server.value()).toMatchObject({ autoSwitch: true, autoAssignSubagents: true, excludeDefaultFromSubagentPool: true })
+  })
+
+  it('shows duplicate credentials on collapsed rows and recovers eligibility when the key changes', async () => {
+    const fixture = setup({ apiKeyEnv: 'ACCOUNT_A', accounts: [{ ...accounts[0]!, participateInSubagentPool: true }, accounts[1]!] })
+    mountAccounts(fixture)
+    const assignment = screen.getByRole<HTMLButtonElement>('switch', { name: en.subagentAutoAssign })
+    await screen.findByText(t('subagentPoolCount', { count: 1 }))
+    expect(assignment.disabled).toBe(false)
+    await act(async () => { await fixture.actions.replaceAccountKey('ACCOUNT_B', 'secret-a') })
+    const warning = t('subagentPoolDuplicate', { name: 'Primary' })
+    expect(await screen.findByText(warning)).toBeTruthy()
+    expect(screen.getByText(en.subagentPoolNeedsAccounts)).toBeTruthy()
+    expect(assignment.disabled).toBe(true)
+    fireEvent.click(screen.getByRole('button', { name: t('accountsDetails', { name: 'Backup' }) }))
+    expect(screen.getByRole<HTMLInputElement>('checkbox', { name: en.subagentPoolInclude }).disabled).toBe(true)
+    expect(document.body.textContent).not.toContain('secret-a')
+    await act(async () => { await fixture.actions.replaceAccountKey('ACCOUNT_B', 'different-key') })
+    expect(screen.queryByText(warning)).toBeNull()
+    expect(assignment.disabled).toBe(false)
+  })
+
+  it('shows a paused preference and allows turning it off after the last participant is unchecked', async () => {
+    const fixture = setup({ apiKeyEnv: 'ACCOUNT_A', autoAssignSubagents: true,
+      accounts: [accounts[0]!, { ...accounts[1]!, participateInSubagentPool: true }] })
+    mountAccounts(fixture)
+    await screen.findByText(t('subagentPoolCount', { count: 1 }))
+    expect(screen.queryByText(en.subagentPoolPaused)).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: t('accountsDetails', { name: 'Backup' }) }))
+    const include = screen.getByRole('checkbox', { name: en.subagentPoolInclude })
+    await act(async () => fireEvent.click(include))
+    expect(screen.getByText(en.subagentPoolPaused, { exact: false })).toBeTruthy()
+    const assignment = screen.getByRole<HTMLButtonElement>('switch', { name: en.subagentAutoAssign })
+    expect(assignment.disabled).toBe(false)
+    expect(assignment.getAttribute('aria-checked')).toBe('true')
+    await act(async () => fireEvent.click(include))
+    expect(screen.queryByText(en.subagentPoolPaused, { exact: false })).toBeNull()
+    await act(async () => fireEvent.click(include))
+    await act(async () => fireEvent.click(assignment))
+    expect(fixture.server.value().autoAssignSubagents).toBe(false)
+    expect(assignment.disabled).toBe(true)
+  })
+
+  it('keeps a rejected policy write off and gives read-only users the reason', async () => {
+    const fixture = setup({ apiKeyEnv: 'ACCOUNT_A', accounts: [{ ...accounts[0]!, participateInSubagentPool: true }, accounts[1]!] })
+    mountAccounts(fixture)
+    await screen.findByText(t('subagentPoolCount', { count: 1 }))
+    const assignment = screen.getByRole<HTMLButtonElement>('switch', { name: en.subagentAutoAssign })
+    fixture.server.settings.mutate.mockRejectedValueOnce(new Error('write refused'))
+    await act(async () => fireEvent.click(assignment))
+    expect(screen.getByRole('alert').textContent).toBe(en.accountsWriteFailed)
+    expect(assignment.getAttribute('aria-checked')).toBe('false')
+    expect(assignment.disabled).toBe(false)
+    await act(async () => fixture.host.publish({ writable: false }))
+    expect(assignment.disabled).toBe(true)
+    expect(screen.getByText(en.subagentPoolReadOnly)).toBeTruthy()
+  })
+
+  it('ignores a stale pool response after a credential update invalidates it', async () => {
+    const fixture = setup({ apiKeyEnv: 'ACCOUNT_A', accounts: [{ ...accounts[0]!, participateInSubagentPool: true }, accounts[1]!] })
+    const stale = Promise.withResolvers<{ ok: true; value: SubagentPoolStatus }>()
+    fixture.readPool.mockReturnValueOnce(stale.promise)
+    mountAccounts(fixture)
+    const assignment = screen.getByRole<HTMLButtonElement>('switch', { name: en.subagentAutoAssign })
+    expect(assignment.disabled).toBe(true)
+    expect(screen.getByText(en.subagentPoolPending)).toBeTruthy()
+    fixture.secrets.delete('ACCOUNT_B')
+    await act(async () => fixture.controller.refreshCredential('ACCOUNT_B'))
+    await screen.findByText(en.subagentPoolNeedsAccounts)
+    await act(async () => stale.resolve({ ok: true, value: { accounts: accounts.map(account => ({ ref: account.apiKeyEnv, state: 'configured' })),
+      eligibleRefs: ['ACCOUNT_A'], ready: true, configuredCount: 2 } }))
+    expect(assignment.disabled).toBe(true)
+    expect(screen.getByText(en.subagentPoolNeedsAccounts)).toBeTruthy()
+  })
+
+  it('waits for pending credential checks before enabling assignment', async () => {
+    const third = { id: 'pending', name: 'Pending', apiKeyEnv: 'ACCOUNT_PENDING' }
+    const fixture = setup({ apiKeyEnv: 'ACCOUNT_A', accounts: [{ ...accounts[0]!, participateInSubagentPool: true }, accounts[1]!, third] })
+    fixture.readPool.mockResolvedValueOnce({ ok: true, value: { eligibleRefs: ['ACCOUNT_A'], configuredCount: 2, ready: true,
+      accounts: [...accounts.map(account => ({ ref: account.apiKeyEnv, state: 'configured' as const })), { ref: third.apiKeyEnv, state: 'unknown' }] } })
+    mountAccounts(fixture)
+    const assignment = screen.getByRole<HTMLButtonElement>('switch', { name: en.subagentAutoAssign })
+    await screen.findByText(t('subagentPoolCount', { count: 1 }))
+    expect(screen.getByText(en.subagentPoolPending)).toBeTruthy()
+    expect(assignment.disabled).toBe(true)
+    await act(async () => { await fixture.controller.refreshAccounts() })
+    expect(screen.queryByText(en.subagentPoolPending)).toBeNull()
+    expect(assignment.disabled).toBe(false)
+  })
 
   it('keeps rejected account form input and clears it only after a successful submission', async () => {
     const fixture = setup()
@@ -782,8 +919,8 @@ describe("account cards, quota rows and ordering", () => {
     fireEvent.click(trigger)
     expect(trigger.getAttribute('aria-expanded')).toBe('true')
     expect(screen.getByRole('button', { name: en.accountAdd })).toBeTruthy()
-    // The automatic-fallback switch lives inside the fold, unlike the model switches.
-    expect(screen.getByRole('switch')).toBeTruthy()
+    expect(screen.getByRole('switch', { name: en.accountAutoSwitch })).toBeTruthy()
+    expect(screen.getByRole('switch', { name: en.subagentAutoAssign })).toBeTruthy()
     // Rows carry the key state and the rolling reading; the rest is behind each row's disclosure.
     expect(screen.getAllByText(en.keyConfigured)).toHaveLength(2)
     expect(screen.queryByText(new RegExp(en.usage_weekly))).toBeNull()

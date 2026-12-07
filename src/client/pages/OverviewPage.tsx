@@ -6,6 +6,7 @@ import { isModelEnabled, type AnalyticsReport, type GoUsage } from '../../contra
 import { historyMoney, historyNumber } from '../AnalyticsDialog.tsx'
 import { formatDateTime, type en } from '../presentation.ts'
 import { HintMark } from '../Section.tsx'
+import { subagentPoolCooling, subagentPoolProblem } from '../controller.ts'
 import type { PageTranslate, PageViewProps } from './types.ts'
 
 /** The three quota windows, in the order the gateway reports them. */
@@ -150,6 +151,10 @@ export function OverviewPage({ state, actions, locale, go }: PageViewProps): Rea
     ? t('accountsSummaryEmpty')
     : accounts.map(entry => entry.name || t('accountDefault')).join(' → ')
   const switchDisabled = state.accounts.busy || state.accounts.blocked || !state.writable
+  const assignSubagents = actions.setAutoAssignSubagents
+  const poolProblem = subagentPoolProblem(state.accounts, state.writable)
+  const poolPaused = state.accounts.autoAssignSubagents && state.accounts.subagentPool?.ready === false
+  const poolCooling = subagentPoolCooling(state.accounts)
   // Prefer whichever reading (the refreshed account row or the direct active-quota
   // read) is newer, so clicking "Refresh quota" always updates the bars as well as
   // the timestamp.
@@ -291,12 +296,27 @@ export function OverviewPage({ state, actions, locale, go }: PageViewProps): Rea
             disabled={switchDisabled}
             onChange={next => { void actions.setAutoSwitch(next) }} />
         </div>
+        {assignSubagents ? <div className={css.switchRow}>
+          <div className={css.switchText}>
+            <span className={css.switchTitle}>{t('subagentAutoAssign')}</span>
+            <span className={css.switchHint}>{t('subagentAutoAssignHint')}</span>
+            {poolProblem || poolCooling ? <span className={css.switchHint} role="status">
+              {poolPaused ? <strong>{t('subagentPoolPaused')} · </strong> : null}
+              {t(poolProblem ?? 'subagentPoolCooling')}
+            </span> : null}
+          </div>
+          <Switch checked={state.accounts.autoAssignSubagents} label={t('subagentAutoAssign')}
+            title={t(poolProblem ?? 'subagentAutoAssignHint')}
+            disabled={switchDisabled || (!state.accounts.autoAssignSubagents && poolProblem !== undefined)}
+            onChange={next => { void assignSubagents(next) }} />
+        </div> : null}
         <div className={css.cardActions}>
           {usageUpdatedAt === 0 ? null : <span className={css.stamp}>
             {t('usageLastUpdated')} {formatDateTime(usageUpdatedAt, locale, { hour: '2-digit', minute: '2-digit', second: '2-digit' })}
           </span>}
           <Button variant="outline" size="sm" disabled={state.accounts.refreshing}
             onClick={refreshQuota}>{t(state.accounts.refreshing ? 'usageRefreshing' : 'usageRefresh')}</Button>
+          {assignSubagents ? <Button variant="outline" size="sm" onClick={() => { go('accounts') }}>{t('subagentPoolManage')}</Button> : null}
           <Button variant="primary" size="sm" onClick={() => { go('usage') }}>{t('overviewOpenUsage')}</Button>
         </div>
       </section>

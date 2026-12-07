@@ -154,6 +154,23 @@ describe('console page shell', () => {
     )
   })
 
+  it('uses the same assignment setting in the sidebar overview and links to participation controls', () => {
+    const assign = vi.fn(async () => true)
+    const fallback = vi.fn(async () => true)
+    renderShell({ actions: { setAutoAssignSubagents: assign, setAutoSwitch: fallback,
+      setSubagentPoolParticipation: vi.fn(async () => true), setExcludeDefaultFromSubagentPool: vi.fn(async () => true) },
+    state: { accounts: accountsStateOf([ACCOUNT, { ...RESEARCH, participateInSubagentPool: true }], {
+      subagentPool: { accounts: [ACCOUNT, RESEARCH].map(account => ({ ref: account.apiKeyEnv, state: 'configured' })),
+        configuredCount: 2, eligibleRefs: [RESEARCH.apiKeyEnv], ready: true },
+    }) } })
+    fireEvent.click(screen.getByRole('switch', { name: en.subagentAutoAssign }))
+    expect(assign).toHaveBeenCalledExactlyOnceWith(true)
+    expect(fallback).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: en.subagentPoolManage }))
+    expect(pageTabStore.getSnapshot()).toBe('accounts')
+    expect(screen.getByRole('checkbox', { name: en.subagentPoolExcludeDefault })).toBeTruthy()
+  })
+
   it('moves the selection with the arrow/Home/End keys and focuses the new tab', () => {
     renderShell()
     const overview = screen.getByRole('tab', { name: en.tabOverview })

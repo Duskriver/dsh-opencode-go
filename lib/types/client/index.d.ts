@@ -46,7 +46,7 @@ export declare const inject: string[];
  * @param ctx - client root context.
  */
 export declare function apply(ctx: ClientContext): void;
-export declare function accountCommands(ctx: Context): ExecuteAccountCommand;
+export declare function accountCommands(ctx: Context, poolReader?: (read: ClientContext['remote']['opencodeGoAccounts']['readSubagentPool'] | undefined) => void): ExecuteAccountCommand;
 /**
  * @param ctx - client root context.
  * @param settings - the profile ConfigForm backing every account surface.

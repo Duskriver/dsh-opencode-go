@@ -32,6 +32,8 @@ import {
   validateGoConfig,
 } from './config.ts'
 import { GoUsageService, GoAccountManager, GoAccountsService } from './accounts.ts'
+import { GoAccountHealth } from './go-account-health.ts'
+import { routeSubagentSteps } from './subagent-routing.ts'
 import { GoAnalyticsService } from './analytics.ts'
 import { installDshGoConsole } from './dsh-go-quota.ts'
 import { resolveActiveGoPlan } from './model-badge.ts'
@@ -137,7 +139,9 @@ export function apply(ctx: Context, raw?: OpencodeGoConfig | LiveConfig): void {
     )
   }
   registerGoRemotes(ctx)
-  const accountManager = new GoAccountManager(current, ctx.logger)
+  const goAccountHealth = new GoAccountHealth()
+  const accountManager = new GoAccountManager(current, ctx.logger, goAccountHealth)
+  const subagents = routeSubagentSteps(ctx, accountManager)
   ctx.on('api-session/removed', sessionId => accountManager.removeSession(String(sessionId)))
   ctx.plugin(GoAccountsService, { manager: accountManager })
   ctx.inject(['settings', 'credentials'], ready => {
@@ -208,7 +212,14 @@ export function apply(ctx: Context, raw?: OpencodeGoConfig | LiveConfig): void {
     config: () => current(),
     resolveApiKey,
     accountGeneration: () => accountManager.capture(),
-    sessionAccount: (sessionId: string, config: OpencodeGoConfig) => accountManager.captureSession(sessionId, config),
+    sessionAccount: (sessionId: string, config: OpencodeGoConfig, options: import('@deepseek-ai/dsh-llm').GenerateOptions) => {
+      const modelStep = subagents.isModelStep(options)
+      return (modelStep ? subagents.confirm(sessionId, options.signal) : undefined)
+        ?? accountManager.captureSession(sessionId, config, modelStep && subagents.isFresh(sessionId))
+    },
+    canSettleSession: (sessionId: string, options: import('@deepseek-ai/dsh-llm').GenerateOptions) =>
+      !subagents.isFresh(sessionId) || subagents.isModelStep(options),
+    isSessionCurrent: (sessionId: string, revision: number) => accountManager.isSessionCurrent(sessionId, revision),
     nextCallSequence: () => ++callSequence,
     onAccountSettled: (event: import('./adapter.ts').GoAccountSettlement) => { accountManager.settle(event) },
     imageAccess: {
@@ -246,7 +257,7 @@ export function apply(ctx: Context, raw?: OpencodeGoConfig | LiveConfig): void {
       ctx.logger.warn(`llm-opencode-go: model "${detail.model}": ${detail.reason}`)
     },
   }
-  const adapter = new OpencodeGoAdapter({ ...adapterOptions, catalog: config => catalogs.forConfig(config) })
+  const adapter = new OpencodeGoAdapter({ ...adapterOptions, goAccountHealth, catalog: config => catalogs.forConfig(config) })
   const freeAdapter = new OpencodeGoAdapter({ ...adapterOptions, onAccountSettled: undefined, source: 'free', catalog: config => catalogs.forConfig(config, 'free') })
   ctx.plugin(GoModelsService, {
     catalog: () => catalogs.forConfig(current()),
@@ -321,10 +332,12 @@ export function apply(ctx: Context, raw?: OpencodeGoConfig | LiveConfig): void {
   }
   let routeCheck = 0
   let selectedRef = accountRefOf(current())
+  let credentialProvider = ctx.get('credentials')
   const syncRoute = (): void => {
     const check = ++routeCheck
     const config = current()
     accountManager.capture()
+    goAccountHealth.reconcile(config)
     const visibility = pickerVisibilityOf()
     const nextRetryPolicy = retryPolicyOf()
     const visibilityChanged = pickerVisibility !== visibility
@@ -344,29 +357,43 @@ export function apply(ctx: Context, raw?: OpencodeGoConfig | LiveConfig): void {
     // account back must try it again rather than skip it for the whole window.
     if (selected !== selectedRef) {
       selectedRef = selected
-      adapter.forgetRejectedKey(selected)
+      adapter.forgetRejectedKey(selected, false)
       freeAdapter.forgetRejectedKey(selected)
     }
     const refs = accountsOf(config).map(account => account.apiKeyEnv)
-    if (!config.enabled) { applyRoute(false); return }
+    if (credentials !== credentialProvider) {
+      credentialProvider = credentials
+      for (const ref of refs) goAccountHealth.forget(ref)
+    }
+    if (!config.enabled) applyRoute(false)
     // Free is an explicit opt-in and needs no credential check, so register or
     // withdraw it immediately: a settings toggle takes effect on the next sync
     // (loader/volatile-update) without waiting for account resolution.
     syncFreeRoute()
     if (credentials === undefined) {
-      applyRoute(refs.some(ref => {
+      let configured = false
+      for (const ref of refs) {
+        const version = goAccountHealth.version(ref)
         const value = launchEnvironmentOf(ctx).get(ref)?.value
-        if (!value) return false
-        try { return Boolean(assertUsableApiKey(value, name, ref)) } catch { return false }
-      }))
+        try {
+          if (!value) { goAccountHealth.publish(ref, version, 'unavailable'); continue }
+          const key = assertUsableApiKey(value, name, ref)
+          goAccountHealth.publish(ref, version, { key })
+          configured = true
+        } catch { goAccountHealth.publish(ref, version, 'unavailable') }
+      }
+      applyRoute(config.enabled && configured)
       return
     }
-    const checkCredential = async (ref: string): Promise<boolean> => {
+    const checkCredential = async (ref: string): Promise<{ key: string } | 'unavailable'> => {
       const info = await credentials.describe(credentialRef(ref))
-      if (!info.configured) return false
-      try { return Boolean(await resolveApiKey({ ...config, apiKeyEnv: ref })) }
+      if (!info.configured) return 'unavailable'
+      try {
+        const key = await resolveApiKey({ ...config, apiKeyEnv: ref })
+        return key === undefined ? 'unavailable' : { key }
+      }
       catch (error) {
-        if (error instanceof LlmError && ['MISSING_CREDENTIAL', 'INVALID_CREDENTIAL'].includes(error.code)) return false
+        if (error instanceof LlmError && ['MISSING_CREDENTIAL', 'INVALID_CREDENTIAL'].includes(error.code)) return 'unavailable'
         throw error
       }
     }
@@ -375,17 +402,23 @@ export function apply(ctx: Context, raw?: OpencodeGoConfig | LiveConfig): void {
     // establish that no key is configured.
     let remaining = refs.length, usable = false, failed = false
     if (remaining === 0) applyRoute(false)
-    for (const ref of refs) void checkCredential(ref).then(configured => {
-      if (check !== routeCheck) return
-      usable ||= configured
-      if (usable) applyRoute(true)
-    }).catch((error: unknown) => {
-      failed = true
-      if (check === routeCheck) ctx.logger.error(`llm-opencode-go: credential check failed; keeping the previous route state (${String(error)})`)
-    }).finally(() => {
-      remaining--
-      if (remaining === 0 && check === routeCheck && !usable && !failed) applyRoute(false)
-    })
+    for (const ref of refs) {
+      const version = goAccountHealth.version(ref)
+      void checkCredential(ref).then(result => {
+        if (check !== routeCheck) return
+        goAccountHealth.publish(ref, version, result)
+        usable ||= result !== 'unavailable'
+        if (config.enabled && usable) applyRoute(true)
+      }).catch(() => {
+        failed = true
+        if (check !== routeCheck) return
+        goAccountHealth.publish(ref, version, 'unknown')
+        ctx.logger.error('llm-opencode-go: credential check failed; keeping the previous route state')
+      }).finally(() => {
+        remaining--
+        if (remaining === 0 && check === routeCheck && !usable && !failed) applyRoute(false)
+      })
+    }
   }
   syncRoute()
   let undiscover: () => void = () => {}
@@ -422,6 +455,7 @@ export function apply(ctx: Context, raw?: OpencodeGoConfig | LiveConfig): void {
     ctx.logger.error(`llm-opencode-go: not registering model discovery for "${name}" (${String(error)})`)
   }
   ctx.effect(() => () => {
+    routeCheck++
     registration?.()
     registration = undefined
     freeRegistration?.()

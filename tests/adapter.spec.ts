@@ -711,25 +711,23 @@ describe("requests and deadlines", () => {
     it('bounds rejection and credential-version bookkeeping without changing cooldowns', async () => {
       const gateway = await mockGateway({ status: 200, body: listingBody(['deepseek-v4.1-flash']) })
       const adapter = await adapterFor(gateway.url)
-      const internals = adapter as unknown as {
-        rejectedKeys: Map<string, Map<string, { until: number; reason: 'credential' }>>
-        credentialVersions: Map<string, number>
-        rememberRejectedKey(ref: string, gateway: string, ttlMs: number, reason: 'credential'): void
-      }
+      const health = (adapter as unknown as { accountHealth: import('../src/go-account-health.ts').GoAccountHealth }).accountHealth
+      const internals = health as unknown as { rejections: Map<string, unknown>; versions: Map<string, number> }
+      const url = 'https://gateway.invalid'
 
       // Expired rejections are pruned before a new rejection is remembered.
-      internals.rejectedKeys.set('EXPIRED', new Map([['https://gateway.invalid', { until: Date.now() - 1, reason: 'credential' }]]))
-      internals.rememberRejectedKey('ACCOUNT_A', 'https://gateway.invalid', 300_000, 'credential')
-      expect(internals.rejectedKeys.has('EXPIRED')).toBe(false)
-      expect(internals.rejectedKeys.get('ACCOUNT_A')?.get('https://gateway.invalid')?.until).toBeGreaterThan(Date.now())
+      health.remember('EXPIRED', health.version('EXPIRED'), url, -1, 'credential')
+      health.remember('ACCOUNT_A', health.version('ACCOUNT_A'), url, 300_000, 'credential')
+      expect(internals.rejections.has('EXPIRED')).toBe(false)
+      expect(health.cooldown('ACCOUNT_A', url)?.until).toBeGreaterThan(Date.now())
 
       // Credential events for references that are not accounts cannot grow the
       // version map past its cap, and the current reference survives pressure.
       for (let index = 0; index < 200; index += 1) adapter.forgetRejectedKey(`UNUSED_REF_${index}`)
-      expect(internals.credentialVersions.size).toBeLessThanOrEqual(64)
+      expect(internals.versions.size).toBeLessThanOrEqual(64)
       adapter.forgetRejectedKey('OPENCODE_API_KEY')
-      expect(internals.credentialVersions.has('OPENCODE_API_KEY')).toBe(true)
-      expect(internals.credentialVersions.size).toBeLessThanOrEqual(64)
+      expect(internals.versions.has('OPENCODE_API_KEY')).toBe(true)
+      expect(internals.versions.size).toBeLessThanOrEqual(64)
     })
 
     it('reports configured thinking budgets it ignores without failing resolution', async () => {

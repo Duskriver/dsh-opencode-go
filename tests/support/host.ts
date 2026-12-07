@@ -6,6 +6,7 @@ import type { PeerScope } from '@deepseek-ai/dsh-typert-protocol'
 import { createUserMessage, type GenerateOptions, type StreamChunk } from '@deepseek-ai/dsh-llm'
 import { PlainConfig, validateGoConfig, type OpencodeGoConfig } from '../../src/config.ts'
 import { GoAccountManager, type AccountSettingsWriter } from '../../src/accounts.ts'
+import { GoAccountHealth } from '../../src/go-account-health.ts'
 import { registerGoRemotes } from '../../src/index.ts'
 import { PROVIDER_ID } from '../../src/contracts.ts'
 
@@ -82,10 +83,11 @@ export function accountHarness(initial: Partial<OpencodeGoConfig> = { accounts: 
     set: vi.fn(async (ref: string, key: string) => { secrets.set(ref, key) }),
     unset: vi.fn(async (ref: string) => { secrets.delete(ref) }),
   }
-  const manager = new GoAccountManager(() => config, { warn })
+  const health = new GoAccountHealth()
+  const manager = new GoAccountManager(() => config, { warn }, health)
   const disconnect = manager.connect(settings, credentials)
   return {
-    manager, settings, credentials, secrets, writable, warn, disconnect,
+    manager, health, settings, credentials, secrets, writable, warn, disconnect,
     value: () => structuredClone(config), revision: () => revision,
     externalEdit: (patch: Partial<OpencodeGoConfig>) => { config = { ...config, ...structuredClone(patch) }; revision++; manager.settingsChanged() },
   }

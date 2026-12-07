@@ -174,10 +174,21 @@
 .accountUsage progress[data-level='limited'] { --go-progress: var(--go-danger); }
 .accountBentoReset { font-size: 10.5px; line-height: 1.4; color: var(--go-muted); font-variant-numeric: tabular-nums; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* Add-account and the fallback switch share the closing bar below the cards. */
-.accountsFoot { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--go-border); }
+.accountsFoot { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--go-border); }
 .addAccount { align-self: center; min-height: 30px; }
-.accountsFoot .field { flex: 0 1 auto; align-items: flex-end; padding: 0; }
+.accountPolicies { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 10px 22px; min-width: 0; margin-inline-start: auto; }
+.accountsFoot .field { flex: 0 1 auto; align-items: flex-end; min-width: 0; padding: 0; }
+.accountPolicies .field + .field { margin: 0; border: 0; }
 .accountsFoot .head { gap: 8px; }
+.accountPoolSettings { flex-basis: 100%; display: flex; align-items: baseline; justify-content: flex-end; flex-wrap: wrap; gap: 6px 12px; }
+.accountCheckbox { display: inline-flex; align-items: baseline; gap: 7px; color: var(--go-text); font-size: 12px; cursor: pointer; min-width: 0; }
+.accountCheckbox input { flex: none; margin: 0; align-self: center; accent-color: var(--go-accent); }
+.accountCheckbox input:focus-visible { outline: var(--go-focus-width) solid var(--go-accent); outline-offset: 2px; }
+.accountCheckbox:has(input:disabled) { color: var(--go-muted); cursor: default; }
+.accountParticipation { display: grid; gap: 4px; }
+.accountPoolNotice, .accountPoolStatus { margin: 0; color: var(--go-muted); font-size: 11.5px; line-height: 1.5; }
+.accountPoolNotice { padding: 0 12px 8px; }
+.accountPoolStatus { flex-basis: 100%; text-align: end; }
 /* The row's editor sits inside the card it edits. */
 .accountEditor { display: flex; flex-direction: column; gap: 8px; margin: 0 12px 12px; padding: 10px 12px;
   border: 1px solid var(--go-border-elevated); border-radius: var(--go-radius-control);
@@ -1265,6 +1276,8 @@
   .accountManageStrip { padding: 8px; }
   .accountActions { margin-left: 0; }
   .accountUsage { grid-template-columns: minmax(0, 1fr); }
+  .accountPolicies, .accountPoolSettings { justify-content: flex-start; margin-inline-start: 0; }
+  .accountPoolStatus { text-align: start; }
 }
 
 @media (max-width: 520px) {

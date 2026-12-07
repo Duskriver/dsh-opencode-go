@@ -33,7 +33,7 @@ import type {
   OpencodeGoSectionFace,
   OpencodeGoSectionState,
 } from './controller.ts'
-import { modelsForSource, NUMERIC_FIELD_LIMITS } from './controller.ts'
+import { modelsForSource, NUMERIC_FIELD_LIMITS, subagentPoolCooling, subagentPoolProblem } from './controller.ts'
 import {
   DEFAULT_BASE_URL,
   DEFAULT_FREE_BASE_URL,
@@ -234,6 +234,10 @@ export function AccountsCard({ state, actions, writable, t, locale, fallbackPlan
   const [showKey, setShowKey] = useState(false)
   const [addPlan, setAddPlan] = useState<GoPlan>(DEFAULT_GO_PLAN)
   const disabled = state.busy || state.blocked || !writable
+  const { setAutoAssignSubagents, setExcludeDefaultFromSubagentPool, setSubagentPoolParticipation } = actions
+  const poolProblem = subagentPoolProblem(state, writable)
+  const poolPaused = state.autoAssignSubagents && state.subagentPool?.ready === false
+  const poolCooling = subagentPoolCooling(state)
   const total = state.entries.length
   const ready = state.entries.filter(entry => entry.configured === true).length
   const unreadable = state.entries.filter(entry => entry.failed === true).length
@@ -364,7 +368,7 @@ export function AccountsCard({ state, actions, writable, t, locale, fallbackPlan
       <Button variant="outline" size="sm" type="button" disabled={state.busy} onClick={cancel}>{t('accountCancel')}</Button>
     </div>
   </form> : null
-  const detail = (account: GoAccountView, label: string, index: number, isActive: boolean, panelId: string, rowPlan: GoPlan) =>
+  const detail = (account: GoAccountView, label: string, index: number, isActive: boolean, panelId: string, rowPlan: GoPlan, duplicateOf?: string) =>
     <div id={panelId} className={css.accountDetail} data-account-detail="">
       <div className={css.accountManageStrip} data-account-manage="">
         <span className={css.accountManageMeta}>
@@ -389,6 +393,16 @@ export function AccountsCard({ state, actions, writable, t, locale, fallbackPlan
         t={t}
         onSelect={plan => { void actions.setAccountPlan!(account.apiKeyEnv, plan) }}
       /> : null}
+      {setSubagentPoolParticipation ? <div className={css.accountParticipation}>
+        <label className={css.accountCheckbox}>
+          <input type="checkbox" checked={account.participateInSubagentPool === true}
+            disabled={disabled || (duplicateOf !== undefined && !account.participateInSubagentPool)}
+            aria-describedby={duplicateOf !== undefined ? `${panelId}-duplicate` : undefined}
+            onChange={event => { void setSubagentPoolParticipation(account.apiKeyEnv, event.currentTarget.checked) }} />
+          {t('subagentPoolInclude')}
+        </label>
+        {isActive && state.excludeDefaultFromSubagentPool ? <p className={css.hint}>{t('subagentPoolDefaultExcluded')}</p> : null}
+      </div> : null}
       {account.usage ? <div className={css.accountUsage} data-account-quotas="">
         {WINDOWS.map(window => <div key={window} className={css.accountBentoTile}>
           <div className={css.accountBentoTop}>
@@ -484,6 +498,8 @@ export function AccountsCard({ state, actions, writable, t, locale, fallbackPlan
           const panelId = `opencode-go-account-${index}`
           const isActive = state.activeRef ? account.apiKeyEnv === state.activeRef : index === 0
           const rowPlan = accountPlanOf(account, isActive || total === 1 ? fallbackPlan : DEFAULT_GO_PLAN)
+          const duplicateOf = state.subagentPool?.accounts.find(row => row.ref === account.apiKeyEnv)?.duplicateOf
+          const original = state.entries.find(row => row.apiKeyEnv === duplicateOf)
           return <Fragment key={account.id}>
             <div className={css.accountRow} data-account-row={account.apiKeyEnv}
               data-active={isActive ? 'true' : undefined}
@@ -557,7 +573,10 @@ export function AccountsCard({ state, actions, writable, t, locale, fallbackPlan
                 <button type="button" className={css.accountRetry} disabled={state.refreshing}
                   onClick={actions.loadAccounts}>{t('usageRetry')}</button>
               </div> : null}
-              {expanded ? detail(account, label, index, isActive, panelId, rowPlan) : null}
+              {duplicateOf === undefined ? null : <p id={`${panelId}-duplicate`} role="status" className={css.accountPoolNotice}>
+                {t('subagentPoolDuplicate', { name: original?.name || t('accountDefault') })}
+              </p>}
+              {expanded ? detail(account, label, index, isActive, panelId, rowPlan, duplicateOf) : null}
               {editor?.ref === account.apiKeyEnv ? editorForm(label) : null}
             </div>
           </Fragment>
@@ -567,13 +586,31 @@ export function AccountsCard({ state, actions, writable, t, locale, fallbackPlan
       <div className={css.accountsFoot}>
         {editor ? null : <Button className={css.addAccount} variant="outline" size="sm" disabled={disabled || total >= MAX_ACCOUNTS}
           onClick={() => { start({ kind: 'add' }) }}>{t('accountAdd')}</Button>}
-        <div className={css.field}>
-          <div className={css.head}><span className={css.label}>{t('accountAutoSwitch')}<HintMark hint={t('accountAutoSwitchHint')} /></span>
-            <Switch checked={state.autoSwitch} disabled={disabled} label={t('accountAutoSwitch')}
-              // The Switch primitive carries no aria-describedby; title is the one
-              // channel it forwards, and the mark opens the same sentence in a bubble.
-              title={t('accountAutoSwitchHint')}
-              onChange={next => { void actions.setAutoSwitch(next) }} /></div>
+        <div className={css.accountPolicies}>
+          <div className={css.field}>
+            <div className={css.head}><span className={css.label}>{t('accountAutoSwitch')}<HintMark hint={t('accountAutoSwitchHint')} /></span>
+              <Switch checked={state.autoSwitch} disabled={disabled} label={t('accountAutoSwitch')} title={t('accountAutoSwitchHint')}
+                onChange={next => { void actions.setAutoSwitch(next) }} /></div>
+          </div>
+          {setAutoAssignSubagents ? <div className={css.field}>
+            <div className={css.head}><span className={css.label}>{t('subagentAutoAssign')}<HintMark hint={t('subagentAutoAssignHint')} /></span>
+              <Switch checked={state.autoAssignSubagents} label={t('subagentAutoAssign')}
+                disabled={disabled || (!state.autoAssignSubagents && poolProblem !== undefined)}
+                title={t(poolProblem ?? 'subagentAutoAssignHint')}
+                onChange={next => { void setAutoAssignSubagents(next) }} /></div>
+          </div> : null}
+          {setExcludeDefaultFromSubagentPool ? <div className={css.accountPoolSettings}>
+            <label className={css.accountCheckbox}>
+              <input type="checkbox" checked={state.excludeDefaultFromSubagentPool} disabled={disabled}
+                onChange={event => { void setExcludeDefaultFromSubagentPool(event.currentTarget.checked) }} />
+              {t('subagentPoolExcludeDefault')}
+            </label>
+            {state.subagentPool ? <span className={css.hint}>{t('subagentPoolCount', { count: state.subagentPool.eligibleRefs.length })}</span> : null}
+            {poolProblem || poolCooling ? <p className={css.accountPoolStatus} role="status">
+              {poolPaused ? <strong>{t('subagentPoolPaused')} · </strong> : null}
+              {t(poolProblem ?? 'subagentPoolCooling')}
+            </p> : null}
+          </div> : null}
         </div>
       </div>
     </div> : null}
@@ -2257,6 +2294,9 @@ export function OpencodeGoSection(props: OpencodeGoSectionProps) {
         loadAccounts: props.loadAccounts, addAccount: props.addAccount, renameAccount: props.renameAccount,
         resetAddition: props.resetAddition, removeAccount: props.removeAccount, selectAccount: props.selectAccount,
         setAutoSwitch: props.setAutoSwitch, replaceAccountKey: props.replaceAccountKey, moveAccount: props.moveAccount,
+        setAutoAssignSubagents: props.setAutoAssignSubagents,
+        setExcludeDefaultFromSubagentPool: props.setExcludeDefaultFromSubagentPool,
+        setSubagentPoolParticipation: props.setSubagentPoolParticipation,
         ...(props.setAccountPlan ? { setAccountPlan: props.setAccountPlan } : {}),
       }}
     />
