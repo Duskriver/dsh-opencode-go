@@ -698,7 +698,7 @@ export function AccountsCard({ state, actions, writable, t, locale, fallbackPlan
                 role="region" aria-label={t('subagentPoolPanelTitle')} data-account-pool-panel="">
                 <div className={css.accountPoolHeader}>
                   <span className={css.accountPoolLabel}>{t('subagentPoolQuickLabel')}</span>
-                  {state.subagentPool && state.subagentPool.eligibleRefs.length === 0 && selectablePoolRefs.length > 0 && setSubagentPoolParticipation
+                  {poolBlocker === undefined && state.subagentPool && state.subagentPool.eligibleRefs.length === 0 && selectablePoolRefs.length > 0 && setSubagentPoolParticipation
                     ? <button type="button" className={css.accountPoolSelectAll} disabled={disabled}
                         onClick={() => { void selectAllEligible() }}>
                         {t('subagentPoolSelectAll')}

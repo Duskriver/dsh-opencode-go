@@ -821,7 +821,7 @@ export class OpencodeGoSectionController {
     const config = this.scope.getSnapshot().value ?? {}
     const accounts = accountsOf(config)
     const poolIdentity = JSON.stringify([accounts.map(account => [account.id, account.apiKeyEnv, account.participateInSubagentPool === true]),
-      config.excludeDefaultFromSubagentPool === true])
+      config.excludeDefaultFromSubagentPool === true, config.autoAssignSubagents === true])
     const poolChanged = poolIdentity !== this.poolIdentity
     if (poolChanged) {
       this.poolIdentity = poolIdentity
@@ -832,11 +832,14 @@ export class OpencodeGoSectionController {
           const rows = accounts.map(account => byRef.get(account.apiKeyEnv)!)
           const eligibleRefs = rows.flatMap((row, index) => row.state === 'configured'
             && row.duplicateOf === undefined && row.ref !== excluded && accounts[index]?.participateInSubagentPool ? [row.ref] : [])
+          const coolingRefs = this.poolStatus.coolingRefs?.filter(ref => eligibleRefs.includes(ref))
+          const { coolingRefs: _droppedCooling, ...restPool } = this.poolStatus
           this.poolStatus = {
-            ...this.poolStatus,
+            ...restPool,
             accounts: rows,
             eligibleRefs,
             ready: this.poolStatus.configuredCount >= 2 && eligibleRefs.length > 0,
+            ...(coolingRefs?.length ? { coolingRefs } : {}),
           }
         } else {
           this.poolStatus = undefined

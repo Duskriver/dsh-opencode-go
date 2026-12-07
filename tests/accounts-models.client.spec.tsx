@@ -897,6 +897,61 @@ describe("account cards, quota rows and ordering", () => {
     expect(assignment.disabled).toBe(false)
   })
 
+  it('drops stale coolingRefs optimistically when the cooling account is deselected and recovers when pool RPC mounts late', async () => {
+    const fixture = setup({ apiKeyEnv: 'ACCOUNT_A', autoAssignSubagents: true,
+      accounts: [
+        { ...accounts[0]!, participateInSubagentPool: true },
+        { ...accounts[1]!, participateInSubagentPool: true },
+      ] })
+    // Simulate ACCOUNT_B cooling down while ACCOUNT_A is healthy.
+    fixture.readPool.mockResolvedValueOnce({
+      ok: true,
+      value: {
+        accounts: accounts.map(account => ({ ref: account.apiKeyEnv, state: 'configured' })),
+        configuredCount: 2,
+        eligibleRefs: ['ACCOUNT_A', 'ACCOUNT_B'],
+        coolingRefs: ['ACCOUNT_B'],
+        ready: true,
+      },
+    })
+    mountAccounts(fixture)
+    await screen.findByText(t('subagentPoolCount', { count: 2 }))
+    // Unchecking the cooling ACCOUNT_B must NOT falsely report all eligible accounts as cooling.
+    const pendingRefresh = Promise.withResolvers<{ ok: true; value: SubagentPoolStatus }>()
+    fixture.readPool.mockReturnValueOnce(pendingRefresh.promise)
+    await act(async () => fireEvent.click(document.querySelector<HTMLButtonElement>('[data-account-pool-chip="ACCOUNT_B"]')!))
+    expect(screen.queryByText(en.subagentPoolCooling)).toBeNull()
+    expect(screen.getByText(t('subagentPoolCount', { count: 1 }))).toBeTruthy()
+    await act(async () => pendingRefresh.resolve({
+      ok: true,
+      value: {
+        accounts: accounts.map(account => ({ ref: account.apiKeyEnv, state: 'configured' })),
+        configuredCount: 2,
+        eligibleRefs: ['ACCOUNT_A'],
+        ready: true,
+      },
+    }))
+    cleanup()
+
+    // Late-mounting remote RPC: initial reads return undefined; notifySubagentPoolAvailable() recovers once mounted.
+    const lateFixture = setup()
+    lateFixture.readPool.mockResolvedValue(undefined as never)
+    mountAccounts(lateFixture)
+    const lateSwitch = screen.getByRole<HTMLButtonElement>('switch', { name: en.subagentAutoAssign })
+    expect(lateSwitch.disabled).toBe(true)
+    lateFixture.readPool.mockResolvedValue({
+      ok: true,
+      value: {
+        accounts: accounts.map(account => ({ ref: account.apiKeyEnv, state: 'configured' })),
+        configuredCount: 2,
+        eligibleRefs: [],
+        ready: false,
+      },
+    })
+    await act(async () => { lateFixture.controller.notifySubagentPoolAvailable() })
+    await waitFor(() => expect(lateSwitch.disabled).toBe(false))
+  })
+
   it('keeps a rejected policy write off and gives read-only users the reason', async () => {
     const fixture = setup({ apiKeyEnv: 'ACCOUNT_A', accounts: [{ ...accounts[0]!, participateInSubagentPool: true }, accounts[1]!] })
     mountAccounts(fixture)
