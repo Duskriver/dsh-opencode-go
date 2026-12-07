@@ -317,3 +317,15 @@ dsh plugin --profile web remove dsh-opencode-go
 - 📋 [Changelog](CHANGELOG.md)
 - 🐛 [Issues and suggestions](https://github.com/Duskriver/dsh-opencode-go/issues)
 - 📄 [MIT license](LICENSE)
+
+---
+
+## ⭐ Star History
+
+<a href="https://www.star-history.com/?repos=duskriver%2Fdsh-opencode-go&type=date&legend=top-left">
+ <picture>
+   <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/chart?repos=duskriver/dsh-opencode-go&type=date&theme=dark&legend=top-left" />
+   <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/chart?repos=duskriver/dsh-opencode-go&type=date&legend=top-left" />
+   <img alt="Star History Chart" src="https://api.star-history.com/chart?repos=duskriver/dsh-opencode-go&type=date&legend=top-left" />
+ </picture>
+</a>
