@@ -7,6 +7,7 @@ import {
   accountRefOf,
   accountsOf,
   DEFAULT_GO_PLAN,
+  isLegalApiKey,
   MAX_ACCOUNTS,
   moveAccountFirst,
   type AccountSettings,
@@ -21,7 +22,7 @@ import {
 } from './contracts.ts'
 import { credentialRef, type CredentialProvider } from '@deepseek-ai/dsh-credentials'
 import type { GoAccountSettlement } from './adapter.ts'
-import { accountGateway, GoAccountHealth } from './go-account-health.ts'
+import { accountGateway, GoAccountHealth, type GoCooldown } from './go-account-health.ts'
 import { type OpencodeGoConfig, assertBaseURL } from './config.ts'
 import type { Context } from '@deepseek-ai/cordis'
 import { TypertRemoteService, RemoteError } from '@deepseek-ai/dsh-typert-protocol'
@@ -110,18 +111,14 @@ export interface GoSessionRoute {
   revision: number
   source?: AccountSource
   primaryRemoved?: boolean
+  /** Pool cooldowns observed by the synchronous binding, for dispatch fallback. */
+  cooldowns?: readonly { ref: string; cooldown: GoCooldown }[]
 }
 
 interface SessionSelection extends GoSessionRoute {
   notice?: GoAccountSwitch
   seq: number
   accountId?: string
-}
-
-export interface SubagentReservation {
-  generation: number
-  source: 'default' | 'subagent-pool'
-  ref?: string
 }
 
 function accountIdentity(config: OpencodeGoConfig): string {
@@ -150,7 +147,6 @@ export class GoAccountManager {
   private notice: GoAccountSwitch | undefined
   private sessionRevision = 0
   private readonly sessions = new Map<string, SessionSelection>()
-  private readonly reservations = new Map<string, SubagentReservation>()
   private lastAssignedId: string | undefined
 
   constructor(
@@ -222,6 +218,11 @@ export class GoAccountManager {
     })
   }
 
+  private publishCredential(ref: string, key: string): void {
+    const value = key.trim()
+    this.health.publish(ref, this.health.version(ref), isLegalApiKey(value) ? { key: value } : 'unavailable')
+  }
+
   private async executeCommand(connection: Connection, command: AccountCommand): Promise<SettingsWriteResult> {
     const { credentials } = connection
     let value = this.read(connection).value
@@ -253,11 +254,13 @@ export class GoAccountManager {
         }
         const selected = accountRefOf(value) === previousRef && configured.every(info => !info.configured) ? ref : accountRefOf(value)
         const next = [...moveAccountFirst([...retained, added], selected)]
-        return await this.write(connection, {
+        const result = await this.write(connection, {
           accounts: next,
           apiKeyEnv: next[0]!.apiKeyEnv,
           ...(command.plan ? syncedPlanPatch(next, value.goPlan) : {}),
         })
+        this.publishCredential(ref, command.key)
+        return result
       } catch (error) {
         // A refused metadata write must not leave the new secret behind.
         await credentials.unset(credentialRef(ref)).catch(() => {
@@ -280,6 +283,7 @@ export class GoAccountManager {
       if (!info.writable) return 'rejected'
       if (!accountsOf(this.read(connection).value).some(entry => entry.id === account.id && entry.apiKeyEnv === command.ref)) return 'rejected'
       await credentials.set(credentialRef(command.ref), command.key.trim())
+      this.publishCredential(command.ref, command.key)
       return 'applied'
     }
     if (command.kind === 'remove') {
@@ -294,11 +298,13 @@ export class GoAccountManager {
       try {
         value = this.read(connection).value
         const accounts = accountsOf(value).filter(entry => entry.apiKeyEnv !== command.ref)
-        return await this.write(connection, {
+        const result = await this.write(connection, {
           accounts: [...accounts],
           apiKeyEnv: accounts[0]?.apiKeyEnv ?? accountRefOf(value),
           ...(accounts.length > 0 ? syncedPlanPatch(accounts, value.goPlan) : {}),
         })
+        this.health.forget(command.ref)
+        return result
       } catch (error) {
         if (previous && this.connection === connection && accountsOf(this.read(connection).value).some(entry => entry.id === account.id && entry.apiKeyEnv === command.ref)) await credentials.set(credentialRef(command.ref), previous.value).catch(() => {
           this.logger.warn('llm-opencode-go: could not restore an account credential after a refused removal')
@@ -384,52 +390,57 @@ export class GoAccountManager {
     return coolingRefs.length ? { ...pool, coolingRefs } : pool
   }
 
-  /** Reserve synchronously before host preparation. Only a matching Go dispatch can bind it. */
-  assignSubagentIfUnbound(sessionId: string): SubagentReservation | undefined {
-    const generation = this.capture()
-    if (this.sessions.get(sessionId)?.source) return undefined
-    const pending = this.reservations.get(sessionId)
-    if (pending?.generation === generation) return pending
-    const config = this.config()
-    const pool = this.health.pool(config)
-    let reservation: SubagentReservation = { generation, source: 'default' }
-    if (config.enabled && config.autoAssignSubagents && pool.ready) {
-      const ordered = accountsOf(config).filter(account => pool.eligibleRefs.includes(account.apiKeyEnv))
+  /**
+   * Bind a verified local subagent model step in one synchronous section. The
+   * whole pool is re-scanned at dispatch, so a cooldown that starts or ends
+   * between the proposed step and this call cannot leak the excluded default
+   * account. With no healthy candidate nothing is written: the next legal
+   * model step retries from the pool after the cooldown.
+   */
+  bindSubagentSession(sessionId: string, config = this.config()): GoSessionRoute {
+    this.capture()
+    const bound = this.sessions.get(sessionId)
+    if (bound?.source) {
+      return { ref: bound.ref, source: bound.source, revision: bound.revision,
+        ...(bound.primaryRemoved ? { primaryRemoved: true } : {}) }
+    }
+    if (config.enabled && config.autoAssignSubagents) {
+      const pool = this.health.pool(config)
+      // A configured but not yet ready pool keeps the original default route
+      // instead of making every subagent fail before the user finishes setup.
+      if (!pool.ready) return this.captureSession(sessionId, config, true)
+      const ordered = accountsOf(config).filter(account => pool.eligibleRefs.includes(account.apiKeyEnv)
+        && this.health.credentialState(account.apiKeyEnv) === 'configured')
       const start = ordered.findIndex(account => account.id === this.lastAssignedId) + 1
       const gateway = accountGateway(config)
-      const selected = [...ordered.slice(start), ...ordered.slice(0, start)]
-        .find(account => !this.health.cooldown(account.apiKeyEnv, gateway))
-      if (selected) this.lastAssignedId = selected.id
-      reservation = { generation, source: 'subagent-pool', ...(selected ? { ref: selected.apiKeyEnv } : {}) }
-    }
-    this.reservations.set(sessionId, reservation)
-    return reservation
-  }
-
-  cancelSubagentReservation(sessionId: string, reservation: SubagentReservation): void {
-    if (this.reservations.get(sessionId) === reservation) this.reservations.delete(sessionId)
-  }
-
-  confirmSubagentReservation(sessionId: string, reservation: SubagentReservation): GoSessionRoute | undefined {
-    if (this.reservations.get(sessionId) !== reservation) return undefined
-    const generation = this.capture()
-    const config = this.config()
-    if (reservation.generation !== generation) {
-      const pool = this.health.pool(config)
-      const stillEligible = config.enabled && config.autoAssignSubagents && pool.ready && reservation.ref !== undefined
-        && pool.eligibleRefs.includes(reservation.ref) && !this.health.cooldown(reservation.ref, accountGateway(config))
-      if (!stillEligible) {
-        const current = this.assignSubagentIfUnbound(sessionId)
-        if (!current) return undefined
-        reservation = current
+      // One clock for the whole scan; the same snapshot is returned so a
+      // cooldown that expires before dispatch cannot become 'missing'.
+      const now = Date.now()
+      const cooldowns: { ref: string; cooldown: GoCooldown }[] = []
+      let selected: (typeof ordered)[number] | undefined
+      for (const account of [...ordered.slice(start), ...ordered.slice(0, start)]) {
+        const cooldown = this.health.cooldown(account.apiKeyEnv, gateway, now)
+        if (cooldown) cooldowns.push({ ref: account.apiKeyEnv, cooldown })
+        else { selected = account; break }
       }
+      if (selected) {
+        this.lastAssignedId = selected.id
+        const route = { ref: selected.apiKeyEnv, source: 'subagent-pool' as const, revision: ++this.sessionRevision }
+        this.sessions.set(sessionId, { ...route, accountId: selected.id, seq: -1 })
+        return route
+      }
+      // The pool is ready but no candidate is usable right now. Do not fall
+      // through to the excluded default; report the pool's bounded state to
+      // the adapter.
+      return { revision: 0, source: 'subagent-pool', ...(cooldowns.length > 0 ? { cooldowns } : {}) }
     }
-    this.cancelSubagentReservation(sessionId, reservation)
-    if (reservation.source === 'subagent-pool' && reservation.ref === undefined) return { revision: 0, source: reservation.source }
-    const route = { ref: reservation.ref ?? accountRefOf(config), source: reservation.source, revision: ++this.sessionRevision }
-    const accountId = accountsOf(config).find(account => account.apiKeyEnv === route.ref)?.id
-    this.sessions.set(sessionId, { ...route, ...(accountId === undefined ? {} : { accountId }), seq: -1 })
-    return route
+    return this.captureSession(sessionId, config, true)
+  }
+
+  /** Whether this session already has a committed route source. */
+  isSessionBound(sessionId: string): boolean {
+    this.capture()
+    return this.sessions.get(sessionId)?.source !== undefined
   }
 
   isSessionCurrent(sessionId: string, revision: number): boolean {
@@ -474,7 +485,6 @@ export class GoAccountManager {
       throw new RemoteError('gateway/bad-request', 'Unknown OpenCode Go account', {})
     }
     this.capture()
-    this.reservations.delete(sessionId)
     this.sessions.set(sessionId, { ref, accountId: account.id, source: 'manual', revision: ++this.sessionRevision, seq: -1 })
     return { ref }
   }
@@ -482,7 +492,6 @@ export class GoAccountManager {
   removeSession(sessionId: string): void {
     // Remove only this session's revision. A reused ID gets a new revision.
     this.sessions.delete(sessionId)
-    this.reservations.delete(sessionId)
   }
 
   settle(event: GoAccountSettlement): void {

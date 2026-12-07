@@ -2,7 +2,7 @@
 import { type SettingsWriteResult, type GoAccountSwitch, type GoSessionAccount, type AccountCommand, type GoUsage } from './contracts.ts';
 import { type CredentialProvider } from '@deepseek-ai/dsh-credentials';
 import type { GoAccountSettlement } from './adapter.ts';
-import { GoAccountHealth } from './go-account-health.ts';
+import { GoAccountHealth, type GoCooldown } from './go-account-health.ts';
 import { type OpencodeGoConfig } from './config.ts';
 import type { Context } from '@deepseek-ai/cordis';
 import { TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol';
@@ -63,11 +63,11 @@ export interface GoSessionRoute {
     revision: number;
     source?: AccountSource;
     primaryRemoved?: boolean;
-}
-export interface SubagentReservation {
-    generation: number;
-    source: 'default' | 'subagent-pool';
-    ref?: string;
+    /** Pool cooldowns observed by the synchronous binding, for dispatch fallback. */
+    cooldowns?: readonly {
+        ref: string;
+        cooldown: GoCooldown;
+    }[];
 }
 /** Profile changes are serialized. Request selections belong to the individual session. */
 export declare class GoAccountManager {
@@ -84,7 +84,6 @@ export declare class GoAccountManager {
     private notice;
     private sessionRevision;
     private readonly sessions;
-    private readonly reservations;
     private lastAssignedId;
     constructor(config: () => OpencodeGoConfig, logger: {
         warn(message: string): void;
@@ -100,6 +99,7 @@ export declare class GoAccountManager {
      * its own form (model visibility, auto-switch, ...).
      */
     updateProfile(patch: Record<string, unknown>): Promise<SettingsWriteResult>;
+    private publishCredential;
     private executeCommand;
     /**
      * The Host announces every revision of this profile entry, including edits
@@ -113,10 +113,16 @@ export declare class GoAccountManager {
     credentialChanged(): void;
     lastSwitch(): GoAccountSwitch | undefined;
     subagentPool(): import("./contracts.ts").SubagentPoolStatus;
-    /** Reserve synchronously before host preparation. Only a matching Go dispatch can bind it. */
-    assignSubagentIfUnbound(sessionId: string): SubagentReservation | undefined;
-    cancelSubagentReservation(sessionId: string, reservation: SubagentReservation): void;
-    confirmSubagentReservation(sessionId: string, reservation: SubagentReservation): GoSessionRoute | undefined;
+    /**
+     * Bind a verified local subagent model step in one synchronous section. The
+     * whole pool is re-scanned at dispatch, so a cooldown that starts or ends
+     * between the proposed step and this call cannot leak the excluded default
+     * account. With no healthy candidate nothing is written: the next legal
+     * model step retries from the pool after the cooldown.
+     */
+    bindSubagentSession(sessionId: string, config?: OpencodeGoConfig): GoSessionRoute;
+    /** Whether this session already has a committed route source. */
+    isSessionBound(sessionId: string): boolean;
     isSessionCurrent(sessionId: string, revision: number): boolean;
     sessionAccount(sessionId: string, config?: OpencodeGoConfig): GoSessionAccount & {
         revision: number;

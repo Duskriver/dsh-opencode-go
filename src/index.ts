@@ -37,7 +37,7 @@ import { routeSubagentSteps } from './subagent-routing.ts'
 import { GoAnalyticsService } from './analytics.ts'
 import { installDshGoConsole } from './dsh-go-quota.ts'
 import { resolveActiveGoPlan } from './model-badge.ts'
-import { accountsOf, accountRefOf, PROFILE_ENTRY_ID, SETTINGS_NAMESPACE, goRemote } from './contracts.ts'
+import { accountsOf, accountRefOf, isLegalApiKey, PROFILE_ENTRY_ID, SETTINGS_NAMESPACE, goRemote } from './contracts.ts'
 import { ProxyTransport } from './transport.ts'
 import type { SessionId } from '@deepseek-ai/dsh-api-remotes/client'
 
@@ -83,9 +83,6 @@ export const inject = ['llm']
 /** Settings namespace this plugin installs and the Web page edits. */
 export const NS = SETTINGS_NAMESPACE
 
-/** Printable ASCII excluding space: the characters HTTP headers carry verbatim. */
-const LEGAL_API_KEY = /^[\x21-\x7E]+$/
-
 /**
  * Trim and validate a supplied API key locally instead of importing
  * `assertUsableApiKey` from `@deepseek-ai/dsh-llm`, which newer DSH builds remove.
@@ -98,7 +95,7 @@ function assertUsableApiKey(raw: string, pkg: string, ref: string): string {
       'INVALID_CREDENTIAL',
     )
   }
-  if (!LEGAL_API_KEY.test(value)) {
+  if (!isLegalApiKey(value)) {
     throw new LlmError(
       `${pkg}: the API key resolved from ${ref} contains characters no HTTP header can carry; set ${ref} to the raw key alone (the web Models page writes it)`,
       'INVALID_CREDENTIAL',
@@ -141,7 +138,7 @@ export function apply(ctx: Context, raw?: OpencodeGoConfig | LiveConfig): void {
   registerGoRemotes(ctx)
   const goAccountHealth = new GoAccountHealth()
   const accountManager = new GoAccountManager(current, ctx.logger, goAccountHealth)
-  const subagents = routeSubagentSteps(ctx, accountManager)
+  const subagents = routeSubagentSteps(ctx)
   ctx.on('api-session/removed', sessionId => accountManager.removeSession(String(sessionId)))
   ctx.plugin(GoAccountsService, { manager: accountManager })
   ctx.inject(['settings', 'credentials'], ready => {
@@ -213,12 +210,14 @@ export function apply(ctx: Context, raw?: OpencodeGoConfig | LiveConfig): void {
     resolveApiKey,
     accountGeneration: () => accountManager.capture(),
     sessionAccount: (sessionId: string, config: OpencodeGoConfig, options: import('@deepseek-ai/dsh-llm').GenerateOptions) => {
-      const modelStep = subagents.isModelStep(options)
-      return (modelStep ? subagents.confirm(sessionId, options.signal) : undefined)
-        ?? accountManager.captureSession(sessionId, config, modelStep && subagents.isFresh(sessionId))
+      return subagents.isSubagentModelStep(options)
+        ? accountManager.bindSubagentSession(sessionId, config)
+        : accountManager.captureSession(sessionId, config)
     },
     canSettleSession: (sessionId: string, options: import('@deepseek-ai/dsh-llm').GenerateOptions) =>
-      !subagents.isFresh(sessionId) || subagents.isModelStep(options),
+      !subagents.isFresh(sessionId)
+      || subagents.isSubagentModelStep(options)
+      || subagents.isModelStep(options) && accountManager.isSessionBound(sessionId),
     isSessionCurrent: (sessionId: string, revision: number) => accountManager.isSessionCurrent(sessionId, revision),
     nextCallSequence: () => ++callSequence,
     onAccountSettled: (event: import('./adapter.ts').GoAccountSettlement) => { accountManager.settle(event) },
@@ -333,6 +332,8 @@ export function apply(ctx: Context, raw?: OpencodeGoConfig | LiveConfig): void {
   let routeCheck = 0
   let selectedRef = accountRefOf(current())
   let credentialProvider = ctx.get('credentials')
+  const routeRefs = new Set<string>()
+  const invalidatedRefs = new Set<string>()
   const syncRoute = (): void => {
     const check = ++routeCheck
     const config = current()
@@ -361,26 +362,39 @@ export function apply(ctx: Context, raw?: OpencodeGoConfig | LiveConfig): void {
       freeAdapter.forgetRejectedKey(selected)
     }
     const refs = accountsOf(config).map(account => account.apiKeyEnv)
+    for (const ref of routeRefs) if (!refs.includes(ref)) routeRefs.delete(ref)
+    for (const ref of invalidatedRefs) if (!refs.includes(ref)) invalidatedRefs.delete(ref)
     if (credentials !== credentialProvider) {
       credentialProvider = credentials
-      for (const ref of refs) goAccountHealth.forget(ref)
+      for (const ref of refs) {
+        goAccountHealth.forget(ref)
+        invalidatedRefs.add(ref)
+      }
+      routeRefs.clear()
     }
     if (!config.enabled) applyRoute(false)
     // Free is an explicit opt-in and needs no credential check, so register or
     // withdraw it immediately: a settings toggle takes effect on the next sync
     // (loader/volatile-update) without waiting for account resolution.
     syncFreeRoute()
+    // Volatile UI edits must not re-read every stored key. A ref is checked
+    // when it is new, explicitly invalidated, or still has no verified state.
+    const needsCheck = (ref: string): boolean => invalidatedRefs.has(ref)
+      || !routeRefs.has(ref) || goAccountHealth.credentialState(ref) === 'unknown'
     if (credentials === undefined) {
       let configured = false
       for (const ref of refs) {
+        if (!needsCheck(ref)) { configured ||= goAccountHealth.credentialState(ref) === 'configured'; continue }
         const version = goAccountHealth.version(ref)
         const value = launchEnvironmentOf(ctx).get(ref)?.value
         try {
-          if (!value) { goAccountHealth.publish(ref, version, 'unavailable'); continue }
+          if (!value) { goAccountHealth.publish(ref, version, 'unavailable'); routeRefs.add(ref); invalidatedRefs.delete(ref); continue }
           const key = assertUsableApiKey(value, name, ref)
           goAccountHealth.publish(ref, version, { key })
           configured = true
         } catch { goAccountHealth.publish(ref, version, 'unavailable') }
+        routeRefs.add(ref)
+        invalidatedRefs.delete(ref)
       }
       applyRoute(config.enabled && configured)
       return
@@ -400,24 +414,44 @@ export function apply(ctx: Context, raw?: OpencodeGoConfig | LiveConfig): void {
     // One pending/unreadable account must not prevent another usable key from
     // activating Go. Only a completed, successful check of every account can
     // establish that no key is configured.
-    let remaining = refs.length, usable = false, failed = false
-    if (remaining === 0) applyRoute(false)
+    let remaining = 0, usable = false, failed = false
     for (const ref of refs) {
+      if (!needsCheck(ref)) { usable ||= goAccountHealth.credentialState(ref) === 'configured'; continue }
+      remaining++
       const version = goAccountHealth.version(ref)
       void checkCredential(ref).then(result => {
+        // State publication is fenced by the ref's own version, not by which
+        // syncRoute invocation happens to be newest: a concurrent volatile
+        // update must not drop a still-current credential result.
+        const current = goAccountHealth.isCurrent(ref, version)
+        if (current) {
+          goAccountHealth.publish(ref, version, result)
+          routeRefs.add(ref)
+          invalidatedRefs.delete(ref)
+        }
+        // Usability always reflects the latest published state, even when a
+        // newer version (for example a just-replaced key) already superseded
+        // this check. Only an unverified unknown state blocks withdraw.
+        const state = goAccountHealth.credentialState(ref)
+        if (state === 'configured') usable = true
+        else if (!current && state === 'unknown') failed = true
         if (check !== routeCheck) return
-        goAccountHealth.publish(ref, version, result)
-        usable ||= result !== 'unavailable'
         if (config.enabled && usable) applyRoute(true)
       }).catch(() => {
         failed = true
-        if (check !== routeCheck) return
-        goAccountHealth.publish(ref, version, 'unknown')
+        // A transient read failure keeps the last verified state; an absent
+        // state is already reported as `unknown`, never a downgrade. Keeping
+        // the ref invalidated makes the next sync retry it.
+        if (goAccountHealth.credentialState(ref) === 'configured') usable = true
         ctx.logger.error('llm-opencode-go: credential check failed; keeping the previous route state')
       }).finally(() => {
         remaining--
         if (remaining === 0 && check === routeCheck && !usable && !failed) applyRoute(false)
       })
+    }
+    if (remaining === 0) {
+      if (config.enabled && usable) applyRoute(true)
+      else if (!usable) applyRoute(false)
     }
   }
   syncRoute()
@@ -473,11 +507,15 @@ export function apply(ctx: Context, raw?: OpencodeGoConfig | LiveConfig): void {
   // included — flips the route's presence; the event names the reference.
   ctx.inject(['credentials'], (credentialsCtx) => {
     credentialsCtx.on('credentials/reference-updated', (ref) => {
-      // A stored change to a reference outranks the gateway's last rejection
-      // of it, so the very next request re-checks the new key.
-      adapter.forgetRejectedKey(ref)
+      // A stored change fences the previous read and asks the next sync to
+      // verify this reference; the last verified state is kept until it does.
       freeAdapter.forgetRejectedKey(ref)
-      if (accountsOf(current()).some(account => account.apiKeyEnv === ref)) { accountManager.credentialChanged(); syncRoute() }
+      if (accountsOf(current()).some(account => account.apiKeyEnv === ref)) {
+        goAccountHealth.invalidate(ref)
+        invalidatedRefs.add(ref)
+        accountManager.credentialChanged()
+        syncRoute()
+      }
     })
     // The seam becomes visible only once its provider is active, which can be
     // after this plugin applied: the boot-time call above then found no seam

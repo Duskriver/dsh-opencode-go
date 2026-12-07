@@ -14,7 +14,7 @@ import { Context } from '@deepseek-ai/cordis'
 import { Config, PlainConfig, type LiveConfig, type OpencodeGoConfig } from '../src/config.ts'
 import { OpencodeGoAdapter, OpencodeGoRequestExecutor } from '../src/adapter.ts'
 import { accountFallback, gatewayKeyRejectionTtlMs, isGatewayKeyRejection } from '../src/accounts.ts'
-import { accountGateway, GoAccountHealth } from '../src/go-account-health.ts'
+import { accountGateway, credentialFingerprint, GoAccountHealth } from '../src/go-account-health.ts'
 import { apply } from '../src/index.ts'
 import { mockGateway, listingBody, textEvents, closeMockGateways } from './support/gateway.ts'
 
@@ -76,7 +76,7 @@ describe("seamless account fallback", () => {
     try {
       for (const retry of ['8', '20']) gateway.pushCompletions({ status: 429, headers: { 'retry-after': retry },
         body: JSON.stringify({ error: { message: 'Too many requests' } }) })
-      expect((await drain(adapter.stream(request()))).at(-1)).toMatchObject({ reason: { kind: 'error', failure: { code: 'RATE_LIMIT', providerRetryAfterMs: 20_000 } } })
+      expect((await drain(adapter.stream(request()))).at(-1)).toMatchObject({ reason: { kind: 'error', failure: { code: 'RATE_LIMIT', providerRetryAfterMs: 8_000 } } })
       await expect(drain(adapter.stream(request()))).rejects.toMatchObject({ code: 'RATE_LIMIT', failure: { providerRetryAfterMs: 8_000 } })
       expect(gateway.bodies).toHaveLength(2)
     } finally { await adapter.dispose() }
@@ -157,7 +157,8 @@ describe("seamless account fallback", () => {
     health.forget('ACCOUNT_A')
     health.remember('ACCOUNT_A', a, gateway, 50_000, 'quota')
     health.publish('ACCOUNT_A', a, { key: 'same-test-key' })
-    expect(health.cooldown('ACCOUNT_B', gateway)).toBeUndefined()
+    // Removing one ref no longer clears a cooldown still owned by its shared key.
+    expect(health.cooldown('ACCOUNT_B', gateway)).toEqual(first)
     expect(health.pool(config)).toMatchObject({ configuredCount: 1, accounts: [{ state: 'unknown' }, { state: 'configured' }] })
     health.publish('ACCOUNT_A', health.version('ACCOUNT_A'), { key: 'different-test-key' })
     expect(health.fallbackRefs(config, 'ACCOUNT_B')).toEqual(['ACCOUNT_B', 'ACCOUNT_A'])
@@ -166,6 +167,281 @@ describe("seamless account fallback", () => {
     health.publish('ACCOUNT_B', b, { key: 'same-test-key' })
     expect(health.pool(config).configuredCount).toBe(0)
   })
+
+  it('takes the earliest of two skipped rate-limit cooldowns', async () => {
+    const gateway = await mockGateway({ status: 200, body: listingBody([request().model]) })
+    const now = Date.now()
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(now)
+    const health = new GoAccountHealth()
+    const config = configOf(gateway.url, { accounts, apiKeyEnv: 'ACCOUNT_A', autoSwitch: true })
+    const url = accountGateway(config)
+    const a = health.version('ACCOUNT_A')
+    const b = health.version('ACCOUNT_B')
+    health.publish('ACCOUNT_A', a, { key: 'first-key' })
+    health.publish('ACCOUNT_B', b, { key: 'second-key' })
+    health.remember('ACCOUNT_A', a, url, 30_000, 'rate-limit')
+    health.remember('ACCOUNT_B', b, url, 8_000, 'rate-limit')
+    const adapter = new OpencodeGoAdapter({ config: () => config, goAccountHealth: health,
+      resolveApiKey: async cfg => cfg.apiKeyEnv })
+    try {
+      await expect(drain(adapter.stream(request()))).rejects.toMatchObject({
+        code: 'RATE_LIMIT', failure: { providerRetryAfterMs: 8_000 },
+      })
+      expect(gateway.headers.filter(header => header.authorization)).toHaveLength(0)
+    } finally { clock.mockRestore(); await adapter.dispose() }
+  })
+
+  it('keeps a primary rate limit when a backup key is rejected', async () => {
+    const gateway = await mockGateway({ status: 200, body: listingBody([request().model]) })
+    const config = configOf(gateway.url, { accounts, apiKeyEnv: 'ACCOUNT_A', autoSwitch: true })
+    gateway.pushCompletions({ status: 429, headers: { 'retry-after': '20' }, body: JSON.stringify({ error: { message: 'Too many requests' } }) })
+    gateway.pushCompletions({ status: 401, body: JSON.stringify({ error: { message: 'Invalid API key' } }) })
+    const adapter = new OpencodeGoAdapter({ config: () => config, resolveApiKey: async cfg => cfg.apiKeyEnv })
+    try {
+      expect((await drain(adapter.stream(request()))).at(-1)).toMatchObject({
+        reason: { kind: 'error', failure: { code: 'RATE_LIMIT', providerRetryAfterMs: expect.any(Number) } },
+      })
+      expect(gateway.headers.filter(header => header.authorization).map(header => header.authorization))
+        .toEqual(['Bearer ACCOUNT_A', 'Bearer ACCOUNT_B'])
+    } finally { await adapter.dispose() }
+  })
+
+  it('lets a retryable backup rate limit override a failed missing credential', async () => {
+    const gateway = await mockGateway({ status: 200, body: listingBody([request().model]) })
+    const config = configOf(gateway.url, { accounts, apiKeyEnv: 'ACCOUNT_A', autoSwitch: true })
+    gateway.pushCompletions({ status: 429, headers: { 'retry-after': '20' }, body: JSON.stringify({ error: { message: 'Too many requests' } }) })
+    const adapter = new OpencodeGoAdapter({ config: () => config,
+      resolveApiKey: async cfg => {
+        if (cfg.apiKeyEnv === 'ACCOUNT_A') throw new LlmError('missing', 'MISSING_CREDENTIAL')
+        return cfg.apiKeyEnv
+      } })
+    try {
+      expect((await drain(adapter.stream(request()))).at(-1)).toMatchObject({
+        reason: { kind: 'error', failure: { code: 'RATE_LIMIT', providerRetryAfterMs: expect.any(Number) } },
+      })
+      expect(gateway.headers.filter(header => header.authorization).map(header => header.authorization))
+        .toEqual(['Bearer ACCOUNT_B'])
+    } finally { await adapter.dispose() }
+  })
+
+  it('keeps a binding-time cooldown snapshot retryable after it expires before dispatch', async () => {
+    const gateway = await mockGateway({ status: 200, body: listingBody([request().model]) })
+    const first = { ...accounts[0]!, participateInSubagentPool: true }
+    const second = { ...accounts[1]!, participateInSubagentPool: true }
+    const host = accountHarness({ baseURL: gateway.url, accounts: [first, second], apiKeyEnv: 'ACCOUNT_A',
+      autoAssignSubagents: true, excludeDefaultFromSubagentPool: true })
+    const publish = (ref: string, key: string) => host.health.publish(ref, host.health.version(ref), { key })
+    publish(first.apiKeyEnv, 'first-fixture-key')
+    publish(second.apiKeyEnv, 'second-fixture-key')
+    const now = Date.now()
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(now)
+    const url = accountGateway(host.value())
+    host.health.remember(second.apiKeyEnv, host.health.version(second.apiKeyEnv), url, 5_000, 'rate-limit')
+    const route = host.manager.bindSubagentSession('boundary-child')
+    expect(route).toMatchObject({ revision: 0, source: 'subagent-pool',
+      cooldowns: [{ ref: second.apiKeyEnv, cooldown: { reason: 'rate-limit' } }] })
+    clock.mockReturnValue(now + 5_001)
+    const adapter = new OpencodeGoAdapter({ config: host.value, goAccountHealth: host.health,
+      sessionAccount: () => route, resolveApiKey: async cfg => cfg.apiKeyEnv })
+    try {
+      await expect(drain(adapter.stream(request()))).rejects.toMatchObject({
+        code: 'RATE_LIMIT', failure: { providerRetryAfterMs: 1 },
+      })
+      expect(gateway.headers.filter(header => header.authorization)).toHaveLength(0)
+    } finally { clock.mockRestore(); await adapter.dispose() }
+  })
+
+
+  it('prefers a mixed snapshot rate-limit over a live quota cooldown', async () => {
+    const gateway = await mockGateway({ status: 200, body: listingBody([request().model]) })
+    const third = { id: 'c', name: 'Third', apiKeyEnv: 'ACCOUNT_C', participateInSubagentPool: true }
+    const host = accountHarness({ baseURL: gateway.url, accounts: [
+      { ...accounts[0]!, participateInSubagentPool: true },
+      { ...accounts[1]!, participateInSubagentPool: true },
+      third,
+    ], apiKeyEnv: 'ACCOUNT_A', autoAssignSubagents: true, excludeDefaultFromSubagentPool: true })
+    const publish = (ref: string, key: string) => host.health.publish(ref, host.health.version(ref), { key })
+    for (const account of host.value().accounts!) publish(account.apiKeyEnv, `key-${account.apiKeyEnv}`)
+    const now = Date.now()
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(now)
+    const url = accountGateway(host.value())
+    host.health.remember('ACCOUNT_B', host.health.version('ACCOUNT_B'), url, 5_000, 'rate-limit')
+    host.health.remember('ACCOUNT_C', host.health.version('ACCOUNT_C'), url, 60_000, 'quota')
+    const route = host.manager.bindSubagentSession('mixed-child')
+    expect(route).toMatchObject({ revision: 0, source: 'subagent-pool',
+      cooldowns: expect.arrayContaining([
+        expect.objectContaining({ ref: 'ACCOUNT_B', cooldown: expect.objectContaining({ reason: 'rate-limit' }) }),
+        expect.objectContaining({ ref: 'ACCOUNT_C', cooldown: expect.objectContaining({ reason: 'quota' }) }),
+      ]) })
+    clock.mockReturnValue(now + 5_001)
+    const adapter = new OpencodeGoAdapter({ config: host.value, goAccountHealth: host.health,
+      sessionAccount: () => route, resolveApiKey: async cfg => cfg.apiKeyEnv })
+    try {
+      await expect(drain(adapter.stream(request()))).rejects.toMatchObject({
+        code: 'RATE_LIMIT', failure: { providerRetryAfterMs: 1 },
+      })
+      expect(gateway.headers.filter(header => header.authorization)).toHaveLength(0)
+    } finally { clock.mockRestore(); await adapter.dispose() }
+  })
+
+
+  it('keeps a primary quota cooldown over a failed missing backup credential', async () => {
+    const gateway = await mockGateway({ status: 200, body: listingBody([request().model]) })
+    const health = new GoAccountHealth()
+    const config = configOf(gateway.url, { accounts, apiKeyEnv: 'ACCOUNT_A', autoSwitch: true })
+    const url = accountGateway(config)
+    const version = health.version('ACCOUNT_A')
+    health.publish('ACCOUNT_A', version, { key: 'quota-key' })
+    health.remember('ACCOUNT_A', version, url, 60_000, 'quota')
+    const adapter = new OpencodeGoAdapter({ config: () => config, goAccountHealth: health,
+      resolveApiKey: async cfg => {
+        if (cfg.apiKeyEnv === 'ACCOUNT_B') throw new LlmError('missing', 'MISSING_CREDENTIAL')
+        return cfg.apiKeyEnv
+      } })
+    try {
+      await expect(drain(adapter.stream(request()))).rejects.toMatchObject({ code: 'QUOTA' })
+      expect(gateway.headers.filter(header => header.authorization)).toHaveLength(0)
+    } finally { await adapter.dispose() }
+  })
+
+  it.each([
+    ['rate-limit', 'RATE_LIMIT', /rate limited/],
+    ['quota', 'QUOTA', /quota/],
+    ['credential', 'INVALID_CREDENTIAL', /credential/],
+  ] as const)('uses a distinct %s cooldown message', async (reason, code, message) => {
+    const gateway = await mockGateway({ status: 200, body: listingBody([request().model]) })
+    const health = new GoAccountHealth()
+    const config = configOf(gateway.url, { accounts, apiKeyEnv: 'ACCOUNT_A' })
+    const url = accountGateway(config)
+    const version = health.version('ACCOUNT_A')
+    health.publish('ACCOUNT_A', version, { key: 'cooling-key' })
+    health.remember('ACCOUNT_A', version, url, 60_000, reason)
+    const adapter = new OpencodeGoAdapter({ config: () => config, goAccountHealth: health,
+      resolveApiKey: async cfg => cfg.apiKeyEnv })
+    try {
+      await expect(drain(adapter.stream(request()))).rejects.toMatchObject({ code, message: expect.stringMatching(message) })
+      expect(gateway.headers.filter(header => header.authorization)).toHaveLength(0)
+    } finally { await adapter.dispose() }
+  })
+
+  it('shares a key cooldown across refs and only unbinds the ref that rotates or leaves', () => {
+    const health = new GoAccountHealth()
+    const third = { id: 'c', name: 'Third', apiKeyEnv: 'ACCOUNT_C' }
+    const config = configOf('https://test.example/v1/', { apiKeyEnv: 'ACCOUNT_A', accounts: [...accounts, third] })
+    const gateway = accountGateway(config)
+    health.reconcile(config)
+    const a = health.version('ACCOUNT_A')
+    const b = health.version('ACCOUNT_B')
+    const c = health.version('ACCOUNT_C')
+    health.publish('ACCOUNT_A', a, { key: 'shared-test-key' })
+    health.publish('ACCOUNT_B', b, { key: 'shared-test-key' })
+    health.publish('ACCOUNT_C', c, { key: 'shared-test-key' })
+    health.remember('ACCOUNT_A', a, gateway, 50_000, 'quota')
+    const shared = health.cooldown('ACCOUNT_B', gateway)
+    expect(shared).toMatchObject({ reason: 'quota' })
+    expect(health.cooldown('ACCOUNT_C', gateway)).toEqual(shared)
+
+    health.forget('ACCOUNT_A')
+    expect(health.cooldown('ACCOUNT_B', gateway)).toEqual(shared)
+    expect(health.cooldown('ACCOUNT_C', gateway)).toEqual(shared)
+    health.publish('ACCOUNT_A', health.version('ACCOUNT_A'), { key: 'rotated-test-key' })
+    expect(health.cooldown('ACCOUNT_A', gateway)).toBeUndefined()
+    expect(health.cooldown('ACCOUNT_B', gateway)).toEqual(shared)
+    expect(health.cooldown('ACCOUNT_C', gateway)).toEqual(shared)
+
+    // Manual selection clears the current key's rejection for every ref on it.
+    health.forget('ACCOUNT_B', false)
+    expect(health.cooldown('ACCOUNT_B', gateway)).toBeUndefined()
+    expect(health.cooldown('ACCOUNT_C', gateway)).toBeUndefined()
+    expect(health.cooldown('ACCOUNT_A', gateway)).toBeUndefined()
+  })
+
+  it('migrates a ref fallback cooldown to the shared key and keeps the higher severity', () => {
+    const health = new GoAccountHealth()
+    const config = configOf('https://test.example/v1/', { apiKeyEnv: 'ACCOUNT_A', accounts })
+    const gateway = accountGateway(config)
+    health.reconcile(config)
+    const a = health.version('ACCOUNT_A')
+    const b = health.version('ACCOUNT_B')
+    health.remember('ACCOUNT_A', a, gateway, 30_000, 'credential')
+    expect(health.cooldown('ACCOUNT_A', gateway)).toMatchObject({ reason: 'credential' })
+    health.publish('ACCOUNT_A', a, { key: 'shared-test-key' })
+    health.publish('ACCOUNT_B', b, { key: 'shared-test-key' })
+    expect(health.cooldown('ACCOUNT_B', gateway)).toMatchObject({ reason: 'credential' })
+
+    const merged = health.cooldown('ACCOUNT_A', gateway)!
+    health.remember('ACCOUNT_B', b, gateway, 300_000, 'rate-limit')
+    const next = health.cooldown('ACCOUNT_A', gateway)!
+    expect(next.reason).toBe('credential')
+    expect(next.until).toBeGreaterThanOrEqual(merged.until)
+  })
+
+  it('drops expired fallback cooldowns instead of merging their severity', () => {
+    const health = new GoAccountHealth()
+    const config = configOf('https://test.example/v1/', { apiKeyEnv: 'ACCOUNT_A', accounts })
+    const gateway = accountGateway(config)
+    health.reconcile(config)
+    const now = Date.now()
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(now)
+    try {
+      const a = health.version('ACCOUNT_A')
+      health.remember('ACCOUNT_A', a, gateway, 5_000, 'credential')
+      clock.mockReturnValue(now + 6_000)
+      health.publish('ACCOUNT_A', a, { key: 'shared-test-key' })
+      health.remember('ACCOUNT_A', a, gateway, 30_000, 'rate-limit')
+      expect(health.cooldown('ACCOUNT_A', gateway)).toMatchObject({ reason: 'rate-limit' })
+    } finally { clock.mockRestore() }
+  })
+
+  it('does not merge an expired key record while adopting a fallback', () => {
+    const health = new GoAccountHealth()
+    const config = configOf('https://test.example/v1/', { apiKeyEnv: 'ACCOUNT_A', accounts })
+    const gateway = accountGateway(config)
+    health.reconcile(config)
+    const now = Date.now()
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(now)
+    try {
+      const a = health.version('ACCOUNT_A')
+      const b = health.version('ACCOUNT_B')
+      // B has an active fallback while A leaves an expired high-severity
+      // record on the shared key B is about to adopt.
+      health.remember('ACCOUNT_B', b, gateway, 60_000, 'rate-limit')
+      health.publish('ACCOUNT_A', a, { key: 'shared-test-key' })
+      health.remember('ACCOUNT_A', a, gateway, 5_000, 'credential')
+      clock.mockReturnValue(now + 6_000)
+      health.publish('ACCOUNT_B', b, { key: 'shared-test-key' })
+      expect(health.cooldown('ACCOUNT_B', gateway)).toMatchObject({ reason: 'rate-limit' })
+    } finally { clock.mockRestore() }
+  })
+
+
+  it('does not migrate a fallback cooldown from an old key after invalidation', () => {
+    const health = new GoAccountHealth()
+    const config = configOf('https://test.example/v1/', { apiKeyEnv: 'ACCOUNT_A', accounts })
+    const gateway = accountGateway(config)
+    health.reconcile(config)
+    const a = health.version('ACCOUNT_A')
+    health.remember('ACCOUNT_A', a, gateway, 60_000, 'quota')
+    health.invalidate('ACCOUNT_A')
+    health.publish('ACCOUNT_A', health.version('ACCOUNT_A'), { key: 'replacement-key' })
+    expect(health.cooldown('ACCOUNT_A', gateway)).toBeUndefined()
+  })
+
+  it('keeps cooldown reads free of migration side effects', () => {
+    const health = new GoAccountHealth()
+    const config = configOf('https://test.example/v1/', { apiKeyEnv: 'ACCOUNT_A', accounts })
+    const gateway = accountGateway(config)
+    health.reconcile(config)
+    const a = health.version('ACCOUNT_A')
+    const b = health.version('ACCOUNT_B')
+    health.remember('ACCOUNT_A', a, gateway, 60_000, 'credential')
+    // Reading with a candidate fingerprint must not move the fallback record
+    // onto that key; only publish/noteAttempt/remember may migrate it.
+    expect(health.cooldown('ACCOUNT_A', gateway, Date.now(), credentialFingerprint('shared-test-key'))).toMatchObject({ reason: 'credential' })
+    health.publish('ACCOUNT_B', b, { key: 'shared-test-key' })
+    expect(health.cooldown('ACCOUNT_B', gateway)).toBeUndefined()
+  })
+
 
   it('keeps model permission failures out of account fallback and key cooldown', () => {
     const failure = { code: 'PERMISSION_DENIED' }
@@ -811,6 +1087,50 @@ describe('serialized account commands and primary selection', () => {
     expect(host.settings.mutate).not.toHaveBeenCalled()
   })
 
+  it('rescans a fully cooling pool at dispatch and binds after the cooldown expires', () => {
+    const first = { ...primary, participateInSubagentPool: true }
+    const second = { ...backup, participateInSubagentPool: true }
+    const host = accountHarness({ accounts: [first, second], apiKeyEnv: first.apiKeyEnv,
+      autoAssignSubagents: true, excludeDefaultFromSubagentPool: true })
+    const publish = (ref: string, key: string) => host.health.publish(ref, host.health.version(ref), { key })
+    publish(first.apiKeyEnv, 'first-fixture-key')
+    publish(second.apiKeyEnv, 'second-fixture-key')
+    const now = Date.now()
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(now)
+    try {
+      const gateway = accountGateway(host.value())
+      host.health.remember(second.apiKeyEnv, host.health.version(second.apiKeyEnv), gateway, 5_000, 'rate-limit')
+      expect(host.manager.bindSubagentSession('cooling-child')).toMatchObject({ revision: 0, source: 'subagent-pool' })
+      expect(host.manager.sessionAccount('cooling-child')).toEqual({ ref: first.apiKeyEnv, revision: 0 })
+      clock.mockReturnValue(now + 5_001)
+      expect(host.manager.bindSubagentSession('cooling-child')).toMatchObject({
+        ref: second.apiKeyEnv, source: 'subagent-pool',
+      })
+    } finally { clock.mockRestore() }
+  })
+
+  it('publishes an added or replaced key immediately from the stored credential', async () => {
+    const host = accountHarness({ accounts: [primary], apiKeyEnv: primary.apiKeyEnv })
+    expect(await host.manager.execute({ kind: 'replace-key', ref: primary.apiKeyEnv, key: 'rotated-key' })).toBe('applied')
+    expect(host.health.pool(host.value()).accounts).toEqual([{ ref: primary.apiKeyEnv, state: 'configured' }])
+    const id = 'c'.repeat(32)
+    const ref = ACCOUNT_REF_PREFIX + id.toUpperCase()
+    expect(await host.manager.execute({ kind: 'add', id, name: 'Added', key: 'added-key' })).toBe('applied')
+    expect(host.health.credentialState(ref)).toBe('configured')
+    expect(host.health.pool(host.value())).toMatchObject({ configuredCount: 2 })
+  })
+
+  it('publishes an illegal stored key as unavailable instead of configured', async () => {
+    const host = accountHarness({ accounts: [primary], apiKeyEnv: primary.apiKeyEnv })
+    expect(await host.manager.execute({ kind: 'replace-key', ref: primary.apiKeyEnv, key: 'bad key' })).toBe('applied')
+    expect(host.health.credentialState(primary.apiKeyEnv)).toBe('unavailable')
+    expect(host.health.pool(host.value()).accounts).toEqual([{ ref: primary.apiKeyEnv, state: 'unavailable' }])
+    const id = 'd'.repeat(32)
+    const ref = ACCOUNT_REF_PREFIX + id.toUpperCase()
+    expect(await host.manager.execute({ kind: 'add', id, name: 'Illegal', key: 'bad\nkey' })).toBe('applied')
+    expect(host.health.credentialState(ref)).toBe('unavailable')
+  })
+
   it('preserves pool provenance through participant changes, key rotation and replacement of the bound row', () => {
     const first = { ...primary, participateInSubagentPool: true }
     const second = { ...backup, participateInSubagentPool: true }
@@ -820,9 +1140,8 @@ describe('serialized account commands and primary selection', () => {
     publish(first.apiKeyEnv, 'first-fixture-key')
     publish(second.apiKeyEnv, 'second-fixture-key')
     const sessionId = 'assigned'
-    const reservation = manager.assignSubagentIfUnbound(sessionId)!
-    expect(manager.assignSubagentIfUnbound(sessionId)).toBe(reservation)
-    const initial = manager.confirmSubagentReservation(sessionId, reservation)!
+    const initial = manager.bindSubagentSession(sessionId)
+    expect(manager.bindSubagentSession(sessionId)).toEqual(initial)
     const settle = (version: number, route = initial) => manager.settle({ generation: manager.capture(), config: host.value(),
       seq: 3, sessionId, sessionRevision: route.revision, credentialVersion: version, ref: second.apiKeyEnv,
       notice: { fromRef: first.apiKeyEnv, toRef: second.apiKeyEnv, reason: 'quota', at: Date.now() },

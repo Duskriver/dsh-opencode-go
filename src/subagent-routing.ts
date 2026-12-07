@@ -3,7 +3,6 @@ import type { Agent } from '@deepseek-ai/dsh-agent'
 import type {} from '@deepseek-ai/dsh-session-projection'
 import { isAgentLoopRequest, type GenerateOptions } from '@deepseek-ai/dsh-llm'
 import { AsyncLocalStorage } from 'node:async_hooks'
-import type { GoAccountManager, SubagentReservation } from './accounts.ts'
 import { PROVIDER_ID } from './catalog.ts'
 
 type Session = Agent['session']
@@ -20,21 +19,18 @@ export interface GoSubagentStep {
   signal: AbortSignal
 }
 
-type PendingStep = GoSubagentStep & { reservation: SubagentReservation; unsubscribe(): void }
+type PendingStep = GoSubagentStep & { unsubscribe(): void }
 
 /** Correlate the proposed step with the actual request before the host copies its envelope. */
-export function routeSubagentSteps(ctx: Context, manager: GoAccountManager) {
+export function routeSubagentSteps(ctx: Context) {
   const pending = new Map<string, Set<PendingStep>>()
   const modelStep = new AsyncLocalStorage<GenerateOptions>()
 
-  const clear = (entry: PendingStep, cancel = true) => {
+  const clear = (entry: PendingStep) => {
     const entries = pending.get(entry.agent.id)
     if (!entries?.delete(entry)) return
     if (entries.size === 0) pending.delete(entry.agent.id)
     entry.unsubscribe()
-    if (cancel && ![...entries].some(other => other.reservation === entry.reservation)) {
-      manager.cancelSubagentReservation(entry.agent.id, entry.reservation)
-    }
   }
   const identities = installSubagentRouting(ctx, step => {
     const entries = pending.get(step.agent.id) ?? new Set<PendingStep>()
@@ -42,10 +38,8 @@ export function routeSubagentSteps(ctx: Context, manager: GoAccountManager) {
       if (old.agent !== step.agent || old.turn !== step.turn || old.step !== step.step) clear(old)
       else if (old.signal === step.signal) return
     }
-    const reservation = manager.assignSubagentIfUnbound(step.agent.id)
-    if (!reservation) return
     const cancel = () => { clear(entry) }
-    const entry = { ...step, reservation, unsubscribe: () => { step.signal.removeEventListener('abort', cancel) } }
+    const entry = { ...step, unsubscribe: () => { step.signal.removeEventListener('abort', cancel) } }
     entries.add(entry)
     pending.set(step.agent.id, entries)
     step.signal.addEventListener('abort', cancel, { once: true })
@@ -75,24 +69,30 @@ export function routeSubagentSteps(ctx: Context, manager: GoAccountManager) {
         const iterator = modelStep.run(options, () => next()[Symbol.asyncIterator]())
         return {
           next: () => modelStep.run(options, () => iterator.next()),
-          return: () => modelStep.run(options, async () => iterator.return?.() ?? { done: true as const, value: undefined }),
+          return: (value?: unknown) => modelStep.run(options, () => iterator.return
+            ? iterator.return(value) : Promise.resolve({ done: true as const, value })),
+          throw: (error?: unknown) => modelStep.run(options, () => {
+            if (iterator.throw) return iterator.throw(error)
+            return Promise.resolve(iterator.return?.()).then(() => { throw error })
+          }),
         }
       },
     }
   })
 
+  const isModelStep = (options: GenerateOptions): boolean => {
+    const original = modelStep.getStore()
+    return original !== undefined && original.sessionId === options.sessionId && original.signal === options.signal
+      && options.provider === PROVIDER_ID && !options.purpose && !options.signal?.aborted
+  }
   return {
     isFresh: (sessionId: string) => identities.has(sessionId),
-    isModelStep(options: GenerateOptions): boolean {
-      const original = modelStep.getStore()
-      return original !== undefined && original.sessionId === options.sessionId && original.signal === options.signal
-        && options.provider === PROVIDER_ID && !options.purpose && !options.signal?.aborted
-    },
-    confirm(sessionId: string, signal: AbortSignal | undefined) {
-      const entry = [...(pending.get(sessionId) ?? [])].find(candidate => candidate.signal === signal)
-      if (!entry || entry.signal !== signal || !identities.matches(entry.agent)) return undefined
-      clear(entry, false)
-      return manager.confirmSubagentReservation(sessionId, entry.reservation)
+    isModelStep,
+    /** A model step also carrying the verified local-subagent identity for this exact stream. */
+    isSubagentModelStep(options: GenerateOptions): boolean {
+      if (!isModelStep(options)) return false
+      const entry = [...(pending.get(String(options.sessionId)) ?? [])].find(candidate => candidate.signal === options.signal)
+      return entry !== undefined && identities.matches(entry.agent)
     },
   }
 }
@@ -107,21 +107,28 @@ export function installSubagentRouting(ctx: Context, onGoStep?: (step: GoSubagen
     if (!parentSession || parentSession === agent.id || typeof agents?.get !== 'function' || agents.get(agent.id) !== agent) return false
     const parent = agents.get(parentSession)
     if (!parent) return false
-    if (typeof agents.isOwnedBy === 'function') return agents.isOwnedBy(agent.id, parent)
 
     // DSH 0.2.2 creates its descriptor during setup. An ordinary fork can
-    // inherit it, so the projection must point to the child's own event.
+    // inherit it, so the projection must point to the child's own event. When
+    // the host exposes the projection contract it is authoritative; only a
+    // host without it falls back to the older ownership predicate.
     const projections = ctx.get('sessionProjections') as SubagentProjectionReader | undefined
-    try {
-      const identity = projections?.snapshot(agent.session, ['subagent']).values.subagent
-      const seq = identity?.seq
-      return identity?.mode === 'continuable' && typeof seq === 'number' && Number.isSafeInteger(seq) && seq >= 0
-        && typeof agent.session.isOwnSeq === 'function' && agent.session.isOwnSeq(seq as OwnSequence)
-    } catch { return false }
+    if (typeof projections?.snapshot === 'function') {
+      try {
+        const identity = projections.snapshot(agent.session, ['subagent']).values?.subagent
+        const seq = identity?.seq
+        return identity?.mode === 'continuable' && typeof seq === 'number' && Number.isSafeInteger(seq) && seq >= 0
+          && typeof agent.session.isOwnSeq === 'function' && agent.session.isOwnSeq(seq as OwnSequence)
+      } catch { return false }
+    }
+    if (typeof agents.isOwnedBy === 'function') {
+      try { return agents.isOwnedBy(agent.id, parent) } catch { return false }
+    }
+    return false
   }
 
   ctx.on('agent/created', ({ agent, source, signal }) => {
-    if (source === 'startup' && !signal?.aborted && agent.id && agent.session.header.origin === 'subagent') {
+    if (source === 'startup' && !signal?.aborted && agent?.id && agent.session?.header?.origin === 'subagent') {
       // Recheck at the request boundary so a projection that materializes
       // after publication can still participate.
       fresh.set(agent.id, agent)
@@ -136,8 +143,8 @@ export function installSubagentRouting(ctx: Context, onGoStep?: (step: GoSubagen
     const request = await next()
     // Titles and compaction call the LLM without this model-step hook. On
     // 0.2.1 an outer waterfall listener can still change the proposed route.
-    // Confirm a reservation at llm/stream with the AgentLoop request marker
-    // before LlmRuntime projects content or normalizes the request object.
+    // Register only the verified local-subagent model step; account selection
+    // happens synchronously at dispatch, where the pool is read.
     if (request.provider === PROVIDER_ID && !step.signal.aborted
       && fresh.get(step.agent.id) === step.agent && isLocal(step.agent)) onGoStep(step)
     return request

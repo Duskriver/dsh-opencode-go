@@ -7,6 +7,8 @@ export type GoCooldown = { until: number; reason: GoAccountSwitch['reason'] }
 const UNKNOWN: CredentialState = { state: 'unknown' }
 const MAX_TRACKED_REFS = 64
 
+const SEVERITY: Record<GoCooldown['reason'], number> = { 'rate-limit': 1, quota: 2, credential: 3 }
+
 export function credentialFingerprint(key: string): string {
   return createHash('sha256').update(key.trim()).digest('hex')
 }
@@ -15,13 +17,25 @@ export function accountGateway(config: { baseURL: string; freeBaseURL: string },
   return source === 'go' ? assertBaseURL(config.baseURL) : assertBaseURL(config.freeBaseURL, 'freeBaseURL')
 }
 
+/** Merge cooldowns for the same account: the later deadline keeps the higher-severity reason. */
+function mergeCooldown(current: GoCooldown | undefined, next: GoCooldown): GoCooldown {
+  if (current === undefined) return next
+  return {
+    until: Math.max(current.until, next.until),
+    reason: SEVERITY[next.reason] > SEVERITY[current.reason] ? next.reason : current.reason,
+  }
+}
+
 /** Mount-local credential and cooldown state. Free uses a separate instance. */
 export class GoAccountHealth {
   private epoch = 0
   private readonly versions = new Map<string, number>()
   private readonly credentials = new Map<string, CredentialState>()
   private readonly attemptedKeys = new Map<string, string>()
+  /** Go cooldowns keyed by credential fingerprint, shared by every ref using that key. */
   private readonly rejections = new Map<string, Map<string, GoCooldown>>()
+  /** Fallback cooldowns for a ref whose key fingerprint is not known yet. */
+  private readonly unboundRejections = new Map<string, Map<string, GoCooldown>>()
   private roster = new Map<string, string>()
 
   constructor(private readonly source: 'go' | 'free' = 'go') {}
@@ -51,18 +65,41 @@ export class GoAccountHealth {
       this.versions.delete(ref)
       this.credentials.delete(ref)
       this.attemptedKeys.delete(ref)
-      this.rejections.delete(ref)
+      this.unboundRejections.delete(ref)
     }
   }
 
+  /** Fence an older credential read without discarding the last verified state. */
+  invalidate(ref: string): void {
+    this.versions.set(ref, ++this.epoch)
+    this.unboundRejections.delete(ref)
+    this.pruneVersions(ref)
+  }
+
+  /** Drop one ref's cooldown binding; a key shared with other accounts keeps its cooldown. */
   forget(ref: string, credentialChanged = true): void {
     this.versions.set(ref, ++this.epoch)
-    this.rejections.delete(ref)
+    this.unboundRejections.delete(ref)
     if (credentialChanged) {
+      const previous = this.fingerprint(ref)
       this.credentials.delete(ref)
       this.attemptedKeys.delete(ref)
+      if (previous !== undefined) this.release(previous)
+    } else {
+      // A manual selection clears the rejection of the key it points at now.
+      const current = this.fingerprint(ref)
+      if (current !== undefined) this.rejections.delete(current)
     }
     this.pruneVersions(ref)
+  }
+
+  /** Remove a fingerprint's cooldown once no tracked ref still points at it. */
+  private release(fingerprint: string): void {
+    for (const [ref, credential] of this.credentials) {
+      if (ref !== undefined && credential.state === 'configured' && credential.fingerprint === fingerprint) return
+    }
+    for (const candidate of this.attemptedKeys.values()) if (candidate === fingerprint) return
+    this.rejections.delete(fingerprint)
   }
 
   publish(ref: string, version: number, result: { key: string } | 'unavailable' | 'unknown'): void {
@@ -70,8 +107,15 @@ export class GoAccountHealth {
     const previousKey = this.fingerprint(ref)
     const next: CredentialState = typeof result === 'string' ? { state: result } : { state: 'configured', fingerprint: credentialFingerprint(result.key) }
     if (previousKey !== undefined && next.state !== 'unknown'
-      && (next.state !== 'configured' || next.fingerprint !== previousKey)) this.forget(ref)
+      && (next.state !== 'configured' || next.fingerprint !== previousKey)) {
+      this.versions.set(ref, ++this.epoch)
+      this.credentials.delete(ref)
+      this.attemptedKeys.delete(ref)
+      this.unboundRejections.delete(ref)
+      this.release(previousKey)
+    }
     this.credentials.set(ref, next)
+    if (next.state === 'configured') this.adopt(ref, next.fingerprint)
   }
 
   private fingerprint(ref: string): string | undefined {
@@ -79,8 +123,25 @@ export class GoAccountHealth {
     return credential?.state === 'configured' ? credential.fingerprint : this.attemptedKeys.get(ref)
   }
 
+  /** Move fallback cooldowns onto the fingerprint once the key becomes known. */
+  private adopt(ref: string, fingerprint: string): void {
+    const pending = this.unboundRejections.get(ref)
+    if (pending === undefined) return
+    this.unboundRejections.delete(ref)
+    const now = Date.now()
+    const gateways = this.rejections.get(fingerprint) ?? new Map<string, GoCooldown>()
+    for (const [gateway, cooldown] of pending) {
+      if (cooldown.until <= now) continue
+      const existing = gateways.get(gateway)
+      gateways.set(gateway, mergeCooldown(existing && existing.until > now ? existing : undefined, cooldown))
+    }
+    if (gateways.size > 0) this.rejections.set(fingerprint, gateways)
+  }
+
   noteAttemptKey(ref: string, version: number, fingerprint: string): void {
-    if (this.versions.get(ref) === version) this.attemptedKeys.set(ref, fingerprint)
+    if (this.versions.get(ref) !== version) return
+    this.attemptedKeys.set(ref, fingerprint)
+    this.adopt(ref, fingerprint)
   }
 
   credentialState(ref: string): CredentialState['state'] {
@@ -124,27 +185,46 @@ export class GoAccountHealth {
   }
 
   cooldown(ref: string, gateway: string, now = Date.now(), fingerprint = this.fingerprint(ref)): GoCooldown | undefined {
-    let cooldown = this.rejections.get(ref)?.get(gateway)
     const key = this.source === 'go' ? fingerprint : undefined
-    if (key !== undefined) {
-      for (const [other, gateways] of this.rejections) {
-        const rejection = gateways.get(gateway)
-        if (this.fingerprint(other) === key && rejection && rejection.until > (cooldown?.until ?? 0)) cooldown = rejection
-      }
-    }
-    return cooldown && cooldown.until > now ? cooldown : undefined
+    const bound = key === undefined ? undefined : this.rejections.get(key)?.get(gateway)
+    const pending = this.unboundRejections.get(ref)?.get(gateway)
+    const active = (value: GoCooldown | undefined): GoCooldown | undefined =>
+      value !== undefined && value.until > now ? value : undefined
+    const current = active(bound)
+    const fallback = active(pending)
+    return current === undefined ? fallback : fallback === undefined ? current : mergeCooldown(current, fallback)
   }
 
   remember(ref: string, version: number, gateway: string, ttlMs: number, reason: GoCooldown['reason']): void {
     if (this.versions.get(ref) !== version) return
     const now = Date.now()
-    for (const [other, gateways] of this.rejections) {
-      for (const [url, { until }] of gateways) if (now >= until) gateways.delete(url)
-      if (gateways.size === 0) this.rejections.delete(other)
+    this.pruneExpired(now)
+    const next = { until: now + ttlMs, reason }
+    if (this.source === 'free') {
+      const gateways = this.unboundRejections.get(ref) ?? new Map<string, GoCooldown>()
+      gateways.set(gateway, next)
+      this.unboundRejections.set(ref, gateways)
+      return
     }
-    const gateways = this.rejections.get(ref) ?? new Map<string, GoCooldown>()
-    const until = now + ttlMs
-    if (this.source === 'free' || until >= (gateways.get(gateway)?.until ?? 0)) gateways.set(gateway, { until, reason })
-    this.rejections.set(ref, gateways)
+    const fingerprint = this.fingerprint(ref)
+    if (fingerprint === undefined) {
+      const gateways = this.unboundRejections.get(ref) ?? new Map<string, GoCooldown>()
+      gateways.set(gateway, mergeCooldown(gateways.get(gateway), next))
+      this.unboundRejections.set(ref, gateways)
+      return
+    }
+    this.adopt(ref, fingerprint)
+    const gateways = this.rejections.get(fingerprint) ?? new Map<string, GoCooldown>()
+    gateways.set(gateway, mergeCooldown(gateways.get(gateway), next))
+    this.rejections.set(fingerprint, gateways)
+  }
+
+  private pruneExpired(now: number): void {
+    for (const records of [this.rejections, this.unboundRejections]) {
+      for (const [key, gateways] of records) {
+        for (const [url, { until }] of gateways) if (now >= until) gateways.delete(url)
+        if (gateways.size === 0) records.delete(key)
+      }
+    }
   }
 }

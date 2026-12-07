@@ -61,6 +61,7 @@ import {
 import { createHash, randomUUID } from 'node:crypto'
 import {
   accountFallback,
+  DEFAULT_RATE_LIMIT_KEY_TTL_MS,
   gatewayKeyRejectionTtlMs,
   type GoSessionRoute,
 } from './accounts.ts'
@@ -181,8 +182,27 @@ function hasGoOutput(chunk: Exclude<StreamChunk, { type: 'usage' | 'finish' }>):
 
 function cooldownFailure(cooldown: GoCooldown): LlmError {
   const code = cooldown.reason === 'rate-limit' ? 'RATE_LIMIT' : cooldown.reason === 'quota' ? 'QUOTA' : 'INVALID_CREDENTIAL'
-  return new LlmError('OpenCode Go credential is cooling down', code, cooldown.reason === 'rate-limit'
+  const message = cooldown.reason === 'rate-limit' ? 'OpenCode Go account was rate limited and is cooling down'
+    : cooldown.reason === 'quota' ? 'OpenCode Go account quota is exhausted and cooling down'
+      : 'OpenCode Go credential was rejected and is cooling down'
+  return new LlmError(message, code, cooldown.reason === 'rate-limit'
     ? { providerRetryAfterMs: Math.max(1, cooldown.until - Date.now()) } : undefined)
+}
+
+function failureRank(code: string | undefined): number {
+  switch (code) {
+    case 'RATE_LIMIT': return 4
+    case 'QUOTA': return 3
+    case 'AUTH':
+    case 'INVALID_CREDENTIAL': return 2
+    case 'MISSING_CREDENTIAL': return 1
+    default: return 0
+  }
+}
+
+function cooldownRank(cooldown: GoCooldown): number {
+  return failureRank(cooldown.reason === 'rate-limit' ? 'RATE_LIMIT'
+    : cooldown.reason === 'quota' ? 'QUOTA' : 'INVALID_CREDENTIAL')
 }
 
 function assertGoNetwork(snapshot: OpencodeGoConfig, current: OpencodeGoConfig): void {
@@ -870,7 +890,25 @@ export class OpencodeGoAdapter extends LlmAdapter {
     const attemptedKeys = new Set<string>()
     const skips = new Map<string, AccountSkip>()
     let trace: { fromRef: string; reason: GoAccountSwitch['reason'] } | undefined
-    let lastFailure: { chunk: Finish; usage: Usage | undefined } | { error: unknown } | undefined
+    let lastFailure: { chunk: Finish; usage: Usage | undefined; retryUntil?: number } | { error: unknown; retryUntil?: number } | undefined
+    const failureOf = (entry: typeof lastFailure): LlmError['failure'] | undefined => {
+      if (entry === undefined) return undefined
+      if ('error' in entry) return entry.error instanceof LlmError ? entry.error.failure : undefined
+      return entry.chunk.reason.kind === 'error' ? entry.chunk.reason.failure : undefined
+    }
+    const retryUntilOf = (failure: LlmError['failure'] | undefined): number | undefined =>
+      failure?.code === 'RATE_LIMIT'
+        ? Date.now() + (gatewayKeyRejectionTtlMs(failure) ?? DEFAULT_RATE_LIMIT_KEY_TTL_MS) : undefined
+    const rememberFailure = (entry: NonNullable<typeof lastFailure>): void => {
+      if (lastFailure === undefined) { lastFailure = entry; return }
+      const nextRank = failureRank(failureOf(entry)?.code)
+      const currentRank = failureRank(failureOf(lastFailure)?.code)
+      if (nextRank > currentRank) { lastFailure = entry; return }
+      // Equal retryable rate limits keep the earlier deadline; a later retry
+      // must not turn a short wait into a long one.
+      if (nextRank === currentRank && nextRank === failureRank('RATE_LIMIT')
+        && (entry.retryUntil ?? Infinity) < (lastFailure.retryUntil ?? Infinity)) lastFailure = entry
+    }
 
     const check = (ref: string, version?: number, fingerprint?: string): void => {
       options.signal?.throwIfAborted()
@@ -897,8 +935,10 @@ export class OpencodeGoAdapter extends LlmAdapter {
     // A verified first step reserved the pool while none of its authorized
     // accounts was healthy. Return the pool's cooldown facts before dispatch.
     if (preferred === undefined) {
+      const now = Date.now()
       for (const ref of pool) {
-        const cooldown = this.accountHealth.cooldown(ref, gateway)
+        const cooldown = this.accountHealth.cooldown(ref, gateway, now)
+          ?? session?.cooldowns?.find(entry => entry.ref === ref)?.cooldown
         skips.set(ref, cooldown ? { cooldown } : 'missing')
       }
     }
@@ -964,7 +1004,7 @@ export class OpencodeGoAdapter extends LlmAdapter {
           }
           if (chunk.type === 'finish') {
             if (chunk.reason.kind === 'error' && reject(chunk.reason.failure)) {
-              lastFailure = { chunk, usage }
+              rememberFailure({ chunk, usage, retryUntil: retryUntilOf(chunk.reason.failure) })
               retry = true
               break
             }
@@ -997,26 +1037,38 @@ export class OpencodeGoAdapter extends LlmAdapter {
           if (usage) yield usage
           throw error
         }
-        if (error.code === 'MISSING_CREDENTIAL' || error.code === 'INVALID_CREDENTIAL') lastFailure ??= { error }
-        else lastFailure = { error }
+        rememberFailure({ error, retryUntil: retryUntilOf(error.failure) })
       }
     }
     options.signal?.throwIfAborted()
-    if (lastFailure) {
-      if ('error' in lastFailure) throw lastFailure.error
-      if (lastFailure.usage) yield lastFailure.usage
-      yield lastFailure.chunk
-      return
-    }
     const cooldowns = [...skips.values()].flatMap(skip => typeof skip === 'object' ? [skip.cooldown] : [])
-    const earliest = cooldowns.reduce<GoCooldown | undefined>((first, next) => !first || next.until < first.until ? next : first, undefined)
-    const primary = preferred === undefined ? undefined : skips.get(preferred)
-    if (earliest && ![...skips.values()].includes('missing') && cooldowns.every(cooldown => cooldown.reason === 'rate-limit')) throw cooldownFailure(earliest)
-    if (primary && typeof primary === 'object') throw cooldownFailure(primary.cooldown)
-    if (earliest && primary !== 'missing') throw cooldownFailure(earliest)
-    throw new LlmError(session?.primaryRemoved && !routeConfig.autoSwitch
-      ? 'The session account was removed; select an OpenCode Go account'
-      : 'OpenCode Go has no usable credential for this request', 'MISSING_CREDENTIAL')
+    // Among skipped candidates, severity wins first and the earlier deadline
+    // breaks a tie; `until` alone must not let a credential cooldown outrank
+    // an exhausted quota.
+    const bestSkip = cooldowns.reduce<GoCooldown | undefined>((best, next) => {
+      if (best === undefined) return next
+      const rank = cooldownRank(next) - cooldownRank(best)
+      return rank > 0 || (rank === 0 && next.until < best.until) ? next : best
+    }, undefined)
+    if (lastFailure === undefined) {
+      if (bestSkip) throw cooldownFailure(bestSkip)
+      throw new LlmError(session?.primaryRemoved && !routeConfig.autoSwitch
+        ? 'The session account was removed; select an OpenCode Go account'
+        : 'OpenCode Go has no usable credential for this request', 'MISSING_CREDENTIAL')
+    }
+    const lastCode = failureOf(lastFailure)?.code
+    const lastRank = failureRank(lastCode)
+    if (bestSkip) {
+      const skipRank = cooldownRank(bestSkip)
+      if (skipRank > lastRank) throw cooldownFailure(bestSkip)
+      // Two retryable rate limits keep the earlier deadline even when one came
+      // from a failed attempt and the other from a skipped cooldown.
+      if (skipRank === lastRank && lastCode === 'RATE_LIMIT'
+        && bestSkip.until < (lastFailure.retryUntil ?? Infinity)) throw cooldownFailure(bestSkip)
+    }
+    if ('error' in lastFailure) throw lastFailure.error
+    if (lastFailure.usage) yield lastFailure.usage
+    yield lastFailure.chunk
   }
 
   /** Free keeps its own saved-key and public fallback policy. */

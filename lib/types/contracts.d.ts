@@ -8,6 +8,10 @@ export declare const DISPLAY_NAME = "DSH OpenCode Go";
 export declare const FREE_PROVIDER_ID = "dsh-opencode-free";
 export declare const FREE_DISPLAY_NAME = "DSH OpenCode Free";
 export type ModelSource = 'go' | 'free';
+/** Printable ASCII excluding space: the characters HTTP headers carry verbatim. */
+export declare const LEGAL_API_KEY: RegExp;
+/** Trim and validate a credential for storage, request headers and pool health. */
+export declare function isLegalApiKey(raw: string): boolean;
 /** Go keeps its legacy keys; Free owns a separate settings namespace. */
 export declare function modelSettingsKey(model: {
     id: string;
