@@ -1015,14 +1015,15 @@ describe("account cards, quota rows and ordering", () => {
     fixture.controller.dispose()
   })
 
-  it('carries the automatic-fallback hint as the switch description, behind its mark', () => {
+  it('carries the automatic-fallback hint behind its mark without a duplicate title', () => {
     const fixture = setup()
     const props = { state: fixture.controller.accountState(), actions: fixture.actions, writable: true, t }
     render(<AccountsCard {...props} />)
     // The card ships folded; the fallback switch is one disclosure away.
     fireEvent.click(screen.getByRole('button', { name: new RegExp(en.accountsTitle) }))
-    expect(screen.getByRole('switch', { name: en.accountAutoSwitch }).getAttribute('title')).toBe(en.accountAutoSwitchHint)
+    expect(screen.getByRole('switch', { name: en.accountAutoSwitch }).getAttribute('title')).toBeNull()
     expect(screen.queryByText(en.accountAutoSwitchHint)).toBeNull()
+    expect(screen.getByRole('button', { name: en.accountAutoSwitchHint })).toBeTruthy()
     fixture.controller.dispose()
   })
 

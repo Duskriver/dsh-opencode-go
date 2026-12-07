@@ -211,7 +211,6 @@ export function SettingsModelsEntry(props: {
       ref={entry}
       type="button"
       className={css.entry}
-      title={copy.hint}
       onClick={() => { setUnavailable(!openSettingsSection(props.resolveSectionLabel())) }}
     >
       <span className={css.text}>

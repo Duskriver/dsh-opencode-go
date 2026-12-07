@@ -210,7 +210,9 @@ export function AnalyticsDashboard(props: AnalyticsDashboardProps) {
     {report ? <Kpis report={report} t={t} locale={locale} /> : null}
     {quota?.ref === accountRef ? <QuotaStrip quota={quota.value} t={t} locale={locale} /> : quotaFailed ? <p className={css.quotaUnavailable}>{t('analyticsQuotaFailed')}</p> : null}
     {report ? <>
-      {report.totals.requests === '0' ? <div className={css.empty}><Icon name="chart" /><p>{t('analyticsEmpty')}</p></div> : null}<Trend key={key} days={report.byDay} t={t} locale={locale} /><Models key={`${key}:models`} rows={report.byModel} totals={report.totals} t={t} locale={locale} /></> : null}
+      {report.totals.requests === '0'
+        ? <div className={css.empty}><Icon name="chart" /><p>{t('analyticsEmpty')}</p></div>
+        : <><Trend key={key} days={report.byDay} t={t} locale={locale} /><Models key={`${key}:models`} rows={report.byModel} totals={report.totals} t={t} locale={locale} /></>}</> : null}
     <footer className={css.footer}><span>{t('analyticsKicker')} · {t('analyticsLagHint')}</span><span>{t('analyticsAmountHint')}</span></footer>
   </div>
 }
@@ -292,7 +294,7 @@ function Trend({ days, t, locale }: { days: AnalyticsDayRow[]; t: AnalyticsTrans
           const value = dayValues[index] ?? 0n
           const valueStr = String(value)
           return <button type="button" key={day.day} ref={node => { buttons.current[index] = node }} className={css.dayBar} data-day={day.day} data-selected={selected?.day === day.day || undefined} aria-pressed={pinned === index} tabIndex={index === (active ?? pinned ?? days.length - 1) ? 0 : -1}
-            aria-label={dayLabels[index]} onPointerEnter={() => { setActive(index) }} onFocus={() => { setActive(index) }} onKeyDown={event => { keyboard(event, index) }} onClick={() => { setPinned(pinned === index ? null : index); setActive(index) }}>
+            aria-label={dayLabels[index]} onPointerEnter={() => { setActive(index) }} onFocus={() => { setActive(index) }} onBlur={() => { setActive(pinned) }} onKeyDown={event => { keyboard(event, index) }} onClick={() => { setPinned(pinned === index ? null : index); setActive(index) }}>
             <span className={css.barStack} style={{ height: `${Math.max(value === 0n ? 0 : 0.6, percent(valueStr, String(maximum)))}%` }}>
               {mode === 'requests' ? <i data-part="requests" style={{ flex: 1 }} />
                 : mode === 'costMicroCents' ? <i data-part="costMicroCents" style={{ flex: 1 }} />
@@ -380,9 +382,14 @@ function Models({ rows, totals, t, locale }: { rows: AnalyticsModelRow[]; totals
           {sortedRows.map(row => {
             const rowKey = JSON.stringify([row.provider, row.model])
             const active = highlightedKey === rowKey
-            return <tr key={rowKey} data-highlighted={active ? 'true' : undefined}
+            return <tr key={rowKey} data-highlighted={active ? 'true' : undefined} tabIndex={0}
               ref={node => { if (node) rowRefs.current.set(rowKey, node); else rowRefs.current.delete(rowKey) }}
-              onClick={() => { setHighlightedKey(current => current === rowKey ? null : rowKey) }}>
+              onClick={() => { setHighlightedKey(current => current === rowKey ? null : rowKey) }}
+              onKeyDown={event => {
+                if (event.key !== 'Enter' && event.key !== ' ') return
+                event.preventDefault()
+                setHighlightedKey(current => current === rowKey ? null : rowKey)
+              }}>
               <th scope="row" className={css.stickyCol}><strong>{row.model}</strong><small>{row.provider}</small></th>
               {fields.map(([field]) => {
                 if (field === 'cacheHitRate') {

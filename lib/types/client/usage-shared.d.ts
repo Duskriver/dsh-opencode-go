@@ -67,10 +67,19 @@ export interface QuotaPollState {
 export declare function useQuotaPolling(readUsage: (force?: boolean) => Promise<GoUsage>, retainPreviousOnError: boolean): QuotaPollState;
 /** Panel timestamps keep the date and minutes: seconds only add noise at this size. */
 export declare function panelDateTime(value: string | number, locale?: string): string;
+/**
+ * The footer timestamp in a 320px popover only has room for the clock. The full
+ * date stays available through the title tooltip, so the minutes never truncate.
+ */
+export declare function panelClock(value: string | number, locale?: string): string;
+/** Compact countdown for a quota reset, matching the overview's own wording. */
+export declare function resetCountdown(resetsAt: string, t: (key: string, params?: Record<string, unknown>) => string): string;
 /** Clamp quota percentage into [0, 100] for SVG arcs and progress elements. */
 export declare function clampPercent(value: number): number;
 /** Semantic severity tone for rings, fills and bars. */
 export declare function windowTone(window: UsageWindow): 'normal' | 'high' | 'limited';
+/** The most severe tone across every visible window, for one status dot. */
+export declare function worstTone(...windows: (UsageWindow | undefined)[]): 'normal' | 'high' | 'limited';
 /** Bars turn amber near the limit and red once the window is exhausted. */
 export declare function usageLevel(window: UsageWindow): string | undefined;
 export declare function formatTranslated(t: (key: string, params?: Record<string, unknown>) => string, key: string, params: Record<string, unknown>): string;

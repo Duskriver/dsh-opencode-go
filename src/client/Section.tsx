@@ -622,7 +622,7 @@ export function AccountsCard({ state, actions, writable, t, locale, fallbackPlan
                 <h3 className={css.accountPolicyTitle}>{t('accountPoliciesFailover')}</h3>
                 <HintMark hint={t('accountAutoSwitchHint')} />
               </div>
-              <Switch checked={state.autoSwitch} disabled={disabled} label={t('accountAutoSwitch')} title={t('accountAutoSwitchHint')}
+              <Switch checked={state.autoSwitch} disabled={disabled} label={t('accountAutoSwitch')}
                 onChange={next => { void actions.setAutoSwitch(next) }} />
             </div>
             <p className={css.accountPolicyDesc}>{t('accountPoliciesFailoverDesc')}</p>
@@ -1233,14 +1233,10 @@ function PriceDetails({ price, t, locale }: { price: GoModelPrice | undefined; t
   </>
 }
 
-/** How long typing must pause before a capacity field commits itself. */
-const CAPACITY_COMMIT_DELAY_MS = 700
-
 /**
- * One numeric capacity, written as soon as the value settles: on blur, on Enter,
- * or after a short pause in typing. The input keeps its own text so a write
- * round-trip never rewrites the digits under the reader, and text the schema
- * refuses stays in the field, marked invalid, without being committed.
+ * One numeric capacity, written on blur or Enter. A typing pause must not commit:
+ * a reader who stops to check the catalog default would otherwise have half a
+ * number written for them.
  */
 function Capacity({ model, field, limit, disabled, t, locale, onChange }: {
   model: GoModel
@@ -1301,13 +1297,7 @@ function Capacity({ model, field, limit, disabled, t, locale, onChange }: {
     onChange(modelSettingsKey(model), field, value)
     flashSaved()
   }
-  // A pause in typing is a commit too: nothing else on this card blurs the field
-  // for the reader, and the value must land without a Save gesture.
-  useEffect(() => {
-    if (!editing) return
-    const timer = setTimeout(commit, CAPACITY_COMMIT_DELAY_MS)
-    return () => { clearTimeout(timer) }
-  }, [editing, text])
+  // The value lands on blur or Enter only; see the comment on Capacity.
   return <div className={css.stat}>
     <div className={css.statLabelRow}>
       <label className={css.statLabel} htmlFor={id}>{t(field === 'contextWindow' ? 'limitsContext' : 'limitsOutput')}</label>
@@ -1783,6 +1773,33 @@ export function AppearanceSettings({ state, t, disabled, saving, onEdit, resetFi
               <span id={`${styleId}-label`} className={css.rowTitle}>{t('usagePillStyleLabel')}</span>
             </legend>
             <p id={`${styleId}-hint`} className={css.appearanceHint}>{t('usagePillStylePreviewHint')}</p>
+            {/* The live sandbox is a preview of the current choice, not a sixth
+                radio option: it sits above the grid as a full-width bar. */}
+            <div className={css.appearanceSandbox} style={themeStyle(tokens)} aria-hidden="true" data-appearance-sandbox="">
+              <span className={css.sandboxHead}>
+                <span className={css.sandboxTitle}>{t('appearanceSandboxTitle')}</span>
+                <span className={css.sandboxTag}>{t(`usagePillStyle_${selectedStyle}`)}</span>
+              </span>
+              <div className={css.sandboxRows}>
+                <div className={css.sandboxRow}>
+                  <span className={css.sandboxLabel}>{t('appearanceSandboxNormal')}</span>
+                  <UsageTriggerPreview style={selectedStyle} border={borderEnabled}
+                    rollingShort={t('usageRollingShort')} weekShort={t('usageWeekShort')}
+                    accountName={t('appearanceSandboxAccount')}
+                    className={css.appearanceSample} />
+                </div>
+                <div className={css.sandboxRow}>
+                  <span className={css.sandboxLabel}>{t('appearanceSandboxAlert')}</span>
+                  <UsageTriggerPreview style={selectedStyle} border={borderEnabled}
+                    rolling={SANDBOX_ALERT_WINDOWS.rolling}
+                    weekly={SANDBOX_ALERT_WINDOWS.weekly}
+                    monthly={SANDBOX_ALERT_WINDOWS.monthly}
+                    rollingShort={t('usageRollingShort')} weekShort={t('usageWeekShort')}
+                    monthShort={t('usageMonthShort')}
+                    className={css.appearanceSample} />
+                </div>
+              </div>
+            </div>
             <div className={css.appearancePillGrid}>
               {USAGE_PILL_STYLES.map(value => {
                 const legend = value === 'concentric' ? t('usagePillLegendConcentric')
@@ -1803,31 +1820,6 @@ export function AppearanceSettings({ state, t, disabled, saving, onEdit, resetFi
                   </span>
                 </label>
               })}
-              <div className={css.appearanceSandbox} style={themeStyle(tokens)} aria-hidden="true" data-appearance-sandbox="">
-                <span className={css.sandboxHead}>
-                  <span className={css.sandboxTitle}>{t('appearanceSandboxTitle')}</span>
-                  <span className={css.sandboxTag}>{t(`usagePillStyle_${selectedStyle}`)}</span>
-                </span>
-                <div className={css.sandboxRows}>
-                  <div className={css.sandboxRow}>
-                    <span className={css.sandboxLabel}>{t('appearanceSandboxNormal')}</span>
-                    <UsageTriggerPreview style={selectedStyle} border={borderEnabled}
-                      rollingShort={t('usageRollingShort')} weekShort={t('usageWeekShort')}
-                      accountName={t('appearanceSandboxAccount')}
-                      className={css.appearanceSample} />
-                  </div>
-                  <div className={css.sandboxRow}>
-                    <span className={css.sandboxLabel}>{t('appearanceSandboxAlert')}</span>
-                    <UsageTriggerPreview style={selectedStyle} border={borderEnabled}
-                      rolling={SANDBOX_ALERT_WINDOWS.rolling}
-                      weekly={SANDBOX_ALERT_WINDOWS.weekly}
-                      monthly={SANDBOX_ALERT_WINDOWS.monthly}
-                      rollingShort={t('usageRollingShort')} weekShort={t('usageWeekShort')}
-                      monthShort={t('usageMonthShort')}
-                      className={css.appearanceSample} />
-                  </div>
-                </div>
-              </div>
             </div>
             {state.usagePillStyle.invalid
               ? <p id={`${styleId}-error`} className={css.rowInvalid} role="alert">{t('invalidValue')}</p> : null}
@@ -1840,7 +1832,7 @@ export function AppearanceSettings({ state, t, disabled, saving, onEdit, resetFi
               <p className={css.settingDesc}>{t('usagePillBorderSummary')}</p>
             </div>
             <Switch checked={borderEnabled} label={t('usagePillBorderLabel')}
-              title={t('usagePillBorderSummary')} disabled={locked}
+              disabled={locked}
               onChange={next => { onEdit('usagePillBorder', String(next)) }} />
           </div>
         </div>
@@ -1855,7 +1847,7 @@ export function AppearanceSettings({ state, t, disabled, saving, onEdit, resetFi
             <p className={css.settingDesc}>{t('showSidebarQuotaSummary')}</p>
           </div>
           <Switch checked={state.showSidebarQuota.text === 'true'} label={t('showSidebarQuotaLabel')}
-            title={t('showSidebarQuotaSummary')} disabled={locked}
+            disabled={locked}
             onChange={next => { onEdit('showSidebarQuota', String(next)) }} />
         </div>
         <div className={css.appearanceToggle}>
@@ -1868,7 +1860,7 @@ export function AppearanceSettings({ state, t, disabled, saving, onEdit, resetFi
           </div>
           <Switch checked={(state.showModelMultiplier?.text ?? String(DEFAULT_SHOW_MODEL_MULTIPLIER)) !== 'false'}
             label={t('showModelMultiplierLabel')}
-            title={t('showModelMultiplierSummary')} disabled={locked}
+            disabled={locked}
             onChange={next => { onEdit('showModelMultiplier', String(next)) }} />
         </div>
       </div>
@@ -2500,13 +2492,16 @@ function Loaded(props: {
     fallbackPlan={fallbackPlan} t={t} locale={props.locale} />
   // Only Advanced keeps a draft: appearance writes as soon as it changes, so
   // its tab must not claim pending edits (the models mark reports its listing).
+  // The mark also covers the unsaved draft, not just saved overrides, so leaving
+  // the tab no longer hides the fact that something still waits for Save.
   const advancedOverridden = ADVANCED_FIELDS.some(field => state[field].overridden)
+  const advancedMarked = state.dirty || advancedOverridden
   const modelsIssue = state.pickerFailed || state.models.status === 'failed' || state.models.status === 'ready' && state.models.stale
   const tabs: { id: SettingsTab; label: string; mark?: 'override' | 'issue' }[] = [
     { id: 'overview', label: t('settingsTabOverview') },
     { id: 'models', label: t('settingsTabModels'), mark: modelsIssue ? 'issue' : undefined },
     { id: 'appearance', label: t('settingsTabAppearance') },
-    { id: 'advanced', label: t('settingsTabAdvanced'), mark: advancedOverridden ? 'override' : undefined },
+    { id: 'advanced', label: t('settingsTabAdvanced'), mark: advancedMarked ? 'override' : undefined },
   ]
   return (
     <div className={css.page} style={themeStyle(tokens)}>
@@ -2541,7 +2536,7 @@ function Loaded(props: {
           }}>
           {item.label}
           {item.mark ? <span className={css.tabMark} data-tone={item.mark}
-            title={t(item.mark === 'issue' ? 'tabIssue' : 'overridden')} aria-hidden="true" /> : null}
+            title={t(item.mark === 'issue' ? 'tabIssue' : state.dirty ? 'tabUnsaved' : 'overridden')} aria-hidden="true" /> : null}
         </button>)}
       </div>
       {tab === 'overview' ? <div className={css.tabPanel} role="tabpanel" id="opencode-go-panel-overview" aria-labelledby="opencode-go-tab-overview">
@@ -2555,7 +2550,6 @@ function Loaded(props: {
           <Switch
             checked={state.enabled}
             label={t('enabledLabel')}
-            title={enabledSummary}
             // The settings document being read-only is what locks the switch;
             // the credential's own writability is unrelated to this field.
             disabled={disabled || state.saving || state.pickerSaving}
@@ -2573,7 +2567,6 @@ function Loaded(props: {
           <Switch
             checked={state.freeEnabled.text === 'true'}
             label={t('freeEnabledLabel')}
-            title={t('freeEnabledSummary')}
             disabled={disabled || state.saving}
             onChange={next => { props.edit('freeEnabled', String(next)) }}
           />
@@ -2592,7 +2585,6 @@ function Loaded(props: {
           <Switch
             checked={state.sidebarEntry}
             label={t('sidebarEntryLabel')}
-            title={t('sidebarEntrySummary')}
             disabled={disabled || state.saving || state.pickerSaving}
             onChange={props.setSidebarEntry}
           />

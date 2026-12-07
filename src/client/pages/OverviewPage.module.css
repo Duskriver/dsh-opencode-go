@@ -18,15 +18,15 @@
   box-shadow: var(--go-tile-shadow);
 }
 
-.kpiLabel { color: var(--go-muted); font-size: 11.5px; line-height: 1.5; }
+.kpiLabel { color: var(--go-muted); font-size: var(--go-fs-xs); line-height: 1.5; }
 
 /* Tabular figures keep the four cards aligned while the numbers tick over. */
 .kpiValue {
   margin-top: 6px;
   font-family: var(--go-number-font);
-  font-size: 24px;
+  font-size: var(--go-fs-xl);
   line-height: 30px;
-  font-weight: 640;
+  font-weight: 600;
   letter-spacing: -0.4px;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
@@ -34,19 +34,19 @@
   text-overflow: ellipsis;
 }
 
-.kpiUnit { margin-left: 2px; font-style: normal; font-size: 13px; font-weight: 500; color: var(--go-muted); }
+.kpiUnit { margin-left: 2px; font-style: normal; font-size: var(--go-fs-sm); font-weight: 500; color: var(--go-muted); }
 
 .kpiFoot {
   margin-top: 5px;
   color: var(--go-muted-soft);
-  font-size: 11px;
+  font-size: var(--go-fs-2xs);
   line-height: 1.5;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 
-.note { margin: 12px 0 0; color: var(--go-muted); font-size: 12px; line-height: 1.6; }
+.note { margin: 12px 0 0; color: var(--go-muted); font-size: var(--go-fs-xs); line-height: 1.6; }
 
 /* 1.45fr keeps the quota bars readable while the two-card provider/workspace stack matches height. */
 .mainGrid {
@@ -73,8 +73,8 @@
 
 .cardHead { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 12px; }
 .cardHeadActions { display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; }
-.cardTitle { margin: 0; font-size: 13.5px; line-height: 20px; font-weight: 600; color: var(--go-text); }
-.cardSub { margin: 2px 0 0; color: var(--go-muted-soft); font-size: 11.5px; line-height: 1.5; }
+.cardTitle { margin: 0; font-size: var(--go-fs-sm); line-height: 20px; font-weight: 600; color: var(--go-text); }
+.cardSub { margin: 2px 0 0; color: var(--go-muted-soft); font-size: var(--go-fs-xs); line-height: 1.5; }
 
 .accountSelect {
   height: 28px;
@@ -85,7 +85,7 @@
   background: var(--go-surface-sunken);
   color: var(--go-text);
   font: inherit;
-  font-size: 12px;
+  font-size: var(--go-fs-xs);
   cursor: pointer;
 }
 .accountSelect:focus-visible { outline: var(--go-focus-width) solid var(--go-accent); outline-offset: 2px; }
@@ -104,7 +104,7 @@
   border-radius: var(--go-radius-control);
   background: color-mix(in srgb, var(--go-accent) 14%, var(--go-surface-2));
   color: var(--go-accent);
-  font-size: 13px;
+  font-size: var(--go-fs-sm);
   font-weight: 700;
 }
 
@@ -115,12 +115,12 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: 14px;
+  font-size: var(--go-fs-md);
   font-weight: 600;
   line-height: 20px;
   color: var(--go-text);
 }
-.accountMeta { color: var(--go-muted); font-size: 11.5px; line-height: 1.5; overflow-wrap: anywhere; }
+.accountMeta { color: var(--go-muted); font-size: var(--go-fs-xs); line-height: 1.5; overflow-wrap: anywhere; }
 
 /* 0-account cold-start onboarding card inside Current account. */
 .onboard {
@@ -132,8 +132,8 @@
   border-radius: var(--go-radius-control);
   background: var(--go-surface-sunken);
 }
-.onboardTitle { margin: 0; font-size: 13.5px; font-weight: 600; color: var(--go-text); }
-.onboardSub { margin: 0; font-size: 12px; line-height: 1.5; color: var(--go-muted); }
+.onboardTitle { margin: 0; font-size: var(--go-fs-sm); font-weight: 600; color: var(--go-text); }
+.onboardSub { margin: 0; font-size: var(--go-fs-xs); line-height: 1.5; color: var(--go-muted); }
 .onboardSteps {
   margin: 2px 0 0;
   padding: 0;
@@ -141,7 +141,7 @@
   display: flex;
   flex-direction: column;
   gap: 6px;
-  font-size: 12px;
+  font-size: var(--go-fs-xs);
   line-height: 1.45;
   color: var(--go-text);
 }
@@ -157,19 +157,19 @@
   background: var(--go-accent-soft);
   color: var(--go-accent);
   font-family: var(--go-number-font);
-  font-size: 11px;
+  font-size: var(--go-fs-2xs);
   font-weight: 600;
 }
 .onboardActions { margin-top: 4px; }
 
 .quotas { display: flex; flex-direction: column; gap: 13px; margin-top: 14px; }
-.quotaMeta { display: flex; align-items: baseline; gap: 10px; margin-bottom: 6px; font-size: 12px; }
+.quotaMeta { display: flex; align-items: baseline; gap: 10px; margin-bottom: 6px; font-size: var(--go-fs-xs); }
 .quotaName { font-weight: 550; color: var(--go-text); }
 .quotaReset {
   flex: 1;
   min-width: 0;
   color: var(--go-muted-soft);
-  font-size: 11px;
+  font-size: var(--go-fs-2xs);
   line-height: 1.5;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -204,7 +204,7 @@
   border: 1px solid var(--go-border-subtle);
   border-radius: var(--go-radius-option);
   background: var(--go-surface-sunken);
-  font-size: 11.5px;
+  font-size: var(--go-fs-xs);
 }
 .fallbackLabel { flex: none; color: var(--go-muted); }
 .fallbackValue { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--go-text); text-align: right; }
@@ -214,26 +214,26 @@
 .switchRow { display: flex; align-items: flex-start; gap: 12px; }
 .switchText { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
 .switchTitleRow { display: inline-flex; align-items: center; gap: 6px; }
-.switchTitle { font-size: 12.5px; font-weight: 550; line-height: 1.5; color: var(--go-text); }
-.switchHint { color: var(--go-muted-soft); font-size: 11.5px; line-height: 1.5; }
-.switchRow + .switchRow { margin-top: 9px; padding-top: 9px; border-top: 0.5px solid var(--go-border-subtle); }
+.switchTitle { font-size: var(--go-fs-xs); font-weight: 550; line-height: 1.5; color: var(--go-text); }
+.switchHint { color: var(--go-muted-soft); font-size: var(--go-fs-xs); line-height: 1.5; }
+.switchRow + .switchRow { margin-top: 9px; padding-top: 9px; border-top: 1px solid var(--go-border-subtle); }
 
-.failed { margin: 8px 0 0; color: var(--go-danger); font-size: 12px; line-height: 1.5; }
+.failed { margin: 8px 0 0; color: var(--go-danger); font-size: var(--go-fs-xs); line-height: 1.5; }
 
 .cardActions { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
 .mainGrid > .card .cardActions,
 .stack > .card:last-child .cardActions { margin-top: auto; padding-top: 12px; }
-.stamp { flex: 1 1 auto; min-width: 0; color: var(--go-muted-soft); font-size: 11px; line-height: 1.5; }
+.stamp { flex: 1 1 auto; min-width: 0; color: var(--go-muted-soft); font-size: var(--go-fs-2xs); line-height: 1.5; }
 
 /* Interactive 7-day bar chart with live day readout and explicit 0-token baseline dot. */
 .recentCard { margin-top: 12px; }
 .recentHeadRight { display: inline-flex; align-items: center; gap: 10px; }
-.sparkPeak { font-family: var(--go-number-font); font-size: 11px; font-variant-numeric: tabular-nums; color: var(--go-muted); }
+.sparkPeak { font-family: var(--go-number-font); font-size: var(--go-fs-2xs); font-variant-numeric: tabular-nums; color: var(--go-muted); }
 .sparkReadout {
   margin: 0 0 8px;
   min-height: 18px;
   font-family: var(--go-number-font);
-  font-size: 11.5px;
+  font-size: var(--go-fs-xs);
   line-height: 1.5;
   font-variant-numeric: tabular-nums;
   color: var(--go-muted);
@@ -280,7 +280,7 @@
 }
 .sparkBarBtn:hover .sparkZeroDot,
 .sparkBarBtn[data-selected='true'] .sparkZeroDot { background: var(--go-accent); opacity: 1; transform: scale(1.25); }
-.sparkAxis { display: flex; justify-content: space-between; gap: 8px; margin-top: 6px; color: var(--go-muted-soft); font-size: 10.5px; }
+.sparkAxis { display: flex; justify-content: space-between; gap: 8px; margin-top: 6px; color: var(--go-muted-soft); font-size: var(--go-fs-2xs); }
 
 .statRow {
   display: flex;
@@ -288,7 +288,7 @@
   justify-content: space-between;
   gap: 12px;
   padding: 5px 0;
-  font-size: 12.5px;
+  font-size: var(--go-fs-xs);
 }
 .statLabel { flex: none; color: var(--go-muted); }
 .statValue {
@@ -300,13 +300,13 @@
   color: var(--go-text);
 }
 
-.footnote { margin: 16px 0 0; color: var(--go-muted-soft); font-size: 11px; line-height: 1.6; }
+.footnote { margin: 16px 0 0; color: var(--go-muted-soft); font-size: var(--go-fs-2xs); line-height: 1.6; }
 
-@media (max-width: 1080px) {
+@container (max-width: 860px) {
   .kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .mainGrid { grid-template-columns: 1fr; }
 }
 
-@media (max-width: 720px) {
+@container (max-width: 560px) {
   .kpis { grid-template-columns: 1fr; }
 }

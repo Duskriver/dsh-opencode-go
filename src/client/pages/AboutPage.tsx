@@ -146,7 +146,6 @@ export function AboutPage({ state, actions, locale }: PageViewProps): ReactNode 
         <Tag tone="neutral">v{CLIENT_BUILD_INFO.version}</Tag>
       </div>
       <dl className={css.rows}>
-        <InfoRow label={t('aboutVersion')} value={'v' + CLIENT_BUILD_INFO.version} mono />
         <InfoRow label={t('aboutPackage')} value={CLIENT_BUILD_INFO.packageName} mono />
         <InfoRow label={t('aboutHost')} value={CLIENT_BUILD_INFO.minHost} mono />
         <InfoRow label={t('aboutEntry')} value={state.sidebarEntry ? t('aboutEntryValue') : t('aboutEntryHidden')} mono />

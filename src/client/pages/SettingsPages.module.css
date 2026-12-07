@@ -10,4 +10,4 @@
 
 /* The closing note applies to the whole page, so it sits below the cards at the
    same muted scale a card hint uses, and never competes with the card content. */
-.footnote { margin: 0; font-size: 11.5px; line-height: 1.6; color: var(--go-muted); }
+.footnote { margin: 0; font-size: var(--go-fs-xs); line-height: 1.6; color: var(--go-muted); }

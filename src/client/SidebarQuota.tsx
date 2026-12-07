@@ -41,6 +41,7 @@ import {
   useQuotaPolling,
   useSettingsSnapshot,
   windowTone,
+  worstTone,
   type QuotaSurfaceSharedProps,
   type SidebarCredentialReader,
 } from './usage-shared.tsx'
@@ -365,13 +366,14 @@ function SidebarQuotaCard({
 
   if (variant === 'sidebar' && placementChrome?.floating && placementChrome.collapsed) {
     const monthlyTone = usage ? windowTone(usage.monthly) : 'normal'
-    const warning = Boolean(failure || stale || monthlyTone !== 'normal')
+    const tone = worstTone(usage?.rolling, usage?.weekly, usage?.monthly)
+    const warning = Boolean(failure || stale || tone !== 'normal')
     return <span className={[css.root, css.sidebarRoot].join(' ')} data-wide="true" ref={rootRef} style={themeStyle(tokens)}>
       <div className={css.sidebarCompactPill} role="group"
         aria-label={`${t('usageTitle')}: ${label}`}
         data-stale={failure || stale ? '' : undefined}
         {...dragSurfaceProps(placementChrome, t)}>
-        <span className={css.pillStatus} data-warning={warning ? '' : undefined} aria-hidden="true" />
+        <span className={css.pillStatus} data-warning={warning ? '' : undefined} data-level={failure || tone === 'limited' ? 'limited' : undefined} aria-hidden="true" />
         {usage ? <span className={css.sidebarCompactReading}>
           <span className={css.unit}>{t('usageRollingShort')} </span>
           <span className={css.valTone} data-level={windowTone(usage.rolling)}>{usage.rolling.percent}%</span>
@@ -414,12 +416,6 @@ function SidebarQuotaCard({
             {onViewAccount ? <SidebarAccountPicker accounts={accounts} activeRef={activeRef} callingRef={callingRef}
               accountName={accountName} onSelect={onViewAccount} onReturnToMain={() => onViewAccount()} t={t} />
               : <span className={css.sidebarBadge} title={accountName}>{accounts.length ? accountName : 'Go'}</span>}
-            <button type="button" className={css.sidebarRefresh} disabled={refreshing}
-              aria-label={t(refreshing ? 'usageRefreshing' : 'usageRefresh')}
-              title={t(refreshing ? 'usageRefreshing' : 'usageRefresh')}
-              onClick={refresh}>
-              <RefreshIcon />
-            </button>
             <SidebarCollapseToggle chrome={placementChrome} t={t} />
             <SidebarPlacementToggle chrome={placementChrome} t={t} />
           </span>
@@ -433,10 +429,18 @@ function SidebarQuotaCard({
           </span>)}
           {failure ? <span className={css.sidebarStatus} role="status" title={failure.message}>{t('usageUnavailable')}</span> : null}
           {!failure && stale && current ? <span className={css.sidebarStatus} data-stale="">{t('usageStaleShort')}</span> : null}
-          {readAnalytics ? <button type="button" className={css.sidebarHistory} aria-label={t('sidebarAnalytics')} aria-haspopup="dialog"
-            onClick={() => { onAnalyticsOpenChange(true) }}>
-            <ChartIcon /><span>{t('analyticsOpen')}</span><ChevronRight />
-          </button> : null}
+          <span className={css.sidebarFooter}>
+            {readAnalytics ? <button type="button" className={css.sidebarHistory} aria-label={t('sidebarAnalytics')} aria-haspopup="dialog"
+              onClick={() => { onAnalyticsOpenChange(true) }}>
+              <ChartIcon /><span>{t('analyticsOpen')}</span><ChevronRight />
+            </button> : null}
+            <button type="button" className={css.sidebarRefresh} disabled={refreshing}
+              aria-label={t(refreshing ? 'usageRefreshing' : 'usageRefresh')}
+              title={t(refreshing ? 'usageRefreshing' : 'usageRefresh')}
+              onClick={refresh}>
+              <RefreshIcon />
+            </button>
+          </span>
         </span>
       </> : <ChartIcon />}
     </Trigger>

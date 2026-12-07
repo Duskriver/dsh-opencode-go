@@ -1644,8 +1644,9 @@ describe("conversation usage", () => {
     expect(selectAccount).toHaveBeenCalledWith('ACCOUNT_B')
     expect(screen.queryByRole('listbox')).toBeNull()
     expect(within(openPanel()).getAllByRole('progressbar')).toHaveLength(3)
-    // The activated option is gone; focus must land back on the trigger.
-    expect(document.activeElement).toBe(trigger())
+    // The panel stays open, so focus stays inside it instead of jumping back out
+    // to the trigger.
+    expect(openPanel().contains(document.activeElement)).toBe(true)
   })
 
   it('keeps the list open with the failure notice when the host refuses the switch', async () => {
@@ -1658,7 +1659,7 @@ describe("conversation usage", () => {
     await act(async () => { fireEvent.click(options[1]!) })
     expect(screen.getByRole('alert').textContent).toBe(en.accountSwitchFailed)
     expect(screen.getByRole('listbox', { name: en.accountSwitchTitle })).toBeTruthy()
-    expect(document.activeElement).toBe(trigger())
+    expect(openPanel().contains(document.activeElement)).toBe(true)
   })
 
   it('walks the account list with the arrow keys, Home and End, and restores the trigger on Escape', async () => {
@@ -1684,11 +1685,11 @@ describe("conversation usage", () => {
     fireEvent.keyDown(list, { key: 'ArrowUp' })
     expect(document.activeElement).toBe(options[options.length - 1])
     fireEvent.keyDown(list, { key: 'Escape' })
-    // Escape steps back to the reading; the panel itself stays open but focus returns
-    // to the trigger instead of falling to the document body.
+    // Escape steps back to the reading; the panel itself stays open and keeps
+    // focus instead of dropping it back to the trigger.
     expect(screen.queryByRole('listbox')).toBeNull()
     expect(openPanel()).toBeTruthy()
-    expect(document.activeElement).toBe(trigger())
+    expect(openPanel().contains(document.activeElement)).toBe(true)
     expect(within(openPanel()).getAllByRole('progressbar')).toHaveLength(3)
   })
 
@@ -1752,7 +1753,7 @@ describe("conversation usage", () => {
     fireEvent.click(within(openPanel()).getByRole('button', { name: en.accountSwitchBack }))
     expect(screen.queryByRole('listbox')).toBeNull()
     expect(within(openPanel()).getAllByRole('progressbar')).toHaveLength(3)
-    expect(document.activeElement).toBe(trigger())
+    expect(openPanel().contains(document.activeElement)).toBe(true)
   })
 
   it('opens the shared analytics dialog from the expanded panel', async () => {

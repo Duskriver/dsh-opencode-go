@@ -31,13 +31,16 @@ import {
   ChevronLeft,
   clampPercent,
   formatTranslated,
+  panelClock,
   panelDateTime,
+  resetCountdown,
   Tick,
   usageLevel,
   useCredentialRevision,
   useQuotaPolling,
   useSettingsSnapshot,
   windowTone,
+  worstTone,
   type QuotaSurfaceSharedProps,
 } from './usage-shared.tsx'
 
@@ -141,8 +144,8 @@ function UsageTriggerSuffix({ monthly, monthShort, stale, staleLabel, fallback, 
 
 function UsageTriggerContent(props: UsageTriggerContentProps) {
   const { style, rolling, weekly, monthly, rollingShort, weekShort, stale, fallback } = props
-  const monthlyAlert = monthly ? windowTone(monthly) !== 'normal' : false
-  const warning = Boolean(stale || fallback || monthlyAlert)
+  const tone = worstTone(rolling, weekly, monthly)
+  const warning = Boolean(stale || fallback) || tone !== 'normal'
   const suffix = <UsageTriggerSuffix {...props} />
   if (style === 'concentric') {
     return <>
@@ -203,7 +206,7 @@ function UsageTriggerContent(props: UsageTriggerContentProps) {
     </>
   }
   const reading = <>
-    <span className={css.pillStatus} data-warning={warning ? '' : undefined} aria-hidden="true" />
+    <span className={css.pillStatus} data-warning={warning ? '' : undefined} data-level={tone === 'limited' ? 'limited' : undefined} aria-hidden="true" />
     <span className={css.reading} data-stale={stale ? '' : undefined}>
       <span className={css.unit}>{rollingShort} </span>{rolling.percent}%
       {' · '}
@@ -381,6 +384,14 @@ function ComposerUsagePill({
   const panelRef = useRef<HTMLDivElement>(null)
   const panelId = useId()
   const focusTrigger = useCallback(() => { triggerRef.current?.focus() }, [])
+  // Returning focus to the trigger while the panel is still open pushed keyboard
+  // users out of the dialog they were browsing; keep them inside instead.
+  const focusPanel = useCallback(() => {
+    const panel = panelRef.current
+    if (!panel) return
+    const first = panel.querySelector<HTMLElement>(focusableSelector)
+    ;(first ?? panel).focus()
+  }, [])
 
   const notice = sessionNotice ?? usage?.lastSwitch ?? failure?.lastSwitch
   const accountName = accounts.find(account => account.apiKeyEnv === activeRef)?.name || t('accountDefault')
@@ -430,6 +441,14 @@ function ComposerUsagePill({
     ;(first ?? panel).focus()
   }, [open])
 
+  // Returning from the account list swaps the panel's contents; focusing before
+  // that commit lands on an option that is about to unmount, so move focus once
+  // the reading view is actually on screen.
+  useEffect(() => {
+    if (!open || accountsView) return
+    focusPanel()
+  }, [open, accountsView, focusPanel])
+
   useEffect(() => {
     if (!open || !accountsView) return
     const panel = panelRef.current
@@ -445,7 +464,12 @@ function ComposerUsagePill({
     const clamp = (): void => {
       const panel = panelRef.current
       if (!panel || typeof window === 'undefined') return
+      // Measure the untransformed box: measuring the already-shifted panel made
+      // each resize step chase its own offset and bounce the popover.
+      const applied = panel.style.transform
+      if (applied) panel.style.transform = 'none'
       const rect = panel.getBoundingClientRect()
+      if (applied) panel.style.transform = applied
       if (rect.width === 0) return
       const margin = 12
       let shift = 0
@@ -477,14 +501,13 @@ function ComposerUsagePill({
 
   const switchable = accounts.length > 1 && writable && selectAccount !== undefined
   const switchTo = (ref: string): void => {
-    if (ref === callingRef) { setView('usage'); focusTrigger(); return }
+    if (ref === callingRef) { setView('usage'); return }
     setSwitching(true)
     setSwitchFailed(false)
     void selectAccount?.(ref).then(accepted => {
       setSwitchFailed(!accepted)
       if (accepted) setView('usage')
-      focusTrigger()
-    }).catch(() => { setSwitchFailed(true); focusTrigger() }).finally(() => { setSwitching(false) })
+    }).catch(() => { setSwitchFailed(true) }).finally(() => { setSwitching(false) })
   }
 
   const staleUpdated = stale && !failure && current
@@ -496,7 +519,7 @@ function ComposerUsagePill({
     : `${failure ? t('usageUnavailable') : '…'}${notice ? ` · ${t('usageFallbackShort')}` : ''}${accounts.length > 0 ? ` · ${accountName}` : ''}`
 
   const unavailableSegments = <>
-    <span className={css.pillStatus} data-warning={failure || stale || notice ? '' : undefined} aria-hidden="true" />
+    <span className={css.pillStatus} data-warning={failure || stale || notice ? '' : undefined} data-level={failure ? 'limited' : undefined} aria-hidden="true" />
     {failure ? t('usageUnavailable') : '…'}
     {notice ? <span className={css.fallback}> · {t('usageFallbackShort')}</span> : null}
     {accounts.length > 0 ? <>{' · '}<span className={css.account}>{accountName}</span></> : null}
@@ -527,14 +550,14 @@ function ComposerUsagePill({
         {accountsView ? <>
           <div className={css.panelHead}>
             <button type="button" className={css.back} aria-label={t('accountSwitchBack')}
-              onClick={() => { setView('usage'); focusTrigger() }}>
+              onClick={() => { setView('usage') }}>
               <ChevronLeft />
             </button>
             <strong>{t('accountSwitchTitle')}</strong>
           </div>
           <div className={css.list} role="listbox" aria-label={t('accountSwitchTitle')} aria-orientation="vertical"
             onKeyDown={event => {
-              if (event.key === 'Escape') { event.stopPropagation(); setView('usage'); focusTrigger(); return }
+              if (event.key === 'Escape') { event.stopPropagation(); setView('usage'); return }
               const options = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="option"]'))
               if (!options.length) return
               const focused = options.findIndex(option => option === document.activeElement)
@@ -601,7 +624,7 @@ function ComposerUsagePill({
             {t(notice.reason === 'quota' ? 'accountFallbackQuota'
               : notice.reason === 'rate-limit' ? 'accountFallbackRateLimit' : 'accountFallbackCredential')}{' '}
             {accounts.find(account => account.apiKeyEnv === notice.toRef)?.name || t('accountDefault')}
-            {' · '}{panelDateTime(notice.at, getLocale?.())}
+            {' · '}{panelClock(notice.at, getLocale?.())}
           </p> : null}
           {failure ? <div className={css.warning} role="alert">
             <strong>{t('usageRefreshFailed')}</strong>
@@ -614,7 +637,7 @@ function ComposerUsagePill({
             {(['rolling', 'weekly', 'monthly'] as const).map(key => <div className={css.win} key={key}>
               <div className={css.meta}>
                 <span className={css.winLabel}>{t(`usage_${key}`)}</span>
-                <span className={css.winReset}>{t('usageResets')} {panelDateTime(usage[key].resetsAt, getLocale?.())}</span>
+                <span className={css.winReset} title={`${t('usageResets')} ${panelDateTime(usage[key].resetsAt, getLocale?.())}`}>{resetCountdown(usage[key].resetsAt, t)}</span>
                 <strong className={css.winPercent}>{usage[key].percent}%</strong>
               </div>
               <progress className={[usageLevel(usage[key]), key === 'rolling' ? css.progressRolling : key === 'weekly' ? css.progressWeekly : css.progressMonthly].filter(Boolean).join(' ')}
@@ -662,7 +685,7 @@ function ComposerUsagePill({
               <span>{t('analyticsOpen')}</span>
             </button> : null}
             {current
-              ? <span className={css.updated}>{t('usageLastUpdated')} {panelDateTime(current.updatedAt, getLocale?.())}</span>
+              ? <span className={css.updated} title={`${t('usageLastUpdated')} ${panelDateTime(current.updatedAt, getLocale?.())}`}>{t('usageLastUpdated')} {panelClock(current.updatedAt, getLocale?.())}</span>
               : <span className={css.updated} />}
             {current && !failure ? <button type="button" className={css.refresh} disabled={refreshing}
               onClick={refresh}>{t(refreshing ? 'usageRefreshing' : 'usageRefresh')}</button> : null}

@@ -356,8 +356,11 @@ describe('model split-pane scroll contract', () => {
     const layoutBody = allRuleBodies(sectionCss, '.modelLayout')
     expect(layoutBody).toMatch(/grid-template-rows:\s*minmax\(0,\s*1fr\)/)
     expect(layoutBody).toMatch(/max-height:\s*clamp\(/)
+    // The console Models tab scrolls its own page, so its split pane drops the
+    // fixed ceiling and lets one page scroll replace the nested ones.
     const pageLayoutBody = allRuleBodies(sectionCss, '.cardModelsPage .modelLayout')
-    expect(pageLayoutBody).toMatch(/max-height:\s*clamp\(280px,/)
+    expect(pageLayoutBody).toMatch(/max-height:\s*none/)
+    expect(allRuleBodies(sectionCss, '.cardModelsPage .modelDetails')).toMatch(/overflow:\s*visible/)
     const stackedMatch = sectionCss.match(/@container\s*\(max-width:\s*440px\)\s*\{([\s\S]*?)\n\}/)
     expect(stackedMatch, '@container (max-width: 440px) block must exist').not.toBeNull()
     expect(stackedMatch![1]).toMatch(/grid-template-rows:\s*auto/)
@@ -430,7 +433,7 @@ describe('history dialog KPI grid (#132)', () => {
     const block = containerBlock(560)
     expect(block, 'the dialog must declare a 560px container query').not.toBeNull()
     expect(block).toMatch(/\.kpis\s*\{[^}]*grid-template-columns:\s*repeat\(2,\s*minmax\(0,\s*1fr\)\)/)
-    expect(block).toMatch(/\.kpis strong\s*\{[^}]*font-size:\s*28px/)
+    expect(analyticsCss).toMatch(/\.kpis strong\s*\{[^}]*font:\s*400 var\(--go-fs-xl\)/)
     expect(block, 'a dialog-sized rule must not depend on the viewport').not.toMatch(/\d+(?:\.\d+)?vw/)
   })
 })
