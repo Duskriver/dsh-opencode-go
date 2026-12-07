@@ -192,8 +192,7 @@
    stacked below 720px; the subagent assignment pool nests inside its own card. */
 .accountsFoot { display: flex; flex-direction: column; gap: 10px; margin-top: 4px; padding-top: 12px; border-top: 1px solid var(--go-border); }
 .accountPolicies { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; gap: 10px; min-width: 0; }
-.accountPolicyCard { display: flex; flex-direction: column; gap: 6px; min-width: 0; padding: 12px 13px; border: 1px solid var(--go-border-subtle); border-radius: var(--go-radius-control); background: var(--go-surface-sunken); transition: border-color 140ms ease; }
-.accountPolicyCard[data-active='true'] { border-color: color-mix(in srgb, var(--go-accent) 42%, var(--go-border)); }
+.accountPolicyCard { display: flex; flex-direction: column; gap: 6px; min-width: 0; padding: 12px 13px; border: 1px solid var(--go-border-subtle); border-radius: var(--go-radius-control); background: var(--go-surface-sunken); }
 .accountPolicyHead { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 24px; }
 .accountPolicyHeading { display: flex; align-items: center; gap: 5px; min-width: 0; }
 .accountPolicyTitle { margin: 0; min-width: 0; font-size: 12.5px; font-weight: 600; line-height: 1.4; color: var(--go-text); }

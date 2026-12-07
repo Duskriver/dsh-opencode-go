@@ -674,7 +674,6 @@ export function AccountsCard({ state, actions, writable, t, locale, fallbackPlan
               }
             })()
             return <section className={css.accountPolicyCard} data-account-policy="subagent"
-              data-active={state.autoAssignSubagents ? 'true' : undefined}
               aria-label={t('accountPoliciesSubagent')}>
               <div className={css.accountPolicyHead}>
                 <div className={css.accountPolicyHeading}>
