@@ -517,13 +517,13 @@ describe('console sub-pages', () => {
     expect(screen.queryByLabelText(en.accountName)).toBeNull()
   })
 
-  it('renders the models card, its visibility switch and the catalog note', () => {
+  it('renders the models card and its visibility switch without a trailing catalog note', () => {
     const props = pagePropsOf({ state: { models: modelsOf([GO_MODEL]) } })
     render(<ModelsPage {...props} />)
     expect(screen.getByRole('tablist', { name: en.modelSourcesLabel })).toBeTruthy()
     expect(screen.getAllByText(GO_MODEL.name)).toHaveLength(2)
     expect(screen.getByText('0 customized')).toBeTruthy()
-    expect(screen.getByText(en.modelsPageHint)).toBeTruthy()
+    expect(screen.queryByText(en.modelsPageHint)).toBeNull()
     expect(screen.getByText(en.visibilityHint)).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: en.modelsRefresh }))
     expect(props.actions.loadModels).toHaveBeenCalledTimes(1)
@@ -633,7 +633,7 @@ describe('console sub-pages', () => {
     })
     render(<AboutPage {...props} />)
     expect(screen.getByRole('heading', { level: 2, name: en.aboutTitle })).toBeTruthy()
-    expect(screen.getAllByText('v' + CLIENT_BUILD_INFO.version)).toHaveLength(2)
+    expect(screen.getAllByText('v' + CLIENT_BUILD_INFO.version)).toHaveLength(1)
     expect(screen.getByText(CLIENT_BUILD_INFO.packageName)).toBeTruthy()
     expect(screen.getByText(CLIENT_BUILD_INFO.minHost)).toBeTruthy()
     expect(screen.getByText(en.aboutEntryValue)).toBeTruthy()

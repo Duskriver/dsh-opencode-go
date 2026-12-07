@@ -1,7 +1,7 @@
 /** Overview tab: live KPIs, current account with inline switcher, cold-start guide and interactive 7-day chart. */
 import css from './OverviewPage.module.css'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
-import { Button, Switch, Tag } from '@deepseek-ai/dsh-client-ui-primitives'
+import { Button, Switch } from '@deepseek-ai/dsh-client-ui-primitives'
 import { isModelEnabled, type AnalyticsReport, type GoUsage } from '../../contracts.ts'
 import { historyMoney, historyNumber } from '../AnalyticsDialog.tsx'
 import { formatDateTime, type en } from '../presentation.ts'
@@ -248,7 +248,6 @@ export function OverviewPage({ state, actions, locale, go }: PageViewProps): Rea
             <div className={css.accountIdentity}>
               <div className={css.accountNameRow}>
                 <span className={css.accountName} title={currentName}>{currentName}</span>
-                <Tag tone="info">{t('accountPreferredTag')}</Tag>
               </div>
               <span className={css.accountMeta}>
                 {availability} · {t(active.configured === undefined ? 'usageLoading'
@@ -280,25 +279,29 @@ export function OverviewPage({ state, actions, locale, go }: PageViewProps): Rea
             <span className={css.fallbackValue} title={fallbackOrder}>{fallbackOrder}</span>
           </div> : null}
         </>}
-        <div className={css.divider} />
-        <div className={css.switchRow}>
-          <div className={css.switchText}>
-            <span className={css.switchTitle}>{t('accountAutoSwitch')}</span>
-            <span className={css.switchHint}>{t('accountAutoSwitchHint')}</span>
+        {/* With no account the onboarding card owns the whole card: a divider,
+            a fallback switch and a second primary CTA under it would compete
+            with "Add first account" and promise quota that cannot exist yet. */}
+        {active === undefined ? null : <>
+          <div className={css.divider} />
+          <div className={css.switchRow}>
+            <div className={css.switchText}>
+              <span className={css.switchTitle}>{t('accountAutoSwitch')}</span>
+              <span className={css.switchHint}>{t('accountAutoSwitchHint')}</span>
+            </div>
+            <Switch checked={state.accounts.autoSwitch} label={t('accountAutoSwitch')}
+              disabled={switchDisabled}
+              onChange={next => { void actions.setAutoSwitch(next) }} />
           </div>
-          <Switch checked={state.accounts.autoSwitch} label={t('accountAutoSwitch')}
-            title={t('accountAutoSwitchHint')}
-            disabled={switchDisabled}
-            onChange={next => { void actions.setAutoSwitch(next) }} />
-        </div>
-        <div className={css.cardActions}>
-          {usageUpdatedAt === 0 ? null : <span className={css.stamp}>
-            {t('usageLastUpdated')} {formatDateTime(usageUpdatedAt, locale, { hour: '2-digit', minute: '2-digit', second: '2-digit' })}
-          </span>}
-          <Button variant="outline" size="sm" disabled={state.accounts.refreshing}
-            onClick={refreshQuota}>{t(state.accounts.refreshing ? 'usageRefreshing' : 'usageRefresh')}</Button>
-          <Button variant="primary" size="sm" onClick={() => { go('usage') }}>{t('overviewOpenUsage')}</Button>
-        </div>
+          <div className={css.cardActions}>
+            {usageUpdatedAt === 0 ? null : <span className={css.stamp}>
+              {t('usageLastUpdated')} {formatDateTime(usageUpdatedAt, locale, { hour: '2-digit', minute: '2-digit', second: '2-digit' })}
+            </span>}
+            <Button variant="outline" size="sm" disabled={state.accounts.refreshing}
+              onClick={refreshQuota}>{t(state.accounts.refreshing ? 'usageRefreshing' : 'usageRefresh')}</Button>
+            <Button variant="outline" size="sm" onClick={() => { go('usage') }}>{t('overviewOpenUsage')}</Button>
+          </div>
+        </>}
       </section>
       <div className={css.stack}>
         <section className={css.card}>
@@ -311,7 +314,6 @@ export function OverviewPage({ state, actions, locale, go }: PageViewProps): Rea
               <span className={css.switchHint}>{state.enabled ? t('enabledHint') : t('enabledOff')}</span>
             </div>
             <Switch checked={state.enabled} label={t('enabledLabel')}
-              title={state.enabled ? t('enabledHint') : t('enabledOff')}
               disabled={!state.writable || state.saving || state.pickerSaving}
               onChange={next => { actions.setEnabled(next) }} />
           </div>
@@ -325,7 +327,7 @@ export function OverviewPage({ state, actions, locale, go }: PageViewProps): Rea
               <span className={css.switchHint}>{t('freeEnabledSummary')}</span>
             </div>
             <Switch checked={state.freeEnabled.text === 'true'} label={t('freeEnabledLabel')}
-              title={t('freeEnabledSummary')} disabled={!state.writable || state.saving}
+              disabled={!state.writable || state.saving}
               onChange={next => { actions.edit('freeEnabled', String(next)) }} />
           </div>
           {/* The free channel writes immediately, so its refusal is reported here

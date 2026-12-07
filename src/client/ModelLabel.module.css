@@ -19,7 +19,7 @@
 .optionBadge {
   flex: none;
   font-family: var(--go-number-font);
-  font-size: 11px;
+  font-size: var(--go-fs-2xs);
   line-height: 16px;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;

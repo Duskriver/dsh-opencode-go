@@ -163,6 +163,7 @@ function Loaded({ seats }: { seats: PageSeats }): ReactNode {
           <div className={css.saveNote}>
             {state.failed ? <p className={css.saveFailed} role="alert">{seats.t('savedFailed')}</p> : null}
             {!state.writable ? <p className={css.saveReadOnly}>{seats.t('readOnly')}</p> : null}
+            {state.writable && state.dirty ? <p className={css.saveReadOnly}>{seats.t('tabUnsaved')}</p> : null}
           </div>
           <div className={css.saveActions}>
             <Button variant="primary" size="md"
