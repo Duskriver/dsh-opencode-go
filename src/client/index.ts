@@ -102,7 +102,11 @@ export function apply(ctx: ClientContext): void {
 
 function mountSettings(ctx: ClientContext, scope: ConfigForm<OpencodeGoSettings>, modelsReady: Promise<unknown>): void {
   let readSubagentPool: ClientContext['remote']['opencodeGoAccounts']['readSubagentPool'] | undefined
-  const executeAccountCommand = accountCommands(ctx, read => { readSubagentPool = read })
+  let onPoolReaderReady: (() => void) | undefined
+  const executeAccountCommand = accountCommands(ctx, read => {
+    readSubagentPool = read
+    if (read) onPoolReaderReady?.()
+  })
   const endpointKey = (): string => {
     const value = scope.getSnapshot().value
     return JSON.stringify([value?.baseURL ?? '', value?.freeBaseURL ?? '', value?.proxyURL ?? ''])
@@ -167,6 +171,8 @@ function mountSettings(ctx: ClientContext, scope: ConfigForm<OpencodeGoSettings>
     await modelsReady
     return readSubagentPool?.()
   })
+  onPoolReaderReady = () => { controller.notifySubagentPoolAvailable() }
+  if (readSubagentPool) controller.notifySubagentPoolAvailable()
   ctx.effect(() => () => controller.dispose())
   const t = ctx.locale.bind(NS) as OpencodeGoSectionInjected['t']
   const localeOf = (): string => ctx.locale.getLocale().active

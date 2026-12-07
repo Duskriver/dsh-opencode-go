@@ -160,13 +160,14 @@ describe('console page shell', () => {
     renderShell({ actions: { setAutoAssignSubagents: assign, setAutoSwitch: fallback,
       setSubagentPoolParticipation: vi.fn(async () => true), setExcludeDefaultFromSubagentPool: vi.fn(async () => true) },
     state: { accounts: accountsStateOf([ACCOUNT, { ...RESEARCH, participateInSubagentPool: true }], {
+      autoAssignSubagents: true,
       subagentPool: { accounts: [ACCOUNT, RESEARCH].map(account => ({ ref: account.apiKeyEnv, state: 'configured' })),
         configuredCount: 2, eligibleRefs: [RESEARCH.apiKeyEnv], ready: true },
     }) } })
     fireEvent.click(screen.getByRole('switch', { name: en.subagentAutoAssign }))
-    expect(assign).toHaveBeenCalledExactlyOnceWith(true)
+    expect(assign).toHaveBeenCalledExactlyOnceWith(false)
     expect(fallback).not.toHaveBeenCalled()
-    fireEvent.click(screen.getByRole('button', { name: en.subagentPoolManage }))
+    fireEvent.click(screen.getByRole('button', { name: en.overviewManageAccounts }))
     expect(pageTabStore.getSnapshot()).toBe('accounts')
     expect(screen.getByRole('checkbox', { name: en.subagentPoolExcludeDefault })).toBeTruthy()
   })

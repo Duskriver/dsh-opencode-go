@@ -6,7 +6,7 @@ import { isModelEnabled, type AnalyticsReport, type GoUsage } from '../../contra
 import { historyMoney, historyNumber } from '../AnalyticsDialog.tsx'
 import { formatDateTime, type en } from '../presentation.ts'
 import { HintMark } from '../Section.tsx'
-import { subagentPoolCooling, subagentPoolProblem } from '../controller.ts'
+import { subagentPoolBlocker, subagentPoolCooling, subagentPoolProblem } from '../controller.ts'
 import type { PageTranslate, PageViewProps } from './types.ts'
 
 /** The three quota windows, in the order the gateway reports them. */
@@ -152,6 +152,7 @@ export function OverviewPage({ state, actions, locale, go }: PageViewProps): Rea
     : accounts.map(entry => entry.name || t('accountDefault')).join(' → ')
   const switchDisabled = state.accounts.busy || state.accounts.blocked || !state.writable
   const assignSubagents = actions.setAutoAssignSubagents
+  const poolBlocker = subagentPoolBlocker(state.accounts, state.writable)
   const poolProblem = subagentPoolProblem(state.accounts, state.writable)
   const poolPaused = state.accounts.autoAssignSubagents && state.accounts.subagentPool?.ready === false
   const poolCooling = subagentPoolCooling(state.accounts)
@@ -300,14 +301,14 @@ export function OverviewPage({ state, actions, locale, go }: PageViewProps): Rea
           <div className={css.switchText}>
             <span className={css.switchTitle}>{t('subagentAutoAssign')}</span>
             <span className={css.switchHint}>{t('subagentAutoAssignHint')}</span>
-            {poolProblem || poolCooling ? <span className={css.switchHint} role="status">
+            {poolBlocker || (state.accounts.autoAssignSubagents && (poolProblem || poolCooling)) ? <span className={css.switchHint} role="status">
               {poolPaused ? <strong>{t('subagentPoolPaused')} · </strong> : null}
-              {t(poolProblem ?? 'subagentPoolCooling')}
+              {t(poolBlocker ?? poolProblem ?? 'subagentPoolCooling')}
             </span> : null}
           </div>
           <Switch checked={state.accounts.autoAssignSubagents} label={t('subagentAutoAssign')}
-            title={t(poolProblem ?? 'subagentAutoAssignHint')}
-            disabled={switchDisabled || (!state.accounts.autoAssignSubagents && poolProblem !== undefined)}
+            title={t((!state.accounts.autoAssignSubagents ? poolBlocker : undefined) ?? 'subagentAutoAssignHint')}
+            disabled={switchDisabled || (!state.accounts.autoAssignSubagents && poolBlocker !== undefined)}
             onChange={next => { void assignSubagents(next) }} />
         </div> : null}
         <div className={css.cardActions}>
@@ -316,7 +317,6 @@ export function OverviewPage({ state, actions, locale, go }: PageViewProps): Rea
           </span>}
           <Button variant="outline" size="sm" disabled={state.accounts.refreshing}
             onClick={refreshQuota}>{t(state.accounts.refreshing ? 'usageRefreshing' : 'usageRefresh')}</Button>
-          {assignSubagents ? <Button variant="outline" size="sm" onClick={() => { go('accounts') }}>{t('subagentPoolManage')}</Button> : null}
           <Button variant="primary" size="sm" onClick={() => { go('usage') }}>{t('overviewOpenUsage')}</Button>
         </div>
       </section>

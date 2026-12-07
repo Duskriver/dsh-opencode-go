@@ -253,12 +253,19 @@ export interface GoAccountsState {
   failure?: 'write' | 'cleanup' | 'remove' | 'read'
 }
 
-export function subagentPoolProblem(state: GoAccountsState, writable: boolean) {
-  if (!writable) return 'subagentPoolReadOnly'
+export function subagentPoolBlocker(state: GoAccountsState, writable: boolean) {
+  if (!writable) return 'subagentPoolReadOnly' as const
   const pool = state.subagentPool
-  if (!pool || pool.accounts.some(account => account.state === 'unknown')) return 'subagentPoolPending'
-  if (pool.ready) return undefined
-  return pool.configuredCount < 2 ? 'subagentPoolNeedsAccounts' : 'subagentPoolNeedsSelection'
+  if (!pool || pool.accounts.some(account => account.state === 'unknown')) return 'subagentPoolPending' as const
+  if (pool.configuredCount < 2) return 'subagentPoolNeedsAccounts' as const
+  return undefined
+}
+
+export function subagentPoolProblem(state: GoAccountsState, writable: boolean) {
+  const blocker = subagentPoolBlocker(state, writable)
+  if (blocker !== undefined) return blocker
+  if (state.subagentPool!.ready) return undefined
+  return 'subagentPoolNeedsSelection' as const
 }
 
 export function subagentPoolCooling(state: GoAccountsState): boolean {
@@ -818,7 +825,23 @@ export class OpencodeGoSectionController {
     const poolChanged = poolIdentity !== this.poolIdentity
     if (poolChanged) {
       this.poolIdentity = poolIdentity
-      this.poolStatus = undefined
+      if (this.poolStatus) {
+        const excluded = config.excludeDefaultFromSubagentPool ? accountRefOf(config) : undefined
+        const byRef = new Map(this.poolStatus.accounts.map(row => [row.ref, row]))
+        if (accounts.length === this.poolStatus.accounts.length && accounts.every(account => byRef.has(account.apiKeyEnv))) {
+          const rows = accounts.map(account => byRef.get(account.apiKeyEnv)!)
+          const eligibleRefs = rows.flatMap((row, index) => row.state === 'configured'
+            && row.duplicateOf === undefined && row.ref !== excluded && accounts[index]?.participateInSubagentPool ? [row.ref] : [])
+          this.poolStatus = {
+            ...this.poolStatus,
+            accounts: rows,
+            eligibleRefs,
+            ready: this.poolStatus.configuredCount >= 2 && eligibleRefs.length > 0,
+          }
+        } else {
+          this.poolStatus = undefined
+        }
+      }
     }
     // Order is presentation, not identity: a reorder keeps every row's quota and
     // status, so the comparison sorts the accounts and a reorder refetches
@@ -848,6 +871,11 @@ export class OpencodeGoSectionController {
     this.poolStatus = undefined
     this.publish()
     if (this.accountsLoaded) void this.refreshAccounts()
+  }
+
+  /** Re-read the subagent pool once the remote account service mounts after initial load. */
+  notifySubagentPoolAvailable(): void {
+    if (!this.disposed && this.accountsLoaded && this.poolStatus === undefined) this.refreshSubagentPool()
   }
 
   async refreshAccounts(): Promise<void> {
@@ -982,7 +1010,21 @@ export class OpencodeGoSectionController {
       }),
       selectAccount: ref => this.runAccountAction(() => command({ kind: 'select', ref })),
       setAutoSwitch: value => this.runAccountAction(() => command({ kind: 'auto-switch', value })),
-      setAutoAssignSubagents: value => this.runAccountAction(() => command({ kind: 'set-auto-assign-subagents', value })),
+      setAutoAssignSubagents: value => this.runAccountAction(async () => {
+        if (value && this.poolStatus && this.poolStatus.configuredCount >= 2 && this.poolStatus.eligibleRefs.length === 0) {
+          const config = this.scope.getSnapshot().value ?? {}
+          const accounts = accountsOf(config)
+          const excluded = config.excludeDefaultFromSubagentPool ? accountRefOf(config) : undefined
+          const autoJoinRefs = this.poolStatus.accounts
+            .filter(row => row.state === 'configured' && row.duplicateOf === undefined && row.ref !== excluded)
+            .map(row => row.ref)
+            .filter(ref => !accounts.find(account => account.apiKeyEnv === ref)?.participateInSubagentPool)
+          for (const ref of autoJoinRefs) {
+            if (!(await command({ kind: 'set-subagent-pool-participation', ref, value: true }))) return false
+          }
+        }
+        return command({ kind: 'set-auto-assign-subagents', value })
+      }),
       setExcludeDefaultFromSubagentPool: value => this.runAccountAction(() => command({ kind: 'set-exclude-default-from-subagent-pool', value })),
       setSubagentPoolParticipation: (ref, value) => this.runAccountAction(() => command({ kind: 'set-subagent-pool-participation', ref, value })),
       replaceAccountKey: (ref, key) => this.runAccountAction(async () => {

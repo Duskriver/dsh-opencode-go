@@ -3,6 +3,9 @@
 /* The band above the first card and below the last one keeps the slot-0 and
    end-of-list drop marks inside the list bounds while rows stay spaced cards. */
 .accounts { display: flex; flex-direction: column; gap: 10px; margin: 12px 0 2px; padding: 4px 0; }
+/* The list and footer share one query container: both the row's 640px
+   breakpoint and the footer's 720px breakpoint track the real panel width. */
+.accountsScope { display: flex; flex-direction: column; gap: 10px; min-width: 0; container-type: inline-size; }
 /* One card per account: row-1 holds identity and priority; the bottom edge bar
    (folded) and top-stripped management + Bento tiles (open) isolate quota data. */
 .accountRow {
@@ -24,14 +27,20 @@
   box-shadow: none;
 }
 .accountRow[data-dragging='true'] { opacity: .55; }
-/* One fixed grid per row: handle, rank, name, status, plan, rolling usage and
-   the details toggle. Only the name column flexes (capped), so the metadata
-   columns keep one left edge across rows however long an account name is. */
+/* Clips internal progress bars and notices to the card radius while keeping the
+   outer drop-insertion pseudo-element outside the box unclipped. */
+.accountRowInner {
+  border-radius: inherit;
+  overflow: hidden;
+}
+/* Minimalist single-row capsule: handle, rank, name (+ default tag), plan,
+   rolling quota, and details toggle. Stays on one line at both wide and narrow
+   widths so the account name truncates cleanly without wrapping or drift. */
 .accountMain {
   display: grid;
-  grid-template-columns: 18px 30px minmax(90px, 170px) 78px 76px minmax(90px, 1fr) 22px;
+  grid-template-columns: 18px 28px minmax(0, 1fr) 92px minmax(88px, auto) 22px;
   align-items: center;
-  column-gap: 8px;
+  column-gap: 10px;
   padding: 10px 12px;
   cursor: pointer;
 }
@@ -84,10 +93,9 @@
   line-height: 1;
   white-space: nowrap;
 }
-.accountState { min-width: 0; overflow: hidden; display: inline-flex; align-items: center; gap: 5px; font-size: 11.5px; color: var(--go-muted); white-space: nowrap; }
-.accountStateText { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .accountDot { flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--go-success); }
 .accountDot[data-off='true'] { background: var(--go-warning); }
+.accountMissing { display: inline-flex; align-items: center; gap: 5px; font-size: 11px; line-height: 1.4; color: var(--go-warning); white-space: nowrap; }
 .accountCompactStat { font-family: var(--go-number-font); font-size: 11.5px; font-variant-numeric: tabular-nums; line-height: 1.3; white-space: nowrap; color: var(--go-muted); }
 .accountCompactStat strong { font-weight: 600; color: var(--go-text); }
 .accountIdle { font-size: 11px; line-height: 1.4; color: var(--go-muted); white-space: nowrap; }
@@ -97,7 +105,6 @@
   display: block;
   width: 100%;
   height: 3px;
-  border-radius: 0 0 var(--go-radius-card) var(--go-radius-card);
   background: var(--go-track);
   overflow: hidden;
 }
@@ -121,7 +128,6 @@
   gap: 10px;
   padding: 10px 12px 12px;
   border-top: 1px solid var(--go-border-subtle);
-  border-radius: 0 0 var(--go-radius-card) var(--go-radius-card);
   background: var(--go-surface-drawer);
 }
 /* The insertion mark: the edge bar the dragged row would land on, centred in the
@@ -141,13 +147,17 @@
   border-radius: var(--go-radius-control);
   background: var(--go-surface-sunken);
 }
-.accountManageMeta { font-size: 11.5px; line-height: 1.4; color: var(--go-muted-soft); }
+.accountManageMeta { display: inline-flex; align-items: center; flex-wrap: wrap; gap: 6px; font-size: 11.5px; line-height: 1.4; color: var(--go-muted-soft); }
+.accountManageSep { opacity: .45; }
+.accountManageState { display: inline-flex; align-items: center; gap: 5px; color: var(--go-muted); }
 .accountActions { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; margin-left: auto; }
-.accountActions .accountRemoveBtn {
+.accountActions .accountRemoveBtn,
+.accountEditorActions .accountRemoveBtn {
   color: var(--go-danger);
   border-color: color-mix(in srgb, var(--go-danger) 35%, var(--go-border));
 }
-.accountActions .accountRemoveBtn:hover:not(:disabled) {
+.accountActions .accountRemoveBtn:hover:not(:disabled),
+.accountEditorActions .accountRemoveBtn:hover:not(:disabled) {
   background: color-mix(in srgb, var(--go-danger) 12%, transparent);
   border-color: var(--go-danger);
 }
@@ -173,22 +183,51 @@
 .accountUsage progress[data-level='high'] { --go-progress: var(--go-warning); }
 .accountUsage progress[data-level='limited'] { --go-progress: var(--go-danger); }
 .accountBentoReset { font-size: 10.5px; line-height: 1.4; color: var(--go-muted); font-variant-numeric: tabular-nums; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-/* Add-account and the fallback switch share the closing bar below the cards. */
-.accountsFoot { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--go-border); }
-.addAccount { align-self: center; min-height: 30px; }
-.accountPolicies { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 10px 22px; min-width: 0; margin-inline-start: auto; }
-.accountsFoot .field { flex: 0 1 auto; align-items: flex-end; min-width: 0; padding: 0; }
-.accountPolicies .field + .field { margin: 0; border: 0; }
-.accountsFoot .head { gap: 8px; }
-.accountPoolSettings { flex-basis: 100%; display: flex; align-items: baseline; justify-content: flex-end; flex-wrap: wrap; gap: 6px 12px; }
+/* List-level action row sits directly beneath the account rows, decoupled from
+   the policy cards below so editing a row never leaves a stranded grid gutter. */
+.accountListFoot { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px 12px; padding-top: 2px; }
+.addAccount { min-height: 30px; }
+.accountReorderHint { font-size: 11.5px; line-height: 1.4; color: var(--go-muted-soft); }
+/* Policy cards span the full card width: two equal columns on wide viewports,
+   stacked below 720px; the subagent assignment pool nests inside its own card. */
+.accountsFoot { display: flex; flex-direction: column; gap: 10px; margin-top: 4px; padding-top: 12px; border-top: 1px solid var(--go-border); }
+.accountPolicies { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; gap: 10px; min-width: 0; }
+.accountPolicyCard { display: flex; flex-direction: column; gap: 6px; min-width: 0; padding: 12px 13px; border: 1px solid var(--go-border-subtle); border-radius: var(--go-radius-control); background: var(--go-surface-sunken); transition: border-color 140ms ease; }
+.accountPolicyCard[data-active='true'] { border-color: color-mix(in srgb, var(--go-accent) 42%, var(--go-border)); }
+.accountPolicyHead { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 24px; }
+.accountPolicyHeading { display: flex; align-items: center; gap: 5px; min-width: 0; }
+.accountPolicyTitle { margin: 0; min-width: 0; font-size: 12.5px; font-weight: 600; line-height: 1.4; color: var(--go-text); }
+.accountPolicyDesc { margin: 0; font-size: 11.5px; line-height: 1.5; color: var(--go-muted); }
+.policyStatus { display: flex; align-items: baseline; gap: 6px; margin: 2px 0 0; font-size: 11.5px; line-height: 1.5; color: var(--go-muted); }
+.policyStatus[data-tone='warning'] { color: var(--go-warning); }
+.policyStatusDot { flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--go-muted); opacity: .5; transform: translateY(-1px); }
+.policyStatus[data-tone='active'] .policyStatusDot { background: var(--go-success); opacity: 1; }
+.policyStatus[data-tone='warning'] .policyStatusDot { background: var(--go-warning); opacity: 1; }
+.accountPoolEmbedded { display: flex; flex-direction: column; gap: 10px; margin-top: 6px; padding-top: 10px; border-top: 1px solid var(--go-border-subtle); min-width: 0; }
+.accountPoolHeader { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 6px 10px; }
+.accountPoolLabel { font-size: 11.5px; font-weight: 500; line-height: 1.4; color: var(--go-text); }
+.accountPoolSelectAll { padding: 2px 8px; border: 1px solid color-mix(in srgb, var(--go-accent) 45%, var(--go-border)); border-radius: var(--go-radius-small); background: var(--go-accent-soft); color: var(--go-accent); font: inherit; font-size: 11px; font-weight: 500; line-height: 1.5; cursor: pointer; }
+.accountPoolSelectAll:hover:not(:disabled) { border-color: var(--go-accent); }
+.accountPoolSelectAll:focus-visible { outline: var(--go-focus-width) solid var(--go-accent); outline-offset: 2px; }
+.accountPoolSelectAll:disabled { opacity: .5; cursor: default; }
+.accountPoolChips { display: flex; flex-wrap: wrap; gap: 6px; min-width: 0; }
+.accountPoolChip { display: inline-flex; align-items: center; gap: 5px; max-width: 100%; min-width: 0; padding: 4px 9px; border: 1px solid var(--go-border); border-radius: var(--go-radius-option); background: var(--go-surface); color: var(--go-muted); font: inherit; font-size: 11.5px; line-height: 1.4; cursor: pointer; transition: border-color 120ms ease, background 120ms ease, color 120ms ease; }
+.accountPoolChip:hover:not(:disabled) { border-color: var(--go-border-elevated); color: var(--go-text); }
+.accountPoolChip[data-active='true'] { border-color: color-mix(in srgb, var(--go-success) 48%, var(--go-border)); background: color-mix(in srgb, var(--go-success) 12%, var(--go-surface)); color: var(--go-success); font-weight: 500; }
+.accountPoolChip[data-excluded='true'] { border-style: dashed; opacity: .78; }
+.accountPoolChip:focus-visible { outline: var(--go-focus-width) solid var(--go-accent); outline-offset: 2px; }
+.accountPoolChip:disabled { opacity: .48; cursor: default; }
+.accountPoolChipMark { flex: none; font-size: 11px; }
+.accountPoolChipRank { flex: none; font-family: var(--go-number-font); font-size: 10.5px; opacity: .75; }
+.accountPoolChipName { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.accountPoolChipNote { flex: none; font-size: 10.5px; opacity: .82; white-space: nowrap; }
+.accountPoolFooter { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding-top: 8px; border-top: 1px solid var(--go-border-subtle); }
 .accountCheckbox { display: inline-flex; align-items: baseline; gap: 7px; color: var(--go-text); font-size: 12px; cursor: pointer; min-width: 0; }
 .accountCheckbox input { flex: none; margin: 0; align-self: center; accent-color: var(--go-accent); }
 .accountCheckbox input:focus-visible { outline: var(--go-focus-width) solid var(--go-accent); outline-offset: 2px; }
 .accountCheckbox:has(input:disabled) { color: var(--go-muted); cursor: default; }
-.accountParticipation { display: grid; gap: 4px; }
-.accountPoolNotice, .accountPoolStatus { margin: 0; color: var(--go-muted); font-size: 11.5px; line-height: 1.5; }
-.accountPoolNotice { padding: 0 12px 8px; }
-.accountPoolStatus { flex-basis: 100%; text-align: end; }
+.accountPoolCount { display: inline-flex; align-items: center; max-width: 100%; min-height: 20px; padding: 0 7px; border: 1px solid var(--go-border); border-radius: 999px; background: var(--go-surface); color: var(--go-muted); font-size: 11px; line-height: 1.4; white-space: nowrap; }
+.accountPoolNotice { margin: 0; padding: 8px 12px 9px; border-top: 1px solid var(--go-border-subtle); background: var(--go-surface-sunken); color: var(--go-warning); font-size: 11.5px; line-height: 1.5; }
 /* The row's editor sits inside the card it edits. */
 .accountEditor { display: flex; flex-direction: column; gap: 8px; margin: 0 12px 12px; padding: 10px 12px;
   border: 1px solid var(--go-border-elevated); border-radius: var(--go-radius-control);
@@ -1250,10 +1289,16 @@
   .appearancePillGrid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 
-/* Narrow page columns keep the seven cells aligned by tightening the fixed
-   tracks instead of wrapping any field onto a second line. */
-@container (max-width: 560px) {
-  .accountMain { column-gap: 6px; grid-template-columns: 18px 26px minmax(64px, 1fr) 70px 68px minmax(64px, 1fr) 22px; }
+/* Below 640px the capsule stays on one compact row with tighter tracks so rank,
+   name (+ default), plan, quota, and disclosure chevron stay aligned. */
+@container (max-width: 639.98px) {
+  .accountMain {
+    grid-template-columns: 14px 24px minmax(0, 1fr) auto auto 20px;
+    column-gap: 7px;
+    padding: 9px 10px;
+  }
+  .accountHandle { width: 14px; }
+  .accountToggle { width: 20px; height: 20px; }
 }
 
 @container (max-width: 440px) {
@@ -1271,13 +1316,13 @@
   .modelSearchRow > .input { flex-basis: 100%; }
   .modelToolbar .modelTools { width: 100%; margin-left: 0; justify-content: space-between; }
   .cardStamp { display: none; }
-  .accountMain { column-gap: 6px; padding: 10px; grid-template-columns: 18px 26px minmax(56px, 1fr) 20px 64px minmax(56px, 1fr) 22px; }
-  .accountStateText { display: none; }
   .accountManageStrip { padding: 8px; }
   .accountActions { margin-left: 0; }
   .accountUsage { grid-template-columns: minmax(0, 1fr); }
-  .accountPolicies, .accountPoolSettings { justify-content: flex-start; margin-inline-start: 0; }
-  .accountPoolStatus { text-align: start; }
+}
+
+@container (max-width: 720px) {
+  .accountPolicies { grid-template-columns: minmax(0, 1fr); }
 }
 
 @media (max-width: 520px) {

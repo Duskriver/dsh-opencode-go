@@ -109,7 +109,8 @@ export interface GoAccountsState {
     refreshing: boolean;
     failure?: 'write' | 'cleanup' | 'remove' | 'read';
 }
-export declare function subagentPoolProblem(state: GoAccountsState, writable: boolean): "subagentPoolReadOnly" | "subagentPoolPending" | "subagentPoolNeedsAccounts" | "subagentPoolNeedsSelection" | undefined;
+export declare function subagentPoolBlocker(state: GoAccountsState, writable: boolean): "subagentPoolPending" | "subagentPoolReadOnly" | "subagentPoolNeedsAccounts" | undefined;
+export declare function subagentPoolProblem(state: GoAccountsState, writable: boolean): "subagentPoolPending" | "subagentPoolReadOnly" | "subagentPoolNeedsAccounts" | "subagentPoolNeedsSelection" | undefined;
 export declare function subagentPoolCooling(state: GoAccountsState): boolean;
 export interface GoAccountsActions {
     loadAccounts: () => void;
@@ -266,6 +267,8 @@ export declare class OpencodeGoSectionController {
     accountState(): GoAccountsState;
     syncAccounts(): void;
     refreshCredential(ref: string): void;
+    /** Re-read the subagent pool once the remote account service mounts after initial load. */
+    notifySubagentPoolAvailable(): void;
     refreshAccounts(): Promise<void>;
     private cancelPoolRetry;
     private refreshSubagentPool;
