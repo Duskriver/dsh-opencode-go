@@ -256,7 +256,7 @@ function SidebarAccountPicker({ accounts, activeRef, callingRef, accountName, t,
   const id = useId()
   const close = (restore: boolean) => {
     setOpen(false)
-    if (restore) trigger.current?.focus()
+    if (restore) trigger.current?.focus({ preventScroll: true })
   }
   const toggle = (): void => {
     setQuery('')
@@ -367,7 +367,7 @@ function SidebarAccountPicker({ accounts, activeRef, callingRef, accountName, t,
       </button>
       {!following && onReturnToMain ? <button type="button" className={css.sidebarReturn}
         aria-label={t('sidebarReturnToMain')} title={t('sidebarReturnToMain')}
-        onClick={() => { setOpen(false); onReturnToMain(); trigger.current?.focus() }}>
+        onClick={() => { setOpen(false); onReturnToMain(); trigger.current?.focus({ preventScroll: true }) }}>
         <ReturnIcon />
       </button> : null}
     </span>

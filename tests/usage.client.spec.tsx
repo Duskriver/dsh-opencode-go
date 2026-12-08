@@ -63,7 +63,8 @@ describe("conversation usage", () => {
 
   const pickQuotaAccount = (name: string) => {
     flushSync(() => { fireEvent.click(within(sidebarQuota()).getByRole('button', { name: new RegExp(en.sidebarChooseAccount) })) })
-    fireEvent.click(screen.getByRole('button', { name: new RegExp('^' + name) }))
+    const menu = screen.getByRole('group', { name: en.sidebarChooseAccount })
+    fireEvent.click(within(menu).getByRole('button', { name: new RegExp('^' + name) }))
   }
 
   const percentageLabel = (value: GoUsage) => `${en.usageRollingShort} ${value.rolling.percent}% · ${en.usageWeekShort} ${value.weekly.percent}%`
@@ -889,6 +890,7 @@ describe("conversation usage", () => {
       readAccountUsage={vi.fn(async (ref: string) => ({ ...usage, source: ref }))}
       selectAccount={vi.fn(async () => true)} t={t} />) })
     const chip = () => within(sidebarQuota()).getByRole<HTMLButtonElement>('button', { name: new RegExp(en.sidebarChooseAccount) })
+    const focus = vi.spyOn(HTMLElement.prototype, 'focus')
     const boundingRect = HTMLElement.prototype.getBoundingClientRect
     vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
       if (this.classList.contains(css.sidebarPicker)) return rectOf(100, 130, 60, 22)
@@ -905,9 +907,11 @@ describe("conversation usage", () => {
       // focused search field.
       expect(menu.dataset.fixed).toBe('')
       expect(sidebarQuota().contains(menu)).toBe(false)
+      expect(menu.style.getPropertyValue('--go-font')).not.toBe('')
       expect(menu.style.left).toBe('100px')
       expect(menu.style.top).toBe('157px')
       expect(menu.style.transform).toBe('')
+      expect(focus).toHaveBeenCalledWith({ preventScroll: true })
 
       vi.stubGlobal('innerWidth', 300)
       vi.stubGlobal('innerHeight', 185)
@@ -917,6 +921,34 @@ describe("conversation usage", () => {
     } finally {
       vi.unstubAllGlobals()
     }
+  })
+
+  it('keeps the portalled docked account menu open for inside clicks and closes on outside or Escape', async () => {
+    const host = usageSettings({ showSidebarQuota: true, accounts: twoAccounts, apiKeyEnv: 'ACCOUNT_A' })
+    await act(async () => { render(<SidebarQuota wide settings={host.form} readUsage={vi.fn().mockResolvedValue(usage)}
+      readAccountUsage={vi.fn(async (ref: string) => ({ ...usage, source: ref }))}
+      selectAccount={vi.fn(async () => true)} t={t} />) })
+    const trigger = () => within(sidebarQuota()).getByRole<HTMLButtonElement>('button', { name: new RegExp(en.sidebarChooseAccount) })
+    const menu = () => screen.queryByRole('group', { name: en.sidebarChooseAccount })
+    const focus = vi.spyOn(HTMLElement.prototype, 'focus')
+
+    fireEvent.click(trigger())
+    expect(menu()).not.toBeNull()
+    expect(sidebarQuota().contains(menu())).toBe(false)
+
+    // A pointer inside the portalled menu must not count as an outside click.
+    fireEvent.pointerDown(menu()!)
+    expect(menu()).not.toBeNull()
+
+    // Escape must still close through the portal and restore focus without scrolling.
+    fireEvent.keyDown(menu()!, { key: 'Escape' })
+    expect(menu()).toBeNull()
+    expect(focus).toHaveBeenCalledWith({ preventScroll: true })
+
+    fireEvent.click(trigger())
+    expect(menu()).not.toBeNull()
+    fireEvent.pointerDown(document.body)
+    expect(menu()).toBeNull()
   })
 
   it('offers a keyboard-focusable native history button when the sidebar is collapsed', async () => {
@@ -1107,7 +1139,8 @@ describe("conversation usage", () => {
     expect(within(sidebarQuota()).getByText('Primary')).toBeTruthy()
     const picker = within(sidebarQuota()).getByRole('button', { name: new RegExp(en.sidebarChooseAccount) })
     fireEvent.click(picker)
-    const input = screen.getByRole('searchbox', { name: en.sidebarSearchAccounts })
+    const menu = screen.getByRole('group', { name: en.sidebarChooseAccount })
+    const input = within(menu).getByRole('searchbox', { name: en.sidebarSearchAccounts })
     expect(document.activeElement).toBe(input)
     fireEvent.change(input, { target: { value: 'trav' } })
     await act(async () => { fireEvent.keyDown(input, { key: 'Enter' }) })

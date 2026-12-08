@@ -290,7 +290,7 @@ button.accChip:disabled { opacity: .5; cursor: default; }
 /* A docked menu is portalled to the viewport instead of staying inside the
    host sidebar's overflow:hidden column, so focusing the search field cannot
    scroll the whole sidebar sideways. */
-.sidebarPickerMenu[data-fixed] { position: fixed; inset: auto; }
+.sidebarPickerMenu[data-fixed] { position: fixed; inset: auto; z-index: 1100; font-family: var(--go-font); }
 .sidebarPickerMenu input { min-width: 0; width: 100%; box-sizing: border-box; padding: 6px 8px; border: 1px solid var(--go-border);
   border-radius: var(--go-radius-control); background: var(--go-surface-2); color: var(--go-text); font: inherit; font-size: var(--go-fs-xs); }
 .sidebarPickerOptions { display: grid; gap: 2px; max-height: min(216px, 35vh); overflow-y: auto; overscroll-behavior: contain; }
