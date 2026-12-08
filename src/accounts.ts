@@ -329,7 +329,14 @@ export class GoAccountManager {
       return 'rejected'
     }
     if (command.kind === 'select') {
-      const next = [...moveAccountFirst(accounts, command.ref)]
+      const stored = value.accounts
+      if (!stored || !stored.some(account => account.apiKeyEnv === command.ref)) {
+        // The implicit environment reference is not an owned row: selecting it
+        // must change the active ref, never persist a synthetic `legacy:` account.
+        if (command.ref !== accountRefOf(value)) return 'rejected'
+        return this.write(connection, { apiKeyEnv: command.ref })
+      }
+      const next = [...moveAccountFirst(stored, command.ref)]
       return this.write(connection, {
         accounts: next,
         apiKeyEnv: command.ref,

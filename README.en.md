@@ -37,19 +37,19 @@ Requires DSH `0.2.1-rc.5` or later. See [development](docs/development.md) for t
 
 ### 1. Install the plugin
 
-> 💡 **Release note**: The repository carries the **`0.6.0` release**: **automatic Go account assignment for new local subagents with unified multi-account failover (#140)** plus a **full frontend polish pass (#145)** — one 7-step integer type ramp and consistent weights, container-query layouts for narrow panes and the 380px dialog, fixes for quota status colours, popover/menu placement, the sticky table column, the light surface ladder and late-bound analytics readers, plus unified navigation copy and shorter timestamps. The package is the tracked [`dsh-opencode-go-0.6.0.tgz`](dsh-opencode-go-0.6.0.tgz) at the repository root.
+> 💡 **Release note**: The repository carries the **`0.6.1` release**: the four-tab native console (Quota / Accounts / Pool / Models) and the separate **Go usage** panel now consume DSH Go v2 accent colours through `tinted` summary cards, `spans` emphasis, `segmented`, `metric.trend`, `tag`, `accordion`, `emptyState` and a 2×2 KPI grid. It also fixes 0/1/many-account layouts, per-scope state isolation, stale rename drafts when switching accounts, one-step pool enablement, paging toasts and dark-mode contrast notes. The 0.6.0 frontend polish and multi-account failover remain in place. The package is the tracked [`dsh-opencode-go-0.6.1.tgz`](dsh-opencode-go-0.6.1.tgz) at the repository root.
 
 #### Option A: Manual install from the tracked `.tgz` tarball (recommended for latest release / DS Bot & Desktop)
 
-1. **Download the `.tgz` package**: Download [`dsh-opencode-go-0.6.0.tgz`](dsh-opencode-go-0.6.0.tgz) ([direct raw link](https://github.com/Duskriver/dsh-opencode-go/raw/main/dsh-opencode-go-0.6.0.tgz)) to a space-free local folder (e.g. `~/Downloads/dsh-opencode-go-0.6.0.tgz`). If you cloned this repo, the tarball is already in the root directory.
+1. **Download the `.tgz` package**: Download [`dsh-opencode-go-0.6.1.tgz`](dsh-opencode-go-0.6.1.tgz) ([direct raw link](https://github.com/Duskriver/dsh-opencode-go/raw/main/dsh-opencode-go-0.6.1.tgz)) to a space-free local folder (e.g. `~/Downloads/dsh-opencode-go-0.6.1.tgz`). If you cloned this repo, the tarball is already in the root directory.
 2. **Install via DSH / DS Bot UI**: Go to **Plugins → Add plugin** (remove any older `dsh-opencode-go` entry first — your saved keys and settings are preserved), paste the full local path to the `.tgz` file, click **Install → Enable now**, and **fully restart** the desktop app or `dsh web`.
 3. **Or install via CLI**:
    ```sh
    # Web profile (replace with your local .tgz path)
-   dsh plugin --profile web add ./dsh-opencode-go-0.6.0.tgz
+   dsh plugin --profile web add ./dsh-opencode-go-0.6.1.tgz
 
    # Headless profile
-   dsh plugin --profile headless add ./dsh-opencode-go-0.6.0.tgz
+   dsh plugin --profile headless add ./dsh-opencode-go-0.6.1.tgz
    ```
    *See the [advanced guide](docs/advanced.en.md#manual-installation-and-offline-updates-tgz) for troubleshooting `ERR_PNPM_MISSING_TARBALL_INTEGRITY` and offline updates.*
 
@@ -62,26 +62,28 @@ Requires DSH `0.2.1-rc.5` or later. See [development](docs/development.md) for t
 
 ### 2. First-time setup
 
-1. After restarting, open **Settings → OpenCode Go** and verify the version reads `0.6.0`.
+1. After restarting, open **Settings → OpenCode Go** and verify the version reads `0.6.1`.
 2. Under **Accounts**, click **Add account**, enter a name and your OpenCode Go API key, and select your **Subscription plan** (for display-only request-count estimates).
 3. *(Optional)* Under **Overview**, enable **Sidebar entry** to add the hand-drawn `go` row to DSH's sidebar and unlock the full 7-tab console.
 4. Select any model under **DSH OpenCode Go** in a conversation and check live usage right beside the composer.
 
-## 📱 DSH Go app (0.6.0)
+## 📱 DSH Go app (0.6.1)
 
 In the DSH Go **native** UI:
 
 - A compact line **`account 5h xx% · W xx% · M xx%`** is kept above the composer (account name plus the three quota windows, on by default; separators tighten automatically when 100% values would exceed 24 characters); tap it to open the native console. The line uses the plugin's own transparent monochrome mark (native secondary-icon look).
-- The **Go console** capsule is kept as the management entry and fallback for older apps. It opens the same native page:
-  - **Quota**: the default/session account's 5-hour, weekly and monthly used percentages, relative reset times, warning/rate-limit states and refresh. The console refreshes every 60 seconds while open and reads the new account immediately after a switch or removal.
-  - **Accounts**: current-account dropdown, plan, auto-failover; add/remove account live in collapsed sections.
-  - **Models**: search, paginated multi-select switches (8 per page), previous/next, enable/disable all, refresh catalog.
-  - The three areas are tabs so the page stays compact; actionable list rows are gone, so a `>` no longer implies the wrong interaction.
-- The native settings form gains **Keep the Go quota above the composer** (on by default). Turning it off hides only the composer line; the console capsule and the Web usage pill are unaffected.
+- The **Go console** has four tabs — **Quota / Accounts / Pool / Models** — and follows the DSH Go accent (`accent: 'app'`).
+  - **Quota**: account, plan and scope collapse into a tinted summary card; the three windows sit in a grouped surface card. Preview a backup account without switching, then use **Use in this session / Set as default**; the latest automatic fallback is shown. With no accounts the tab shows only an empty state instead of an empty dropdown and three 0% bars.
+  - **Accounts**: a strategy card summarises count, scope, feedback and auto-failover; identity state becomes a row of `tag`s, while rename / replace key / remove collapse into an `accordion`. Switching accounts also patches the rename draft. The environment account stays read-only.
+  - **Pool**: automatic subagent assignment, exclude the default account, multi-select participation and one-tap selection; enabling the switch with nothing checked auto-selects every eligible account (Web parity), and rolls the switch back with a clear notice when two distinct keys are not available.
+  - **Models**: the Go / Free filter becomes `segmented`, search and multi-select sit in a surface card, and paging no longer raises a toast.
+- A separate **Go usage** native panel adds today / 7 / 30 / 90-day ranges, a 2×2 KPI grid with sparkline trends for requests, tokens and spend, a daily trend and model ranking. Small CSVs can be copied directly; larger ones point back to the Web exporter.
+- New native entries: **Accounts** and **Usage** in the composer's plus panel, **Go accounts** and **Go usage** in the conversation info sidebar, plus chat plugin sheet / conversation plugin tab / plugin detail placements. Older apps ignore unknown surfaces; the capsule, composer line and the `features` console keep working.
+- The native settings form keeps **Keep the Go quota above the composer** (on by default). Turning it off hides only the composer line; the console capsule, plus-panel entries and the Web usage pill are unaffected.
+- The native settings page still hides Web-only appearance/style fields and the account/pool/model-visibility fields now managed by the console, while connection, proxy, timeout and image limits remain editable.
+- The API-key field is **plain text** (DSH Go views have no password input). The key is written to the host credential service on submit and immediately cleared; it is never echoed back or logged. The full DSH Go **Web mode** keeps the complete desktop-like UI. Requires the local engine + dsh-go bridge; SSH/relay hosts fall back to the Web entry.
 
-The API-key field is **plain text** (DSH Go views have no password input). The key is written to the host credential service on submit and immediately cleared; it is never echoed back or logged. The native settings page hides Web-only appearance/style fields and the fields now managed by the console, while the full DSH Go **Web mode** keeps the complete desktop-like UI. Requires the local engine + dsh-go bridge; SSH/relay hosts fall back to the Web entry.
-
-Install 0.6.0: download [`dsh-opencode-go-0.6.0.tgz`](dsh-opencode-go-0.6.0.tgz) and use **Plugins → Add plugin → local path** in DSH Go.
+Install 0.6.1: download [`dsh-opencode-go-0.6.1.tgz`](dsh-opencode-go-0.6.1.tgz) and use **Plugins → Add plugin → local path** in DSH Go.
 
 > **Single Save gesture**: Only **Advanced settings** (gateway URLs, proxy, timeouts, and image budgets) require clicking **Save**; every other toggle and option applies immediately.
 
@@ -245,7 +247,7 @@ Per repository policy, every change touching packed files updates the single tra
 <details>
 <summary><strong>Q: Why does installing by package name still give an older version (e.g. 0.4.0) or a collapsed settings panel in DS Bot?</strong></summary>
 
-The npm registry may lag behind the repository. Download [`dsh-opencode-go-0.6.0.tgz`](dsh-opencode-go-0.6.0.tgz) locally, remove the older `dsh-opencode-go` entry (saved keys and settings remain intact), install from the local `.tgz` path, and fully restart DS Bot / DSH. See [manual installation and offline updates](docs/advanced.en.md#manual-installation-and-offline-updates-tgz).
+The npm registry may lag behind the repository. Download [`dsh-opencode-go-0.6.1.tgz`](dsh-opencode-go-0.6.1.tgz) locally, remove the older `dsh-opencode-go` entry (saved keys and settings remain intact), install from the local `.tgz` path, and fully restart DS Bot / DSH. See [manual installation and offline updates](docs/advanced.en.md#manual-installation-and-offline-updates-tgz).
 </details>
 
 <details>
@@ -292,7 +294,7 @@ Running many subagents on one account can trigger upstream rate limits. In the w
 
 ```sh
 dsh plugin --profile web remove dsh-opencode-go
-dsh plugin --profile web add /path/to/dsh-opencode-go-0.6.0.tgz
+dsh plugin --profile web add /path/to/dsh-opencode-go-0.6.1.tgz
 ```
 
 *In DS Bot / DSH Desktop UI, remove the old plugin entry, add the local `.tgz` path, enable it, and fully quit and reopen the app.*
