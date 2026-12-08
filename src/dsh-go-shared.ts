@@ -28,6 +28,12 @@ export interface ProgressRow {
   caption: string
   tone?: 'warn' | 'bad'
 }
+export type NoticeStyle = { size: 'caption'; color?: 'green' | 'amber' | 'red' }
+
+/** Idle captions use the host's pre-calibrated muted tone, not a literal gray. */
+export function noticeStyle(color: 'green' | 'amber' | 'red' | 'gray'): NoticeStyle {
+  return color === 'gray' ? { size: 'caption' } : { size: 'caption', color }
+}
 export interface LegacyRow { title: string; subtitle?: string; trailing?: string }
 export interface ActionRef { id: string; args: Record<string, unknown> }
 export interface ListRow { title: string; subtitle?: string; trailing?: string; action?: ActionRef }
@@ -50,6 +56,10 @@ export interface AccountRow {
   roleLabel: string
   poolLabel: string
   activeLabel: string
+  /** Combined state + pool text for the two-row keyValue fallback. */
+  statusLabel: string
+  stateTone: 'good' | 'warn' | 'bad' | 'info' | 'muted'
+  poolTone: 'good' | 'warn' | 'bad' | 'info' | 'muted'
   note: string
   removeHint: string
   duplicate: boolean
@@ -92,16 +102,22 @@ export interface AccountFormState {
 export interface ConsoleData {
   scopeLabel: string
   scopeHint: string
+  /** `scopeLabel · scopeHint`, one compact line under the account summary. */
+  scopeLine: string
   accountLabel: string
   accountSummary: string
   planLabel: string
   updated: string
   quotaNotice: string
   quotaNoticeColor: 'green' | 'amber' | 'red' | 'gray'
+  quotaNoticeStyle: NoticeStyle
   accountsNotice: string
   accountsNoticeColor: 'green' | 'amber' | 'red' | 'gray'
+  accountsNoticeStyle: NoticeStyle
   poolNotice: string
   poolNoticeColor: 'green' | 'amber' | 'red' | 'gray'
+  poolNoticeStyle: NoticeStyle
+  accountCount: number
   quota: ProgressRow[]
   quotaRows: LegacyRow[]
   previewAccountId: string
@@ -179,6 +195,11 @@ export const COPY = {
     loading: '正在读取额度…', never: '尚未读取',
     defaultAccount: '默认账号', noAccounts: '还没有账号，先添加一个',
     noModels: '目录里还没有可用模型', today: '仅查询默认/会话账号的共享额度',
+    quotaEmptyTitle: '还没有 OpenCode Go 账号',
+    quotaEmptyMessage: '切到「账号」页添加 API Key 后，即可查看 5 小时、本周与本月额度。',
+    refreshView: '刷新界面',
+    addedRefresh: '账号已添加，点「刷新界面」查看详情',
+    accountsEmptyHint: '添加首个账号后即可切换、改套餐、替换 Key 或加入分配池。',
     keyWarning: 'API Key 只写入主机凭据服务，不会在页面回显；输入框本身是明文，请确保周围无人。',
     added: '账号已添加', addedSelect: '账号已添加，点一下列表可切换',
     addFailed: '添加账号失败，请检查名称与 Key 后重试',
@@ -276,6 +297,11 @@ export const COPY = {
     usageErrorUnknown: '读取失败，请稍后重试',
     usageDays: (n: number) => `${n} 天`,
     usageAverage: (value: string) => `日均 ${value}`,
+    usageEmptyTitle: '还没有用量记录',
+    usageEmptyMessage: '所选范围内没有记录，换一个时间范围试试。',
+    usageNoAccountsTitle: '还没有 OpenCode Go 账号',
+    usageNoAccountsMessage: '先到「账号」页添加 API Key，再回来查看用量。',
+    usageGoAccounts: '去添加账号',
   },
   en: {
     fiveHour: '5 hours', weekly: 'Weekly', monthly: 'Monthly',
@@ -299,6 +325,11 @@ export const COPY = {
     loading: 'Reading quota…', never: 'Not read yet',
     defaultAccount: 'Default account', noAccounts: 'No account yet; add one below',
     noModels: 'No usable models in the catalog', today: 'Only the shared quota of the default/session account is read',
+    quotaEmptyTitle: 'No OpenCode Go account yet',
+    quotaEmptyMessage: 'Add an API key on the Accounts tab to see the 5-hour, weekly and monthly quota.',
+    refreshView: 'Refresh view',
+    addedRefresh: 'Account added; tap “Refresh view” for details',
+    accountsEmptyHint: 'Add the first account to switch, change plans, replace keys or join the pool.',
     keyWarning: 'The API key is written to the host credential service and is never echoed; the input itself is plain text.',
     added: 'Account added', addedSelect: 'Account added; tap a row to switch',
     addFailed: 'Could not add the account; check the name and key',
@@ -396,6 +427,11 @@ export const COPY = {
     usageErrorUnknown: 'Could not read usage history; try again later',
     usageDays: (n: number) => `${n} days`,
     usageAverage: (value: string) => `avg ${value}`,
+    usageEmptyTitle: 'No usage yet',
+    usageEmptyMessage: 'No records in this range; try another range.',
+    usageNoAccountsTitle: 'No OpenCode Go account yet',
+    usageNoAccountsMessage: 'Add an API key on the Accounts tab, then come back for usage.',
+    usageGoAccounts: 'Add account',
   },
 } as const
 
@@ -403,6 +439,11 @@ export type Copy = (typeof COPY)[Locale]
 
 export const language = (locale?: string): Locale => /^zh(?:[-_]|$)/i.test(locale ?? '') ? 'zh' : 'en'
 export const isScope = (value: unknown): value is Scope => !!value && typeof value === 'object'
+
+/** Session panels and the global console never share transient UI state. */
+export function scopeKey(scope: Scope): string {
+  return typeof scope.sessionId === 'string' && scope.sessionId.length > 0 ? 's:' + scope.sessionId : 'global'
+}
 
 export function planLabel(plan: GoPlan): string {
   return PLAN_LABEL[plan] ?? plan
@@ -525,6 +566,12 @@ export function cacheHitRate(totals: { inputTokens: string; cacheReadTokens: str
 /** Short UTC day label (MM-DD) for charts and tables. */
 export function dayLabel(day: string): string {
   return day.length >= 10 ? day.slice(5) : day
+}
+
+/** `metric.trend` wants 2–30 points; skip the line when there is no shape to draw. */
+export function trendPoints(values: readonly number[]): number[] | undefined {
+  const points = values.slice(-30)
+  return points.length >= 2 && points.filter(Number.isFinite).length >= 2 ? points : undefined
 }
 
 export function clockLabel(at: number, locale: Locale): string {

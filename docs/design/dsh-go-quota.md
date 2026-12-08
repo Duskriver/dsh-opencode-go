@@ -26,12 +26,12 @@
 
 | 页签 | 行为 |
 | --- | --- |
-| **额度** | 默认/会话账号的三档额度、相对重置时间、80% 警告 / 100% 限流色、刷新；账号预览选择器只读额度不切号，可直接「切换到此账号」；显示最近一次自动回退。 |
-| **账号** | 用下拉选择要编辑的账号，下方是详情：切换 / 设为默认 / 本会话使用、套餐、重命名、替换 Key、上移/下移、删除；添加账号表单（名称、明文 Key、套餐、是否加入分配池）。环境变量账号只读。 |
-| **分配** | 「自动为子智能体分配账号」、「默认号不参与」、参与账号多选、一键勾选可用账号；状态提示覆盖未配置两个不同 Key、未选参与账号、全部冷却和未就绪。 |
-| **模型** | Go / Free 渠道筛选、搜索、每页 8 个多选开关、全部开启/关闭、刷新目录；每个模型显示来源与倍率。 |
+| **额度** | 当前账号 + 套餐 + 作用域合并为一张 `card: 'tinted'` 主题卡；三档额度放进 `card: 'surface'` 分组卡；账号预览只读额度不切号，多账号时显示预览选择器与「本会话使用 / 设为默认」；显示最近一次自动回退。0 账号时只画 `emptyState`，不再出现空下拉和三条 0% 进度条。 |
+| **账号** | 顶部策略卡汇总账号数、作用域、反馈和自动容灾；账号身份从 4 行 `keyValue` 压缩为 `row` + `tag`（旧 App 回退 2 行 `keyValue`）；重命名 / 替换 Key / 删除合并为 `accordion`（旧 App 回退 3 个 `collapsible`）；切换账号会同时 `patch` 重命名草稿。0 账号时只保留提示和默认展开的添加表单。 |
+| **分配** | 「自动为子智能体分配账号」、「默认号不参与」与状态 `callout` 放进上卡；参与账号多选、一键勾选/清空和反馈放进下卡。开启开关时若尚未勾选参与账号，会按 Web 端行为自动勾选全部可用账号；不足两个不同 Key 时回退开关并明确提示。 |
+| **模型** | 渠道筛选升级为 `segmented`（旧 App 回退 `chips`）、搜索与模型多选放进 `card: 'surface'`；每个模型显示来源与倍率；翻页不再弹 toast。 |
 
-`go-accounts` 复用「账号 + 分配」两页；`go-usage` 是独立的只读历史面板，避免把控制台数据快照撑大。
+`go-accounts` 复用「账号 + 分配」两页；`go-usage` 是独立的只读历史面板，避免把控制台数据快照撑大。控制台与 `go-accounts` 的瞬时状态按 `sessionId` / 全局作用域隔离，关闭最后一个订阅者时清理该作用域状态。
 
 ### 1.3 账号与数据安全
 
@@ -50,12 +50,28 @@
 - 模型排行：前 8 个模型；
 - 刷新与重试；小 CSV 可复制（≤ 8000 字），超过时提示回网页版导出；
 - 失败按 `missing-credential` / `invalid-proxy` / `permission-denied` / `upstream` / `network` / `timeout` 等映射为本地化提示，不泄露底层错误文本。
+- 正常态不再单独显示一条更新提示，更新时间合并到排行卡页脚（`按 UTC 统计 · 更新于 HH:mm`）；通知行只在加载、出错或空记录时出现。
+- KPI 为 2×2 `grid`，请求 / Tokens / 花费三项挂 `metric.trend`；90 天及以上自动降采样到 30 个桶，不足 2 点时不画线。
 
-### 1.5 刷新与缓存
+### 1.5 主题色跟随
+
+根视图保持 `v: 2, accent: 'app'`，并在能驱动原生主题色的位置尽量消费它：
+
+- 顶部摘要卡使用 `style: { card: 'tinted' }`（主题色 10% / 16% 浅底）；
+- 账号名 / 套餐使用 `spans`（套餐 `color: 'accent'` + 浅底）；
+- 时间范围、统计指标、模型渠道使用 `segmented`（缺能力回退 `chips`）；
+- 用量 KPI 使用 `grid(columns: 2)` + `metric.trend`（无 `tone` 时跟随 accent）；
+- 0 账号使用 `emptyState`（48dp 圆底图标跟随 accent）；
+- 次要说明统一 `tone: 'muted'`，不再写 `color: 'gray'`，避免深色模式对比度校正告警。
+
+宿主侧仍有两处无法从插件 JSON 绕过：切换 ThemePack 时 `app/lib/app.dart` 只设置 `accent.seed`，以及 `DshUiProgressBlock` 正常态使用固定 `DshUiPalette.first` 而非 `colorScheme.primary`。插件侧已把这两处标注为上游修复项；本地不复制宿主主题引擎。
+
+### 1.6 刷新与缓存
 
 - 额度：面板/额度条订阅时立即读一次；有订阅者时每 60 秒刷新；切号、删除、添加、替换 Key 后强制读新账号；预览账号单独缓存。
 - 模型：5 分钟缓存；手动刷新强制读取。
 - 用量：每个 `(账号, 范围)` 缓存 60 秒；手动刷新强制读取；切范围/账号会取消旧请求的展示（缓存仍按 key 保存）。
+- 视图结构：`refresh-quota` / `usage-refresh` 会同时返回 `refresh` 效果，重新读取视图与数据；首次添加账号后若面板仍停留在 0 账号布局，可点「刷新界面」。延后效果不允许 `refresh`，所以添加 / 删除不会伪造该效果。
 
 ## 2. 原生设置简化
 
@@ -76,13 +92,13 @@ DSH Go 原生设置页来自 Config schema；以下字段继续 `.hidden()`（�
 ## 4. 兼容与边界
 
 - 原生面板/strip 依赖 `dsh-go-bridge` + 本机引擎；SSH / 中转主机没有原生插槽，继续使用网页版。
-- 视图 v2 需要 `tabs/keyValue/progress/text/actions/select/toggle/collapsible/form/textField/options/confirm/chips/callout`；缺任意一个就回退 v1 只读摘要。用量面板缺 `select/options` 时回退 v1 摘要；`chart` / `table` / `metric` 是 v1 组件。
+- 视图 v2 的基础门禁仍是 `tabs/keyValue/progress/text/actions/select/toggle/collapsible/form/textField/options/confirm/chips/callout`；缺任意一个就回退 v1 只读摘要。新组件按 `caps.components` 逐项探测：`segmented → chips`、`grid → row`、`accordion → collapsible`、`tag → keyValue`、`divider → 省略`、`emptyState → callout + actions`。`metric.trend` 与 `progress.shape` 是属性级增强，旧 App 自动忽略。用量面板缺 `select/options` 时回退 v1 摘要；`chart` / `table` / `metric` 是 v1 组件。
 - 新位置（`composer.tools`、`session.actions`、`chat.panel`、`plugin`）在官方稳定性文档里属于“较新、可能微调”，因此胶囊、strip 和 `features` 面板必须继续作为主入口。
 - 面板视图需保持在 32 KiB / 120 节点 / 8 层以内；账号列表最多 20 条，模型每页 8 条，用量表前 8 个模型。
 - 删除账号会同时删除该账号凭据；最后一个/环境变量账号由宿主拒绝。
 
 ## 5. 验证
 
-- 单测：清单限额与 id 唯一性、v2/v1 视图、视图预算、额度/账号/分配数据、账号稳定 id、Free 模型 Key、`onChange` 只返回 `patch`、延后删除、legacy select、用量范围/失败/导出/降采样、缺失凭据。
-- 机器校验：`npm run typecheck`、`npm run check:hygiene`、`npm run check:dist`、`npm run check:pack`。
-- 真机：DSH Go 1.7.x Android/iOS/鸿蒙，本机引擎；完整网页版回归；SSH/中转回退。
+- 单测：清单限额与 id 唯一性、v2/v1 视图、视图预算、额度/账号/分配数据、账号稳定 id、Free 模型 Key、`onChange` 只返回 `patch`、延后删除、legacy select、用量范围/失败/导出/降采样、缺失凭据；另覆盖 0/单/多账号布局、按作用域隔离、`focus-account` 草稿 `patch`、一步开启分配池、旧 App 逐组件降级、全视图无 `color: 'gray'`、KPI `grid` + `metric.trend`。
+- 机器校验：`npm run typecheck`、`npm run check:hygiene`、`npm run check:dist`、`npm run check:pack`；新增视图用 DSH Go 官方 `sdk/plugin-kit/lib/view-check.js` 复核（仅保留 `accent: 'app'` 预演、语义色和图表 `palette.other` 的预期校正提示）。
+- 真机：DSH Go 1.7.x Android/iOS/鸿蒙，本机引擎；浅色/深色 × 多套内置/主题包配色；完整网页版回归；SSH/中转回退。

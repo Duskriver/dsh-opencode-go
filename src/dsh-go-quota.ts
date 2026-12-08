@@ -38,10 +38,12 @@ import {
   hasComponents,
   isScope,
   language,
+  noticeStyle,
   planLabel,
   quotaRows,
   quotaTone,
   cleanAccountName,
+  scopeKey,
   stripStatus,
   stripText,
   updatedText,
@@ -91,6 +93,18 @@ interface ConsoleState {
     key: string
   }
 }
+
+const freshState = (): ConsoleState => ({
+  notices: {
+    quota: { text: '', tone: 'info' },
+    accounts: { text: '', tone: 'info' },
+    pool: { text: '', tone: 'info' },
+  },
+  modelQuery: '',
+  modelPage: 0,
+  modelSource: 'all',
+  form: { add: { name: '', key: '', plan: FORM_PLAN_DEFAULT, participate: false }, rename: '', key: '' },
+})
 
 interface QuotaCache {
   usage?: GoUsage
@@ -154,16 +168,12 @@ export function installDshGoConsole(ctx: Context, options: DshGoConsoleOptions):
     const quotaInflight = new Map<string, Promise<void>>()
     let modelCache: ModelCache = { at: 0 }
     let modelInflight: Promise<void> | undefined
-    const state: ConsoleState = {
-      notices: {
-        quota: { text: '', tone: 'info' },
-        accounts: { text: '', tone: 'info' },
-        pool: { text: '', tone: 'info' },
-      },
-      modelQuery: '',
-      modelPage: 0,
-      modelSource: 'all',
-      form: { add: { name: '', key: '', plan: FORM_PLAN_DEFAULT, participate: false }, rename: '', key: '' },
+    const states = new Map<string, ConsoleState>()
+    const stateFor = (scope: Scope): ConsoleState => {
+      const key = scopeKey(scope)
+      let state = states.get(key)
+      if (!state) { state = freshState(); states.set(key, state) }
+      return state
     }
 
     const config = (): OpencodeGoConfig => options.current()
@@ -198,9 +208,9 @@ export function installDshGoConsole(ctx: Context, options: DshGoConsoleOptions):
       if (!config().showComposerQuota) return { text: null }
       const cfg = config()
       const accounts = accountsOf(cfg)
+      if (accounts.length === 0) return { text: t.stripNoKey, tone: 'warn' }
       const ref = activeRef(scope)
-      const account = accounts.find(entry => entry.apiKeyEnv === ref)?.name?.trim()
-        || (accounts.length > 0 ? t.defaultAccount : '')
+      const account = accounts.find(entry => entry.apiKeyEnv === ref)?.name?.trim() || t.defaultAccount
       const cached = quotaCache.get(ref)
       if (cached?.usage) {
         const tone = cached.failure ? 'warn' : quotaTone(cached.usage)
@@ -212,7 +222,7 @@ export function installDshGoConsole(ctx: Context, options: DshGoConsoleOptions):
     }
 
     const previewRef = (scope: Scope): string => {
-      const id = state.previewId
+      const id = stateFor(scope).previewId
       if (id !== undefined) {
         const account = accountForId(id)
         if (account) return account.apiKeyEnv
@@ -220,11 +230,15 @@ export function installDshGoConsole(ctx: Context, options: DshGoConsoleOptions):
       return activeRef(scope)
     }
 
-    const notify = (): void => {
+    /** Omit `only` for profile-wide changes; pass a scope for transient UI feedback. */
+    const notify = (only?: Scope): void => {
+      const key = only ? scopeKey(only) : undefined
       for (const listener of listeners) {
+        if (key !== undefined && scopeKey(listener.scope) !== key) continue
         try { listener.emit(build(listener.scope, listener.locale)) } catch { /* one subscriber must not break the rest */ }
       }
       for (const listener of stripListeners) {
+        if (key !== undefined && scopeKey(listener.scope) !== key) continue
         try { listener.emit(stripPayload(listener.scope, listener.locale)) } catch { /* one subscriber must not break the rest */ }
       }
     }
@@ -278,6 +292,7 @@ export function installDshGoConsole(ctx: Context, options: DshGoConsoleOptions):
     let quotaTimer: ReturnType<typeof setInterval> | undefined
     const interestedRefs = (): Set<string> => {
       const refs = new Set<string>()
+      if (accountsOf(config()).length === 0) return refs
       for (const listener of listeners) {
         refs.add(activeRef(listener.scope))
         refs.add(previewRef(listener.scope))
@@ -324,6 +339,11 @@ export function installDshGoConsole(ctx: Context, options: DshGoConsoleOptions):
         const poolLabel = duplicate ? t.accountPoolDuplicate
           : excludedDefault ? t.accountPoolDefaultExcluded
             : participate ? t.accountPoolIncluded : t.accountPoolExcluded
+        const stateTone: AccountRow['stateTone'] = credentialState === 'configured' ? 'good'
+          : credentialState === 'unavailable' ? 'bad' : 'muted'
+        const poolTone: AccountRow['poolTone'] = duplicate ? 'warn'
+          : excludedDefault ? 'muted'
+            : participate ? 'good' : 'muted'
         const legacy = account.id.startsWith('legacy:')
         return {
           id: displayId(account),
@@ -339,6 +359,9 @@ export function installDshGoConsole(ctx: Context, options: DshGoConsoleOptions):
           roleLabel: `${t.accountRank(index + 1)} · ${ref === active ? t.previewActive : ref === preferred ? t.scopeDefault : t.previewOther}`,
           poolLabel,
           activeLabel: ref === active ? t.previewActive : ref === preferred ? t.scopeDefault : t.previewOther,
+          statusLabel: `${stateLabel} · ${poolLabel}`,
+          stateTone,
+          poolTone,
           note: legacy ? t.accountLegacyHint : t.accountHint,
           removeHint: t.accountRemoveHint(label),
           duplicate,
@@ -410,6 +433,7 @@ export function installDshGoConsole(ctx: Context, options: DshGoConsoleOptions):
     }
 
     const focusedRow = (scope: Scope, locale: Locale, rows: AccountRow[]): AccountRow | null => {
+      const state = stateFor(scope)
       const focused = rows.find(row => row.id === state.accountId)
         ?? rows.find(row => row.active)
         ?? rows[0]
@@ -419,6 +443,7 @@ export function installDshGoConsole(ctx: Context, options: DshGoConsoleOptions):
 
     const modelData = (scope: Scope, locale: Locale) => {
       const t = COPY[locale]
+      const state = stateFor(scope)
       const cfg = config()
       const filtered = filteredModels(modelCache.catalog, state.modelQuery, state.modelSource)
       const pageCount = Math.max(1, Math.ceil(filtered.length / MODEL_PAGE_SIZE))
@@ -473,6 +498,7 @@ export function installDshGoConsole(ctx: Context, options: DshGoConsoleOptions):
 
     function build(scope: Scope, locale: Locale): ConsoleData {
       const t = COPY[locale]
+      const state = stateFor(scope)
       const cfg = config()
       const ref = activeRef(scope)
       const accounts = accountsOf(cfg)
@@ -496,7 +522,7 @@ export function installDshGoConsole(ctx: Context, options: DshGoConsoleOptions):
       const quotaNotice = [fallbackNotice, failure ? (error ?? t.unavailable) : state.notices.quota.text || updatedText(preview?.at ?? 0, locale, now())]
         .filter(Boolean).join(' · ')
       const quotaNoticeColor = failure ? 'amber' : state.notices.quota.text ? toneColor(state.notices.quota.tone) : fallbackNotice ? 'amber' : 'gray'
-      const accountsNotice = state.notices.accounts.text || t.accountsHint
+      const accountsNotice = state.notices.accounts.text || (rows.length === 0 ? t.accountsEmptyHint : t.accountsHint)
       const accountsNoticeColor = state.notices.accounts.text ? toneColor(state.notices.accounts.tone) : 'gray'
       const poolNotice = state.notices.pool.text || t.poolEnabledHint
       const poolNoticeColor = state.notices.pool.text ? toneColor(state.notices.pool.tone) : 'gray'
@@ -513,19 +539,26 @@ export function installDshGoConsole(ctx: Context, options: DshGoConsoleOptions):
           }))
       const modelsData = modelData(scope, locale)
       const renameValue = state.form.rename || (focused && !focused.legacy ? focused.label : '')
+      const scopeLabel = activeScopeLabel(scope, locale)
+      const scopeHint = activeScopeHint(scope, locale)
       return {
-        scopeLabel: activeScopeLabel(scope, locale),
-        scopeHint: activeScopeHint(scope, locale),
+        scopeLabel,
+        scopeHint,
+        scopeLine: `${scopeLabel} · ${scopeHint}`,
         accountLabel: activeRow?.label ?? t.defaultAccount,
         accountSummary: t.accountOption(activeRow?.label ?? t.defaultAccount, activeRow?.plan ?? planLabel(cfg.goPlan)),
         planLabel: activeRow?.plan ?? planLabel(cfg.goPlan),
         updated: updatedText(preview?.at ?? 0, locale, now()),
         quotaNotice,
         quotaNoticeColor,
+        quotaNoticeStyle: noticeStyle(quotaNoticeColor),
         accountsNotice,
         accountsNoticeColor,
+        accountsNoticeStyle: noticeStyle(accountsNoticeColor),
         poolNotice,
         poolNoticeColor,
+        poolNoticeStyle: noticeStyle(poolNoticeColor),
+        accountCount: rows.length,
         quota,
         quotaRows: quota.map(row => ({ title: row.label, subtitle: row.caption, trailing: `${row.percent}%` })),
         previewAccountId: previewId,
@@ -553,125 +586,300 @@ export function installDshGoConsole(ctx: Context, options: DshGoConsoleOptions):
       }
     }
 
-    const setNotice = (domain: 'quota' | 'accounts' | 'pool', text: string, tone: 'good' | 'warn' | 'bad' | 'info' = 'info'): void => {
-      state.notices[domain] = { text, tone }
+    const setNotice = (
+      scope: Scope,
+      domain: 'quota' | 'accounts' | 'pool',
+      text: string,
+      tone: 'good' | 'warn' | 'bad' | 'info' = 'info',
+    ): void => {
+      stateFor(scope).notices[domain] = { text, tone }
     }
 
     /** onChange handlers cannot return a toast on DSH Go; patch the inline notice instead. */
-    const patchNotice = (domain: 'quota' | 'accounts' | 'pool', text: string, tone: 'good' | 'warn' | 'bad' | 'info' = 'info') => {
-      setNotice(domain, text, tone)
-      return { patch: { [`${domain}Notice`]: text, [`${domain}NoticeColor`]: toneColor(tone) } }
+    const patchNotice = (
+      scope: Scope,
+      domain: 'quota' | 'accounts' | 'pool',
+      text: string,
+      tone: 'good' | 'warn' | 'bad' | 'info' = 'info',
+    ) => {
+      setNotice(scope, domain, text, tone)
+      const color = toneColor(tone)
+      return {
+        patch: {
+          [`${domain}Notice`]: text,
+          [`${domain}NoticeColor`]: color,
+          [`${domain}NoticeStyle`]: noticeStyle(color),
+        },
+      }
     }
 
     // ---- views -----------------------------------------------------------
 
     const tabBody = (children: object[]): object => ({ type: 'stack', style: { gap: 'S' }, children })
-
-    const quotaTab = (t: (typeof COPY)[Locale]): object => ({
-      label: t.quotaTab,
-      children: [tabBody([
-        { type: 'keyValue', items: [
-          [t.currentAccount, { $: 'data.accountSummary' }],
-          [t.scope, { $: 'data.scopeLabel' }],
-        ] },
-        { type: 'text', text: { $: 'data.scopeHint' }, style: { size: 'caption', color: 'gray' } },
-        { type: 'select', label: t.previewLabel, bind: 'data.previewAccountId', options: { $: 'data.previewOptions' }, onChange: 'preview-account' },
-        { type: 'text', text: { $: 'data.quotaNotice' }, style: { size: 'caption', color: { $: 'data.quotaNoticeColor' } } },
-        { type: 'progress', label: t.fiveHour, value: { $: 'data.quota.0.percent' }, caption: { $: 'data.quota.0.caption' }, tone: { $: 'data.quota.0.tone' } },
-        { type: 'progress', label: t.weekly, value: { $: 'data.quota.1.percent' }, caption: { $: 'data.quota.1.caption' }, tone: { $: 'data.quota.1.tone' } },
-        { type: 'progress', label: t.monthly, value: { $: 'data.quota.2.percent' }, caption: { $: 'data.quota.2.caption' }, tone: { $: 'data.quota.2.tone' } },
-        { type: 'actions', items: [
-          { label: t.refreshQuota, action: 'refresh-quota', icon: 'refresh' },
-          { label: t.switchToAccount, action: 'switch-preview', icon: 'account' },
-        ] },
-      ])],
+    const card = (children: object[], kind: 'tinted' | 'surface' = 'surface'): object => ({
+      type: 'stack',
+      style: { card: kind, padding: 'M', gap: 'S' },
+      children,
+    })
+    const has = (caps: Caps | undefined, name: string): boolean => hasComponents(caps, [name])
+    const choice = (
+      t: (typeof COPY)[Locale],
+      caps: Caps | undefined,
+      label: string,
+      bind: string,
+      options: object,
+      action: string,
+      multi = false,
+    ): object => ({
+      type: !multi && has(caps, 'segmented') ? 'segmented' : 'chips',
+      label,
+      bind,
+      ...(multi ? { multi: true } : {}),
+      options,
+      onChange: action,
+    })
+    const noticeLine = (field: string, styleField: string): object =>
+      ({ type: 'text', text: { $: field }, style: { $: styleField } })
+    const scopeLine = (): object => ({
+      type: 'text',
+      text: { $: 'data.scopeLine' },
+      spans: [
+        { text: { $: 'data.scopeLabel' }, color: 'accent', weight: 'medium' },
+        { text: ' · ' },
+        { text: { $: 'data.scopeHint' } },
+      ],
+      tone: 'muted',
+      style: { size: 'caption' },
     })
 
-    const accountDetail = (t: (typeof COPY)[Locale], session: boolean): object[] => [
-      { type: 'text', text: t.accountDetails, style: { size: 'subtitle', weight: 'semibold' } },
-      { type: 'keyValue', items: [
-        [t.accounts, { $: 'data.focusedAccount.label' }],
-        [t.role, { $: 'data.focusedAccount.roleLabel' }],
-        [t.state, { $: 'data.focusedAccount.stateLabel' }],
-        [t.accountPool, { $: 'data.focusedAccount.poolLabel' }],
-      ] },
-      { type: 'select', label: t.plan, bind: 'data.focusedPlan', options: planOptions(t), onChange: 'set-plan' },
-      { type: 'text', text: { $: 'data.focusedAccount.note' }, style: { size: 'caption', color: 'gray' } },
-      { type: 'actions', items: [
-        { label: t.accountSetDefault, action: 'set-default-account', icon: 'star' },
-        ...session ? [{ label: t.accountSetSession, action: 'set-session-account', icon: 'account' }] : [],
-      ] },
-      { type: 'actions', items: [
-        { label: t.accountMoveUp, action: 'move-account-up' },
-        { label: t.accountMoveDown, action: 'move-account-down' },
-      ] },
-      { type: 'collapsible', label: t.accountRename, children: [
-        { type: 'form', label: t.accountRename, submit: 'rename-account', submitLabel: t.accountRename, children: [
-          { type: 'textField', label: t.accountFormName, bind: 'data.form.rename', required: true, maxLength: 80 },
-        ] },
-      ] },
-      { type: 'collapsible', label: t.accountReplaceKey, children: [
-        { type: 'form', label: t.accountReplaceKey, submit: 'replace-key', submitLabel: t.accountReplaceKey, children: [
-          { type: 'textField', label: t.accountFormKey, bind: 'data.form.key', required: true, maxLength: 400, placeholder: t.keyPlaceholder },
-        ] },
-        { type: 'text', text: t.keyWarning, style: { size: 'caption', color: 'gray' } },
-      ] },
-      { type: 'collapsible', label: t.accountRemoveTitle, children: [
-        { type: 'text', text: { $: 'data.focusedAccount.removeHint' }, style: { size: 'caption', color: 'gray' } },
-        { type: 'confirm', id: 'remove-account', confirmLabel: t.accountRemoveConfirm, cancelLabel: t.cancel },
-      ] },
+    const quotaTab = (t: (typeof COPY)[Locale], caps: Caps | undefined, session: boolean, count: number): object => {
+      if (count === 0) {
+        return {
+          label: t.quotaTab,
+          children: [tabBody([
+            ...has(caps, 'emptyState')
+              ? [{
+                  type: 'emptyState',
+                  icon: 'wallet',
+                  title: t.quotaEmptyTitle,
+                  message: t.quotaEmptyMessage,
+                  action: { label: t.refreshView, action: 'refresh-view', icon: 'refresh' },
+                }]
+              : [
+                  { type: 'callout', text: `${t.quotaEmptyTitle} · ${t.quotaEmptyMessage}`, tone: 'info' },
+                  { type: 'actions', items: [{ label: t.refreshView, action: 'refresh-view', icon: 'refresh' }] },
+                ],
+          ])],
+        }
+      }
+      return {
+        label: t.quotaTab,
+        children: [tabBody([
+          card([
+            {
+              type: 'text',
+              text: { $: 'data.accountSummary' },
+              spans: [
+                { text: { $: 'data.accountLabel' }, weight: 'semibold' },
+                { text: '  ' },
+                { text: { $: 'data.planLabel' }, color: 'accent', mono: true, background: 'accent' },
+              ],
+              style: { size: 'body' },
+            },
+            scopeLine(),
+          ], 'tinted'),
+          ...count > 1
+            ? [{ type: 'select', label: t.previewLabel, bind: 'data.previewAccountId', options: { $: 'data.previewOptions' }, onChange: 'preview-account' }]
+            : [],
+          card([
+            noticeLine('data.quotaNotice', 'data.quotaNoticeStyle'),
+            { type: 'progress', label: t.fiveHour, value: { $: 'data.quota.0.percent' }, caption: { $: 'data.quota.0.caption' }, tone: { $: 'data.quota.0.tone' } },
+            { type: 'progress', label: t.weekly, value: { $: 'data.quota.1.percent' }, caption: { $: 'data.quota.1.caption' }, tone: { $: 'data.quota.1.tone' } },
+            { type: 'progress', label: t.monthly, value: { $: 'data.quota.2.percent' }, caption: { $: 'data.quota.2.caption' }, tone: { $: 'data.quota.2.tone' } },
+          ]),
+          {
+            type: 'actions',
+            items: [
+              { label: t.refreshQuota, action: 'refresh-quota', icon: 'refresh' },
+              ...count > 1
+                ? [{ label: session ? t.accountSetSession : t.switchToDefault, action: 'switch-preview', icon: 'account' }]
+                : [],
+            ],
+          },
+        ])],
+      }
+    }
+
+    const accountGroups = (t: (typeof COPY)[Locale]): object[] => [
+      {
+        label: t.accountRename,
+        children: [{
+          type: 'form', label: t.accountRename, submit: 'rename-account', submitLabel: t.accountRename, children: [
+            { type: 'textField', label: t.accountFormName, bind: 'data.form.rename', required: true, maxLength: 80 },
+          ],
+        }],
+      },
+      {
+        label: t.accountReplaceKey,
+        children: [
+          {
+            type: 'form', label: t.accountReplaceKey, submit: 'replace-key', submitLabel: t.accountReplaceKey, children: [
+              { type: 'textField', label: t.accountFormKey, bind: 'data.form.key', required: true, maxLength: 400, placeholder: t.keyPlaceholder },
+            ],
+          },
+          { type: 'text', text: t.keyWarning, tone: 'muted', style: { size: 'caption' } },
+        ],
+      },
+      {
+        label: t.accountRemoveTitle,
+        children: [
+          { type: 'text', text: { $: 'data.focusedAccount.removeHint' }, tone: 'muted', style: { size: 'caption' } },
+          { type: 'confirm', id: 'remove-account', confirmLabel: t.accountRemoveConfirm, cancelLabel: t.cancel },
+        ],
+      },
     ]
 
-    const accountsTab = (t: (typeof COPY)[Locale], session: boolean): object => ({
-      label: t.accountsTab,
-      children: [tabBody([
-        { type: 'text', text: { $: 'data.accountsNotice' }, style: { size: 'caption', color: { $: 'data.accountsNoticeColor' } } },
-        { type: 'text', text: { $: 'data.accountsSummary' }, style: { size: 'caption', color: 'gray' } },
-        { type: 'text', text: { $: 'data.scopeHint' }, style: { size: 'caption', color: 'gray' } },
-        { type: 'toggle', label: t.autoSwitch, bind: 'data.autoSwitch', onChange: 'auto-switch' },
-        { type: 'collapsible', label: t.addAccount, children: [
-          { type: 'form', label: t.addAccount, submit: 'add-account', submitLabel: t.accountFormSubmit, children: [
+    const accountDetail = (
+      t: (typeof COPY)[Locale],
+      caps: Caps | undefined,
+      session: boolean,
+      count: number,
+    ): object[] => {
+      const identity = has(caps, 'tag')
+        ? {
+            type: 'row',
+            style: { gap: 'S' },
+            children: [
+              { type: 'tag', text: { $: 'data.focusedAccount.rankLabel' }, tone: 'info' },
+              { type: 'tag', text: { $: 'data.focusedAccount.stateLabel' }, tone: { $: 'data.focusedAccount.stateTone' } },
+              { type: 'tag', text: { $: 'data.focusedAccount.poolLabel' }, tone: { $: 'data.focusedAccount.poolTone' } },
+            ],
+          }
+        : {
+            type: 'keyValue',
+            items: [
+              [t.role, { $: 'data.focusedAccount.roleLabel' }],
+              [t.state, { $: 'data.focusedAccount.statusLabel' }],
+            ],
+          }
+      return [
+        { type: 'text', text: t.accountDetails, style: { size: 'subtitle', weight: 'semibold' } },
+        identity,
+        { type: 'select', label: t.plan, bind: 'data.focusedPlan', options: planOptions(t), onChange: 'set-plan' },
+        { type: 'text', text: { $: 'data.focusedAccount.note' }, tone: 'muted', style: { size: 'caption' } },
+        {
+          type: 'actions',
+          items: [
+            { label: t.accountSetDefault, action: 'set-default-account', icon: 'star' },
+            ...session ? [{ label: t.accountSetSession, action: 'set-session-account', icon: 'account' }] : [],
+          ],
+        },
+        ...count > 1
+          ? [{
+              type: 'actions',
+              items: [
+                { label: t.accountMoveUp, action: 'move-account-up' },
+                { label: t.accountMoveDown, action: 'move-account-down' },
+              ],
+            }]
+          : [],
+        ...has(caps, 'accordion')
+          ? [{ type: 'accordion', items: accountGroups(t) }]
+          : accountGroups(t).map(group => ({ type: 'collapsible', ...group })),
+      ]
+    }
+
+    const addAccountForm = (t: (typeof COPY)[Locale], expanded: boolean): object => ({
+      type: 'collapsible',
+      label: t.addAccount,
+      ...(expanded ? { expanded: true } : {}),
+      children: [
+        {
+          type: 'form', label: t.addAccount, submit: 'add-account', submitLabel: t.accountFormSubmit, children: [
             { type: 'textField', label: t.accountFormName, bind: 'data.form.add.name', required: true, maxLength: 80 },
             { type: 'textField', label: t.accountFormKey, bind: 'data.form.add.key', required: true, maxLength: 400, placeholder: t.keyPlaceholder },
             { type: 'select', label: t.accountFormPlan, bind: 'data.form.add.plan', options: planOptions(t) },
             { type: 'toggle', label: t.accountAddParticipate, bind: 'data.form.add.participate' },
-          ] },
-          { type: 'text', text: t.keyWarning, style: { size: 'caption', color: 'gray' } },
-        ] },
-        { type: 'select', label: t.editAccount, bind: 'data.focusedAccountId', options: { $: 'data.accountOptions' }, onChange: 'focus-account' },
-        ...accountDetail(t, session),
-      ])],
+          ],
+        },
+        { type: 'text', text: t.keyWarning, tone: 'muted', style: { size: 'caption' } },
+      ],
     })
+
+    const accountsTab = (
+      t: (typeof COPY)[Locale],
+      caps: Caps | undefined,
+      session: boolean,
+      count: number,
+    ): object => {
+      const summary = { type: 'text', text: { $: 'data.accountsSummary' }, style: { size: 'body', weight: 'semibold' } }
+      const scope = scopeLine()
+      const notice = noticeLine('data.accountsNotice', 'data.accountsNoticeStyle')
+      if (count === 0) {
+        return {
+          label: t.accountsTab,
+          children: [tabBody([
+            summary,
+            scope,
+            notice,
+            addAccountForm(t, true),
+            { type: 'actions', items: [{ label: t.refreshView, action: 'refresh-view', icon: 'refresh' }] },
+          ])],
+        }
+      }
+      return {
+        label: t.accountsTab,
+        children: [tabBody([
+          card([
+            summary,
+            scope,
+            notice,
+            { type: 'toggle', label: t.autoSwitch, bind: 'data.autoSwitch', onChange: 'auto-switch' },
+            addAccountForm(t, false),
+          ]),
+          ...has(caps, 'divider') ? [{ type: 'divider' }] : [],
+          card([
+            { type: 'select', label: t.editAccount, bind: 'data.focusedAccountId', options: { $: 'data.accountOptions' }, onChange: 'focus-account' },
+            ...accountDetail(t, caps, session, count),
+          ]),
+        ])],
+      }
+    }
 
     const poolTab = (t: (typeof COPY)[Locale]): object => ({
       label: t.poolTab,
       children: [tabBody([
-        { type: 'toggle', label: t.poolEnabled, bind: 'data.pool.enabled', onChange: 'set-auto-assign' },
-        { type: 'toggle', label: t.poolExcludeDefault, bind: 'data.pool.excludeDefault', onChange: 'set-exclude-default' },
-        { type: 'text', text: { $: 'data.poolNotice' }, style: { size: 'caption', color: { $: 'data.poolNoticeColor' } } },
-        { type: 'callout', text: { $: 'data.pool.status' }, tone: { $: 'data.pool.tone' } },
-        { type: 'chips', label: t.poolParticipate, bind: 'data.pool.selected', multi: true,
-          options: { $: 'data.pool.options' }, onChange: 'set-pool-participation' },
-        { type: 'actions', items: [
-          { label: t.poolSelectAll, action: 'pool-select-all' },
-          { label: t.poolClear, action: 'pool-clear' },
-        ] },
+        card([
+          { type: 'toggle', label: t.poolEnabled, bind: 'data.pool.enabled', onChange: 'set-auto-assign' },
+          { type: 'toggle', label: t.poolExcludeDefault, bind: 'data.pool.excludeDefault', onChange: 'set-exclude-default' },
+          { type: 'callout', text: { $: 'data.pool.status' }, tone: { $: 'data.pool.tone' } },
+        ]),
+        card([
+          { type: 'chips', label: t.poolParticipate, bind: 'data.pool.selected', multi: true,
+            options: { $: 'data.pool.options' }, onChange: 'set-pool-participation' },
+          { type: 'actions', items: [
+            { label: t.poolSelectAll, action: 'pool-select-all' },
+            { label: t.poolClear, action: 'pool-clear' },
+          ] },
+          noticeLine('data.poolNotice', 'data.poolNoticeStyle'),
+        ]),
       ])],
     })
 
-    const modelsTab = (t: (typeof COPY)[Locale]): object => ({
+    const modelsTab = (t: (typeof COPY)[Locale], caps: Caps | undefined): object => ({
       label: t.modelsTab,
       children: [tabBody([
-        { type: 'chips', label: t.modelSource, bind: 'data.modelSource',
-          options: { $: 'data.modelSourceOptions' }, onChange: 'model-source' },
-        { type: 'textField', label: t.searchModels, bind: 'data.modelQuery', onChange: 'model-search', placeholder: t.searchPlaceholder },
-        { type: 'options', id: 'models-toggle', multi: true, options: { $: 'data.modelOptions' }, selected: { $: 'data.modelSelected' } },
-        { type: 'text', text: { $: 'data.modelPageLabel' }, style: { size: 'caption', color: 'gray' } },
-        { type: 'actions', items: [
-          { label: t.prevPage, action: 'models-prev' },
-          { label: t.nextPage, action: 'models-next' },
-        ] },
-        { type: 'text', text: { $: 'data.modelsNote' }, style: { size: 'caption', color: 'gray' } },
+        choice(t, caps, t.modelSource, 'data.modelSource', { $: 'data.modelSourceOptions' }, 'model-source'),
+        card([
+          { type: 'textField', label: t.searchModels, bind: 'data.modelQuery', onChange: 'model-search', placeholder: t.searchPlaceholder },
+          { type: 'options', id: 'models-toggle', multi: true, options: { $: 'data.modelOptions' }, selected: { $: 'data.modelSelected' } },
+          { type: 'text', text: { $: 'data.modelPageLabel' }, tone: 'muted', style: { size: 'caption' } },
+          { type: 'actions', items: [
+            { label: t.prevPage, action: 'models-prev' },
+            { label: t.nextPage, action: 'models-next' },
+          ] },
+          { type: 'text', text: { $: 'data.modelsNote' }, tone: 'muted', style: { size: 'caption' } },
+        ]),
         { type: 'actions', items: [
           { label: t.enableFiltered, action: 'models-all-on' },
           { label: t.disableFiltered, action: 'models-all-off' },
@@ -680,14 +888,17 @@ export function installDshGoConsole(ctx: Context, options: DshGoConsoleOptions):
       ])],
     })
 
-    const consoleV2 = (caps: Caps | undefined, session: boolean): object => {
+    const consoleV2 = (caps: Caps | undefined, session: boolean, count: number): object => {
       const t = COPY[language(caps?.locale)]
-      return { v: 2, type: 'tabs', accent: 'app', items: [quotaTab(t), accountsTab(t, session), poolTab(t), modelsTab(t)] }
+      return {
+        v: 2, type: 'tabs', accent: 'app',
+        items: [quotaTab(t, caps, session, count), accountsTab(t, caps, session, count), poolTab(t), modelsTab(t, caps)],
+      }
     }
 
-    const accountsV2 = (caps: Caps | undefined, session: boolean): object => {
+    const accountsV2 = (caps: Caps | undefined, session: boolean, count: number): object => {
       const t = COPY[language(caps?.locale)]
-      return { v: 2, type: 'tabs', accent: 'app', items: [accountsTab(t, session), poolTab(t)] }
+      return { v: 2, type: 'tabs', accent: 'app', items: [accountsTab(t, caps, session, count), poolTab(t)] }
     }
 
     const consoleV1 = (caps?: Caps): object => {
@@ -727,11 +938,13 @@ export function installDshGoConsole(ctx: Context, options: DshGoConsoleOptions):
     }
 
     const canV2 = (caps?: Caps): boolean => hasComponents(caps, V2_COMPONENTS)
-    const viewFor = (v2: (caps: Caps | undefined, session: boolean) => object, v1: (caps?: Caps) => object) =>
-      (scope: unknown, caps?: Caps) => {
-        const session = isScope(scope) && typeof scope.sessionId === 'string' && scope.sessionId.length > 0
-        return canV2(caps) ? v2(caps, session) : v1(caps)
-      }
+    const viewFor = (
+      v2: (caps: Caps | undefined, session: boolean, count: number) => object,
+      v1: (caps?: Caps) => object,
+    ) => (scope: unknown, caps?: Caps) => {
+      const session = isScope(scope) && typeof scope.sessionId === 'string' && scope.sessionId.length > 0
+      return canV2(caps) ? v2(caps, session, accountsOf(config()).length) : v1(caps)
+    }
 
     // ---- actions ---------------------------------------------------------
 
@@ -768,10 +981,11 @@ export function installDshGoConsole(ctx: Context, options: DshGoConsoleOptions):
     const removeFocused = (scope: Scope, event: Event, locale: Locale) => {
       const t = COPY[locale]
       const normalized: Scope = isScope(scope) ? scope : {}
+      const state = stateFor(normalized)
       const confirmed = (event.value as { confirmed?: unknown } | undefined)?.confirmed === true
       if (!confirmed) return undefined
       const account = accountForId(state.accountId ?? '')
-      if (!account || account.id.startsWith('legacy:')) return patchNotice('accounts', t.removeFailed, 'bad')
+      if (!account || account.id.startsWith('legacy:')) return patchNotice(normalized, 'accounts', t.removeFailed, 'bad')
       return {
         pending: { label: locale === 'zh' ? '正在删除账号…' : 'Removing account…', timeoutMs: 20_000 },
         result: async () => {
@@ -779,15 +993,15 @@ export function installDshGoConsole(ctx: Context, options: DshGoConsoleOptions):
           if (status === 'applied') {
             state.accountId = undefined
             state.previewId = undefined
-            setNotice('accounts', t.removed, 'good')
+            setNotice(normalized, 'accounts', t.removed, 'good')
             notify()
             void readQuota(activeRef(normalized), true)
             syncQuotaTimer()
             return { toast: t.removed }
           }
-          setNotice('accounts', t.removeFailed, 'bad')
+          setNotice(normalized, 'accounts', t.removeFailed, 'bad')
           notify()
-          return patchNotice('accounts', t.removeFailed, 'bad')
+          return patchNotice(normalized, 'accounts', t.removeFailed, 'bad')
         },
       }
     }
@@ -797,59 +1011,79 @@ export function installDshGoConsole(ctx: Context, options: DshGoConsoleOptions):
         const normalized: Scope = isScope(scope) ? scope : {}
         void readQuota(activeRef(normalized), true)
         void readQuota(previewRef(normalized), true)
-        return { toast: COPY[language(event.locale)].refreshStarted }
+        // `refresh` re-reads the view as well as the data, so a 0/1/multi
+        // account layout change lands on this very tap.
+        return { refresh: true, toast: COPY[language(event.locale)].refreshStarted }
       },
+      'refresh-view': () => ({ refresh: true }),
       'refresh-models': (_scope, event) => {
         void readModels(language(event.locale), true)
         return { toast: COPY[language(event.locale)].refreshStarted }
       },
       'preview-account': (scope, event) => {
         const normalized: Scope = isScope(scope) ? scope : {}
+        const state = stateFor(normalized)
         const id = eventString(event, 'value')
         if (id && !accountForId(id)) return undefined
         state.previewId = id || undefined
         state.notices.quota = { text: '', tone: 'info' }
         const ref = previewRef(normalized)
         void readQuota(ref, false)
-        notify()
+        notify(normalized)
         return undefined
       },
-      'focus-account': (_scope, event) => {
+      'focus-account': (scope, event) => {
+        const normalized: Scope = isScope(scope) ? scope : {}
+        const state = stateFor(normalized)
         const id = eventString(event, 'id') || eventString(event, 'value')
         const account = id ? accountForId(id) : undefined
         if (!account) return undefined
         const locale = language(event.locale)
+        const cfg = config()
         state.accountId = displayId(account)
         state.form.rename = cleanAccountName(account.name) || COPY[locale].defaultAccount
         state.form.key = ''
         state.notices.accounts = { text: '', tone: 'info' }
-        notify()
-        return undefined
+        notify(normalized)
+        // The app keeps a local draft for `data.form.rename`; patch it too or
+        // the previous account's name survives the switch.
+        return {
+          patch: {
+            focusedAccountId: displayId(account),
+            focusedPlan: accountPlanOf(account, cfg.goPlan),
+            accountsNotice: COPY[locale].accountsHint,
+            accountsNoticeColor: 'gray',
+            accountsNoticeStyle: noticeStyle('gray'),
+            form: { rename: state.form.rename, key: '' },
+          },
+        }
       },
       'switch-account': async (scope, event) => {
         const normalized: Scope = isScope(scope) ? scope : {}
+        const state = stateFor(normalized)
         const locale = language(event.locale)
         const t = COPY[locale]
         const account = accountForId(eventString(event, 'value'))
-        if (!account) return patchNotice('quota', t.switchFailed, 'bad')
+        if (!account) return patchNotice(normalized, 'quota', t.switchFailed, 'bad')
         try {
           if (typeof normalized.sessionId === 'string' && normalized.sessionId.length > 0) {
             options.accountManager.selectSession(normalized.sessionId, account.apiKeyEnv)
           } else {
             const status = await options.accountManager.execute({ kind: 'select', ref: account.apiKeyEnv })
-            if (status !== 'applied') return patchNotice('quota', t.switchFailed, 'bad')
+            if (status !== 'applied') return patchNotice(normalized, 'quota', t.switchFailed, 'bad')
           }
           state.accountId = displayId(account)
           state.previewId = displayId(account)
-          setNotice('quota', t.switched, 'good')
+          setNotice(normalized, 'quota', t.switched, 'good')
           notify()
           void readQuota(activeRef(normalized), true)
           syncQuotaTimer()
-          return patchNotice('quota', t.switched, 'good')
-        } catch { return patchNotice('quota', t.switchFailed, 'bad') }
+          return patchNotice(normalized, 'quota', t.switched, 'good')
+        } catch { return patchNotice(normalized, 'quota', t.switchFailed, 'bad') }
       },
       'switch-preview': async (scope, event) => {
         const normalized: Scope = isScope(scope) ? scope : {}
+        const state = stateFor(normalized)
         const locale = language(event.locale)
         const t = COPY[locale]
         const account = accountForId(state.previewId ?? '')
@@ -865,7 +1099,7 @@ export function installDshGoConsole(ctx: Context, options: DshGoConsoleOptions):
           }
           state.accountId = displayId(account)
           state.previewId = displayId(account)
-          setNotice('quota', t.switched, 'good')
+          setNotice(normalized, 'quota', t.switched, 'good')
           notify()
           void readQuota(activeRef(normalized), true)
           syncQuotaTimer()
@@ -874,6 +1108,7 @@ export function installDshGoConsole(ctx: Context, options: DshGoConsoleOptions):
       },
       'set-default-account': async (scope, event) => {
         const normalized: Scope = isScope(scope) ? scope : {}
+        const state = stateFor(normalized)
         const locale = language(event.locale)
         const t = COPY[locale]
         const account = accountForId(state.accountId ?? '')
@@ -882,7 +1117,7 @@ export function installDshGoConsole(ctx: Context, options: DshGoConsoleOptions):
         if (status === 'applied') {
           state.accountId = displayId(account)
           state.previewId = displayId(account)
-          setNotice('accounts', t.switched, 'good')
+          setNotice(normalized, 'accounts', t.switched, 'good')
           notify()
           void readQuota(activeRef(normalized), true)
           syncQuotaTimer()
@@ -892,6 +1127,7 @@ export function installDshGoConsole(ctx: Context, options: DshGoConsoleOptions):
       },
       'set-session-account': (scope, event) => {
         const normalized: Scope = isScope(scope) ? scope : {}
+        const state = stateFor(normalized)
         const locale = language(event.locale)
         const t = COPY[locale]
         if (typeof normalized.sessionId !== 'string' || normalized.sessionId.length === 0) {
@@ -902,130 +1138,161 @@ export function installDshGoConsole(ctx: Context, options: DshGoConsoleOptions):
         options.accountManager.selectSession(normalized.sessionId, account.apiKeyEnv)
         state.accountId = displayId(account)
         state.previewId = displayId(account)
-        setNotice('accounts', t.switched, 'good')
-        notify()
+        setNotice(normalized, 'accounts', t.switched, 'good')
+        notify(normalized)
         void readQuota(activeRef(normalized), true)
         syncQuotaTimer()
         return { toast: t.switched }
       },
       'set-plan': async (scope, event) => {
         const normalized: Scope = isScope(scope) ? scope : {}
+        const state = stateFor(normalized)
         const locale = language(event.locale)
         const t = COPY[locale]
         const plan = eventString(event, 'value') as GoPlan
-        if (!GO_PLANS.includes(plan)) return patchNotice('accounts', t.planFailed, 'bad')
+        if (!GO_PLANS.includes(plan)) return patchNotice(normalized, 'accounts', t.planFailed, 'bad')
         const focused = accountForId(state.accountId ?? '')
         const ref = focused?.apiKeyEnv ?? activeRef(normalized)
         const status = await options.accountManager.execute({ kind: 'set-plan', ref, plan })
-        setNotice('accounts', status === 'applied' ? t.planChanged : t.planFailed, status === 'applied' ? 'good' : 'bad')
+        setNotice(normalized, 'accounts', status === 'applied' ? t.planChanged : t.planFailed, status === 'applied' ? 'good' : 'bad')
         notify()
-        return patchNotice('accounts', status === 'applied' ? t.planChanged : t.planFailed, status === 'applied' ? 'good' : 'bad')
+        return patchNotice(normalized, 'accounts', status === 'applied' ? t.planChanged : t.planFailed, status === 'applied' ? 'good' : 'bad')
       },
-      'set-account-plan': async (_scope, event) => {
+      'set-account-plan': async (scope, event) => {
+        const normalized: Scope = isScope(scope) ? scope : {}
+        const state = stateFor(normalized)
         const locale = language(event.locale)
         const t = COPY[locale]
         const plan = eventString(event, 'value') as GoPlan
         const account = accountForId(state.accountId ?? '')
         if (!account || !GO_PLANS.includes(plan)) return { toast: t.planFailed }
         const status = await options.accountManager.execute({ kind: 'set-plan', ref: account.apiKeyEnv, plan })
-        setNotice('accounts', status === 'applied' ? t.planChanged : t.planFailed, status === 'applied' ? 'good' : 'bad')
+        setNotice(normalized, 'accounts', status === 'applied' ? t.planChanged : t.planFailed, status === 'applied' ? 'good' : 'bad')
         notify()
         return { toast: status === 'applied' ? t.planChanged : t.planFailed }
       },
-      'auto-switch': async (_scope, event) => {
+      'auto-switch': async (scope, event) => {
+        const normalized: Scope = isScope(scope) ? scope : {}
         const locale = language(event.locale)
         const t = COPY[locale]
         const value = eventBoolean(event)
-        if (value === undefined) return patchNotice('accounts', t.autoFailed, 'bad')
+        if (value === undefined) return patchNotice(normalized, 'accounts', t.autoFailed, 'bad')
         const status = await options.accountManager.execute({ kind: 'auto-switch', value })
-        setNotice('accounts', status === 'applied' ? t.autoChanged : t.autoFailed, status === 'applied' ? 'good' : 'bad')
+        setNotice(normalized, 'accounts', status === 'applied' ? t.autoChanged : t.autoFailed, status === 'applied' ? 'good' : 'bad')
         notify()
-        return patchNotice('accounts', status === 'applied' ? t.autoChanged : t.autoFailed, status === 'applied' ? 'good' : 'bad')
+        return patchNotice(normalized, 'accounts', status === 'applied' ? t.autoChanged : t.autoFailed, status === 'applied' ? 'good' : 'bad')
       },
-      'set-auto-assign': async (_scope, event) => {
+      'set-auto-assign': async (scope, event) => {
+        const normalized: Scope = isScope(scope) ? scope : {}
         const locale = language(event.locale)
         const t = COPY[locale]
         const value = eventBoolean(event)
-        if (value === undefined) return patchNotice('pool', t.poolChangeFailed, 'bad')
+        if (value === undefined) return patchNotice(normalized, 'pool', t.poolChangeFailed, 'bad')
         if (value) {
           const pool = poolStatus()
-          if (!pool.ready) {
-            const message = pool.configuredCount < 2 ? t.poolStatusNeedsAccounts : t.poolStatusNeedsSelection
-            setNotice('pool', message, 'warn')
+          let message = ''
+          if (pool.configuredCount < 2) message = t.poolStatusNeedsAccounts
+          else if (pool.eligibleRefs.length === 0) {
+            // Web parity: turning the switch on with nothing checked selects
+            // every eligible account in the same step.
+            const ids = poolEligibleIds()
+            if (ids.length === 0 || await writePool(ids) !== 'applied') message = t.poolStatusNeedsSelection
+          }
+          if (message) {
+            setNotice(normalized, 'pool', message, 'warn')
             notify()
-            return patchNotice('pool', message, 'warn')
+            return {
+              patch: {
+                pool: { enabled: false },
+                poolNotice: message,
+                poolNoticeColor: 'amber',
+                poolNoticeStyle: noticeStyle('amber'),
+              },
+            }
           }
         }
         const status = await options.accountManager.execute({ kind: 'set-auto-assign-subagents', value })
-        setNotice('pool', status === 'applied' ? t.poolChanged : t.poolChangeFailed, status === 'applied' ? 'good' : 'bad')
+        setNotice(normalized, 'pool', status === 'applied' ? t.poolChanged : t.poolChangeFailed, status === 'applied' ? 'good' : 'bad')
         notify()
-        return patchNotice('pool', status === 'applied' ? t.poolChanged : t.poolChangeFailed, status === 'applied' ? 'good' : 'bad')
+        return patchNotice(normalized, 'pool', status === 'applied' ? t.poolChanged : t.poolChangeFailed, status === 'applied' ? 'good' : 'bad')
       },
-      'set-exclude-default': async (_scope, event) => {
+      'set-exclude-default': async (scope, event) => {
+        const normalized: Scope = isScope(scope) ? scope : {}
         const locale = language(event.locale)
         const t = COPY[locale]
         const value = eventBoolean(event)
-        if (value === undefined) return patchNotice('pool', t.poolChangeFailed, 'bad')
+        if (value === undefined) return patchNotice(normalized, 'pool', t.poolChangeFailed, 'bad')
         const status = await options.accountManager.execute({ kind: 'set-exclude-default-from-subagent-pool', value })
-        setNotice('pool', status === 'applied' ? t.poolChanged : t.poolChangeFailed, status === 'applied' ? 'good' : 'bad')
+        setNotice(normalized, 'pool', status === 'applied' ? t.poolChanged : t.poolChangeFailed, status === 'applied' ? 'good' : 'bad')
         notify()
-        return patchNotice('pool', status === 'applied' ? t.poolChanged : t.poolChangeFailed, status === 'applied' ? 'good' : 'bad')
+        return patchNotice(normalized, 'pool', status === 'applied' ? t.poolChanged : t.poolChangeFailed, status === 'applied' ? 'good' : 'bad')
       },
-      'set-pool-participation': async (_scope, event) => {
+      'set-pool-participation': async (scope, event) => {
+        const normalized: Scope = isScope(scope) ? scope : {}
         const locale = language(event.locale)
         const t = COPY[locale]
         const ids = eventStrings(event)
         const status = await writePool(ids)
-        setNotice('pool', status === 'applied' ? t.poolChanged : t.poolChangeFailed, status === 'applied' ? 'good' : 'bad')
+        setNotice(normalized, 'pool', status === 'applied' ? t.poolChanged : t.poolChangeFailed, status === 'applied' ? 'good' : 'bad')
         notify()
-        return patchNotice('pool', status === 'applied' ? t.poolChanged : t.poolChangeFailed, status === 'applied' ? 'good' : 'bad')
+        return patchNotice(normalized, 'pool', status === 'applied' ? t.poolChanged : t.poolChangeFailed, status === 'applied' ? 'good' : 'bad')
       },
-      'pool-select-all': async (_scope, event) => {
+      'pool-select-all': async (scope, event) => {
+        const normalized: Scope = isScope(scope) ? scope : {}
         const locale = language(event.locale)
         const t = COPY[locale]
         const status = await writePool(poolEligibleIds())
-        setNotice('pool', status === 'applied' ? t.poolChanged : t.poolChangeFailed, status === 'applied' ? 'good' : 'bad')
+        setNotice(normalized, 'pool', status === 'applied' ? t.poolChanged : t.poolChangeFailed, status === 'applied' ? 'good' : 'bad')
         notify()
         return { toast: status === 'applied' ? t.poolChanged : t.poolChangeFailed }
       },
-      'pool-clear': async (_scope, event) => {
+      'pool-clear': async (scope, event) => {
+        const normalized: Scope = isScope(scope) ? scope : {}
         const locale = language(event.locale)
         const t = COPY[locale]
         const status = await writePool([])
-        setNotice('pool', status === 'applied' ? t.poolChanged : t.poolChangeFailed, status === 'applied' ? 'good' : 'bad')
+        setNotice(normalized, 'pool', status === 'applied' ? t.poolChanged : t.poolChangeFailed, status === 'applied' ? 'good' : 'bad')
         notify()
         return { toast: status === 'applied' ? t.poolChanged : t.poolChangeFailed }
       },
-      'model-search': (_scope, event) => {
+      'model-search': (scope, event) => {
+        const normalized: Scope = isScope(scope) ? scope : {}
+        const state = stateFor(normalized)
         state.modelQuery = eventString(event, 'value')
         state.modelPage = 0
-        notify()
+        notify(normalized)
         return undefined
       },
-      'model-source': (_scope, event) => {
+      'model-source': (scope, event) => {
+        const normalized: Scope = isScope(scope) ? scope : {}
+        const state = stateFor(normalized)
         const value = eventString(event, 'value')
         if (value === 'all' || value === 'go' || value === 'free') {
           state.modelSource = value
           state.modelPage = 0
-          notify()
+          notify(normalized)
         }
         return undefined
       },
-      'models-prev': (_scope, event) => {
-        const locale = language(event.locale)
+      'models-prev': (scope) => {
+        const normalized: Scope = isScope(scope) ? scope : {}
+        const state = stateFor(normalized)
         const pageCount = Math.max(1, Math.ceil(filteredModels(modelCache.catalog, state.modelQuery, state.modelSource).length / MODEL_PAGE_SIZE))
         state.modelPage = Math.max(0, Math.min(pageCount - 1, state.modelPage - 1))
-        notify()
-        return { toast: COPY[locale].pageLabel(state.modelPage + 1, pageCount) }
+        notify(normalized)
+        return undefined
       },
-      'models-next': (_scope, event) => {
-        const locale = language(event.locale)
+      'models-next': (scope) => {
+        const normalized: Scope = isScope(scope) ? scope : {}
+        const state = stateFor(normalized)
         const pageCount = Math.max(1, Math.ceil(filteredModels(modelCache.catalog, state.modelQuery, state.modelSource).length / MODEL_PAGE_SIZE))
         state.modelPage = Math.max(0, Math.min(pageCount - 1, state.modelPage + 1))
-        notify()
-        return { toast: COPY[locale].pageLabel(state.modelPage + 1, pageCount) }
+        notify(normalized)
+        return undefined
       },
-      'models-toggle': async (_scope, event) => {
+      'models-toggle': async (scope, event) => {
+        const normalized: Scope = isScope(scope) ? scope : {}
+        const state = stateFor(normalized)
         const locale = language(event.locale)
         const t = COPY[locale]
         const payload = event.value as { values?: unknown } | undefined
@@ -1041,7 +1308,9 @@ export function installDshGoConsole(ctx: Context, options: DshGoConsoleOptions):
         notify()
         return { toast: status === 'applied' ? t.toggled : t.toggleFailed }
       },
-      'models-all-on': async (_scope, event) => {
+      'models-all-on': async (scope, event) => {
+        const normalized: Scope = isScope(scope) ? scope : {}
+        const state = stateFor(normalized)
         const locale = language(event.locale)
         const t = COPY[locale]
         const cfg = config()
@@ -1053,7 +1322,9 @@ export function installDshGoConsole(ctx: Context, options: DshGoConsoleOptions):
         notify()
         return { toast: status === 'applied' ? t.allUpdated : t.toggleFailed }
       },
-      'models-all-off': async (_scope, event) => {
+      'models-all-off': async (scope, event) => {
+        const normalized: Scope = isScope(scope) ? scope : {}
+        const state = stateFor(normalized)
         const locale = language(event.locale)
         const t = COPY[locale]
         const cfg = config()
@@ -1065,7 +1336,9 @@ export function installDshGoConsole(ctx: Context, options: DshGoConsoleOptions):
         notify()
         return { toast: status === 'applied' ? t.allUpdated : t.toggleFailed }
       },
-      'move-account-up': async (_scope, event) => {
+      'move-account-up': async (scope, event) => {
+        const normalized: Scope = isScope(scope) ? scope : {}
+        const state = stateFor(normalized)
         const locale = language(event.locale)
         const t = COPY[locale]
         const account = accountForId(state.accountId ?? '')
@@ -1074,11 +1347,13 @@ export function installDshGoConsole(ctx: Context, options: DshGoConsoleOptions):
         const from = accounts.findIndex(entry => entry.apiKeyEnv === account.apiKeyEnv)
         if (from <= 0) return { toast: t.moveTop }
         const status = await options.accountManager.execute({ kind: 'move', ref: account.apiKeyEnv, toIndex: from - 1 })
-        setNotice('accounts', status === 'applied' ? t.accountMoved : t.accountMoveFailed, status === 'applied' ? 'good' : 'bad')
+        setNotice(normalized, 'accounts', status === 'applied' ? t.accountMoved : t.accountMoveFailed, status === 'applied' ? 'good' : 'bad')
         notify()
         return { toast: status === 'applied' ? t.accountMoved : t.accountMoveFailed }
       },
-      'move-account-down': async (_scope, event) => {
+      'move-account-down': async (scope, event) => {
+        const normalized: Scope = isScope(scope) ? scope : {}
+        const state = stateFor(normalized)
         const locale = language(event.locale)
         const t = COPY[locale]
         const account = accountForId(state.accountId ?? '')
@@ -1088,11 +1363,13 @@ export function installDshGoConsole(ctx: Context, options: DshGoConsoleOptions):
         if (from < 0) return { toast: t.accountMoveFailed }
         if (from >= accounts.length - 1) return { toast: t.moveBottom }
         const status = await options.accountManager.execute({ kind: 'move', ref: account.apiKeyEnv, toIndex: from + 1 })
-        setNotice('accounts', status === 'applied' ? t.accountMoved : t.accountMoveFailed, status === 'applied' ? 'good' : 'bad')
+        setNotice(normalized, 'accounts', status === 'applied' ? t.accountMoved : t.accountMoveFailed, status === 'applied' ? 'good' : 'bad')
         notify()
         return { toast: status === 'applied' ? t.accountMoved : t.accountMoveFailed }
       },
-      'rename-account': async (_scope, event) => {
+      'rename-account': async (scope, event) => {
+        const normalized: Scope = isScope(scope) ? scope : {}
+        const state = stateFor(normalized)
         const locale = language(event.locale)
         const t = COPY[locale]
         const payload = event.value as { values?: unknown } | undefined
@@ -1104,12 +1381,14 @@ export function installDshGoConsole(ctx: Context, options: DshGoConsoleOptions):
         const status = await options.accountManager.execute({ kind: 'rename', ref: account.apiKeyEnv, name: name.trim() })
         if (status === 'applied') {
           state.form.rename = name.trim()
-          setNotice('accounts', t.accountRenamed, 'good')
-        } else setNotice('accounts', t.accountRenameFailed, 'bad')
+          setNotice(normalized, 'accounts', t.accountRenamed, 'good')
+        } else setNotice(normalized, 'accounts', t.accountRenameFailed, 'bad')
         notify()
         return { toast: status === 'applied' ? t.accountRenamed : t.accountRenameFailed }
       },
-      'replace-key': (_scope, event) => {
+      'replace-key': (scope, event) => {
+        const normalized: Scope = isScope(scope) ? scope : {}
+        const state = stateFor(normalized)
         const locale = language(event.locale)
         const t = COPY[locale]
         const payload = event.value as { values?: unknown } | undefined
@@ -1119,29 +1398,31 @@ export function installDshGoConsole(ctx: Context, options: DshGoConsoleOptions):
           pending: { label: locale === 'zh' ? '正在更新 Key…' : 'Updating key…', timeoutMs: 20_000 },
           result: async () => {
             if (!account || account.id.startsWith('legacy:') || typeof key !== 'string' || key.trim().length === 0 || key.length > 400) {
-              setNotice('accounts', t.accountKeyReplaceFailed, 'bad')
+              setNotice(normalized, 'accounts', t.accountKeyReplaceFailed, 'bad')
               notify()
-              return patchNotice('accounts', t.accountKeyReplaceFailed, 'bad')
+              return patchNotice(normalized, 'accounts', t.accountKeyReplaceFailed, 'bad')
             }
             const status = await options.accountManager.execute({ kind: 'replace-key', ref: account.apiKeyEnv, key: key.trim() })
             if (status === 'applied') {
               state.form.key = ''
-              setNotice('accounts', t.accountKeyReplaced, 'good')
+              setNotice(normalized, 'accounts', t.accountKeyReplaced, 'good')
               notify()
               return { toast: t.accountKeyReplaced }
             }
-            setNotice('accounts', t.accountKeyReplaceFailed, 'bad')
+            setNotice(normalized, 'accounts', t.accountKeyReplaceFailed, 'bad')
             notify()
-            return patchNotice('accounts', t.accountKeyReplaceFailed, 'bad')
+            return patchNotice(normalized, 'accounts', t.accountKeyReplaceFailed, 'bad')
           },
         }
       },
       'add-account': (scope, event) => {
         const normalized: Scope = isScope(scope) ? scope : {}
+        const state = stateFor(normalized)
         const payload = event.value as { values?: unknown } | undefined
         const values = payload?.values
         const locale = language(event.locale)
         const t = COPY[locale]
+        const before = accountsOf(config()).length
         const name = formValue(values, 'add.name')
         const key = formValue(values, 'add.key')
         const plan = formValue(values, 'add.plan') ?? FORM_PLAN_DEFAULT
@@ -1152,9 +1433,16 @@ export function installDshGoConsole(ctx: Context, options: DshGoConsoleOptions):
             if (typeof name !== 'string' || name.trim().length === 0 || name.trim().length > 80
               || typeof key !== 'string' || key.trim().length === 0 || key.length > 400
               || typeof plan !== 'string' || !GO_PLANS.includes(plan as GoPlan)) {
-              setNotice('accounts', t.addFailed, 'bad')
+              setNotice(normalized, 'accounts', t.addFailed, 'bad')
               notify()
-              return { patch: { accountsNotice: t.addFailed, accountsNoticeColor: 'red', form: { add: { key: '' } } } }
+              return {
+                patch: {
+                  accountsNotice: t.addFailed,
+                  accountsNoticeColor: 'red',
+                  accountsNoticeStyle: noticeStyle('red'),
+                  form: { add: { key: '' } },
+                },
+              }
             }
             const id = randomUUID().replaceAll('-', '')
             const status = await options.accountManager.execute({ kind: 'add', id, name: name.trim(), key: key.trim(), plan: plan as GoPlan })
@@ -1167,25 +1455,42 @@ export function installDshGoConsole(ctx: Context, options: DshGoConsoleOptions):
                 }).catch(() => 'unknown')
               }
               state.form.add = { name: '', key: '', plan: FORM_PLAN_DEFAULT, participate: false }
-              setNotice('accounts', t.addedSelect, 'good')
+              const message = before === 0 ? t.addedRefresh : t.addedSelect
+              setNotice(normalized, 'accounts', message, 'good')
               notify()
               void readQuota(activeRef(normalized), true)
               void readQuota(previewRef(normalized), true)
               syncQuotaTimer()
               return [
-                { type: 'patch', data: { form: { add: { name: '', key: '', plan: FORM_PLAN_DEFAULT, participate: false } }, accountsNotice: t.addedSelect, accountsNoticeColor: 'green' } },
+                {
+                  type: 'patch',
+                  data: {
+                    form: { add: { name: '', key: '', plan: FORM_PLAN_DEFAULT, participate: false } },
+                    accountsNotice: message,
+                    accountsNoticeColor: 'green',
+                    accountsNoticeStyle: noticeStyle('green'),
+                  },
+                },
                 { type: 'toast', text: t.added },
               ]
             }
-            setNotice('accounts', t.addFailed, 'bad')
+            setNotice(normalized, 'accounts', t.addFailed, 'bad')
             notify()
-            return { patch: { accountsNotice: t.addFailed, accountsNoticeColor: 'red', form: { add: { key: '' } } } }
+            return {
+              patch: {
+                accountsNotice: t.addFailed,
+                accountsNoticeColor: 'red',
+                accountsNoticeStyle: noticeStyle('red'),
+                form: { add: { key: '' } },
+              },
+            }
           },
         }
       },
       'remove-account': (scope, event) => removeFocused(isScope(scope) ? scope : {}, event, language(event.locale)),
       'remove-current': (scope, event) => {
         const normalized: Scope = isScope(scope) ? scope : {}
+        const state = stateFor(normalized)
         const active = accountsOf(config()).find(account => account.apiKeyEnv === activeRef(normalized))
         state.accountId = active ? displayId(active) : undefined
         return removeFocused(normalized, event, language(event.locale))
@@ -1195,7 +1500,8 @@ export function installDshGoConsole(ctx: Context, options: DshGoConsoleOptions):
     const data = (scope: unknown, emit: (data: ConsoleData) => void, caps?: Caps): (() => void) => {
       const normalized: Scope = isScope(scope) ? scope : {}
       const locale = language(caps?.locale)
-      const first = listeners.size === 0
+      const key = scopeKey(normalized)
+      const first = ![...listeners].some(listener => scopeKey(listener.scope) === key)
       const push = (): void => {
         try { emit(build(normalized, locale)) } catch { /* one failed snapshot must not break the subscription */ }
       }
@@ -1204,23 +1510,20 @@ export function installDshGoConsole(ctx: Context, options: DshGoConsoleOptions):
       if (first) {
         // Each fresh panel starts on the scope's current account, not the last
         // account edited in a previous session, and drops stale feedback.
-        state.accountId = undefined
-        state.previewId = undefined
-        state.notices = {
-          quota: { text: '', tone: 'info' },
-          accounts: { text: '', tone: 'info' },
-          pool: { text: '', tone: 'info' },
-        }
-        state.form.add = { name: '', key: '', plan: FORM_PLAN_DEFAULT, participate: false }
-        state.form.rename = ''
-        state.form.key = ''
+        states.set(key, freshState())
       }
       syncQuotaTimer()
       push()
-      void readQuota(activeRef(normalized), false)
-      void readQuota(previewRef(normalized), false)
+      if (accountsOf(config()).length > 0) {
+        void readQuota(activeRef(normalized), false)
+        void readQuota(previewRef(normalized), false)
+      }
       void readModels(locale, false)
-      return () => { listeners.delete(listener); syncQuotaTimer() }
+      return () => {
+        listeners.delete(listener)
+        if (![...listeners].some(entry => scopeKey(entry.scope) === key)) states.delete(key)
+        syncQuotaTimer()
+      }
     }
 
     bridge.panel('go-console', {
@@ -1246,7 +1549,7 @@ export function installDshGoConsole(ctx: Context, options: DshGoConsoleOptions):
         stripListeners.add(listener)
         try { emit(stripPayload(normalized, locale)) } catch { /* one failed snapshot must not break the subscription */ }
         syncQuotaTimer()
-        void readQuota(activeRef(normalized), false)
+        if (accountsOf(config()).length > 0) void readQuota(activeRef(normalized), false)
         return () => { stripListeners.delete(listener); syncQuotaTimer() }
       })
     }

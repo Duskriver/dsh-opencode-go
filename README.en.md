@@ -37,7 +37,7 @@ Requires DSH `0.2.1-rc.5` or later. See [development](docs/development.md) for t
 
 ### 1. Install the plugin
 
-> 💡 **Release note**: The repository carries the **`0.6.1` release**: the **DSH Go native surface** now has a four-tab console (Quota / Accounts / Pool / Models), a separate **Go usage** panel, and plus-panel / conversation-info / chat plugin-sheet entries covering full account management, the subagent pool and usage history. It also fixes native form loss during polling, Free-model keys, `onChange` feedback, slow removals and unstable account ids (#134). The 0.6.0 frontend polish and multi-account failover remain in place. The package is the tracked [`dsh-opencode-go-0.6.1.tgz`](dsh-opencode-go-0.6.1.tgz) at the repository root.
+> 💡 **Release note**: The repository carries the **`0.6.1` release**: the four-tab native console (Quota / Accounts / Pool / Models) and the separate **Go usage** panel now consume DSH Go v2 accent colours through `tinted` summary cards, `spans` emphasis, `segmented`, `metric.trend`, `tag`, `accordion`, `emptyState` and a 2×2 KPI grid. It also fixes 0/1/many-account layouts, per-scope state isolation, stale rename drafts when switching accounts, one-step pool enablement, paging toasts and dark-mode contrast notes. The 0.6.0 frontend polish and multi-account failover remain in place. The package is the tracked [`dsh-opencode-go-0.6.1.tgz`](dsh-opencode-go-0.6.1.tgz) at the repository root.
 
 #### Option A: Manual install from the tracked `.tgz` tarball (recommended for latest release / DS Bot & Desktop)
 
@@ -72,12 +72,12 @@ Requires DSH `0.2.1-rc.5` or later. See [development](docs/development.md) for t
 In the DSH Go **native** UI:
 
 - A compact line **`account 5h xx% · W xx% · M xx%`** is kept above the composer (account name plus the three quota windows, on by default; separators tighten automatically when 100% values would exceed 24 characters); tap it to open the native console. The line uses the plugin's own transparent monochrome mark (native secondary-icon look).
-- The **Go console** now has four tabs: **Quota / Accounts / Pool / Models**.
-  - **Quota**: the default/session account's three windows, relative reset times, warning/rate-limit states and refresh; preview any backup account without switching and switch to it directly; the latest automatic fallback is shown.
-  - **Accounts**: choose the account to edit from a dropdown, then use the detail below — switch / set default / use in this session, plan, rename, replace key, move up/down and remove; the environment account stays read-only.
-  - **Pool**: automatic subagent assignment, exclude the default account, multi-select participating accounts and one-tap selection of eligible accounts; live key/duplicate/default-excluded/cooldown state.
-  - **Models**: Go / Free source filter, search, paginated multi-select switches (8 per page), enable/disable all, refresh and multiplier hints.
-- A separate **Go usage** native panel adds today / 7 / 30 / 90-day ranges, requests, tokens, cache-hit rate, actual spend, a daily trend and model ranking. Small CSVs can be copied directly; larger ones point back to the Web exporter.
+- The **Go console** has four tabs — **Quota / Accounts / Pool / Models** — and follows the DSH Go accent (`accent: 'app'`).
+  - **Quota**: account, plan and scope collapse into a tinted summary card; the three windows sit in a grouped surface card. Preview a backup account without switching, then use **Use in this session / Set as default**; the latest automatic fallback is shown. With no accounts the tab shows only an empty state instead of an empty dropdown and three 0% bars.
+  - **Accounts**: a strategy card summarises count, scope, feedback and auto-failover; identity state becomes a row of `tag`s, while rename / replace key / remove collapse into an `accordion`. Switching accounts also patches the rename draft. The environment account stays read-only.
+  - **Pool**: automatic subagent assignment, exclude the default account, multi-select participation and one-tap selection; enabling the switch with nothing checked auto-selects every eligible account (Web parity), and rolls the switch back with a clear notice when two distinct keys are not available.
+  - **Models**: the Go / Free filter becomes `segmented`, search and multi-select sit in a surface card, and paging no longer raises a toast.
+- A separate **Go usage** native panel adds today / 7 / 30 / 90-day ranges, a 2×2 KPI grid with sparkline trends for requests, tokens and spend, a daily trend and model ranking. Small CSVs can be copied directly; larger ones point back to the Web exporter.
 - New native entries: **Accounts** and **Usage** in the composer's plus panel, **Go accounts** and **Go usage** in the conversation info sidebar, plus chat plugin sheet / conversation plugin tab / plugin detail placements. Older apps ignore unknown surfaces; the capsule, composer line and the `features` console keep working.
 - The native settings form keeps **Keep the Go quota above the composer** (on by default). Turning it off hides only the composer line; the console capsule, plus-panel entries and the Web usage pill are unaffected.
 - The native settings page still hides Web-only appearance/style fields and the account/pool/model-visibility fields now managed by the console, while connection, proxy, timeout and image limits remain editable.

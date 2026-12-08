@@ -82,7 +82,18 @@ async function fixture(overrides: Partial<OpencodeGoConfig> = {}, clock: () => n
   }
 }
 
-const v2 = { locale: 'zh-CN', components: ['tabs', 'keyValue', 'progress', 'text', 'actions', 'select', 'toggle', 'collapsible', 'form', 'textField', 'options', 'confirm', 'chips', 'callout'] }
+const v2 = {
+  locale: 'zh-CN',
+  components: [
+    'tabs', 'keyValue', 'progress', 'text', 'actions', 'select', 'toggle', 'collapsible',
+    'form', 'textField', 'options', 'confirm', 'chips', 'callout', 'segmented', 'grid',
+    'accordion', 'tag', 'divider', 'emptyState',
+  ],
+}
+const v2Base = {
+  locale: 'zh-CN',
+  components: ['tabs', 'keyValue', 'progress', 'text', 'actions', 'select', 'toggle', 'collapsible', 'form', 'textField', 'options', 'confirm', 'chips', 'callout'],
+}
 
 /** Count view nodes and depth the same way the bridge measures a panel. */
 function measureView(node: unknown): { nodes: number; depth: number } {
@@ -253,7 +264,9 @@ describe('DSH Go native console', () => {
     subagentPool.mockReturnValue({ accounts: [{ ref: REF_A, state: 'configured' }], eligibleRefs: [], configuredCount: 1, ready: false })
     const { close } = await consoleData(consolePanel)
     const result = await consolePanel.actions['set-auto-assign']({}, { value: { value: true }, locale: 'zh-CN' })
-    expect(result).toMatchObject({ patch: { poolNotice: '需要至少两个使用不同 API Key 的账号' } })
+    expect(result).toMatchObject({
+      patch: { poolNotice: '需要至少两个使用不同 API Key 的账号', pool: { enabled: false } },
+    })
     expect(execute).not.toHaveBeenCalledWith(expect.objectContaining({ kind: 'set-auto-assign-subagents' }))
     close()
   })
@@ -394,6 +407,137 @@ describe('DSH Go native console', () => {
     const { emit, close } = await consoleData(consolePanel)
     await vi.waitFor(() => expect(emit.mock.lastCall?.[0].quotaNotice).toContain('还没有可用的 API Key'))
     expect(JSON.stringify(emit.mock.lastCall?.[0])).not.toContain('private detail')
+    close()
+  })
+
+  it('renders 0, 1 and many account layouts and can re-read the view', async () => {
+    const none = await fixture({ accounts: [] })
+    const emptyConsole = none.consolePanel.view({}, v2)
+    const emptyAccounts = none.accountsPanel.view({}, v2)
+    expect(JSON.stringify(emptyConsole)).toContain('"type":"emptyState"')
+    expect(JSON.stringify(emptyAccounts)).toContain('"expanded":true')
+    expect(JSON.stringify(emptyAccounts)).toContain('refresh-view')
+    expect(JSON.stringify(emptyAccounts)).not.toContain('data.focusedAccountId')
+    expect(none.consolePanel.actions['refresh-view']({}, {})).toEqual({ refresh: true })
+    expect(none.consolePanel.actions['refresh-quota']({}, { locale: 'zh-CN' })).toMatchObject({ refresh: true })
+
+    const one = await fixture({ accounts: [baseConfig().accounts![0]] })
+    const oneConsole = JSON.stringify(one.consolePanel.view({}, v2))
+    expect(oneConsole).not.toContain('data.previewAccountId')
+    expect(oneConsole).not.toContain('switch-preview')
+    expect(oneConsole).toContain('refresh-quota')
+    expect(JSON.stringify(one.accountsPanel.view({}, v2))).toContain('data.focusedAccountId')
+
+    const many = await fixture()
+    const manyConsole = many.consolePanel.view({ sessionId: 's1' }, v2)
+    expect(JSON.stringify(manyConsole)).toContain('data.previewAccountId')
+    expect(JSON.stringify(manyConsole)).toContain('switch-preview')
+    expect(JSON.stringify(many.accountsPanel.view({ sessionId: 's1' }, v2))).toContain('"type":"accordion"')
+
+    for (const candidate of [
+      emptyConsole, emptyAccounts, manyConsole,
+      many.accountsPanel.view({ sessionId: 's1' }, v2),
+      many.consolePanel.view({}, v2),
+    ]) {
+      const serialized = JSON.stringify(candidate)
+      expect(serialized).not.toContain('"color":"gray"')
+      const measured = measureView(candidate)
+      expect(Buffer.byteLength(serialized, 'utf8')).toBeLessThan(32 * 1024)
+      expect(measured.nodes).toBeLessThanOrEqual(120)
+      expect(measured.depth).toBeLessThanOrEqual(8)
+    }
+  })
+
+  it('degrades new components individually on an older v2 app', async () => {
+    const { consolePanel, accountsPanel } = await fixture()
+    const view = JSON.stringify(consolePanel.view({ sessionId: 's1' }, v2Base))
+    expect(view).toContain('"type":"chips"')
+    expect(view).toContain('"type":"collapsible"')
+    expect(view).toContain('"type":"keyValue"')
+    expect(view).not.toContain('"type":"segmented"')
+    expect(view).not.toContain('"type":"accordion"')
+    expect(view).not.toContain('"type":"tag"')
+    expect(view).not.toContain('"type":"divider"')
+    expect(view).not.toContain('"type":"emptyState"')
+    expect(JSON.stringify(accountsPanel.view({}, v2Base))).not.toContain('"type":"tag"')
+
+    const none = await fixture({ accounts: [] })
+    const empty = JSON.stringify(none.consolePanel.view({}, v2Base))
+    expect(empty).toContain('"type":"callout"')
+    expect(empty).not.toContain('"type":"emptyState"')
+  })
+
+  it('patches the local rename draft when the edited account changes', async () => {
+    const { consolePanel } = await fixture()
+    const { close } = await consoleData(consolePanel, { sessionId: 's1' })
+    const result = consolePanel.actions['focus-account']({ sessionId: 's1' }, { value: { id: ID_A }, locale: 'zh-CN' })
+    expect(result).toMatchObject({
+      patch: {
+        focusedAccountId: ID_A,
+        focusedPlan: 'go-plus',
+        form: { rename: 'work', key: '' },
+        accountsNotice: '选择账号后可切换、改套餐、替换 Key 或调整顺序。',
+      },
+    })
+    expect((result as any).patch.accountsNoticeStyle).not.toHaveProperty('color')
+    close()
+  })
+
+  it('turns the pool on and selects every eligible account in one step', async () => {
+    const { consolePanel, execute, updateProfile, subagentPool } = await fixture({ autoAssignSubagents: false })
+    subagentPool.mockReturnValue({
+      accounts: [{ ref: REF_A, state: 'configured' }, { ref: REF_B, state: 'configured' }],
+      eligibleRefs: [], configuredCount: 2, ready: false,
+    })
+    const { close } = await consoleData(consolePanel)
+    const result = await consolePanel.actions['set-auto-assign']({}, { value: { value: true }, locale: 'zh-CN' })
+    expect(updateProfile).toHaveBeenCalledWith({
+      accounts: [
+        expect.objectContaining({ id: ID_A, participateInSubagentPool: true }),
+        expect.objectContaining({ id: ID_B, participateInSubagentPool: true }),
+      ],
+    })
+    expect(execute).toHaveBeenCalledWith({ kind: 'set-auto-assign-subagents', value: true })
+    expect(result).toMatchObject({ patch: { poolNotice: '分配池已更新' } })
+    close()
+  })
+
+  it('keeps preview and focus state inside each session scope', async () => {
+    const { consolePanel, accountsPanel } = await fixture()
+    const s1 = await consoleData(consolePanel, { sessionId: 's1' })
+    const s2 = await consoleData(consolePanel, { sessionId: 's2' })
+    await vi.waitFor(() => expect(s1.emit.mock.lastCall?.[0].previewAccountId).toBe(ID_B))
+    await vi.waitFor(() => expect(s2.emit.mock.lastCall?.[0].previewAccountId).toBe(ID_B))
+
+    await consolePanel.actions['preview-account']({ sessionId: 's1' }, { value: { value: ID_A }, locale: 'zh-CN' })
+    await vi.waitFor(() => expect(s1.emit.mock.lastCall?.[0].previewAccountId).toBe(ID_A))
+    expect(s2.emit.mock.lastCall?.[0].previewAccountId).toBe(ID_B)
+
+    const global = await consoleData(consolePanel, {})
+    const session = await consoleData(accountsPanel, { sessionId: 's1' })
+    await accountsPanel.actions['focus-account']({ sessionId: 's1' }, { value: { id: ID_B }, locale: 'zh-CN' })
+    await vi.waitFor(() => expect(session.emit.mock.lastCall?.[0].focusedAccountId).toBe(ID_B))
+    expect(global.emit.mock.lastCall?.[0].focusedAccountId).toBe(ID_A)
+
+    s1.close()
+    s2.close()
+    global.close()
+    session.close()
+  })
+
+  it('asks for a view refresh after the first account instead of an illegal deferred refresh', async () => {
+    const { consolePanel } = await fixture({ accounts: [] })
+    const { close } = await consoleData(consolePanel)
+    const pending = consolePanel.actions['add-account']({}, {
+      locale: 'zh-CN',
+      value: { values: {
+        'data.form.add.name': 'first', 'data.form.add.key': 'secret-key',
+        'data.form.add.plan': 'go', 'data.form.add.participate': false,
+      } },
+    }) as { result: () => Promise<unknown> }
+    const result = JSON.stringify(await pending.result())
+    expect(result).toContain('账号已添加，点「刷新界面」查看详情')
+    expect(result).not.toContain('"type":"refresh"')
     close()
   })
 })

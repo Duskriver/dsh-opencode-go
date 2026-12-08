@@ -29,7 +29,10 @@ import {
   hasComponents,
   isScope,
   language,
+  noticeStyle,
   planLabel,
+  scopeKey,
+  trendPoints,
   type Caps,
   type DshGoBridge,
   type Event,
@@ -50,6 +53,8 @@ interface UsageState {
   metric: UsageMetric
   accountId?: string
 }
+
+const freshState = (): UsageState => ({ range: '7d', metric: 'tokens' })
 interface UsageCache {
   report?: AnalyticsReport
   at: number
@@ -71,7 +76,9 @@ interface UsageData {
   rangeOptions: SelectOption[]
   metric: UsageMetric
   metricOptions: SelectOption[]
+  noticeStyle: { size: 'caption'; color?: 'green' | 'amber' | 'red' }
   totals: { requests: string; tokens: string; cacheHit: string; cost: string }
+  trends: { tokens?: number[]; requests?: number[]; cost?: number[] }
   summary: string
   chart: { categories: string[]; series: { name: string; values: number[] }[]; unit: string }
   rows: string[][]
@@ -105,7 +112,7 @@ function errorText(error: unknown, locale: 'zh' | 'en'): string {
 }
 
 /** Sum a day range into at most 30 chart buckets while keeping token exactness as Number. */
-function chartDaya(days: readonly AnalyticsDayRow[], metric: UsageMetric): { labels: string[]; values: number[] } {
+function chartData(days: readonly AnalyticsDayRow[], metric: UsageMetric): { labels: string[]; values: number[] } {
   const step = Math.max(1, Math.ceil(days.length / USAGE_CHART_POINTS))
   const labels: string[] = []
   const values: number[] = []
@@ -128,7 +135,13 @@ export function installDshGoUsage(ctx: Context, options: DshGoUsageOptions): voi
     const bridge = ready.get('dshGo') as DshGoBridge
     const analytics = ready.get('opencodeGoAnalytics') as AnalyticsRemote
     const now = options.now ?? (() => Date.now())
-    const state: UsageState = { range: '7d', metric: 'tokens' }
+    const states = new Map<string, UsageState>()
+    const stateFor = (scope: Scope): UsageState => {
+      const key = scopeKey(scope)
+      let state = states.get(key)
+      if (!state) { state = freshState(); states.set(key, state) }
+      return state
+    }
     const listeners = new Set<Listener>()
     const cache = new Map<string, UsageCache>()
     const inflight = new Map<string, Promise<void>>()
@@ -141,14 +154,18 @@ export function installDshGoUsage(ctx: Context, options: DshGoUsageOptions): voi
     const activeRef = (scope: Scope): string => sessionRef(scope) ?? accountRefOf(config())
     const selectedAccount = (scope: Scope) => {
       const accounts = accountsOf(config())
+      const state = stateFor(scope)
       return accounts.find(account => accountIdOf(account) === state.accountId)
         ?? accounts.find(account => account.apiKeyEnv === activeRef(scope))
         ?? accounts[0]
     }
     const cacheKey = (ref: string, range: AnalyticsRange): string => `${ref}\u0000${range}`
 
-    const notify = (): void => {
+    /** Omit `only` for shared cache completions; pass a scope for local control edits. */
+    const notify = (only?: Scope): void => {
+      const key = only ? scopeKey(only) : undefined
       for (const listener of listeners) {
+        if (key !== undefined && scopeKey(listener.scope) !== key) continue
         try { listener.emit(build(listener.scope, listener.locale)) } catch { /* one subscriber must not break the rest */ }
       }
     }
@@ -188,6 +205,7 @@ export function installDshGoUsage(ctx: Context, options: DshGoUsageOptions): voi
 
     const build = (scope: Scope, locale: 'zh' | 'en'): UsageData => {
       const t = COPY[locale]
+      const state = stateFor(scope)
       const accounts = accountsOf(config())
       const selected = selectedAccount(scope)
       if (selected) state.accountId = accountIdOf(selected)
@@ -221,8 +239,15 @@ export function installDshGoUsage(ctx: Context, options: DshGoUsageOptions): voi
         cost: formatMoney(report.totals.costMicroCents, locale),
       } : { requests: '—', tokens: '—', cacheHit: '—', cost: '—' }
       const chart = report
-        ? chartDaya(report.byDay, state.metric)
+        ? chartData(report.byDay, state.metric)
         : { labels: [] as string[], values: [] as number[] }
+      const trends = report
+        ? {
+            tokens: trendPoints(chartData(report.byDay, 'tokens').values),
+            requests: trendPoints(chartData(report.byDay, 'requests').values),
+            cost: trendPoints(chartData(report.byDay, 'cost').values),
+          }
+        : {}
       const seriesName = state.metric === 'cost' ? t.usageSpend : state.metric === 'requests' ? t.usageRequests : t.usageTokens
       const unit = state.metric === 'cost' ? 'USD' : ''
       const rows = (report?.byModel ?? []).slice(0, USAGE_TABLE_ROWS).map(row => [
@@ -231,13 +256,16 @@ export function installDshGoUsage(ctx: Context, options: DshGoUsageOptions): voi
         formatNumber(row.tokens, locale, true),
         formatMoney(row.costMicroCents, locale),
       ])
-      const notice = error || (empty ? t.usageEmpty : loading ? t.usageLoading : report ? t.usageUpdated(clockLabel(report.generatedAt, locale)) : '')
+      const notice = error || (empty ? t.usageEmpty : loading ? t.usageLoading : '')
+      const noticeColor = error ? 'red' : empty ? 'amber' : 'gray'
+      const updatedAt = report ? t.usageUpdated(clockLabel(report.generatedAt, locale)) : ''
       return {
         loading,
         error,
         empty,
         notice,
-        noticeColor: error ? 'red' : empty ? 'amber' : 'gray',
+        noticeColor,
+        noticeStyle: noticeStyle(noticeColor),
         accountId: selected ? accountIdOf(selected) : '',
         accountOptions,
         accountLabel: selected?.name?.trim() || t.defaultAccount,
@@ -246,6 +274,7 @@ export function installDshGoUsage(ctx: Context, options: DshGoUsageOptions): voi
         metric: state.metric,
         metricOptions,
         totals,
+        trends,
         summary: report
           ? `${t.usageDays(report.byDay.length)} · ${formatNumber(report.totals.requests, locale)} ${t.usageRequests} · ${formatNumber(report.totals.tokens, locale, true)} ${t.usageTokens}`
           : '',
@@ -255,35 +284,104 @@ export function installDshGoUsage(ctx: Context, options: DshGoUsageOptions): voi
           unit,
         },
         rows,
-        updated: report ? t.usageUpdated(clockLabel(report.generatedAt, locale)) : '',
-        generated: t.usageGenerated,
+        updated: updatedAt,
+        generated: updatedAt ? `${t.usageGenerated} · ${updatedAt}` : t.usageGenerated,
       }
     }
 
-    const usageV2 = (caps?: Caps): object => {
+    const usageV2 = (caps: Caps | undefined, count: number): object => {
       const t = COPY[language(caps?.locale)]
+      const has = (name: string): boolean => hasComponents(caps, [name])
+      const choice = (label: string, bind: string, options: object, action: string): object => ({
+        type: has('segmented') ? 'segmented' : 'chips',
+        label,
+        bind,
+        options,
+        onChange: action,
+      })
+      if (count === 0) {
+        return {
+          v: 2,
+          type: 'stack',
+          accent: 'app',
+          style: { gap: 'S' },
+          children: [
+            ...has('emptyState')
+              ? [{
+                  type: 'emptyState',
+                  icon: 'chart',
+                  title: t.usageNoAccountsTitle,
+                  message: t.usageNoAccountsMessage,
+                  action: { label: t.usageGoAccounts, action: 'usage-open-accounts', icon: 'account' },
+                }]
+              : [{ type: 'callout', text: `${t.usageNoAccountsTitle} · ${t.usageNoAccountsMessage}`, tone: 'info' }],
+            {
+              type: 'actions',
+              items: [
+                ...has('emptyState')
+                  ? []
+                  : [{ label: t.usageGoAccounts, action: 'usage-open-accounts', icon: 'account' }],
+                { label: t.usageRefresh, action: 'usage-refresh', icon: 'refresh' },
+              ],
+            },
+          ],
+        }
+      }
+      const metrics: object[] = [
+        { type: 'metric', label: t.usageRequests, value: { $: 'data.totals.requests' }, trend: { $: 'data.trends.requests' } },
+        { type: 'metric', label: t.usageTokens, value: { $: 'data.totals.tokens' }, trend: { $: 'data.trends.tokens' } },
+        { type: 'metric', label: t.usageCacheHit, value: { $: 'data.totals.cacheHit' } },
+        { type: 'metric', label: t.usageSpend, value: { $: 'data.totals.cost' }, caption: 'USD', trend: { $: 'data.trends.cost' } },
+      ]
       return {
         v: 2,
         type: 'stack',
         accent: 'app',
         style: { gap: 'S' },
         children: [
-          { type: 'select', label: t.usageAccount, bind: 'data.accountId', options: { $: 'data.accountOptions' }, onChange: 'usage-account' },
-          { type: 'chips', label: t.usageRange, bind: 'data.range', options: { $: 'data.rangeOptions' }, onChange: 'usage-range' },
-          { type: 'chips', label: t.usageMetric, bind: 'data.metric', options: { $: 'data.metricOptions' }, onChange: 'usage-metric' },
-          { type: 'text', text: { $: 'data.notice' }, style: { size: 'caption', color: { $: 'data.noticeColor' } } },
-          { type: 'row', children: [
-            { type: 'metric', label: t.usageRequests, value: { $: 'data.totals.requests' } },
-            { type: 'metric', label: t.usageTokens, value: { $: 'data.totals.tokens' } },
-            { type: 'metric', label: t.usageCacheHit, value: { $: 'data.totals.cacheHit' } },
-            { type: 'metric', label: t.usageSpend, value: { $: 'data.totals.cost' }, caption: 'USD' },
-          ] },
-          { type: 'text', text: { $: 'data.summary' }, style: { size: 'caption', color: 'gray' } },
-          { type: 'text', text: t.usageByDay, style: { size: 'subtitle', weight: 'semibold' } },
-          { type: 'chart', kind: 'bar', categories: { $: 'data.chart.categories' }, series: { $: 'data.chart.series' }, unit: { $: 'data.chart.unit' } },
-          { type: 'text', text: t.usageByModel, style: { size: 'subtitle', weight: 'semibold' } },
-          { type: 'table', columns: [t.usageModel, t.usageRequests, t.usageTokens, t.usageSpend], rows: { $: 'data.rows' } },
-          { type: 'text', text: { $: 'data.generated' }, style: { size: 'caption', color: 'gray' } },
+          {
+            type: 'stack',
+            style: { card: 'tinted', padding: 'M', gap: 'S' },
+            children: [
+              ...count > 1
+                ? [{ type: 'select', label: t.usageAccount, bind: 'data.accountId', options: { $: 'data.accountOptions' }, onChange: 'usage-account' }]
+                : [
+                    { type: 'text', text: t.usageAccount, tone: 'muted', style: { size: 'caption' } },
+                    { type: 'text', text: { $: 'data.accountLabel' }, style: { size: 'body', weight: 'semibold' } },
+                  ],
+              choice(t.usageRange, 'data.range', { $: 'data.rangeOptions' }, 'usage-range'),
+              choice(t.usageMetric, 'data.metric', { $: 'data.metricOptions' }, 'usage-metric'),
+            ],
+          },
+          { type: 'text', text: { $: 'data.notice' }, style: { $: 'data.noticeStyle' } },
+          {
+            type: 'stack',
+            style: { card: 'surface', padding: 'M', gap: 'S' },
+            children: has('grid')
+              ? [{ type: 'grid', columns: 2, children: metrics }]
+              : [
+                  { type: 'row', children: metrics.slice(0, 2) },
+                  { type: 'row', children: metrics.slice(2) },
+                ],
+          },
+          {
+            type: 'stack',
+            style: { card: 'surface', padding: 'M', gap: 'S' },
+            children: [
+              { type: 'text', text: t.usageByDay, style: { size: 'subtitle', weight: 'semibold' } },
+              { type: 'chart', kind: 'bar', categories: { $: 'data.chart.categories' }, series: { $: 'data.chart.series' }, unit: { $: 'data.chart.unit' } },
+              { type: 'text', text: { $: 'data.summary' }, tone: 'muted', style: { size: 'caption' } },
+            ],
+          },
+          {
+            type: 'stack',
+            style: { card: 'surface', padding: 'M', gap: 'S' },
+            children: [
+              { type: 'text', text: t.usageByModel, style: { size: 'subtitle', weight: 'semibold' } },
+              { type: 'table', columns: [t.usageModel, t.usageRequests, t.usageTokens, t.usageSpend], rows: { $: 'data.rows' } },
+              { type: 'text', text: { $: 'data.generated' }, tone: 'muted', style: { size: 'caption' } },
+            ],
+          },
           { type: 'actions', items: [
             { label: t.usageRefresh, action: 'usage-refresh', icon: 'refresh' },
             { label: t.usageExport, action: 'usage-export', icon: 'download' },
@@ -315,46 +413,54 @@ export function installDshGoUsage(ctx: Context, options: DshGoUsageOptions): voi
 
     const view = (_scope: unknown, caps?: Caps): object => {
       const canV2 = hasComponents(caps, V2_COMPONENTS)
-      return canV2 ? usageV2(caps) : usageV1(caps)
+      return canV2 ? usageV2(caps, accountsOf(config()).length) : usageV1(caps)
     }
 
     const actions: Record<string, (scope: unknown, event: Event) => unknown> = {
       'usage-account': (scope, event) => {
         const normalized: Scope = isScope(scope) ? scope : {}
+        const state = stateFor(normalized)
         const id = eventString(event, 'value')
         if (id && accountsOf(config()).some(account => accountIdOf(account) === id)) state.accountId = id
         const selected = selectedAccount(normalized)
-        notify()
+        notify(normalized)
         if (selected) void load(selected.apiKeyEnv, state.range)
         return undefined
       },
-      'usage-range': (_scope, event) => {
+      'usage-range': (scope, event) => {
+        const normalized: Scope = isScope(scope) ? scope : {}
+        const state = stateFor(normalized)
         const value = eventString(event, 'value')
         if (value === 'today' || value === '7d' || value === '30d' || value === '90d') {
           state.range = value
-          notify()
+          notify(normalized)
           const accounts = accountsOf(config())
           const selected = accounts.find(account => accountIdOf(account) === state.accountId) ?? accounts[0]
           if (selected) void load(selected.apiKeyEnv, state.range)
         }
         return undefined
       },
-      'usage-metric': (_scope, event) => {
+      'usage-metric': (scope, event) => {
+        const normalized: Scope = isScope(scope) ? scope : {}
+        const state = stateFor(normalized)
         const value = eventString(event, 'value')
         if (value === 'tokens' || value === 'requests' || value === 'cost') {
           state.metric = value
-          notify()
+          notify(normalized)
         }
         return undefined
       },
       'usage-refresh': (scope, event) => {
         const normalized: Scope = isScope(scope) ? scope : {}
+        const state = stateFor(normalized)
         const selected = selectedAccount(normalized)
         if (selected) void load(selected.apiKeyEnv, state.range, true)
-        return { toast: COPY[language(event.locale)].refreshStarted }
+        return { refresh: true, toast: COPY[language(event.locale)].refreshStarted }
       },
+      'usage-open-accounts': () => ({ open: 'panel:go-accounts' }),
       'usage-export': (scope, event) => {
         const normalized: Scope = isScope(scope) ? scope : {}
+        const state = stateFor(normalized)
         const locale = language(event.locale)
         const t = COPY[locale]
         const selected = selectedAccount(normalized)
@@ -379,14 +485,19 @@ export function installDshGoUsage(ctx: Context, options: DshGoUsageOptions): voi
     const data = (scope: unknown, emit: (data: UsageData) => void, caps?: Caps): (() => void) => {
       const normalized: Scope = isScope(scope) ? scope : {}
       const locale = language(caps?.locale)
-      const first = listeners.size === 0
+      const key = scopeKey(normalized)
+      const first = ![...listeners].some(listener => scopeKey(listener.scope) === key)
       const listener: Listener = { scope: normalized, emit, locale }
       listeners.add(listener)
-      if (first) state.accountId = undefined
+      if (first) states.set(key, freshState())
+      const state = stateFor(normalized)
       try { emit(build(normalized, locale)) } catch { /* one failed snapshot must not break the subscription */ }
       const selected = selectedAccount(normalized)
       if (selected) void load(selected.apiKeyEnv, state.range)
-      return () => { listeners.delete(listener) }
+      return () => {
+        listeners.delete(listener)
+        if (![...listeners].some(entry => scopeKey(entry.scope) === key)) states.delete(key)
+      }
     }
 
     bridge.panel('go-usage', { view, data, actions })

@@ -36,6 +36,12 @@ export interface ProgressRow {
     caption: string;
     tone?: 'warn' | 'bad';
 }
+export type NoticeStyle = {
+    size: 'caption';
+    color?: 'green' | 'amber' | 'red';
+};
+/** Idle captions use the host's pre-calibrated muted tone, not a literal gray. */
+export declare function noticeStyle(color: 'green' | 'amber' | 'red' | 'gray'): NoticeStyle;
 export interface LegacyRow {
     title: string;
     subtitle?: string;
@@ -72,6 +78,10 @@ export interface AccountRow {
     roleLabel: string;
     poolLabel: string;
     activeLabel: string;
+    /** Combined state + pool text for the two-row keyValue fallback. */
+    statusLabel: string;
+    stateTone: 'good' | 'warn' | 'bad' | 'info' | 'muted';
+    poolTone: 'good' | 'warn' | 'bad' | 'info' | 'muted';
     note: string;
     removeHint: string;
     duplicate: boolean;
@@ -115,16 +125,22 @@ export interface AccountFormState {
 export interface ConsoleData {
     scopeLabel: string;
     scopeHint: string;
+    /** `scopeLabel · scopeHint`, one compact line under the account summary. */
+    scopeLine: string;
     accountLabel: string;
     accountSummary: string;
     planLabel: string;
     updated: string;
     quotaNotice: string;
     quotaNoticeColor: 'green' | 'amber' | 'red' | 'gray';
+    quotaNoticeStyle: NoticeStyle;
     accountsNotice: string;
     accountsNoticeColor: 'green' | 'amber' | 'red' | 'gray';
+    accountsNoticeStyle: NoticeStyle;
     poolNotice: string;
     poolNoticeColor: 'green' | 'amber' | 'red' | 'gray';
+    poolNoticeStyle: NoticeStyle;
+    accountCount: number;
     quota: ProgressRow[];
     quotaRows: LegacyRow[];
     previewAccountId: string;
@@ -222,6 +238,11 @@ export declare const COPY: {
         readonly noAccounts: "还没有账号，先添加一个";
         readonly noModels: "目录里还没有可用模型";
         readonly today: "仅查询默认/会话账号的共享额度";
+        readonly quotaEmptyTitle: "还没有 OpenCode Go 账号";
+        readonly quotaEmptyMessage: "切到「账号」页添加 API Key 后，即可查看 5 小时、本周与本月额度。";
+        readonly refreshView: "刷新界面";
+        readonly addedRefresh: "账号已添加，点「刷新界面」查看详情";
+        readonly accountsEmptyHint: "添加首个账号后即可切换、改套餐、替换 Key 或加入分配池。";
         readonly keyWarning: "API Key 只写入主机凭据服务，不会在页面回显；输入框本身是明文，请确保周围无人。";
         readonly added: "账号已添加";
         readonly addedSelect: "账号已添加，点一下列表可切换";
@@ -393,6 +414,11 @@ export declare const COPY: {
         readonly usageErrorUnknown: "读取失败，请稍后重试";
         readonly usageDays: (n: number) => string;
         readonly usageAverage: (value: string) => string;
+        readonly usageEmptyTitle: "还没有用量记录";
+        readonly usageEmptyMessage: "所选范围内没有记录，换一个时间范围试试。";
+        readonly usageNoAccountsTitle: "还没有 OpenCode Go 账号";
+        readonly usageNoAccountsMessage: "先到「账号」页添加 API Key，再回来查看用量。";
+        readonly usageGoAccounts: "去添加账号";
     };
     readonly en: {
         readonly fiveHour: "5 hours";
@@ -445,6 +471,11 @@ export declare const COPY: {
         readonly noAccounts: "No account yet; add one below";
         readonly noModels: "No usable models in the catalog";
         readonly today: "Only the shared quota of the default/session account is read";
+        readonly quotaEmptyTitle: "No OpenCode Go account yet";
+        readonly quotaEmptyMessage: "Add an API key on the Accounts tab to see the 5-hour, weekly and monthly quota.";
+        readonly refreshView: "Refresh view";
+        readonly addedRefresh: "Account added; tap “Refresh view” for details";
+        readonly accountsEmptyHint: "Add the first account to switch, change plans, replace keys or join the pool.";
         readonly keyWarning: "The API key is written to the host credential service and is never echoed; the input itself is plain text.";
         readonly added: "Account added";
         readonly addedSelect: "Account added; tap a row to switch";
@@ -616,11 +647,18 @@ export declare const COPY: {
         readonly usageErrorUnknown: "Could not read usage history; try again later";
         readonly usageDays: (n: number) => string;
         readonly usageAverage: (value: string) => string;
+        readonly usageEmptyTitle: "No usage yet";
+        readonly usageEmptyMessage: "No records in this range; try another range.";
+        readonly usageNoAccountsTitle: "No OpenCode Go account yet";
+        readonly usageNoAccountsMessage: "Add an API key on the Accounts tab, then come back for usage.";
+        readonly usageGoAccounts: "Add account";
     };
 };
 export type Copy = (typeof COPY)[Locale];
 export declare const language: (locale?: string) => Locale;
 export declare const isScope: (value: unknown) => value is Scope;
+/** Session panels and the global console never share transient UI state. */
+export declare function scopeKey(scope: Scope): string;
 export declare function planLabel(plan: GoPlan): string;
 /** Relative reset time; the exact timestamp stays in the tooltip on the Web side. */
 export declare function resetText(resetsAt: string, locale: Locale, now: number): string;
@@ -644,6 +682,8 @@ export declare function cacheHitRate(totals: {
 }): number;
 /** Short UTC day label (MM-DD) for charts and tables. */
 export declare function dayLabel(day: string): string;
+/** `metric.trend` wants 2–30 points; skip the line when there is no shape to draw. */
+export declare function trendPoints(values: readonly number[]): number[] | undefined;
 export declare function clockLabel(at: number, locale: Locale): string;
 /** `true` when the host advertises a named component; missing caps mean an old host. */
 export declare function hasComponents(caps: Caps | undefined, names: readonly string[]): boolean;

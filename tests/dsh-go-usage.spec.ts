@@ -50,7 +50,10 @@ afterEach(async () => {
   for (const context of contexts.splice(0)) await context.fiber.dispose()
 })
 
-async function fixture(options: { read?: (...args: any[]) => Promise<AnalyticsReport> } = {}) {
+async function fixture(options: {
+  read?: (...args: any[]) => Promise<AnalyticsReport>
+  accounts?: ReturnType<typeof config>['accounts']
+} = {}) {
   const context = new Context()
   contexts.push(context)
   const panels = new Map<string, any>()
@@ -58,10 +61,11 @@ async function fixture(options: { read?: (...args: any[]) => Promise<AnalyticsRe
   const read = vi.fn(options.read ?? (async () => report()))
   const exportCsv = vi.fn(async () => ({ filename: 'usage.csv', csv: 'day,requests\r\n2026-12-01,1\r\n' }))
   const sessionAccount = vi.fn(() => ({ ref: REF_B }))
+  const current = options.accounts === undefined ? config() : { ...config(), accounts: options.accounts }
   context.provide('dshGo', { panel })
   context.provide('opencodeGoAnalytics', { read, exportCsv })
   installDshGoUsage(context, {
-    current: config,
+    current: () => current,
     accountManager: { sessionAccount } as never,
     now: () => Date.parse('2026-12-02T00:00:00Z'),
   })
@@ -74,6 +78,33 @@ async function dataOf(panel: any, scope: Record<string, unknown> = {}) {
   const close = panel.data(scope, emit, { locale: 'zh-CN' })
   await vi.waitFor(() => expect(emit.mock.lastCall?.[0]?.notice).not.toBe('正在读取用量历史…'))
   return { emit, close }
+}
+
+const capsFull = {
+  locale: 'zh-CN',
+  components: ['select', 'chips', 'segmented', 'grid', 'emptyState'],
+}
+const capsBase = { locale: 'zh-CN', components: ['select', 'chips'] }
+
+function measureView(node: unknown): { nodes: number; depth: number } {
+  let nodes = 0
+  let depth = 0
+  const walk = (value: unknown, level: number): void => {
+    if (!value || typeof value !== 'object') return
+    if (Array.isArray(value)) {
+      for (const child of value) walk(child, level)
+      return
+    }
+    const record = value as Record<string, unknown>
+    if (typeof record.type === 'string') {
+      nodes++
+      depth = Math.max(depth, level + 1)
+      level++
+    }
+    for (const child of Object.values(record)) walk(child, level)
+  }
+  walk(node, 0)
+  return { nodes, depth }
 }
 
 describe('DSH Go usage history panel', () => {
@@ -155,5 +186,87 @@ describe('DSH Go usage history panel', () => {
     expect(view.v).toBeUndefined()
     expect(view.type).toBe('stack')
     expect(JSON.stringify(view)).toContain('data.totals.requests')
+  })
+
+  it('uses segmented controls, a 2x2 grid and metric trends when available', async () => {
+    const { panel } = await fixture()
+    const view = panel.view({}, capsFull)
+    const serialized = JSON.stringify(view)
+    expect(serialized).toContain('"type":"segmented"')
+    expect(serialized).toContain('"type":"grid"')
+    expect(serialized).toContain('"columns":2')
+    expect(serialized).toContain('"trend"')
+    expect(serialized).not.toContain('"color":"gray"')
+    const measured = measureView(view)
+    expect(Buffer.byteLength(serialized, 'utf8')).toBeLessThan(32 * 1024)
+    expect(measured.nodes).toBeLessThanOrEqual(120)
+    expect(measured.depth).toBeLessThanOrEqual(8)
+
+    const { emit, close } = await dataOf(panel)
+    const data = emit.mock.lastCall?.[0]
+    expect(data.notice).toBe('')
+    expect(data.generated).toContain('更新于')
+    expect(data.trends.tokens).toEqual([6000, 6000])
+    expect(data.trends.requests).toEqual([120, 120])
+    expect(data.trends.cost).toEqual([1.23, 1.23])
+    close()
+  })
+
+  it('degrades segmented and grid independently on an older v2 app', async () => {
+    const { panel } = await fixture()
+    const serialized = JSON.stringify(panel.view({}, capsBase))
+    expect(serialized).toContain('"type":"chips"')
+    expect(serialized).toContain('"type":"row"')
+    expect(serialized).not.toContain('"type":"segmented"')
+    expect(serialized).not.toContain('"type":"grid"')
+    expect(serialized).toContain('data.trends.tokens')
+  })
+
+  it('collapses the account picker when only one account exists', async () => {
+    const { panel } = await fixture({ accounts: [config().accounts![0]] })
+    const serialized = JSON.stringify(panel.view({}, capsFull))
+    expect(serialized).not.toContain('data.accountId')
+    expect(serialized).toContain('data.accountLabel')
+  })
+
+  it('shows an empty state that can open the accounts panel without accounts', async () => {
+    const { panel } = await fixture({ accounts: [] })
+    const view = panel.view({}, capsFull)
+    const serialized = JSON.stringify(view)
+    expect(serialized).toContain('"type":"emptyState"')
+    expect(serialized).toContain('usage-open-accounts')
+    expect(serialized).not.toContain('"type":"segmented"')
+    const fallback = JSON.stringify(panel.view({}, capsBase))
+    expect(fallback).toContain('"type":"callout"')
+    expect(fallback).not.toContain('"type":"emptyState"')
+    expect(panel.actions['usage-open-accounts']({}, {})).toEqual({ open: 'panel:go-accounts' })
+    const { emit, close } = await dataOf(panel)
+    expect(emit.mock.lastCall?.[0].accountOptions).toEqual([])
+    close()
+  })
+
+  it('keeps range, metric and account selection inside each session scope', async () => {
+    const { panel } = await fixture()
+    const s1 = await dataOf(panel, { sessionId: 's1' })
+    const s2 = await dataOf(panel, { sessionId: 's2' })
+    await panel.actions['usage-range']({ sessionId: 's1' }, { value: { value: '30d' }, locale: 'zh-CN' })
+    await vi.waitFor(() => expect(s1.emit.mock.lastCall?.[0].range).toBe('30d'))
+    expect(s2.emit.mock.lastCall?.[0].range).toBe('7d')
+    await panel.actions['usage-metric']({ sessionId: 's1' }, { value: { value: 'cost' }, locale: 'zh-CN' })
+    await vi.waitFor(() => expect(s1.emit.mock.lastCall?.[0].metric).toBe('cost'))
+    expect(s2.emit.mock.lastCall?.[0].metric).toBe('tokens')
+    await panel.actions['usage-account']({ sessionId: 's1' }, { value: { value: ID_A }, locale: 'zh-CN' })
+    await vi.waitFor(() => expect(s1.emit.mock.lastCall?.[0].accountId).toBe(ID_A))
+    expect(s2.emit.mock.lastCall?.[0].accountId).toBe(ID_B)
+    s1.close()
+    s2.close()
+  })
+
+  it('omits the trend line when a report has fewer than two points', async () => {
+    const { panel } = await fixture({ read: async () => report({ byDay: [{ day: '2026-12-01', ...totals }] }) })
+    const { emit, close } = await dataOf(panel)
+    const data = emit.mock.lastCall?.[0]
+    expect(data.trends).toEqual({ tokens: undefined, requests: undefined, cost: undefined })
+    close()
   })
 })
