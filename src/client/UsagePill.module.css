@@ -287,6 +287,10 @@ button.accChip:disabled { opacity: .5; cursor: default; }
 .sidebarPickerMenu { position: absolute; inset: 0 auto auto 0; z-index: 10; display: grid; grid-template-rows: auto minmax(0, 1fr); gap: 6px; padding: 8px;
   box-sizing: border-box; width: max-content; min-width: min(232px, calc(100vw - 24px)); max-width: min(300px, calc(100vw - 24px)); max-height: calc(100vh - 24px);
   border: 1px solid var(--go-border-strong); border-radius: var(--go-radius-popover); background: var(--go-surface); box-shadow: var(--go-shadow); }
+/* A docked menu is portalled to the viewport instead of staying inside the
+   host sidebar's overflow:hidden column, so focusing the search field cannot
+   scroll the whole sidebar sideways. */
+.sidebarPickerMenu[data-fixed] { position: fixed; inset: auto; }
 .sidebarPickerMenu input { min-width: 0; width: 100%; box-sizing: border-box; padding: 6px 8px; border: 1px solid var(--go-border);
   border-radius: var(--go-radius-control); background: var(--go-surface-2); color: var(--go-text); font: inherit; font-size: var(--go-fs-xs); }
 .sidebarPickerOptions { display: grid; gap: 2px; max-height: min(216px, 35vh); overflow-y: auto; overscroll-behavior: contain; }

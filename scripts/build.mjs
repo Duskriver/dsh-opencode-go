@@ -148,7 +148,7 @@ async function compile(output) {
   await writeFile(join(output, 'vendor-licenses.txt'), licenses.join('\n---\n\n'))
 
   // These identities are supplied by the DSH Web module table.
-  const external = ['react', 'react/jsx-runtime', '@deepseek-ai/cordis', '@deepseek-ai/dsh-client-store', '@deepseek-ai/dsh-client-ui-slots', '@deepseek-ai/dsh-client-ui-primitives']
+  const external = ['react', 'react/jsx-runtime', 'react-dom', '@deepseek-ai/cordis', '@deepseek-ai/dsh-client-store', '@deepseek-ai/dsh-client-ui-slots', '@deepseek-ai/dsh-client-ui-primitives']
   const cssPlugin = {
     name: 'plugin-css-modules',
     setup(build) {

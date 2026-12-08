@@ -63,7 +63,7 @@ describe("conversation usage", () => {
 
   const pickQuotaAccount = (name: string) => {
     flushSync(() => { fireEvent.click(within(sidebarQuota()).getByRole('button', { name: new RegExp(en.sidebarChooseAccount) })) })
-    fireEvent.click(within(sidebarQuota()).getByRole('button', { name: new RegExp('^' + name) }))
+    fireEvent.click(screen.getByRole('button', { name: new RegExp('^' + name) }))
   }
 
   const percentageLabel = (value: GoUsage) => `${en.usageRollingShort} ${value.rolling.percent}% · ${en.usageWeekShort} ${value.weekly.percent}%`
@@ -805,6 +805,10 @@ describe("conversation usage", () => {
     // Clicking/dragging/double-clicking inside the open picker menu must not drag or collapse the floating card.
     fireEvent.click(within(floatingCard).getByRole('button', { name: new RegExp(en.sidebarChooseAccount) }))
     const menu = within(floatingCard).getByRole('group', { name: en.sidebarChooseAccount })
+    // Floating cards keep the anchor-relative menu: their transformed frame is
+    // the containing block, and the overlay is already outside the sidebar clip.
+    expect(menu.dataset.fixed).toBeUndefined()
+    expect(menu.style.transform).not.toBe('')
     const before = placement.getSnapshot()
     fireEvent.pointerDown(menu, { pointerId: 41, button: 0, clientX: 120, clientY: 120 })
     fireEvent.pointerMove(menu, { pointerId: 41, clientX: 200, clientY: 180 })
@@ -879,7 +883,7 @@ describe("conversation usage", () => {
     expect(readAnalytics).not.toHaveBeenCalled()
   })
 
-  it('clamps the measured account menu to both viewport axes as the window shrinks', async () => {
+  it('clamps the docked account menu to both viewport axes as the window shrinks', async () => {
     const host = usageSettings({ showSidebarQuota: true, accounts: twoAccounts })
     await act(async () => { render(<SidebarQuota wide settings={host.form} readUsage={vi.fn().mockResolvedValue(usage)}
       readAccountUsage={vi.fn(async (ref: string) => ({ ...usage, source: ref }))}
@@ -895,13 +899,21 @@ describe("conversation usage", () => {
       vi.stubGlobal('innerWidth', 360)
       vi.stubGlobal('innerHeight', 340)
       flushSync(() => { fireEvent.click(chip()) })
-      const menu = within(sidebarQuota()).getByRole('group', { name: en.sidebarChooseAccount })
-      expect(menu.style.transform).toBe('translate(0px, 27px)')
+      const menu = screen.getByRole('group', { name: en.sidebarChooseAccount })
+      // The docked menu is portalled to the viewport, so the host sidebar's
+      // overflow:hidden column can neither clip it nor scroll to reveal its
+      // focused search field.
+      expect(menu.dataset.fixed).toBe('')
+      expect(sidebarQuota().contains(menu)).toBe(false)
+      expect(menu.style.left).toBe('100px')
+      expect(menu.style.top).toBe('157px')
+      expect(menu.style.transform).toBe('')
 
       vi.stubGlobal('innerWidth', 300)
       vi.stubGlobal('innerHeight', 185)
       fireEvent(window, new Event('resize'))
-      expect(menu.style.transform).toBe('translate(-57px, -118px)')
+      expect(menu.style.left).toBe('43px')
+      expect(menu.style.top).toBe('12px')
     } finally {
       vi.unstubAllGlobals()
     }
@@ -1095,7 +1107,7 @@ describe("conversation usage", () => {
     expect(within(sidebarQuota()).getByText('Primary')).toBeTruthy()
     const picker = within(sidebarQuota()).getByRole('button', { name: new RegExp(en.sidebarChooseAccount) })
     fireEvent.click(picker)
-    const input = within(sidebarQuota()).getByRole('searchbox', { name: en.sidebarSearchAccounts })
+    const input = screen.getByRole('searchbox', { name: en.sidebarSearchAccounts })
     expect(document.activeElement).toBe(input)
     fireEvent.change(input, { target: { value: 'trav' } })
     await act(async () => { fireEvent.keyDown(input, { key: 'Enter' }) })
