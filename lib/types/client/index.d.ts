@@ -52,7 +52,7 @@ export declare function accountCommands(ctx: Context, poolReader?: (read: Client
  * @param settings - the profile ConfigForm backing every account surface.
  * @param selectAccount - optional selection handler for hosts embedding the indicator.
  * @param readers - shared usage/analytics readers (page and pill share one set).
- * @param openPage - open the console page, or undefined on hosts without it.
+ * @param openPage - open the console page and report whether the host accepted it.
  * @param canOpenPage - whether the opt-in console page is registered right now;
  * read at click time so withdrawing the entry restores the in-place dialog.
  * @param readModels - model catalog reader for the pill's active-model estimate.
@@ -61,4 +61,4 @@ export declare function accountCommands(ctx: Context, poolReader?: (read: Client
  * @param openSettings - open Settings → OpenCode Go for the setup guidance.
  * @param placement - shared dock/floating state for the footer and overlay.
  */
-export declare function registerUsagePill(ctx: Context, settings: ConfigForm<OpencodeGoSettings>, selectAccount?: (ref: string) => Promise<boolean>, readers?: PageReaders, openPage?: (tab?: PageTab) => void, canOpenPage?: () => boolean, readModels?: () => Promise<GoModelCatalog>, catalog?: SharedModelCatalog, describeCredentials?: SidebarCredentialReader, openSettings?: () => Promise<boolean>, placement?: ReturnType<typeof createSidebarQuotaPlacement>): void;
+export declare function registerUsagePill(ctx: Context, settings: ConfigForm<OpencodeGoSettings>, selectAccount?: (ref: string) => Promise<boolean>, readers?: PageReaders, openPage?: (tab?: PageTab) => void | boolean, canOpenPage?: () => boolean, readModels?: () => Promise<GoModelCatalog>, catalog?: SharedModelCatalog, describeCredentials?: SidebarCredentialReader, openSettings?: () => Promise<boolean>, placement?: ReturnType<typeof createSidebarQuotaPlacement>): void;

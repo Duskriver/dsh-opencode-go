@@ -119,13 +119,17 @@ function mountSettings(ctx: ClientContext, scope: ConfigForm<OpencodeGoSettings>
   let layout: GoLayoutService | undefined
   ctx.inject(['layout'], child => { layout = (child as unknown as { layout: GoLayoutService }).layout })
   ctx.effect(() => () => { layout = undefined }, 'llm-opencode-go: layout release')
-  const openPage = (tab: PageTab = 'overview'): void => {
+  const openPage = (tab: PageTab = 'overview'): boolean => {
     setPageTab(tab)
+    if (layout === undefined) return false
     try {
-      layout?.selectPanel(PAGE_PANEL_ID)
+      layout.selectPanel(PAGE_PANEL_ID)
+      return true
     } catch {
       // The host rejects ids that are not registered yet (for example while the
-      // page's slot is still declaring). The tab choice is kept for the next open.
+      // page's slot is still declaring). Report the miss so callers can fall back
+      // to their own surface instead of silently doing nothing.
+      return false
     }
   }
   let readAccount: ((ref: string) => Promise<GoUsage>) | undefined
@@ -487,7 +491,7 @@ export function accountCommands(ctx: Context,
  * @param settings - the profile ConfigForm backing every account surface.
  * @param selectAccount - optional selection handler for hosts embedding the indicator.
  * @param readers - shared usage/analytics readers (page and pill share one set).
- * @param openPage - open the console page, or undefined on hosts without it.
+ * @param openPage - open the console page and report whether the host accepted it.
  * @param canOpenPage - whether the opt-in console page is registered right now;
  * read at click time so withdrawing the entry restores the in-place dialog.
  * @param readModels - model catalog reader for the pill's active-model estimate.
@@ -501,7 +505,7 @@ export function registerUsagePill(
   settings: ConfigForm<OpencodeGoSettings>,
   selectAccount?: (ref: string) => Promise<boolean>,
   readers?: PageReaders,
-  openPage?: (tab?: PageTab) => void,
+  openPage?: (tab?: PageTab) => void | boolean,
   canOpenPage: () => boolean = () => false,
   readModels?: () => Promise<GoModelCatalog>,
   catalog?: SharedModelCatalog,
@@ -659,8 +663,7 @@ export function registerUsagePill(
       ...(openPage ? {
         openUsagePage: (): boolean => {
           if (!canOpenPage()) return false
-          openPage('usage')
-          return true
+          return openPage('usage') === true
         },
       } : {}),
       getLocale: () => ready.locale.getLocale().active,

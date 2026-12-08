@@ -286,6 +286,7 @@ button.accChip:disabled { opacity: .5; cursor: default; }
 .sidebarReturn .icon { width: 12px; height: 12px; }
 .sidebarPickerMenu { position: absolute; bottom: calc(100% + 5px); right: 0; left: auto; z-index: 10; display: grid; gap: 6px; padding: 8px; min-width: 232px; max-width: min(300px, calc(100vw - 24px));
   border: 1px solid var(--go-border-strong); border-radius: var(--go-radius-popover); background: var(--go-surface); box-shadow: var(--go-shadow); }
+.sidebarPickerMenu[data-align='start'] { right: auto; left: 0; }
 .sidebarPickerMenu[data-drop='below'] { top: calc(100% + 5px); bottom: auto; }
 .sidebarPickerMenu input { min-width: 0; width: 100%; box-sizing: border-box; padding: 6px 8px; border: 1px solid var(--go-border);
   border-radius: var(--go-radius-control); background: var(--go-surface-2); color: var(--go-text); font: inherit; font-size: var(--go-fs-xs); }

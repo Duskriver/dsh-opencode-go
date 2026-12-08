@@ -863,6 +863,41 @@ describe("conversation usage", () => {
     expect(host.unset).not.toHaveBeenCalled()
   })
 
+  it('opens the console page from the sidebar card even while viewing a backup account', async () => {
+    const host = usageSettings({ showSidebarQuota: true, accounts: twoAccounts, apiKeyEnv: 'ACCOUNT_A' })
+    const openUsagePage = vi.fn(() => true)
+    const readAnalytics = vi.fn(async (query: AnalyticsQuery) => createAnalyticsReport(query))
+    await act(async () => { render(<SidebarQuota wide settings={host.form} readUsage={vi.fn().mockResolvedValue(usage)}
+      readAccountUsage={vi.fn(async (ref: string) => ({ ...usage, source: ref }))}
+      readAnalytics={readAnalytics} openUsagePage={openUsagePage} t={t} getLocale={() => 'en'} />) })
+    await act(async () => { pickQuotaAccount('Backup') })
+    await act(async () => { fireEvent.click(within(sidebarQuota()).getByRole('button', { name: en.sidebarAnalytics })) })
+    // The page is preferred regardless of which account the card is previewing;
+    // the dialog is only the fallback when the page reports it cannot open.
+    expect(openUsagePage).toHaveBeenCalledOnce()
+    expect(screen.queryByRole('dialog', { name: en.analyticsTitle })).toBeNull()
+    expect(readAnalytics).not.toHaveBeenCalled()
+  })
+
+  it('flips the account menu inward when the chip sits near a viewport edge', async () => {
+    const host = usageSettings({ showSidebarQuota: true, accounts: twoAccounts })
+    await act(async () => { render(<SidebarQuota wide settings={host.form} readUsage={vi.fn().mockResolvedValue(usage)}
+      readAccountUsage={vi.fn(async (ref: string) => ({ ...usage, source: ref }))}
+      selectAccount={vi.fn(async () => true)} t={t} />) })
+    const chip = () => within(sidebarQuota()).getByRole<HTMLButtonElement>('button', { name: new RegExp(en.sidebarChooseAccount) })
+    const menu = () => within(sidebarQuota()).getByRole('group', { name: en.sidebarChooseAccount })
+
+    vi.spyOn(chip(), 'getBoundingClientRect').mockReturnValue(rectOf(10, 0, 90, 22))
+    flushSync(() => { fireEvent.click(chip()) })
+    expect(menu().getAttribute('data-align')).toBe('start')
+    flushSync(() => { fireEvent.click(chip()) })
+
+    vi.restoreAllMocks()
+    vi.spyOn(chip(), 'getBoundingClientRect').mockReturnValue(rectOf(820, 0, 90, 22))
+    flushSync(() => { fireEvent.click(chip()) })
+    expect(menu().getAttribute('data-align')).toBe('end')
+  })
+
   it('offers a keyboard-focusable native history button when the sidebar is collapsed', async () => {
     const host = usageSettings({ showSidebarQuota: true, accounts: twoAccounts, apiKeyEnv: 'ACCOUNT_A' })
     const selectAccount = vi.fn(async () => true)

@@ -288,9 +288,11 @@ export function UsagePill({
     : (force ? props.readUsage(true) : props.readUsage()), [explicitRef, readAccountUsage, props.readUsage])
 
   const openAnalytics = useCallback((next: boolean): void => {
-    if (next && callingRef === defaultRef && openUsagePage?.() === true) return
+    // Prefer the sidebar console page whenever its entry is registered; only
+    // fall back to the standalone dialog when the page is unavailable.
+    if (next && openUsagePage?.() === true) return
     setAnalyticsOpen(next)
-  }, [callingRef, defaultRef, openUsagePage])
+  }, [openUsagePage])
 
   const readDialogQuota = useCallback((ref: string): Promise<GoUsage> => {
     if (readAccountUsage) return readAccountUsage(ref)
