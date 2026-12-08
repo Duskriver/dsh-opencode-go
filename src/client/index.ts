@@ -634,7 +634,11 @@ export function registerUsagePill(
       if (!result.ok) throw result.error
       return result.value
     }
-    const readAccountUsage = readers?.readAccountUsage ?? fallbackAccountUsage
+    // Resolve the reader at call time: the sidebar footer mounts before the
+    // analytics remote finishes injecting, so a captured fallback would keep its
+    // dialog permanently broken even after the real reader is available.
+    const readAccountUsage = (ref: string, force?: boolean): Promise<GoUsage> =>
+      (readers?.readAccountUsage ?? fallbackAccountUsage)(ref, force)
     const unavailableAnalytics = async (): Promise<AnalyticsReport> => {
       throw Object.assign(new Error('OpenCode Go analytics is unavailable in this session'), {
         code: 'opencode-go/analytics-unavailable', details: { reason: 'unavailable', retryable: false },
@@ -652,12 +656,12 @@ export function registerUsagePill(
         if (!snapshot.writable || !accountsOf(snapshot.value ?? {}).some(account => account.apiKeyEnv === ref)) return false
         return selectAccount ? selectAccount(ref).catch(() => false) : false
       },
-      readUsage: readers?.readUsage ?? fallbackUsage,
+      readUsage: (force?: boolean) => (readers?.readUsage ?? fallbackUsage)(force),
       readAccountUsage,
       ...(readModels ? { readModels } : {}),
       ...(catalog ? { catalog } : {}),
-      readAnalytics: readers?.readAnalytics ?? unavailableAnalytics,
-      exportAnalytics: readers?.exportAnalytics ?? unavailableExport,
+      readAnalytics: (query, signal) => (readers?.readAnalytics ?? unavailableAnalytics)(query, signal),
+      exportAnalytics: (query, signal) => (readers?.exportAnalytics ?? unavailableExport)(query, signal),
       // The page may have been withdrawn since this face was built: report the
       // miss so the pill falls back to its own dialog instead of doing nothing.
       ...(openPage ? {

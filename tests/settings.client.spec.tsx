@@ -2279,13 +2279,14 @@ describe('typed ConfigForm immediate writes and advanced drafts', () => {
 })
 
 describe('client registration and remote lifecycle', () => {
-  function clientHarness({ guardAccountNamespace = false } = {}) {
+  function clientHarness({ guardAccountNamespace = false, deferAnalytics = false } = {}) {
     const settings = createConfigForm<OpencodeGoSettings>({})
     const effects: unknown[] = []
     const listeners = new Set<(ref: string) => void>()
     const slotsRegister = vi.fn(() => () => {})
     const slotsInject = vi.fn((_slot: string, install: () => void) => install())
     const localeRegister = vi.fn(() => () => {})
+    const deferredAnalytics: Array<() => void> = []
     const analyticsRead = vi.fn(async (query: AnalyticsQuery, _signal?: AbortSignal) => ({ ok: true, value: createAnalyticsReport(query) }))
     const analyticsExport = vi.fn(async (_query: AnalyticsQuery, _signal?: AbortSignal) => ({ ok: true, value: { filename: 'usage.csv', csv: 'date,requests\n2026-11-05,12\n' } }))
     const configForms = { get: vi.fn(() => settings.form) }
@@ -2296,6 +2297,12 @@ describe('client registration and remote lifecycle', () => {
         serviceRequests.push([...services])
         if (!services.every(path => path.split('.').reduce<unknown>((value, key) =>
           value && typeof value === 'object' ? (value as Record<string, unknown>)[key] : undefined, ctx))) return
+        // The real host may bind the analytics remote after the sidebar footer
+        // has already mounted; keep the install pending so tests can model that.
+        if (deferAnalytics && services.includes('remote.opencodeGoAnalytics')) {
+          deferredAnalytics.push(() => install(ctx))
+          return
+        }
         if (!guardAccountNamespace || services.includes('remote.opencodeGoAccounts')) {
           install(ctx)
           return
@@ -2323,7 +2330,7 @@ describe('client registration and remote lifecycle', () => {
       },
       slots: { inject: slotsInject, register: slotsRegister },
     }
-    return { ctx, settings, slotsRegister, slotsInject, localeRegister, configForms, analyticsRead, analyticsExport, listeners, serviceRequests,
+    return { ctx, settings, slotsRegister, slotsInject, localeRegister, configForms, analyticsRead, analyticsExport, listeners, serviceRequests, deferredAnalytics,
       dispose: async () => { for (const effect of effects.splice(0).reverse()) { const dispose = await effect; if (typeof dispose === 'function') dispose() } },
     }
   }
@@ -2539,6 +2546,32 @@ describe('client registration and remote lifecycle', () => {
     view.unmount()
     await harness.dispose()
     expect(harness.listeners.size).toBe(0)
+  })
+
+  it('reads analytics through a remote bound after the sidebar surface mounted', async () => {
+    const harness = clientHarness({ deferAnalytics: true })
+    harness.settings.publish({ value: { showSidebarQuota: true, apiKeyEnv: 'ACCOUNT_A', accounts: [
+      { id: 'a', name: 'Primary', apiKeyEnv: 'ACCOUNT_A' },
+    ] } })
+    const window = { status: 'ok', percent: 12, resetsAt: '2026-12-01T00:00:00Z' }
+    Object.assign(harness.ctx.remote, { opencodeGoUsage: {
+      read: vi.fn(async () => ({ ok: true, value: { rolling: window, weekly: window, monthly: window } })),
+      readAccount: vi.fn(async () => ({ ok: true, value: { rolling: window, weekly: window, monthly: window } })),
+    } })
+    apply(harness.ctx as never)
+    const registrations = harness.slotsRegister.mock.calls as unknown as Array<[
+      { id: string; inject: () => Omit<SidebarQuotaProps, 'wide'> }, unknown,
+    ]>
+    const props = registrations.find(([entry]) => entry.id === 'opencode-go-sidebar-quota')![0].inject()
+    const query = { accountRef: 'ACCOUNT_A', range: '30d' as const }
+    // Before the remote binds, the surface reports it is unavailable...
+    await expect(props.readAnalytics!(query)).rejects.toThrow()
+    expect(harness.analyticsRead).not.toHaveBeenCalled()
+    // ...but the same captured props must pick up the real reader once it arrives.
+    for (const install of harness.deferredAnalytics.splice(0)) install()
+    await expect(props.readAnalytics!(query)).resolves.toMatchObject({ accountRef: 'ACCOUNT_A', period: '30d' })
+    expect(harness.analyticsRead).toHaveBeenCalledOnce()
+    await harness.dispose()
   })
 
   it('withdraws the sidebar quota overlay when the native island marker arrives', async () => {
