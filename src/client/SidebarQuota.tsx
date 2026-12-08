@@ -244,47 +244,54 @@ function SidebarAccountPicker({ accounts, activeRef, callingRef, accountName, t,
   onReturnToMain?: () => void
 }) {
   const [open, setOpen] = useState(false)
-  const [openUp, setOpenUp] = useState(true)
   const [query, setQuery] = useState('')
   const trigger = useRef<HTMLButtonElement>(null)
   const picker = useRef<HTMLSpanElement>(null)
+  const menu = useRef<HTMLSpanElement>(null)
   const search = useRef<HTMLInputElement>(null)
   const id = useId()
-  // The menu is right-aligned to the chip by default; near the left edge of the
-  // viewport that pushes it off-screen, so flip it to start-aligned there.
-  const [menuAlign, setMenuAlign] = useState<'start' | 'end'>('end')
-  const alignMenu = useCallback((): void => {
-    if (typeof window === 'undefined') return
-    const rect = trigger.current?.getBoundingClientRect()
-    if (rect === undefined) return
-    const margin = 8
-    const width = Math.min(300, window.innerWidth - 24)
-    const rightAlignedLeft = rect.right - width
-    const leftAlignedRight = rect.left + width
-    setMenuAlign(rightAlignedLeft < margin && leftAlignedRight <= window.innerWidth - margin ? 'start' : 'end')
-  }, [])
   const close = (restore: boolean) => {
     setOpen(false)
     if (restore) trigger.current?.focus()
   }
   const toggle = (): void => {
-    if (!open && typeof window !== 'undefined') {
-      const rect = trigger.current?.getBoundingClientRect()
-      if (rect !== undefined) {
-        const below = window.innerHeight - rect.bottom
-        setOpenUp(rect.top >= Math.min(216, window.innerHeight * 0.35) || below < rect.top)
-      }
-      alignMenu()
-    }
     setQuery('')
     setOpen(!open)
   }
-  useEffect(() => {
-    if (!open) return
-    const onResize = (): void => { alignMenu() }
-    window.addEventListener('resize', onResize)
-    return () => { window.removeEventListener('resize', onResize) }
-  }, [open, alignMenu])
+  useLayoutEffect(() => {
+    const anchor = picker.current
+    const popup = menu.current
+    if (!open || !anchor || !popup) return
+    const position = () => {
+      const { width, height } = popup.getBoundingClientRect()
+      const bounds = anchor.getBoundingClientRect()
+      const viewport = sidebarQuotaViewport()
+      const margin = SIDEBAR_QUOTA_VIEWPORT_MARGIN
+      const gap = 5
+      const above = bounds.top - gap - margin
+      const below = viewport.height - margin - bounds.bottom - gap
+      const rightAligned = bounds.right - width
+      const left = Math.max(margin, Math.min(viewport.width - margin - width,
+        rightAligned >= margin ? rightAligned : bounds.left))
+      const preferredTop = height <= above || below < above ? bounds.top - gap - height : bounds.bottom + gap
+      const top = Math.max(margin, Math.min(viewport.height - margin - height, preferredTop))
+      popup.style.transform = `translate(${left - bounds.left}px, ${top - bounds.top}px)`
+    }
+    position()
+    const observer = typeof ResizeObserver === 'function' ? new ResizeObserver(position) : undefined
+    observer?.observe(anchor)
+    observer?.observe(popup)
+    window.addEventListener('resize', position)
+    const onScroll = (event: Event) => {
+      if (!(event.target instanceof Node && popup.contains(event.target))) position()
+    }
+    window.addEventListener('scroll', onScroll, true)
+    return () => {
+      observer?.disconnect()
+      window.removeEventListener('resize', position)
+      window.removeEventListener('scroll', onScroll, true)
+    }
+  }, [open])
   useEffect(() => {
     if (!open) return
     search.current?.focus()
@@ -336,8 +343,7 @@ function SidebarAccountPicker({ accounts, activeRef, callingRef, accountName, t,
         <ReturnIcon />
       </button> : null}
     </span>
-    {open ? <span role="group" className={css.sidebarPickerMenu} id={id} aria-label={t('sidebarChooseAccount')}
-      data-drop={openUp ? 'above' : 'below'} data-align={menuAlign}>
+    {open ? <span role="group" className={css.sidebarPickerMenu} id={id} ref={menu} aria-label={t('sidebarChooseAccount')}>
       <input ref={search} type="search" aria-label={t('sidebarSearchAccounts')} placeholder={t('sidebarSearchAccounts')}
         value={query} onChange={event => { setQuery(event.target.value) }} />
       <span className={css.sidebarPickerOptions}>
@@ -539,9 +545,9 @@ function SidebarQuotaBoard({
   const openAnalytics = useCallback((next: boolean): void => {
     // Prefer the sidebar console page whenever its entry is registered; only
     // fall back to the standalone dialog when the page is unavailable.
-    if (next && openUsagePage?.() === true) return
+    if (next && openUsagePage?.(activeRef) === true) return
     setAnalyticsOpen(next)
-  }, [openUsagePage])
+  }, [activeRef, openUsagePage])
 
   const readDialogQuota = useCallback((ref: string): Promise<GoUsage> => {
     if (readAccountUsage) return readAccountUsage(ref)
@@ -622,6 +628,7 @@ function SidebarQuotaBoard({
       iconRef={iconRef}
       rootRef={rootRef} />
     {props.readAnalytics ? <AnalyticsDialog open={analyticsOpen} onClose={() => { setAnalyticsOpen(false) }}
+      analyticsReady={props.analyticsReady}
       readAnalytics={props.readAnalytics} exportAnalytics={props.exportAnalytics} readQuota={readDialogQuota}
       accounts={displayAccounts} activeRef={activeRef}
       contextKey={JSON.stringify([credentialRevision, config.value?.baseURL, config.value?.proxyURL])}

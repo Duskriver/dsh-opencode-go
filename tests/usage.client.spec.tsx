@@ -874,28 +874,37 @@ describe("conversation usage", () => {
     await act(async () => { fireEvent.click(within(sidebarQuota()).getByRole('button', { name: en.sidebarAnalytics })) })
     // The page is preferred regardless of which account the card is previewing;
     // the dialog is only the fallback when the page reports it cannot open.
-    expect(openUsagePage).toHaveBeenCalledOnce()
+    expect(openUsagePage).toHaveBeenCalledExactlyOnceWith('ACCOUNT_B')
     expect(screen.queryByRole('dialog', { name: en.analyticsTitle })).toBeNull()
     expect(readAnalytics).not.toHaveBeenCalled()
   })
 
-  it('flips the account menu inward when the chip sits near a viewport edge', async () => {
+  it('clamps the measured account menu to both viewport axes as the window shrinks', async () => {
     const host = usageSettings({ showSidebarQuota: true, accounts: twoAccounts })
     await act(async () => { render(<SidebarQuota wide settings={host.form} readUsage={vi.fn().mockResolvedValue(usage)}
       readAccountUsage={vi.fn(async (ref: string) => ({ ...usage, source: ref }))}
       selectAccount={vi.fn(async () => true)} t={t} />) })
     const chip = () => within(sidebarQuota()).getByRole<HTMLButtonElement>('button', { name: new RegExp(en.sidebarChooseAccount) })
-    const menu = () => within(sidebarQuota()).getByRole('group', { name: en.sidebarChooseAccount })
+    const boundingRect = HTMLElement.prototype.getBoundingClientRect
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      if (this.classList.contains(css.sidebarPicker)) return rectOf(100, 130, 60, 22)
+      if (this.classList.contains(css.sidebarPickerMenu)) return rectOf(0, 0, 245, 160)
+      return boundingRect.call(this)
+    })
+    try {
+      vi.stubGlobal('innerWidth', 360)
+      vi.stubGlobal('innerHeight', 340)
+      flushSync(() => { fireEvent.click(chip()) })
+      const menu = within(sidebarQuota()).getByRole('group', { name: en.sidebarChooseAccount })
+      expect(menu.style.transform).toBe('translate(0px, 27px)')
 
-    vi.spyOn(chip(), 'getBoundingClientRect').mockReturnValue(rectOf(10, 0, 90, 22))
-    flushSync(() => { fireEvent.click(chip()) })
-    expect(menu().getAttribute('data-align')).toBe('start')
-    flushSync(() => { fireEvent.click(chip()) })
-
-    vi.restoreAllMocks()
-    vi.spyOn(chip(), 'getBoundingClientRect').mockReturnValue(rectOf(820, 0, 90, 22))
-    flushSync(() => { fireEvent.click(chip()) })
-    expect(menu().getAttribute('data-align')).toBe('end')
+      vi.stubGlobal('innerWidth', 300)
+      vi.stubGlobal('innerHeight', 185)
+      fireEvent(window, new Event('resize'))
+      expect(menu.style.transform).toBe('translate(-57px, -118px)')
+    } finally {
+      vi.unstubAllGlobals()
+    }
   })
 
   it('offers a keyboard-focusable native history button when the sidebar is collapsed', async () => {

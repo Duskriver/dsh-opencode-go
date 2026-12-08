@@ -19,6 +19,7 @@ export interface QuotaSurfaceSharedProps {
     /** Optional so an embedded/test render can omit the dashboard. */
     readAnalytics?: (query: AnalyticsQuery, signal?: AbortSignal) => Promise<AnalyticsReport>;
     exportAnalytics?: (query: AnalyticsQuery, signal?: AbortSignal) => Promise<AnalyticsExport>;
+    analyticsReady?: SnapshotStore<boolean>;
     t: (key: string, params?: Record<string, unknown>) => string;
     getLocale?: () => string;
     credentialChanges?: SnapshotStore<number>;
@@ -31,7 +32,7 @@ export interface QuotaSurfaceSharedProps {
      * tests) keep the self-contained dialog. Returns whether navigation happened,
      * so a page withdrawn since the face was built still opens the dialog.
      */
-    openUsagePage?: () => boolean;
+    openUsagePage?: (accountRef?: string) => boolean;
     /** Batch credential-state reader; omitted embedded faces keep their old usage-only behaviour. */
     describeCredentials?: SidebarCredentialReader;
     /** Bring the reader to Settings → OpenCode Go; false means navigation was unavailable. */

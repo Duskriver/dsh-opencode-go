@@ -66,6 +66,23 @@ describe('console page foundation', () => {
     expect(screen.getByRole('status').textContent).toContain(en.analyticsUnavailable)
   })
 
+  it('opens the requested account in an already visible Usage tab and consumes the selection', async () => {
+    const state = pageStateOf({ accounts: accountsStateOf([ACCOUNT, RESEARCH]) })
+    const page = pagePropsOf({ state })
+    setPageTab('usage')
+    const view = render(<UsagePage {...page} />)
+    const account = () => screen.getByRole<HTMLSelectElement>('combobox', { name: en.analyticsAccount }).value
+    expect(account()).toBe(ACCOUNT.apiKeyEnv)
+    await act(async () => { setPageTab('usage', RESEARCH.apiKeyEnv) })
+    expect(account()).toBe(RESEARCH.apiKeyEnv)
+    expect(page.actions.readers!.readAnalytics).toHaveBeenLastCalledWith(
+      { accountRef: RESEARCH.apiKeyEnv, range: '30d' }, expect.any(AbortSignal),
+    )
+    view.unmount()
+    render(<UsagePage {...page} />)
+    expect(account()).toBe(ACCOUNT.apiKeyEnv)
+  })
+
   it('mounts the shared dashboard as a page surface, not a dialog', async () => {
     const state = pageStateOf({ appliedAppearanceTheme: 'classic' })
     state.accounts = { ...state.accounts, entries: [{ id: 'primary', name: 'Primary', apiKeyEnv: 'OPENCODE_API_KEY' }] }

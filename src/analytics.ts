@@ -176,8 +176,15 @@ function aggregate(data: Dataset, query: AnalyticsQuery): AnalyticsReport {
   }
 }
 
-function encodeCsv(rows: readonly (readonly string[])[]): string {
-  return rows.map(row => row.map(value => /[",\r\n]/.test(value) ? '"' + value.replaceAll('"', '""') + '"' : value).join(',')).join('\r\n') + '\r\n'
+function encodeCsv(header: readonly string[], rows: readonly HistoryRow[]): string {
+  const usdColumn = header.indexOf('cost_usd')
+  return [header, ...rows.map(row => row.fields)].map(row => row.map((value, index) => {
+    // Preserve signed decimal amounts, including the Console's scientific notation.
+    const decimalUsd = index === usdColumn && /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i.test(value.trim())
+    const text = /^[\t\r\n]/.test(value) || (!decimalUsd && /^[\s\u0000-\u001f]*[=+@\-＝＋＠－]/u.test(value))
+      ? "'" + value : value
+    return /[",\r\n]/.test(text) ? '"' + text.replaceAll('"', '""') + '"' : text
+  }).join(',')).join('\r\n') + '\r\n'
 }
 
 /** The Host retains parsed official rows for export; ordinary reads expose only aggregate numbers. */
@@ -209,7 +216,7 @@ export class GoAnalyticsService extends TypertRemoteService {
     const data = await this.dataset(query, signal)
     return {
       filename: 'opencode-usage-' + query.range + '-' + data.day + '.csv',
-      csv: encodeCsv([data.header, ...rowsIn(data, query.range).map(row => row.fields)]),
+      csv: encodeCsv(data.header, rowsIn(data, query.range)),
     }
   }
 

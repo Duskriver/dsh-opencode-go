@@ -290,9 +290,9 @@ export function UsagePill({
   const openAnalytics = useCallback((next: boolean): void => {
     // Prefer the sidebar console page whenever its entry is registered; only
     // fall back to the standalone dialog when the page is unavailable.
-    if (next && openUsagePage?.() === true) return
+    if (next && openUsagePage?.(callingRef) === true) return
     setAnalyticsOpen(next)
-  }, [openUsagePage])
+  }, [callingRef, openUsagePage])
 
   const readDialogQuota = useCallback((ref: string): Promise<GoUsage> => {
     if (readAccountUsage) return readAccountUsage(ref)
@@ -339,6 +339,7 @@ export function UsagePill({
       endpointKey={endpointKey}
       activeModelId={provider === PROVIDER_ID ? selectedModel : undefined} />
     {props.readAnalytics ? <AnalyticsDialog open={analyticsOpen} onClose={() => { setAnalyticsOpen(false) }}
+      analyticsReady={props.analyticsReady}
       readAnalytics={props.readAnalytics} exportAnalytics={props.exportAnalytics} readQuota={readDialogQuota}
       accounts={accounts} activeRef={callingRef}
       contextKey={JSON.stringify([credentialRevision, config.value?.baseURL, config.value?.proxyURL])}

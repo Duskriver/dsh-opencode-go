@@ -119,18 +119,17 @@ function mountSettings(ctx: ClientContext, scope: ConfigForm<OpencodeGoSettings>
   let layout: GoLayoutService | undefined
   ctx.inject(['layout'], child => { layout = (child as unknown as { layout: GoLayoutService }).layout })
   ctx.effect(() => () => { layout = undefined }, 'llm-opencode-go: layout release')
-  const openPage = (tab: PageTab = 'overview'): boolean => {
-    setPageTab(tab)
+  const openPage = (tab: PageTab = 'overview', accountRef?: string): boolean => {
     if (layout === undefined) return false
     try {
       layout.selectPanel(PAGE_PANEL_ID)
-      return true
     } catch {
       // The host rejects ids that are not registered yet (for example while the
-      // page's slot is still declaring). Report the miss so callers can fall back
-      // to their own surface instead of silently doing nothing.
+      // page's slot is still declaring). Let the entry point open its dialog.
       return false
     }
+    setPageTab(tab, accountRef)
+    return true
   }
   let readAccount: ((ref: string) => Promise<GoUsage>) | undefined
   ctx.inject(['remote.opencodeGoUsage'], ready => {
@@ -268,7 +267,8 @@ function createPageReaders(
   ctx: ClientContext,
   endpointKey?: () => string,
 ): { readers: PageReaders; usageStore: () => SharedUsageStore | undefined } {
-  const readers: PageReaders = {}
+  const analyticsReady = createSnapshotStore(false)
+  const readers: PageReaders = { analyticsReady }
   let sharedUsage: SharedUsageStore | undefined
   ctx.inject(['remote.opencodeGoUsage'], usageScope => {
     const remote = (usageScope as ClientContext).remote
@@ -299,6 +299,12 @@ function createPageReaders(
         if (!result.ok) throw result.error
         return result.value
       }
+      analyticsReady.set(true)
+      analyticsScope.effect(() => () => {
+        readers.readAnalytics = undefined
+        readers.exportAnalytics = undefined
+        analyticsReady.set(false)
+      })
     })
   })
   return { readers, usageStore: () => sharedUsage }
@@ -505,7 +511,7 @@ export function registerUsagePill(
   settings: ConfigForm<OpencodeGoSettings>,
   selectAccount?: (ref: string) => Promise<boolean>,
   readers?: PageReaders,
-  openPage?: (tab?: PageTab) => void | boolean,
+  openPage?: (tab?: PageTab, accountRef?: string) => void | boolean,
   canOpenPage: () => boolean = () => false,
   readModels?: () => Promise<GoModelCatalog>,
   catalog?: SharedModelCatalog,
@@ -662,12 +668,13 @@ export function registerUsagePill(
       ...(catalog ? { catalog } : {}),
       readAnalytics: (query, signal) => (readers?.readAnalytics ?? unavailableAnalytics)(query, signal),
       exportAnalytics: (query, signal) => (readers?.exportAnalytics ?? unavailableExport)(query, signal),
+      analyticsReady: readers?.analyticsReady,
       // The page may have been withdrawn since this face was built: report the
       // miss so the pill falls back to its own dialog instead of doing nothing.
       ...(openPage ? {
-        openUsagePage: (): boolean => {
+        openUsagePage: (accountRef?: string): boolean => {
           if (!canOpenPage()) return false
-          return openPage('usage') === true
+          return openPage('usage', accountRef) === true
         },
       } : {}),
       getLocale: () => ready.locale.getLocale().active,
