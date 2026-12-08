@@ -144,6 +144,18 @@ describe('official usage history aggregates', () => {
     expect((await h.service.read(QUERY)).totals.requests).toBe('3')
   })
 
+  it('exports formula-like text as literal text while preserving signed USD amounts', async () => {
+    const h = harness()
+    h.fetcher.mockResolvedValueOnce(response(csv([
+      record({ user_name: '\tName', model: '+model', cost_usd: '-1.2e-2' }),
+      record({ provider: '  ＝label', cost_usd: '@invalid' }),
+    ])))
+    expect((await h.service.exportCsv(QUERY)).csv).toBe(csv([
+      record({ user_name: "'\tName", model: "'+model", cost_usd: '-1.2e-2' }),
+      record({ provider: "'  ＝label", cost_usd: "'@invalid" }),
+    ]))
+  })
+
   it('tolerates blank lines, display-only cost_usd formats and trailing extra fields', async () => {
     const h = harness()
     h.fetcher.mockResolvedValueOnce(response(csv([

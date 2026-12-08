@@ -1,5 +1,6 @@
 /** Official workspace history, built from a single Console snapshot. */
-import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent } from 'react'
+import type { SnapshotStore } from '@deepseek-ai/dsh-client-store'
 import { Modal } from '@deepseek-ai/dsh-client-ui-primitives'
 import { DEFAULT_OPENCODE_GO_THEME, type AnalyticsDayRow, type AnalyticsExport, type AnalyticsModelRow, type AnalyticsQuery, type AnalyticsRange, type AnalyticsReport, type AnalyticsTotals, type GoAccount, type GoUsage, type OpencodeGoTheme } from '../contracts.ts'
 import { themeStyle, useGoThemeTokens, type en } from './presentation.ts'
@@ -93,12 +94,21 @@ function Icon({ name }: { name: 'close' | 'refresh' | 'download' | 'chart' }) {
 /** Data and copy the dashboard reads on every surface it is mounted on. */
 interface AnalyticsDashboardDataProps {
   readAnalytics: (query: AnalyticsQuery, signal?: AbortSignal) => Promise<AnalyticsReport>
+  analyticsReady?: SnapshotStore<boolean>
   exportAnalytics?: (query: AnalyticsQuery, signal?: AbortSignal) => Promise<AnalyticsExport>
   readQuota?: (ref: string) => Promise<GoUsage>
   accounts: readonly GoAccount[]; activeRef: string
   t: AnalyticsTranslate; getLocale?: () => string
   /** Defaults to Native for embedded callers and older tests. */
   theme?: OpencodeGoTheme
+}
+
+const noAvailabilitySubscription = () => () => {}
+const available = () => true
+
+export function useAnalyticsReady(store?: SnapshotStore<boolean>): boolean {
+  const read = store?.getSnapshot ?? available
+  return useSyncExternalStore(store?.subscribe ?? noAvailabilitySubscription, read, read)
 }
 
 /**
@@ -129,6 +139,7 @@ export function AnalyticsDialog(props: AnalyticsDialogProps) {
  */
 export function AnalyticsDashboard(props: AnalyticsDashboardProps) {
   const { activeRef, accounts, readAnalytics, exportAnalytics, readQuota, onClose, t, getLocale, theme = DEFAULT_OPENCODE_GO_THEME, variant = 'dialog' } = props
+  const ready = useAnalyticsReady(props.analyticsReady)
   const [selected, setSelected] = useState(activeRef)
   const accountRef = accounts.some(a => a.apiKeyEnv === selected) ? selected : accounts.find(a => a.apiKeyEnv === activeRef)?.apiKeyEnv ?? accounts[0]?.apiKeyEnv ?? ''
   const [range, setRange] = useState<AnalyticsRange>('30d'), [revision, setRevision] = useState(0)
@@ -143,7 +154,7 @@ export function AnalyticsDashboard(props: AnalyticsDashboardProps) {
   const tokens = useGoThemeTokens(theme), locale = getLocale?.()
   const key = JSON.stringify([accountRef, range]), report = snapshot?.key === key ? snapshot.value : null, error = failure?.key === key ? failure.error : null
   useEffect(() => {
-    if (!accountRef) { setLoading(false); setSnapshot(null); setFailure(null); return }
+    if (!accountRef || !ready) { setLoading(false); setSnapshot(null); setFailure(null); return }
     const controller = new AbortController(); let stopped = false
     const query: AnalyticsQuery = { accountRef, range, ...(force.current ? { refresh: true } : {}) }; force.current = false
     setLoading(true); setFailure(null)
@@ -158,7 +169,7 @@ export function AnalyticsDashboard(props: AnalyticsDashboardProps) {
       setFailure({ key, error: reason })
     }).finally(() => { if (!stopped) setLoading(false) })
     return () => { stopped = true; controller.abort() }
-  }, [accountRef, range, revision, key])
+  }, [accountRef, range, revision, key, ready])
   useEffect(() => {
     setQuota(null); setQuotaFailed(false)
     if (!accountRef || !readers.current.readQuota) return
@@ -175,7 +186,7 @@ export function AnalyticsDashboard(props: AnalyticsDashboardProps) {
       exporter.current?.abort()
       if (exportTimer.current !== undefined) clearTimeout(exportTimer.current)
     }
-  }, [accountRef, range])
+  }, [accountRef, range, ready])
   const refresh = (): void => { force.current = true; setRevision(value => value + 1) }
   const download = async (): Promise<void> => {
     if (!readers.current.exportAnalytics || exporting || !accountRef) return
@@ -200,17 +211,20 @@ export function AnalyticsDashboard(props: AnalyticsDashboardProps) {
     <div className={css.toolbar}>
       <label className={css.accountSelect}><span>{t('analyticsAccount')}</span><select aria-label={t('analyticsAccount')} value={accountRef} onChange={event => { setSelected(event.target.value) }} disabled={!accounts.length}>{accounts.map(a => <option key={a.apiKeyEnv} value={a.apiKeyEnv}>{a.name || t('accountDefault')}</option>)}</select></label>
       <div className={css.rangeGroup} role="group" aria-label={t('analyticsRange')}>{RANGES.map(value => <button type="button" key={value} aria-pressed={value === range} onClick={() => { setRange(value) }}>{t(RANGE_LABELS[value])}</button>)}</div><span className={css.utc}>UTC</span>
-      <div className={css.toolbarActions}><button type="button" className={css.iconButton} onClick={refresh} disabled={loading || !accountRef} aria-label={t('analyticsRefresh')} title={t('analyticsRefresh')}><Icon name="refresh" /></button>{exportAnalytics ? <button type="button" className={css.exportButton} data-exported={exported ? 'true' : undefined} onClick={() => { void download() }} disabled={exporting || !report} title={t('analyticsExportHint')}><Icon name="download" />{exporting ? t('analyticsExporting') : exported ? t('analyticsExported') : t('analyticsExport')}</button> : null}</div>
+      <div className={css.toolbarActions}><button type="button" className={css.iconButton} onClick={refresh} disabled={!ready || loading || !accountRef} aria-label={t('analyticsRefresh')} title={t('analyticsRefresh')}><Icon name="refresh" /></button>{exportAnalytics ? <button type="button" className={css.exportButton} data-exported={exported ? 'true' : undefined} onClick={() => { void download() }} disabled={!ready || exporting || !report} title={t('analyticsExportHint')}><Icon name="download" />{exporting ? t('analyticsExporting') : exported ? t('analyticsExported') : t('analyticsExport')}</button> : null}</div>
     </div>
     <div className={css.statusRow} aria-live="polite"><span>{report ? `${t('analyticsRefreshed')} ${getDateTimeFormat(locale, 'utcTime', { timeZone: 'UTC', hour: '2-digit', minute: '2-digit' }).format(new Date(report.generatedAt))} UTC` : ''}</span>{loading && report ? <span>{t('analyticsRefreshing')}</span> : null}</div>
     {exportFailed ? <p className={css.notice} role="alert">{t('analyticsExportFailed')}</p> : null}
     {!accountRef ? <div className={css.state}><Icon name="chart" /><p>{t('analyticsNoAccounts')}</p></div> : null}
+    {accountRef && !ready ? <div className={css.state} role="status"><p>{t('analyticsUnavailable')}</p></div> : null}
     {error ? <div className={css.notice} role="alert"><span>{report ? t('analyticsStale') : errorText(error, t)}</span><button type="button" onClick={refresh} disabled={loading}>{t('analyticsRetry')}</button></div> : null}
     {loading && !report && accountRef ? <div className={css.state} role="status"><span className={css.spinner} /><p>{t('analyticsLoading')}</p></div> : null}
     {report ? <Kpis report={report} t={t} locale={locale} /> : null}
     {quota?.ref === accountRef ? <QuotaStrip quota={quota.value} t={t} locale={locale} /> : quotaFailed ? <p className={css.quotaUnavailable}>{t('analyticsQuotaFailed')}</p> : null}
     {report ? <>
-      {report.totals.requests === '0' ? <div className={css.empty}><Icon name="chart" /><p>{t('analyticsEmpty')}</p></div> : null}<Trend key={key} days={report.byDay} t={t} locale={locale} /><Models key={`${key}:models`} rows={report.byModel} totals={report.totals} t={t} locale={locale} /></> : null}
+      {report.totals.requests === '0'
+        ? <div className={css.empty}><Icon name="chart" /><p>{t('analyticsEmpty')}</p></div>
+        : <><Trend key={key} days={report.byDay} t={t} locale={locale} /><Models key={`${key}:models`} rows={report.byModel} totals={report.totals} t={t} locale={locale} /></>}</> : null}
     <footer className={css.footer}><span>{t('analyticsKicker')} · {t('analyticsLagHint')}</span><span>{t('analyticsAmountHint')}</span></footer>
   </div>
 }
@@ -292,7 +306,7 @@ function Trend({ days, t, locale }: { days: AnalyticsDayRow[]; t: AnalyticsTrans
           const value = dayValues[index] ?? 0n
           const valueStr = String(value)
           return <button type="button" key={day.day} ref={node => { buttons.current[index] = node }} className={css.dayBar} data-day={day.day} data-selected={selected?.day === day.day || undefined} aria-pressed={pinned === index} tabIndex={index === (active ?? pinned ?? days.length - 1) ? 0 : -1}
-            aria-label={dayLabels[index]} onPointerEnter={() => { setActive(index) }} onFocus={() => { setActive(index) }} onKeyDown={event => { keyboard(event, index) }} onClick={() => { setPinned(pinned === index ? null : index); setActive(index) }}>
+            aria-label={dayLabels[index]} onPointerEnter={() => { setActive(index) }} onFocus={() => { setActive(index) }} onBlur={() => { setActive(pinned) }} onKeyDown={event => { keyboard(event, index) }} onClick={() => { setPinned(pinned === index ? null : index); setActive(index) }}>
             <span className={css.barStack} style={{ height: `${Math.max(value === 0n ? 0 : 0.6, percent(valueStr, String(maximum)))}%` }}>
               {mode === 'requests' ? <i data-part="requests" style={{ flex: 1 }} />
                 : mode === 'costMicroCents' ? <i data-part="costMicroCents" style={{ flex: 1 }} />
@@ -380,9 +394,14 @@ function Models({ rows, totals, t, locale }: { rows: AnalyticsModelRow[]; totals
           {sortedRows.map(row => {
             const rowKey = JSON.stringify([row.provider, row.model])
             const active = highlightedKey === rowKey
-            return <tr key={rowKey} data-highlighted={active ? 'true' : undefined}
+            return <tr key={rowKey} data-highlighted={active ? 'true' : undefined} tabIndex={0}
               ref={node => { if (node) rowRefs.current.set(rowKey, node); else rowRefs.current.delete(rowKey) }}
-              onClick={() => { setHighlightedKey(current => current === rowKey ? null : rowKey) }}>
+              onClick={() => { setHighlightedKey(current => current === rowKey ? null : rowKey) }}
+              onKeyDown={event => {
+                if (event.key !== 'Enter' && event.key !== ' ') return
+                event.preventDefault()
+                setHighlightedKey(current => current === rowKey ? null : rowKey)
+              }}>
               <th scope="row" className={css.stickyCol}><strong>{row.model}</strong><small>{row.provider}</small></th>
               {fields.map(([field]) => {
                 if (field === 'cacheHitRate') {

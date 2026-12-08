@@ -1,3 +1,4 @@
+import type { SnapshotStore } from '@deepseek-ai/dsh-client-store';
 import { type AnalyticsExport, type AnalyticsQuery, type AnalyticsReport, type GoAccount, type GoUsage, type OpencodeGoTheme } from '../contracts.ts';
 import { type en } from './presentation.ts';
 /** The locale translate seat; every visible string in this dialog comes from it. */
@@ -8,6 +9,7 @@ export declare function historyMoney(value: string, locale?: string): string;
 /** Data and copy the dashboard reads on every surface it is mounted on. */
 interface AnalyticsDashboardDataProps {
     readAnalytics: (query: AnalyticsQuery, signal?: AbortSignal) => Promise<AnalyticsReport>;
+    analyticsReady?: SnapshotStore<boolean>;
     exportAnalytics?: (query: AnalyticsQuery, signal?: AbortSignal) => Promise<AnalyticsExport>;
     readQuota?: (ref: string) => Promise<GoUsage>;
     accounts: readonly GoAccount[];
@@ -17,6 +19,7 @@ interface AnalyticsDashboardDataProps {
     /** Defaults to Native for embedded callers and older tests. */
     theme?: OpencodeGoTheme;
 }
+export declare function useAnalyticsReady(store?: SnapshotStore<boolean>): boolean;
 /**
  * Props of the reusable dashboard. `variant` picks the surface chrome: the
  * dialog keeps its brand row with the close control, while the sidebar page

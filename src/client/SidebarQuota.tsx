@@ -41,6 +41,7 @@ import {
   useQuotaPolling,
   useSettingsSnapshot,
   windowTone,
+  worstTone,
   type QuotaSurfaceSharedProps,
   type SidebarCredentialReader,
 } from './usage-shared.tsx'
@@ -243,10 +244,10 @@ function SidebarAccountPicker({ accounts, activeRef, callingRef, accountName, t,
   onReturnToMain?: () => void
 }) {
   const [open, setOpen] = useState(false)
-  const [openUp, setOpenUp] = useState(true)
   const [query, setQuery] = useState('')
   const trigger = useRef<HTMLButtonElement>(null)
   const picker = useRef<HTMLSpanElement>(null)
+  const menu = useRef<HTMLSpanElement>(null)
   const search = useRef<HTMLInputElement>(null)
   const id = useId()
   const close = (restore: boolean) => {
@@ -254,16 +255,43 @@ function SidebarAccountPicker({ accounts, activeRef, callingRef, accountName, t,
     if (restore) trigger.current?.focus()
   }
   const toggle = (): void => {
-    if (!open && typeof window !== 'undefined') {
-      const rect = trigger.current?.getBoundingClientRect()
-      if (rect !== undefined) {
-        const below = window.innerHeight - rect.bottom
-        setOpenUp(rect.top >= Math.min(216, window.innerHeight * 0.35) || below < rect.top)
-      }
-    }
     setQuery('')
     setOpen(!open)
   }
+  useLayoutEffect(() => {
+    const anchor = picker.current
+    const popup = menu.current
+    if (!open || !anchor || !popup) return
+    const position = () => {
+      const { width, height } = popup.getBoundingClientRect()
+      const bounds = anchor.getBoundingClientRect()
+      const viewport = sidebarQuotaViewport()
+      const margin = SIDEBAR_QUOTA_VIEWPORT_MARGIN
+      const gap = 5
+      const above = bounds.top - gap - margin
+      const below = viewport.height - margin - bounds.bottom - gap
+      const rightAligned = bounds.right - width
+      const left = Math.max(margin, Math.min(viewport.width - margin - width,
+        rightAligned >= margin ? rightAligned : bounds.left))
+      const preferredTop = height <= above || below < above ? bounds.top - gap - height : bounds.bottom + gap
+      const top = Math.max(margin, Math.min(viewport.height - margin - height, preferredTop))
+      popup.style.transform = `translate(${left - bounds.left}px, ${top - bounds.top}px)`
+    }
+    position()
+    const observer = typeof ResizeObserver === 'function' ? new ResizeObserver(position) : undefined
+    observer?.observe(anchor)
+    observer?.observe(popup)
+    window.addEventListener('resize', position)
+    const onScroll = (event: Event) => {
+      if (!(event.target instanceof Node && popup.contains(event.target))) position()
+    }
+    window.addEventListener('scroll', onScroll, true)
+    return () => {
+      observer?.disconnect()
+      window.removeEventListener('resize', position)
+      window.removeEventListener('scroll', onScroll, true)
+    }
+  }, [open])
   useEffect(() => {
     if (!open) return
     search.current?.focus()
@@ -315,8 +343,7 @@ function SidebarAccountPicker({ accounts, activeRef, callingRef, accountName, t,
         <ReturnIcon />
       </button> : null}
     </span>
-    {open ? <span role="group" className={css.sidebarPickerMenu} id={id} aria-label={t('sidebarChooseAccount')}
-      data-drop={openUp ? 'above' : 'below'}>
+    {open ? <span role="group" className={css.sidebarPickerMenu} id={id} ref={menu} aria-label={t('sidebarChooseAccount')}>
       <input ref={search} type="search" aria-label={t('sidebarSearchAccounts')} placeholder={t('sidebarSearchAccounts')}
         value={query} onChange={event => { setQuery(event.target.value) }} />
       <span className={css.sidebarPickerOptions}>
@@ -365,13 +392,14 @@ function SidebarQuotaCard({
 
   if (variant === 'sidebar' && placementChrome?.floating && placementChrome.collapsed) {
     const monthlyTone = usage ? windowTone(usage.monthly) : 'normal'
-    const warning = Boolean(failure || stale || monthlyTone !== 'normal')
+    const tone = worstTone(usage?.rolling, usage?.weekly, usage?.monthly)
+    const warning = Boolean(failure || stale || tone !== 'normal')
     return <span className={[css.root, css.sidebarRoot].join(' ')} data-wide="true" ref={rootRef} style={themeStyle(tokens)}>
       <div className={css.sidebarCompactPill} role="group"
         aria-label={`${t('usageTitle')}: ${label}`}
         data-stale={failure || stale ? '' : undefined}
         {...dragSurfaceProps(placementChrome, t)}>
-        <span className={css.pillStatus} data-warning={warning ? '' : undefined} aria-hidden="true" />
+        <span className={css.pillStatus} data-warning={warning ? '' : undefined} data-level={failure || tone === 'limited' ? 'limited' : undefined} aria-hidden="true" />
         {usage ? <span className={css.sidebarCompactReading}>
           <span className={css.unit}>{t('usageRollingShort')} </span>
           <span className={css.valTone} data-level={windowTone(usage.rolling)}>{usage.rolling.percent}%</span>
@@ -515,9 +543,11 @@ function SidebarQuotaBoard({
     : (force ? props.readUsage(true) : props.readUsage()), [explicitRef, readAccountUsage, props.readUsage])
 
   const openAnalytics = useCallback((next: boolean): void => {
-    if (next && activeRef === defaultRef && openUsagePage?.() === true) return
+    // Prefer the sidebar console page whenever its entry is registered; only
+    // fall back to the standalone dialog when the page is unavailable.
+    if (next && openUsagePage?.(activeRef) === true) return
     setAnalyticsOpen(next)
-  }, [activeRef, defaultRef, openUsagePage])
+  }, [activeRef, openUsagePage])
 
   const readDialogQuota = useCallback((ref: string): Promise<GoUsage> => {
     if (readAccountUsage) return readAccountUsage(ref)
@@ -598,6 +628,7 @@ function SidebarQuotaBoard({
       iconRef={iconRef}
       rootRef={rootRef} />
     {props.readAnalytics ? <AnalyticsDialog open={analyticsOpen} onClose={() => { setAnalyticsOpen(false) }}
+      analyticsReady={props.analyticsReady}
       readAnalytics={props.readAnalytics} exportAnalytics={props.exportAnalytics} readQuota={readDialogQuota}
       accounts={displayAccounts} activeRef={activeRef}
       contextKey={JSON.stringify([credentialRevision, config.value?.baseURL, config.value?.proxyURL])}

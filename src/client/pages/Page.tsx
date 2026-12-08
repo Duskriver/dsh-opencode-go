@@ -97,6 +97,9 @@ function Loaded({ seats }: { seats: PageSeats }): ReactNode {
     removeAccount: seats.removeAccount,
     selectAccount: seats.selectAccount,
     setAutoSwitch: seats.setAutoSwitch,
+    setAutoAssignSubagents: seats.setAutoAssignSubagents,
+    setExcludeDefaultFromSubagentPool: seats.setExcludeDefaultFromSubagentPool,
+    setSubagentPoolParticipation: seats.setSubagentPoolParticipation,
     replaceAccountKey: seats.replaceAccountKey,
     moveAccount: seats.moveAccount,
     setAccountPlan: seats.setAccountPlan,
@@ -163,6 +166,7 @@ function Loaded({ seats }: { seats: PageSeats }): ReactNode {
           <div className={css.saveNote}>
             {state.failed ? <p className={css.saveFailed} role="alert">{seats.t('savedFailed')}</p> : null}
             {!state.writable ? <p className={css.saveReadOnly}>{seats.t('readOnly')}</p> : null}
+            {state.writable && state.dirty ? <p className={css.saveReadOnly}>{seats.t('tabUnsaved')}</p> : null}
           </div>
           <div className={css.saveActions}>
             <Button variant="primary" size="md"

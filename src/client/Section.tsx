@@ -33,7 +33,7 @@ import type {
   OpencodeGoSectionFace,
   OpencodeGoSectionState,
 } from './controller.ts'
-import { modelsForSource, NUMERIC_FIELD_LIMITS } from './controller.ts'
+import { modelsForSource, NUMERIC_FIELD_LIMITS, subagentPoolBlocker, subagentPoolCooling, subagentPoolProblem } from './controller.ts'
 import {
   DEFAULT_BASE_URL,
   DEFAULT_FREE_BASE_URL,
@@ -234,6 +234,28 @@ export function AccountsCard({ state, actions, writable, t, locale, fallbackPlan
   const [showKey, setShowKey] = useState(false)
   const [addPlan, setAddPlan] = useState<GoPlan>(DEFAULT_GO_PLAN)
   const disabled = state.busy || state.blocked || !writable
+  const { setAutoAssignSubagents, setExcludeDefaultFromSubagentPool, setSubagentPoolParticipation } = actions
+  const poolBlocker = subagentPoolBlocker(state, writable)
+  const poolProblem = subagentPoolProblem(state, writable)
+  const poolPaused = state.autoAssignSubagents && state.subagentPool?.ready === false
+  const poolCooling = subagentPoolCooling(state)
+  const selectablePoolRefs = useMemo(() => {
+    const pool = state.subagentPool
+    if (!pool) return [] as string[]
+    return pool.accounts
+      .filter(row => row.state === 'configured' && row.duplicateOf === undefined
+        && (!state.excludeDefaultFromSubagentPool || row.ref !== state.activeRef))
+      .map(row => row.ref)
+  }, [state.subagentPool, state.excludeDefaultFromSubagentPool, state.activeRef])
+  const selectAllEligible = async (): Promise<void> => {
+    if (!setSubagentPoolParticipation) return
+    const currentByRef = new Map(state.entries.map(entry => [entry.apiKeyEnv, entry]))
+    for (const ref of selectablePoolRefs) {
+      if (currentByRef.get(ref)?.participateInSubagentPool === true) continue
+      const accepted = await setSubagentPoolParticipation(ref, true)
+      if (!accepted) break
+    }
+  }
   const total = state.entries.length
   const ready = state.entries.filter(entry => entry.configured === true).length
   const unreadable = state.entries.filter(entry => entry.failed === true).length
@@ -359,8 +381,11 @@ export function AccountsCard({ state, actions, writable, t, locale, fallbackPlan
       onSelect={setAddPlan}
     /> : null}
     <div className={css.accountEditorActions}>
-      <Button variant="primary" size="sm" type="submit"
-        disabled={editor.kind === 'key' ? state.busy || state.blocked : disabled}>{t(state.busy ? 'saving' : 'accountConfirm')}</Button>
+      {editor.kind === 'remove'
+        ? <Button className={css.accountRemoveBtn} variant="outline" size="sm" type="submit"
+            disabled={disabled}>{t(state.busy ? 'saving' : 'accountRemoveConfirm')}</Button>
+        : <Button variant="primary" size="sm" type="submit"
+            disabled={editor.kind === 'key' ? state.busy || state.blocked : disabled}>{t(state.busy ? 'saving' : 'accountConfirm')}</Button>}
       <Button variant="outline" size="sm" type="button" disabled={state.busy} onClick={cancel}>{t('accountCancel')}</Button>
     </div>
   </form> : null
@@ -368,7 +393,14 @@ export function AccountsCard({ state, actions, writable, t, locale, fallbackPlan
     <div id={panelId} className={css.accountDetail} data-account-detail="">
       <div className={css.accountManageStrip} data-account-manage="">
         <span className={css.accountManageMeta}>
-          {t(isActive ? 'accountManagePrimary' : 'accountManageBackup', { rank: index + 1 })}
+          <span>{t(isActive ? 'accountManagePrimary' : 'accountManageBackup', { rank: index + 1 })}</span>
+          <span className={css.accountManageSep} aria-hidden="true">·</span>
+          <span className={css.accountManageState}>
+            <span className={css.accountDot} data-off={account.configured === false ? 'true' : undefined} aria-hidden="true" />
+            <span>
+              {account.configured === undefined ? t(account.failed ? 'accountsStatusUnknown' : 'usageLoading') : account.configured ? t('keyConfigured') : t('keyMissing')}
+            </span>
+          </span>
         </span>
         <div className={css.accountActions}>
           {!isActive ? <Button variant="primary" size="sm" disabled={disabled}
@@ -445,45 +477,50 @@ export function AccountsCard({ state, actions, writable, t, locale, fallbackPlan
           rows, the insertion mark and the pointer's own row all belong to it, so
           a release never lands on an element with no handler — which the browser
           answers by dispatching no drop at all. */}
-      <div className={css.accounts}
-        onDragEnter={event => {
-          // Accept the entry, not only the hover: a drag whose last event is an
-          // uncancelled dragenter — the pointer stopped moving while a child
-          // mounted under it — is one the browser answers with no drop at all.
-          if (reorderable && dragging !== null) event.preventDefault()
-        }}
-        onDragOver={event => {
-          if (!reorderable || dragging === null) return
-          event.preventDefault()
-          if (event.dataTransfer) event.dataTransfer.dropEffect = 'move'
-          setDropAt(slotAt(event.currentTarget, event.clientY))
-        }}
-        onDrop={event => {
-          const source = dragging
-          setDragging(null)
-          setDropAt(null)
-          if (source === null) return
-          event.preventDefault()
-          const from = state.entries.findIndex(entry => entry.apiKeyEnv === source)
-          if (from < 0) return
-          // Where the release landed decides, not the last hover: a drop can
-          // arrive at a point the drag never reported, and the browser does not
-          // promise a hover for every pixel the pointer crossed.
-          const slot = Number.isFinite(event.clientY) ? slotAt(event.currentTarget, event.clientY) : dropAt
-          if (slot === null) return
-          const to = slot > from ? slot - 1 : slot
-          // A drop that lands where the row already sits changes nothing; it is
-          // not a refused write, so it neither writes nor reports a failure.
-          if (to !== from) move(source, to)
-        }}
-        onDragEnd={() => { setDragging(null); setDropAt(null) }}>
-        {state.entries.map((account, index) => {
+      <div className={css.accountsScope}>
+        <div className={css.accounts}
+          onDragEnter={event => {
+            // Accept the entry, not only the hover: a drag whose last event is an
+            // uncancelled dragenter — the pointer stopped moving while a child
+            // mounted under it — is one the browser answers with no drop at all.
+            if (reorderable && dragging !== null) event.preventDefault()
+          }}
+          onDragOver={event => {
+            if (!reorderable || dragging === null) return
+            event.preventDefault()
+            if (event.dataTransfer) event.dataTransfer.dropEffect = 'move'
+            setDropAt(slotAt(event.currentTarget, event.clientY))
+          }}
+          onDrop={event => {
+            const source = dragging
+            setDragging(null)
+            setDropAt(null)
+            if (source === null) return
+            event.preventDefault()
+            const from = state.entries.findIndex(entry => entry.apiKeyEnv === source)
+            if (from < 0) return
+            // Where the release landed decides, not the last hover: a drop can
+            // arrive at a point the drag never reported, and the browser does not
+            // promise a hover for every pixel the pointer crossed.
+            const slot = Number.isFinite(event.clientY) ? slotAt(event.currentTarget, event.clientY) : dropAt
+            if (slot === null) return
+            const to = slot > from ? slot - 1 : slot
+            // A drop that lands where the row already sits changes nothing; it is
+            // not a refused write, so it neither writes nor reports a failure.
+            if (to !== from) move(source, to)
+          }}
+          onDragEnd={() => { setDragging(null); setDropAt(null) }}>
+          {state.entries.map((account, index) => {
           const label = account.name || t('accountDefault')
           const rolling = account.usage?.rolling
           const expanded = expandedRefs.has(account.apiKeyEnv)
           const panelId = `opencode-go-account-${index}`
           const isActive = state.activeRef ? account.apiKeyEnv === state.activeRef : index === 0
           const rowPlan = accountPlanOf(account, isActive || total === 1 ? fallbackPlan : DEFAULT_GO_PLAN)
+          const duplicateOf = state.subagentPool?.accounts.find(row => row.ref === account.apiKeyEnv)?.duplicateOf
+          const original = state.entries.find(row => row.apiKeyEnv === duplicateOf)
+          const duplicateMessage = duplicateOf === undefined ? undefined
+            : t('subagentPoolDuplicate', { name: original?.name || t('accountDefault') })
           return <Fragment key={account.id}>
             <div className={css.accountRow} data-account-row={account.apiKeyEnv}
               data-active={isActive ? 'true' : undefined}
@@ -506,75 +543,217 @@ export function AccountsCard({ state, actions, writable, t, locale, fallbackPlan
                 }
                 setDragging(account.apiKeyEnv)
               }}>
-              <div className={css.accountMain} data-account-main=""
-                onClick={event => {
-                  const target = event.target as HTMLElement | null
-                  if (target?.closest('button, input, a, select, textarea, [data-account-handle]')) return
-                  toggleDetails(account.apiKeyEnv)
-                }}>
-                <button type="button" className={css.accountHandle} data-account-handle="" draggable={reorderable}
-                  disabled={!reorderable} title={t('accountDragHandle', { name: label })}
-                  aria-label={t('accountDragHandle', { name: label })}
-                  onKeyDown={event => {
-                    if (event.key === 'ArrowUp' && index > 0) { event.preventDefault(); move(account.apiKeyEnv, index - 1) }
-                    if (event.key === 'ArrowDown' && index < total - 1) { event.preventDefault(); move(account.apiKeyEnv, index + 1) }
+              <div className={css.accountRowInner}>
+                <div className={css.accountMain} data-account-main=""
+                  onClick={event => {
+                    const target = event.target as HTMLElement | null
+                    if (target?.closest('button, input, a, select, textarea, [data-account-handle]')) return
+                    toggleDetails(account.apiKeyEnv)
                   }}>
-                  <GripIcon />
-                </button>
-                <span className={css.accountRank} data-primary={isActive ? 'true' : undefined}>
-                  {t('accountRankBackup', { rank: index + 1 })}
-                </span>
-                <span className={css.accountNameCell}>
-                  <strong className={css.accountName} title={label}>{label}</strong>
-                  {isActive ? <span className={css.accountDefaultTag}>{t('accountDefaultTag')}</span> : null}
-                </span>
-                <span className={css.accountState}>
-                  <span className={css.accountDot} data-off={account.configured === false ? 'true' : undefined} />
-                  <span className={css.accountStateText}>
-                    {account.configured === undefined ? t(account.failed ? 'accountsStatusUnknown' : 'usageLoading') : account.configured ? t('keyConfigured') : t('keyMissing')}
+                  <button type="button" className={css.accountHandle} data-account-handle="" draggable={reorderable}
+                    disabled={!reorderable} title={t('accountDragHandle', { name: label })}
+                    aria-label={t('accountDragHandle', { name: label })}
+                    onKeyDown={event => {
+                      if (event.key === 'ArrowUp' && index > 0) { event.preventDefault(); move(account.apiKeyEnv, index - 1) }
+                      if (event.key === 'ArrowDown' && index < total - 1) { event.preventDefault(); move(account.apiKeyEnv, index + 1) }
+                    }}>
+                    <GripIcon />
+                  </button>
+                  <span className={css.accountRank} data-primary={isActive ? 'true' : undefined}>
+                    {t('accountRankBackup', { rank: index + 1 })}
                   </span>
-                </span>
-                <span className={css.accountPlanBadge}>{t(`goPlan_${rowPlan}`)}</span>
-                <span className={css.accountUsageCell}>
-                  {!expanded ? (rolling ? <span className={css.accountCompactStat} title={resetText(rolling.resetsAt, t)}>
-                    {t('usageRollingCompact')} <strong>{rolling.percent}%</strong> · {shortResetText(rolling.resetsAt, t)}
-                  </span> : <span className={css.accountIdle}>{account.configured === false
-                    ? t('accountConfigureHint') : t(account.loading ? 'usageLoading' : 'usageUnavailable')}</span>) : null}
-                </span>
-                <button type="button" className={css.accountToggle} aria-expanded={expanded} aria-controls={panelId}
-                  aria-label={t(expanded ? 'accountsDetailsHide' : 'accountsDetails', { name: label })}
-                  onClick={() => { toggleDetails(account.apiKeyEnv) }}>
-                  <ChevronDown className={expanded ? css.chevronOpen : css.chevron} />
-                </button>
+                  <span className={css.accountNameCell}>
+                    <strong className={css.accountName} title={label}>{label}</strong>
+                    {isActive ? <span className={css.accountDefaultTag}>{t('accountDefaultTag')}</span> : null}
+                  </span>
+                  <span className={css.accountPlanBadge}>{t(`goPlan_${rowPlan}`)}</span>
+                  <span className={css.accountUsageCell}>
+                    {!expanded ? (rolling ? <span className={css.accountCompactStat} title={resetText(rolling.resetsAt, t)}>
+                      {t('usageRollingCompact')} <strong>{rolling.percent}%</strong> · {shortResetText(rolling.resetsAt, t)}
+                    </span> : account.configured === false ? <span className={css.accountMissing}>
+                      <span className={css.accountDot} data-off="true" aria-hidden="true" />
+                      <span>{t('keyMissing')}</span>
+                    </span> : account.configured === undefined && account.failed ? <span className={css.accountIdle}>
+                      {t('accountsStatusUnknown')}
+                    </span> : <span className={css.accountIdle}>
+                      {t(account.loading ? 'usageLoading' : 'usageUnavailable')}
+                    </span>) : null}
+                  </span>
+                  <button type="button" className={css.accountToggle} data-account-toggle="" aria-expanded={expanded} aria-controls={panelId}
+                    aria-label={t(expanded ? 'accountsDetailsHide' : 'accountsDetails', { name: label })}
+                    onClick={() => { toggleDetails(account.apiKeyEnv) }}>
+                    <ChevronDown className={expanded ? css.chevronOpen : css.chevron} />
+                  </button>
+                </div>
+                {account.failed ? <div className={css.accountProblems} role="alert">
+                  <p className={css.failedNote}>{account.problem ?? t(account.stale ? 'usageStaleHint' : 'usageRefreshFailed')}</p>
+                  <button type="button" className={css.accountRetry} disabled={state.refreshing}
+                    onClick={actions.loadAccounts}>{t('usageRetry')}</button>
+                </div> : null}
+                {duplicateMessage === undefined ? null : <p id={`${panelId}-duplicate`} role="status"
+                  className={css.accountPoolNotice} data-account-pool-notice="">
+                  {duplicateMessage}
+                </p>}
+                {expanded ? detail(account, label, index, isActive, panelId, rowPlan) : null}
+                {editor?.ref === account.apiKeyEnv ? editorForm(label) : null}
+                {!expanded && rolling ? <span className={css.accountBar} role="progressbar" data-level={barLevel(rolling)}
+                  aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.min(100, rolling.percent)}
+                  aria-label={`${label} ${t('usage_rolling')}`}>
+                  <span className={css.accountBarFill} style={{ width: `${Math.min(100, rolling.percent)}%` }} />
+                </span> : null}
               </div>
-              {!expanded && rolling ? <span className={css.accountBar} role="progressbar" data-level={barLevel(rolling)}
-                aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.min(100, rolling.percent)}
-                aria-label={`${label} ${t('usage_rolling')}`}>
-                <span className={css.accountBarFill} style={{ width: `${Math.min(100, rolling.percent)}%` }} />
-              </span> : null}
-              {account.failed ? <div className={css.accountProblems} role="alert">
-                <p className={css.failedNote}>{account.problem ?? t(account.stale ? 'usageStaleHint' : 'usageRefreshFailed')}</p>
-                <button type="button" className={css.accountRetry} disabled={state.refreshing}
-                  onClick={actions.loadAccounts}>{t('usageRetry')}</button>
-              </div> : null}
-              {expanded ? detail(account, label, index, isActive, panelId, rowPlan) : null}
-              {editor?.ref === account.apiKeyEnv ? editorForm(label) : null}
             </div>
           </Fragment>
         })}
       </div>
-      {editor ? (editor.kind === 'add' ? editorForm() : null) : null}
-      <div className={css.accountsFoot}>
-        {editor ? null : <Button className={css.addAccount} variant="outline" size="sm" disabled={disabled || total >= MAX_ACCOUNTS}
-          onClick={() => { start({ kind: 'add' }) }}>{t('accountAdd')}</Button>}
-        <div className={css.field}>
-          <div className={css.head}><span className={css.label}>{t('accountAutoSwitch')}<HintMark hint={t('accountAutoSwitchHint')} /></span>
-            <Switch checked={state.autoSwitch} disabled={disabled} label={t('accountAutoSwitch')}
-              // The Switch primitive carries no aria-describedby; title is the one
-              // channel it forwards, and the mark opens the same sentence in a bubble.
-              title={t('accountAutoSwitchHint')}
-              onChange={next => { void actions.setAutoSwitch(next) }} /></div>
+      {editor ? (editor.kind === 'add' ? editorForm() : null) : (
+        <div className={css.accountListFoot} data-account-foot-actions="">
+          <Button className={css.addAccount} variant="outline" size="sm" disabled={disabled || total >= MAX_ACCOUNTS}
+            onClick={() => { start({ kind: 'add' }) }}>{t('accountAdd')}</Button>
+          {reorderable ? <span className={css.accountReorderHint}>{t('accountReorderHint')}</span> : null}
         </div>
+      )}
+      <div className={css.accountsFoot} data-accounts-foot="">
+        <div className={css.accountPolicies}>
+          <section className={css.accountPolicyCard} data-account-policy="failover"
+            aria-label={t('accountPoliciesFailover')}>
+            <div className={css.accountPolicyHead}>
+              <div className={css.accountPolicyHeading}>
+                <h3 className={css.accountPolicyTitle}>{t('accountPoliciesFailover')}</h3>
+                <HintMark hint={t('accountAutoSwitchHint')} />
+              </div>
+              <Switch checked={state.autoSwitch} disabled={disabled} label={t('accountAutoSwitch')}
+                onChange={next => { void actions.setAutoSwitch(next) }} />
+            </div>
+            <p className={css.accountPolicyDesc}>{t('accountPoliciesFailoverDesc')}</p>
+            <p className={css.policyStatus} data-tone={state.autoSwitch ? 'active' : 'idle'}>
+              <span className={css.policyStatusDot} aria-hidden="true" />
+              <span>{t(state.autoSwitch ? 'failoverActiveHint' : 'failoverInactiveHint')}</span>
+            </p>
+          </section>
+
+          {setAutoAssignSubagents ? (() => {
+            const subagentStatus = (() => {
+              if (poolBlocker !== undefined) {
+                return {
+                  tone: poolBlocker === 'subagentPoolNeedsAccounts' || poolPaused ? 'warning' as const : 'idle' as const,
+                  paused: poolPaused,
+                  text: t(poolBlocker),
+                  role: 'status' as const,
+                }
+              }
+              if (!state.autoAssignSubagents) {
+                return {
+                  tone: 'idle' as const,
+                  paused: false,
+                  text: t('subagentInactiveHint', { count: state.subagentPool?.configuredCount ?? 0 }),
+                  role: undefined,
+                }
+              }
+              if (poolProblem !== undefined) {
+                return {
+                  tone: 'warning' as const,
+                  paused: poolPaused,
+                  text: t(poolProblem),
+                  role: 'status' as const,
+                }
+              }
+              if (poolCooling) {
+                return {
+                  tone: 'warning' as const,
+                  paused: false,
+                  text: t('subagentPoolCooling'),
+                  role: 'status' as const,
+                }
+              }
+              return {
+                tone: 'active' as const,
+                paused: false,
+                text: t('subagentActiveHint', { count: state.subagentPool?.eligibleRefs.length ?? 0 }),
+                role: undefined,
+              }
+            })()
+            return <section className={css.accountPolicyCard} data-account-policy="subagent"
+              aria-label={t('accountPoliciesSubagent')}>
+              <div className={css.accountPolicyHead}>
+                <div className={css.accountPolicyHeading}>
+                  <h3 className={css.accountPolicyTitle}>{t('accountPoliciesSubagent')}</h3>
+                  <HintMark hint={t('subagentAutoAssignHint')} />
+                </div>
+                <Switch checked={state.autoAssignSubagents} label={t('subagentAutoAssign')}
+                  disabled={disabled || (!state.autoAssignSubagents && poolBlocker !== undefined)}
+                  title={t((!state.autoAssignSubagents ? poolBlocker : undefined) ?? 'subagentAutoAssignHint')}
+                  onChange={next => { void setAutoAssignSubagents(next) }} />
+              </div>
+              <p className={css.accountPolicyDesc}>{t('accountPoliciesSubagentDesc')}</p>
+              <p className={css.policyStatus} data-tone={subagentStatus.tone} role={subagentStatus.role}>
+                <span className={css.policyStatusDot} aria-hidden="true" />
+                <span>
+                  {subagentStatus.paused ? <strong>{t('subagentPoolPaused')} · </strong> : null}
+                  {subagentStatus.text}
+                </span>
+              </p>
+
+              {state.autoAssignSubagents ? <div className={css.accountPoolEmbedded}
+                role="region" aria-label={t('subagentPoolPanelTitle')} data-account-pool-panel="">
+                <div className={css.accountPoolHeader}>
+                  <span className={css.accountPoolLabel}>{t('subagentPoolQuickLabel')}</span>
+                  {poolBlocker === undefined && state.subagentPool && state.subagentPool.eligibleRefs.length === 0 && selectablePoolRefs.length > 0 && setSubagentPoolParticipation
+                    ? <button type="button" className={css.accountPoolSelectAll} disabled={disabled}
+                        onClick={() => { void selectAllEligible() }}>
+                        {t('subagentPoolSelectAll')}
+                      </button>
+                    : state.subagentPool ? <span className={css.accountPoolCount} data-account-pool-count="">
+                        {t('subagentPoolCount', { count: state.subagentPool.eligibleRefs.length })}
+                      </span> : null}
+                </div>
+                {setSubagentPoolParticipation ? <div className={css.accountPoolChips} role="group" aria-label={t('subagentPoolQuickLabel')}>
+                  {state.entries.map((account, index) => {
+                    const label = account.name || t('accountDefault')
+                    const isActive = state.activeRef ? account.apiKeyEnv === state.activeRef : index === 0
+                    const poolRow = state.subagentPool?.accounts.find(row => row.ref === account.apiKeyEnv)
+                    const duplicateOf = poolRow?.duplicateOf
+                    const original = state.entries.find(row => row.apiKeyEnv === duplicateOf)
+                    const isUnconfigured = poolRow ? poolRow.state !== 'configured' : account.configured === false
+                    const isDefaultExcluded = isActive && state.excludeDefaultFromSubagentPool
+                    const chipDisabled = disabled || isUnconfigured || (duplicateOf !== undefined && !account.participateInSubagentPool)
+                    const active = account.participateInSubagentPool === true && !isDefaultExcluded && !isUnconfigured && duplicateOf === undefined
+                    const suffix = duplicateOf !== undefined ? t('subagentPoolChipDuplicate')
+                      : isUnconfigured ? t('subagentPoolChipMissing')
+                        : isDefaultExcluded ? t('subagentPoolChipDefaultExcluded')
+                          : undefined
+                    const chipTitle = duplicateOf !== undefined
+                      ? t('subagentPoolDuplicate', { name: original?.name || t('accountDefault') })
+                      : isDefaultExcluded ? t('subagentPoolDefaultExcluded')
+                        : t('subagentPoolInclude')
+                    return <button key={account.id} type="button" className={css.accountPoolChip}
+                      data-account-pool-chip={account.apiKeyEnv}
+                      data-active={active ? 'true' : undefined}
+                      data-excluded={isDefaultExcluded ? 'true' : undefined}
+                      aria-pressed={account.participateInSubagentPool === true}
+                      aria-describedby={duplicateOf !== undefined ? `opencode-go-account-${index}-duplicate` : undefined}
+                      disabled={chipDisabled}
+                      title={chipTitle}
+                      onClick={() => { void setSubagentPoolParticipation(account.apiKeyEnv, account.participateInSubagentPool !== true) }}>
+                      <span className={css.accountPoolChipMark} aria-hidden="true">{active ? '✓' : '+'}</span>
+                      <span className={css.accountPoolChipRank}>#{index + 1}</span>
+                      <span className={css.accountPoolChipName}>{label}</span>
+                      {suffix ? <span className={css.accountPoolChipNote}>· {suffix}</span> : null}
+                    </button>
+                  })}
+                </div> : null}
+                {setExcludeDefaultFromSubagentPool ? <div className={css.accountPoolFooter}>
+                  <label className={css.accountCheckbox}>
+                    <input type="checkbox" checked={state.excludeDefaultFromSubagentPool} disabled={disabled}
+                      onChange={event => { void setExcludeDefaultFromSubagentPool(event.currentTarget.checked) }} />
+                    {t('subagentPoolExcludeDefault')}
+                  </label>
+                </div> : null}
+              </div> : null}
+            </section>
+          })() : null}
+        </div>
+      </div>
       </div>
     </div> : null}
   </section>
@@ -1054,14 +1233,10 @@ function PriceDetails({ price, t, locale }: { price: GoModelPrice | undefined; t
   </>
 }
 
-/** How long typing must pause before a capacity field commits itself. */
-const CAPACITY_COMMIT_DELAY_MS = 700
-
 /**
- * One numeric capacity, written as soon as the value settles: on blur, on Enter,
- * or after a short pause in typing. The input keeps its own text so a write
- * round-trip never rewrites the digits under the reader, and text the schema
- * refuses stays in the field, marked invalid, without being committed.
+ * One numeric capacity, written on blur or Enter. A typing pause must not commit:
+ * a reader who stops to check the catalog default would otherwise have half a
+ * number written for them.
  */
 function Capacity({ model, field, limit, disabled, t, locale, onChange }: {
   model: GoModel
@@ -1122,13 +1297,7 @@ function Capacity({ model, field, limit, disabled, t, locale, onChange }: {
     onChange(modelSettingsKey(model), field, value)
     flashSaved()
   }
-  // A pause in typing is a commit too: nothing else on this card blurs the field
-  // for the reader, and the value must land without a Save gesture.
-  useEffect(() => {
-    if (!editing) return
-    const timer = setTimeout(commit, CAPACITY_COMMIT_DELAY_MS)
-    return () => { clearTimeout(timer) }
-  }, [editing, text])
+  // The value lands on blur or Enter only; see the comment on Capacity.
   return <div className={css.stat}>
     <div className={css.statLabelRow}>
       <label className={css.statLabel} htmlFor={id}>{t(field === 'contextWindow' ? 'limitsContext' : 'limitsOutput')}</label>
@@ -1604,6 +1773,33 @@ export function AppearanceSettings({ state, t, disabled, saving, onEdit, resetFi
               <span id={`${styleId}-label`} className={css.rowTitle}>{t('usagePillStyleLabel')}</span>
             </legend>
             <p id={`${styleId}-hint`} className={css.appearanceHint}>{t('usagePillStylePreviewHint')}</p>
+            {/* The live sandbox is a preview of the current choice, not a sixth
+                radio option: it sits above the grid as a full-width bar. */}
+            <div className={css.appearanceSandbox} style={themeStyle(tokens)} aria-hidden="true" data-appearance-sandbox="">
+              <span className={css.sandboxHead}>
+                <span className={css.sandboxTitle}>{t('appearanceSandboxTitle')}</span>
+                <span className={css.sandboxTag}>{t(`usagePillStyle_${selectedStyle}`)}</span>
+              </span>
+              <div className={css.sandboxRows}>
+                <div className={css.sandboxRow}>
+                  <span className={css.sandboxLabel}>{t('appearanceSandboxNormal')}</span>
+                  <UsageTriggerPreview style={selectedStyle} border={borderEnabled}
+                    rollingShort={t('usageRollingShort')} weekShort={t('usageWeekShort')}
+                    accountName={t('appearanceSandboxAccount')}
+                    className={css.appearanceSample} />
+                </div>
+                <div className={css.sandboxRow}>
+                  <span className={css.sandboxLabel}>{t('appearanceSandboxAlert')}</span>
+                  <UsageTriggerPreview style={selectedStyle} border={borderEnabled}
+                    rolling={SANDBOX_ALERT_WINDOWS.rolling}
+                    weekly={SANDBOX_ALERT_WINDOWS.weekly}
+                    monthly={SANDBOX_ALERT_WINDOWS.monthly}
+                    rollingShort={t('usageRollingShort')} weekShort={t('usageWeekShort')}
+                    monthShort={t('usageMonthShort')}
+                    className={css.appearanceSample} />
+                </div>
+              </div>
+            </div>
             <div className={css.appearancePillGrid}>
               {USAGE_PILL_STYLES.map(value => {
                 const legend = value === 'concentric' ? t('usagePillLegendConcentric')
@@ -1624,31 +1820,6 @@ export function AppearanceSettings({ state, t, disabled, saving, onEdit, resetFi
                   </span>
                 </label>
               })}
-              <div className={css.appearanceSandbox} style={themeStyle(tokens)} aria-hidden="true" data-appearance-sandbox="">
-                <span className={css.sandboxHead}>
-                  <span className={css.sandboxTitle}>{t('appearanceSandboxTitle')}</span>
-                  <span className={css.sandboxTag}>{t(`usagePillStyle_${selectedStyle}`)}</span>
-                </span>
-                <div className={css.sandboxRows}>
-                  <div className={css.sandboxRow}>
-                    <span className={css.sandboxLabel}>{t('appearanceSandboxNormal')}</span>
-                    <UsageTriggerPreview style={selectedStyle} border={borderEnabled}
-                      rollingShort={t('usageRollingShort')} weekShort={t('usageWeekShort')}
-                      accountName={t('appearanceSandboxAccount')}
-                      className={css.appearanceSample} />
-                  </div>
-                  <div className={css.sandboxRow}>
-                    <span className={css.sandboxLabel}>{t('appearanceSandboxAlert')}</span>
-                    <UsageTriggerPreview style={selectedStyle} border={borderEnabled}
-                      rolling={SANDBOX_ALERT_WINDOWS.rolling}
-                      weekly={SANDBOX_ALERT_WINDOWS.weekly}
-                      monthly={SANDBOX_ALERT_WINDOWS.monthly}
-                      rollingShort={t('usageRollingShort')} weekShort={t('usageWeekShort')}
-                      monthShort={t('usageMonthShort')}
-                      className={css.appearanceSample} />
-                  </div>
-                </div>
-              </div>
             </div>
             {state.usagePillStyle.invalid
               ? <p id={`${styleId}-error`} className={css.rowInvalid} role="alert">{t('invalidValue')}</p> : null}
@@ -1661,7 +1832,7 @@ export function AppearanceSettings({ state, t, disabled, saving, onEdit, resetFi
               <p className={css.settingDesc}>{t('usagePillBorderSummary')}</p>
             </div>
             <Switch checked={borderEnabled} label={t('usagePillBorderLabel')}
-              title={t('usagePillBorderSummary')} disabled={locked}
+              disabled={locked}
               onChange={next => { onEdit('usagePillBorder', String(next)) }} />
           </div>
         </div>
@@ -1676,7 +1847,7 @@ export function AppearanceSettings({ state, t, disabled, saving, onEdit, resetFi
             <p className={css.settingDesc}>{t('showSidebarQuotaSummary')}</p>
           </div>
           <Switch checked={state.showSidebarQuota.text === 'true'} label={t('showSidebarQuotaLabel')}
-            title={t('showSidebarQuotaSummary')} disabled={locked}
+            disabled={locked}
             onChange={next => { onEdit('showSidebarQuota', String(next)) }} />
         </div>
         <div className={css.appearanceToggle}>
@@ -1689,7 +1860,7 @@ export function AppearanceSettings({ state, t, disabled, saving, onEdit, resetFi
           </div>
           <Switch checked={(state.showModelMultiplier?.text ?? String(DEFAULT_SHOW_MODEL_MULTIPLIER)) !== 'false'}
             label={t('showModelMultiplierLabel')}
-            title={t('showModelMultiplierSummary')} disabled={locked}
+            disabled={locked}
             onChange={next => { onEdit('showModelMultiplier', String(next)) }} />
         </div>
       </div>
@@ -2257,6 +2428,9 @@ export function OpencodeGoSection(props: OpencodeGoSectionProps) {
         loadAccounts: props.loadAccounts, addAccount: props.addAccount, renameAccount: props.renameAccount,
         resetAddition: props.resetAddition, removeAccount: props.removeAccount, selectAccount: props.selectAccount,
         setAutoSwitch: props.setAutoSwitch, replaceAccountKey: props.replaceAccountKey, moveAccount: props.moveAccount,
+        setAutoAssignSubagents: props.setAutoAssignSubagents,
+        setExcludeDefaultFromSubagentPool: props.setExcludeDefaultFromSubagentPool,
+        setSubagentPoolParticipation: props.setSubagentPoolParticipation,
         ...(props.setAccountPlan ? { setAccountPlan: props.setAccountPlan } : {}),
       }}
     />
@@ -2318,13 +2492,16 @@ function Loaded(props: {
     fallbackPlan={fallbackPlan} t={t} locale={props.locale} />
   // Only Advanced keeps a draft: appearance writes as soon as it changes, so
   // its tab must not claim pending edits (the models mark reports its listing).
+  // The mark also covers the unsaved draft, not just saved overrides, so leaving
+  // the tab no longer hides the fact that something still waits for Save.
   const advancedOverridden = ADVANCED_FIELDS.some(field => state[field].overridden)
+  const advancedMarked = state.dirty || advancedOverridden
   const modelsIssue = state.pickerFailed || state.models.status === 'failed' || state.models.status === 'ready' && state.models.stale
   const tabs: { id: SettingsTab; label: string; mark?: 'override' | 'issue' }[] = [
     { id: 'overview', label: t('settingsTabOverview') },
     { id: 'models', label: t('settingsTabModels'), mark: modelsIssue ? 'issue' : undefined },
     { id: 'appearance', label: t('settingsTabAppearance') },
-    { id: 'advanced', label: t('settingsTabAdvanced'), mark: advancedOverridden ? 'override' : undefined },
+    { id: 'advanced', label: t('settingsTabAdvanced'), mark: advancedMarked ? 'override' : undefined },
   ]
   return (
     <div className={css.page} style={themeStyle(tokens)}>
@@ -2359,7 +2536,7 @@ function Loaded(props: {
           }}>
           {item.label}
           {item.mark ? <span className={css.tabMark} data-tone={item.mark}
-            title={t(item.mark === 'issue' ? 'tabIssue' : 'overridden')} aria-hidden="true" /> : null}
+            title={t(item.mark === 'issue' ? 'tabIssue' : state.dirty ? 'tabUnsaved' : 'overridden')} aria-hidden="true" /> : null}
         </button>)}
       </div>
       {tab === 'overview' ? <div className={css.tabPanel} role="tabpanel" id="opencode-go-panel-overview" aria-labelledby="opencode-go-tab-overview">
@@ -2373,7 +2550,6 @@ function Loaded(props: {
           <Switch
             checked={state.enabled}
             label={t('enabledLabel')}
-            title={enabledSummary}
             // The settings document being read-only is what locks the switch;
             // the credential's own writability is unrelated to this field.
             disabled={disabled || state.saving || state.pickerSaving}
@@ -2391,7 +2567,6 @@ function Loaded(props: {
           <Switch
             checked={state.freeEnabled.text === 'true'}
             label={t('freeEnabledLabel')}
-            title={t('freeEnabledSummary')}
             disabled={disabled || state.saving}
             onChange={next => { props.edit('freeEnabled', String(next)) }}
           />
@@ -2410,7 +2585,6 @@ function Loaded(props: {
           <Switch
             checked={state.sidebarEntry}
             label={t('sidebarEntryLabel')}
-            title={t('sidebarEntrySummary')}
             disabled={disabled || state.saving || state.pickerSaving}
             onChange={props.setSidebarEntry}
           />

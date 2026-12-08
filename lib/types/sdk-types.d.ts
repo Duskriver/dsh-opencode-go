@@ -1735,10 +1735,32 @@ type AccountCommand = {
     kind: 'auto-switch';
     value: boolean;
 } | {
+    kind: 'set-auto-assign-subagents';
+    value: boolean;
+} | {
+    kind: 'set-exclude-default-from-subagent-pool';
+    value: boolean;
+} | {
+    kind: 'set-subagent-pool-participation';
+    ref: string;
+    value: boolean;
+} | {
     kind: 'set-plan';
     ref: string;
     plan: GoPlan;
 };
+/** Account eligibility for settings surfaces. Credential fingerprints remain on the host. */
+interface SubagentPoolStatus {
+    accounts: {
+        ref: string;
+        state: 'configured' | 'unavailable' | 'unknown';
+        duplicateOf?: string;
+    }[];
+    eligibleRefs: string[];
+    configuredCount: number;
+    ready: boolean;
+    coolingRefs?: string[];
+}
 interface GoSessionAccount {
     ref: string;
     notice?: GoAccountSwitch;
@@ -1818,6 +1840,7 @@ declare module '@deepseek-ai/dsh-typert-protocol' {
     interface TypertRemoteNamespaceMap {
         opencodeGoAccounts: {
             execute(command: AccountCommand): Promise<RemoteResult<SettingsWriteResult>>;
+            readSubagentPool(): Promise<RemoteResult<SubagentPoolStatus>>;
             readSession(sessionId: string): Promise<RemoteResult<GoSessionAccount>>;
             selectSession(sessionId: string, ref: string): Promise<RemoteResult<GoSessionAccount>>;
         };

@@ -7,6 +7,8 @@ import {
   OPENCODE_GO_THEMES,
   PROFILE_ENTRY_ID,
   SETTINGS_NAMESPACE,
+  accountsOf,
+  assertAccounts,
   assertProxyURL,
   type OpencodeGoConfig,
 } from '../src/contracts.ts'
@@ -14,6 +16,27 @@ import {
 function config(patch: Partial<OpencodeGoConfig> = {}): OpencodeGoConfig {
   return { ...DEFAULT_CONFIG, ...patch }
 }
+
+describe('subagent account settings', () => {
+  it('defaults old profiles without changing implicit and explicit empty account lists', () => {
+    const legacy = PlainConfig({ autoSwitch: true })
+    expect(legacy).toMatchObject({ autoAssignSubagents: false, excludeDefaultFromSubagentPool: false, autoSwitch: true })
+    expect(accountsOf(legacy)).toEqual([{ id: 'legacy:OPENCODE_API_KEY', name: '', apiKeyEnv: 'OPENCODE_API_KEY' }])
+    expect(accountsOf(PlainConfig({ accounts: null }))).toEqual(accountsOf(legacy))
+    expect(accountsOf(PlainConfig({ accounts: [] }))).toEqual([])
+    expect(PlainConfig({ autoAssignSubagents: true }).autoSwitch).toBe(false)
+  })
+
+  it('validates the switches and optional per-account participation as booleans', () => {
+    const account = { id: 'a', name: 'A', apiKeyEnv: 'OPENCODE_API_KEY' }
+    expect(PlainConfig({ accounts: [account] }).accounts).toEqual([account])
+    expect(PlainConfig({ accounts: [{ ...account, participateInSubagentPool: true }] }).accounts?.[0]?.participateInSubagentPool).toBe(true)
+    expect(() => PlainConfig({ autoAssignSubagents: 'true' as never })).toThrow()
+    expect(() => PlainConfig({ excludeDefaultFromSubagentPool: 1 as never })).toThrow()
+    expect(() => PlainConfig({ accounts: [{ ...account, participateInSubagentPool: 'yes' as never }] })).toThrow()
+    expect(() => assertAccounts([{ ...account, participateInSubagentPool: null as never }])).toThrow()
+  })
+})
 
 describe('gateway base URL validation', () => {
   it('normalizes acceptable addresses', () => {

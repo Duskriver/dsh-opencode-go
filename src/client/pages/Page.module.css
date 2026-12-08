@@ -12,7 +12,7 @@
   background: var(--go-bg);
   color: var(--go-text);
   font-family: var(--go-font);
-  font-size: 13.5px;
+  font-size: var(--go-fs-sm);
   line-height: 1.55;
   overflow: hidden;
   -webkit-font-smoothing: auto;
@@ -51,13 +51,19 @@
   }
 }
 
-/* 980px is the Host's own settings-page measure. The percentage padding keeps the
-   gutters at 24px on narrow panels and centres the text column on wide ones. */
+/* 980px is the Host's own settings-page measure. The box stays 1028px wide with
+   a fixed 24px gutter so the text column is centred by `margin: auto`; the old
+   percentage padding subtracted the measure a second time and shrank the column
+   as the panel grew. */
 .page {
+  box-sizing: border-box;
   width: 100%;
-  max-width: 980px;
+  max-width: 1028px;
   margin: 0 auto;
-  padding: 0 max(24px, calc((100% - 980px) / 2));
+  padding: 0 24px;
+  /* The console is also hosted in split panes, so every layout breakpoint below
+     answers to this column's inline size rather than the window. */
+  container-type: inline-size;
 }
 
 .head {
@@ -67,6 +73,10 @@
   gap: 18px;
   margin-bottom: 16px;
 }
+
+/* Every console tab mounts under this column, so controls that fall back to the
+   browser font (the Classic theme in particular) inherit the plugin face here. */
+.page button, .page input, .page select, .page textarea { font-family: var(--go-font); }
 
 .headLead { display: flex; align-items: center; gap: 12px; min-width: 0; }
 .brandBadge {
@@ -87,39 +97,33 @@
 .title {
   margin: 0;
   font-family: var(--go-display-font);
-  font-size: 28px;
+  font-size: var(--go-fs-2xl);
   line-height: 1.25;
   font-weight: var(--go-display-weight);
   letter-spacing: var(--go-display-tracking);
   color: var(--go-text);
 }
 
-.sub { margin: 4px 0 0; color: var(--go-muted-soft); font-size: 12.5px; line-height: 1.5; }
+.sub { margin: 4px 0 0; color: var(--go-muted-soft); font-size: var(--go-fs-xs); line-height: 1.5; }
 
 .headActions { display: flex; align-items: center; gap: 8px; flex: none; padding-top: 4px; }
 
-/* The chip names the switch's state; the sentence behind it stays in the title so
-   a long disabled reason cannot push the header apart. */
+/* The chip names the switch's state; it is a status readout, not a control, so
+   it carries no border or surface that would read as a pressable toggle. */
 .statusChip {
   display: inline-flex;
   align-items: center;
   gap: 6px;
   max-width: min(46ch, 42vw);
-  height: 28px;
-  padding: 0 10px;
-  border: 1px solid var(--go-border);
-  border-radius: var(--go-radius-pill);
-  background: var(--go-surface-panel);
+  padding: 0 2px;
   color: var(--go-muted);
-  font-size: 12px;
-  line-height: 1;
+  font-size: var(--go-fs-xs);
+  line-height: 1.4;
   overflow: hidden;
 }
 
 .statusChip[data-on='true'] {
-  background: color-mix(in srgb, var(--go-success) 10%, var(--go-surface));
   color: var(--go-success);
-  border-color: color-mix(in srgb, var(--go-success) 38%, var(--go-border));
 }
 
 .statusDot {
@@ -159,7 +163,7 @@
   background: none;
   color: var(--go-muted);
   font: inherit;
-  font-size: 13px;
+  font-size: var(--go-fs-sm);
   line-height: 1.4;
   white-space: nowrap;
   cursor: pointer;
@@ -192,7 +196,7 @@
 
 .tab:focus-visible { outline: var(--go-focus-width) solid var(--go-accent); outline-offset: 2px; }
 
-.statusNote { margin: 24px 0 0; color: var(--go-muted); font-size: 12.5px; line-height: 1.6; }
+.statusNote { margin: 24px 0 0; color: var(--go-muted); font-size: var(--go-fs-xs); line-height: 1.6; }
 
 .body { min-height: 260px; animation: pageIn 160ms ease; }
 
@@ -216,8 +220,8 @@
   background: var(--go-surface);
 }
 
-.crashTitle { margin: 0; font-size: 14px; line-height: 1.5; font-weight: 600; color: var(--go-text); }
-.crashHint { margin: 0 0 4px; color: var(--go-muted); font-size: 12px; line-height: 1.6; }
+.crashTitle { margin: 0; font-size: var(--go-fs-md); line-height: 1.5; font-weight: 600; color: var(--go-text); }
+.crashHint { margin: 0 0 4px; color: var(--go-muted); font-size: var(--go-fs-xs); line-height: 1.6; }
 
 /* The staged draft belongs to the whole page, not to the tab that made it, so the
    bar stays pinned to the scrollport while any tab's edits are unsaved. */
@@ -239,13 +243,13 @@
 }
 
 .saveNote { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
-.saveFailed { margin: 0; color: var(--go-danger); font-size: 12px; line-height: 1.5; }
-.saveReadOnly { margin: 0; color: var(--go-muted); font-size: 11.5px; line-height: 1.5; }
+.saveFailed { margin: 0; color: var(--go-danger); font-size: var(--go-fs-xs); line-height: 1.5; }
+.saveReadOnly { margin: 0; color: var(--go-muted); font-size: var(--go-fs-xs); line-height: 1.5; }
 .saveActions { display: flex; align-items: center; gap: 8px; margin-left: auto; }
 
-@media (max-width: 720px) {
+@container (max-width: 720px) {
   .head { flex-wrap: wrap; gap: 10px; }
-  .title { font-size: 24px; }
+  .title { font-size: var(--go-fs-xl); }
   .headActions { padding-top: 0; }
   .statusChip { max-width: 100%; }
 }

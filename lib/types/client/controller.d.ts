@@ -2,7 +2,7 @@ import type { Context as ClientContext } from '@deepseek-ai/cordis';
 import type { RemoteResult } from '@deepseek-ai/dsh-typert-protocol';
 import { type SnapshotStore } from '@deepseek-ai/dsh-client-store';
 import type { ConfigForm } from '@deepseek-ai/dsh-client-ui-settings/client';
-import { type ModelSource, type OpencodeGoTheme, type GoPlan, type OpencodeGoSettings, type OpencodeGoModelLimits, type GoAccount, type GoModel, type GoModelCatalog, type GoUsage, type AccountCommand, type SettingsWriteResult } from '../contracts.ts';
+import { type ModelSource, type OpencodeGoTheme, type GoPlan, type OpencodeGoSettings, type OpencodeGoModelLimits, type GoAccount, type GoModel, type GoModelCatalog, type GoUsage, type AccountCommand, type SettingsWriteResult, type SubagentPoolStatus } from '../contracts.ts';
 export type { OpencodeGoSettings, OpencodeGoModelLimit, OpencodeGoModelLimits } from '../contracts.ts';
 export declare const OPENCODE_GO_NS = "llm-opencode-go";
 /**
@@ -101,11 +101,17 @@ export interface GoAccountsState {
     entries: readonly GoAccountView[];
     activeRef: string;
     autoSwitch: boolean;
+    autoAssignSubagents: boolean;
+    excludeDefaultFromSubagentPool: boolean;
+    subagentPool?: SubagentPoolStatus;
     busy: boolean;
     blocked: boolean;
     refreshing: boolean;
     failure?: 'write' | 'cleanup' | 'remove' | 'read';
 }
+export declare function subagentPoolBlocker(state: GoAccountsState, writable: boolean): "subagentPoolPending" | "subagentPoolReadOnly" | "subagentPoolNeedsAccounts" | undefined;
+export declare function subagentPoolProblem(state: GoAccountsState, writable: boolean): "subagentPoolPending" | "subagentPoolReadOnly" | "subagentPoolNeedsAccounts" | "subagentPoolNeedsSelection" | undefined;
+export declare function subagentPoolCooling(state: GoAccountsState): boolean;
 export interface GoAccountsActions {
     loadAccounts: () => void;
     addAccount: (name: string, key: string, plan?: GoPlan) => Promise<boolean>;
@@ -115,6 +121,9 @@ export interface GoAccountsActions {
     removeAccount: (ref: string) => Promise<boolean>;
     selectAccount: (ref: string) => Promise<boolean>;
     setAutoSwitch: (next: boolean) => Promise<boolean>;
+    setAutoAssignSubagents?: (next: boolean) => Promise<boolean>;
+    setExcludeDefaultFromSubagentPool?: (next: boolean) => Promise<boolean>;
+    setSubagentPoolParticipation?: (ref: string, next: boolean) => Promise<boolean>;
     replaceAccountKey: (ref: string, key: string) => Promise<boolean>;
     /** Move one account to a new position; the first row becomes the preferred account. */
     moveAccount: (ref: string, toIndex: number) => Promise<boolean>;
@@ -180,6 +189,7 @@ export declare class OpencodeGoSectionController {
     private readonly readModels;
     private readonly readUsage;
     private readonly executeAccountCommand;
+    private readonly readSubagentPool;
     private readonly drafts;
     private readonly store;
     private readonly unsubscribe;
@@ -201,9 +211,13 @@ export declare class OpencodeGoSectionController {
     private accountEpoch;
     private accountsIdentity;
     private accountsLoaded;
+    private poolRequest;
+    private poolIdentity;
+    private poolStatus;
+    private poolRetry;
     private disposed;
     private addition;
-    constructor(scope: ConfigForm<OpencodeGoSettings>, ctx: ClientContext, readModels?: () => Promise<RemoteResult<GoModelCatalog>>, readUsage?: (ref: string) => Promise<GoUsage>, executeAccountCommand?: ExecuteAccountCommand);
+    constructor(scope: ConfigForm<OpencodeGoSettings>, ctx: ClientContext, readModels?: () => Promise<RemoteResult<GoModelCatalog>>, readUsage?: (ref: string) => Promise<GoUsage>, executeAccountCommand?: ExecuteAccountCommand, readSubagentPool?: () => Promise<RemoteResult<SubagentPoolStatus> | undefined>);
     dispose(): void;
     private publish;
     private blocked;
@@ -253,7 +267,11 @@ export declare class OpencodeGoSectionController {
     accountState(): GoAccountsState;
     syncAccounts(): void;
     refreshCredential(ref: string): void;
+    /** Re-read the subagent pool once the remote account service mounts after initial load. */
+    notifySubagentPoolAvailable(): void;
     refreshAccounts(): Promise<void>;
+    private cancelPoolRetry;
+    private refreshSubagentPool;
     /** Mark every account row as unreadable with the Host's own diagnostic. */
     private markUnreadable;
     accountActions(): GoAccountsActions;

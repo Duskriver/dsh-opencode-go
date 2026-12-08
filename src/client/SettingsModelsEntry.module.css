@@ -39,6 +39,8 @@
   font-weight: 600;
 }
 .hint {
+  /* This row lives in the Host's own provider card, outside the plugin's
+     themeStyle() root, so it cannot read the --go-fs-* tokens. */
   font-size: 12px;
   opacity: .72;
 }

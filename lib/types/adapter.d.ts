@@ -7,8 +7,10 @@ import { type OpencodeGoConfig } from './config.ts';
 import { type CompatibleImageRequestTarget } from './conversion.ts';
 import { ProxyTransport } from './transport.ts';
 import { OpencodeGoCatalog } from './catalog.ts';
+import { type GoSessionRoute } from './accounts.ts';
 import { FreeBunTransport } from './free-transport.ts';
 import { FreeChannelState } from './free-channel.ts';
+import { GoAccountHealth } from './go-account-health.ts';
 /**
  * Whether the Free route may reuse saved Go credentials. A saved key is bound
  * to the endpoint it was configured for: the official platform gateway over
@@ -73,6 +75,8 @@ export interface OpencodeGoRequestSnapshot {
     provider: Provider;
     sessionId: string;
     apiKey?: string;
+    checkApiKey?: (key: string) => void;
+    beforeSend?: () => void;
 }
 /** Shares the adapter's transport without owning its lifetime or retrying accounts. */
 export declare class OpencodeGoRequestExecutor {
@@ -97,6 +101,7 @@ export interface GoAccountSettlement {
     generation: number;
     sessionId?: string;
     sessionRevision?: number;
+    credentialVersion?: number;
     config: OpencodeGoConfig;
     ref: string;
     notice?: GoAccountSwitch;
@@ -136,10 +141,10 @@ export interface OpencodeGoAdapterOptions extends OpencodeGoRequestExecutorOptio
     onBadgeStale?: () => void;
     /** Host account-state version for actual requests, captured before asynchronous model discovery. */
     accountGeneration?: () => number;
-    sessionAccount?: (sessionId: string, config: OpencodeGoConfig) => {
-        ref: string;
-        revision: number;
-    };
+    goAccountHealth?: GoAccountHealth;
+    sessionAccount?: (sessionId: string, config: OpencodeGoConfig, options: GenerateOptions) => GoSessionRoute;
+    isSessionCurrent?: (sessionId: string, revision: number) => boolean;
+    canSettleSession?: (sessionId: string, options: GenerateOptions) => boolean;
     /** Shared by both adapters so account settlement ordering spans both routes. */
     nextCallSequence?: () => number;
     /** One outcome for both the displayed notice and the persisted selection. */
@@ -171,14 +176,7 @@ export declare class OpencodeGoAdapter extends LlmAdapter {
     private readonly requestExecutor;
     private readonly freeTransport;
     private readonly freeChannel;
-    /** Per-reference rejection deadlines, isolated by the gateway that rejected it. */
-    private readonly rejectedKeys;
-    /**
-     * Reference updates invalidate rejections from attempts using an older key.
-     * Values are globally monotonic epochs, so pruning never reuses a version.
-     */
-    private readonly credentialVersions;
-    private credentialEpoch;
+    private readonly accountHealth;
     /** Monotonic sequence of the latest request this adapter started. */
     private callSeq;
     /** Pending reload for the next tariff-window flip; unref'd, so it never holds the Host open. */
@@ -258,21 +256,10 @@ export declare class OpencodeGoAdapter extends LlmAdapter {
     stream(options: GenerateOptions): AsyncIterable<StreamChunk>;
     private streamWithSnapshot;
     private dispatch;
-    private streamAccounts;
-    /** Resolve Free keys only when selecting an account or retrying a failed attempt. */
-    private accountCandidates;
-    /** Drop expired rejections so the maps stay bounded by the recent window. */
-    private pruneRejectedKeys;
-    private rememberRejectedKey;
-    /** A stored change to a reference outranks the gateway's last rejection of it. */
-    forgetRejectedKey(ref: string): void;
-    /**
-     * Keep the version map bounded: account rosters are at most MAX_ACCOUNTS, so
-     * only references that are not current accounts can push it over the cap.
-     * Those are evicted first; the roster entries are kept. A pruned entry reads
-     * as version 0 (unchanged), which cannot falsely match an attempt that saw a
-     * real epoch (>= 1); requests started before a reference's first change keep
-     * their 0 and are only reachable in the artificial overflow/rename window.
-     */
-    private pruneCredentialVersions;
+    private streamGoAccounts;
+    /** Free keeps its own saved-key and public fallback policy. */
+    private streamFreeAccounts;
+    private freeAccountCandidates;
+    /** A stored change outranks the gateway's last rejection of this reference. */
+    forgetRejectedKey(ref: string, credentialChanged?: boolean): void;
 }

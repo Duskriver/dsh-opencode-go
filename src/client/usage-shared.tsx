@@ -35,6 +35,7 @@ export interface QuotaSurfaceSharedProps {
   /** Optional so an embedded/test render can omit the dashboard. */
   readAnalytics?: (query: AnalyticsQuery, signal?: AbortSignal) => Promise<AnalyticsReport>
   exportAnalytics?: (query: AnalyticsQuery, signal?: AbortSignal) => Promise<AnalyticsExport>
+  analyticsReady?: SnapshotStore<boolean>
   t: (key: string, params?: Record<string, unknown>) => string
   getLocale?: () => string
   credentialChanges?: SnapshotStore<number>
@@ -47,7 +48,7 @@ export interface QuotaSurfaceSharedProps {
    * tests) keep the self-contained dialog. Returns whether navigation happened,
    * so a page withdrawn since the face was built still opens the dialog.
    */
-  openUsagePage?: () => boolean
+  openUsagePage?: (accountRef?: string) => boolean
   /** Batch credential-state reader; omitted embedded faces keep their old usage-only behaviour. */
   describeCredentials?: SidebarCredentialReader
   /** Bring the reader to Settings → OpenCode Go; false means navigation was unavailable. */
@@ -206,6 +207,26 @@ export function panelDateTime(value: string | number, locale?: string): string {
   })
 }
 
+/**
+ * The footer timestamp in a 320px popover only has room for the clock. The full
+ * date stays available through the title tooltip, so the minutes never truncate.
+ */
+export function panelClock(value: string | number, locale?: string): string {
+  return formatDateTime(value, locale, { hour: '2-digit', minute: '2-digit' })
+}
+
+/** Compact countdown for a quota reset, matching the overview's own wording. */
+export function resetCountdown(resetsAt: string, t: (key: string, params?: Record<string, unknown>) => string): string {
+  const remaining = Date.parse(resetsAt) - Date.now()
+  if (!Number.isFinite(remaining)) return t('usageResetUnknown')
+  if (remaining <= 0) return t('usageResetDue')
+  const minutes = Math.max(1, Math.round(remaining / 60_000))
+  if (minutes < 60) return t('usageResetMinutes', { minutes })
+  const hours = Math.round(minutes / 60)
+  if (hours < 24) return t('usageResetHours', { hours })
+  return t('usageResetDays', { days: Math.round(hours / 24) })
+}
+
 /** Clamp quota percentage into [0, 100] for SVG arcs and progress elements. */
 export function clampPercent(value: number): number {
   return Math.min(100, Math.max(0, value))
@@ -215,6 +236,18 @@ export function clampPercent(value: number): number {
 export function windowTone(window: UsageWindow): 'normal' | 'high' | 'limited' {
   if (window.status === 'rate-limited' || window.percent >= 100) return 'limited'
   return window.percent >= 80 ? 'high' : 'normal'
+}
+
+/** The most severe tone across every visible window, for one status dot. */
+export function worstTone(...windows: (UsageWindow | undefined)[]): 'normal' | 'high' | 'limited' {
+  let worst = 0
+  for (const window of windows) {
+    if (window === undefined) continue
+    const tone = windowTone(window)
+    const rank = tone === 'limited' ? 2 : tone === 'high' ? 1 : 0
+    if (rank > worst) worst = rank
+  }
+  return worst === 2 ? 'limited' : worst === 1 ? 'high' : 'normal'
 }
 
 /** Bars turn amber near the limit and red once the window is exhausted. */

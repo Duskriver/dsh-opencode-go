@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { createSnapshotStore } from '@deepseek-ai/dsh-client-store'
 import type { AnalyticsQuery, AnalyticsReport, GoUsage } from '../src/contracts.ts'
 import { AnalyticsDialog, historyMoney, historyNumber, type AnalyticsDialogProps } from '../src/client/AnalyticsDialog.tsx'
 import { en, GO_THEME_TOKENS, zh } from '../src/client/presentation.ts'
@@ -20,6 +21,18 @@ function failure(reason: string, retainPrevious = false, source = 'fixture-ident
 }
 
 describe('official history dashboard', () => {
+  it('loads an already open dialog when the analytics remote becomes available', async () => {
+    const analyticsReady = createSnapshotStore(false)
+    const p = props({ analyticsReady })
+    render(<AnalyticsDialog {...p} />)
+    expect(screen.getByText(en.analyticsUnavailable)).toBeTruthy()
+    expect(p.readAnalytics).not.toHaveBeenCalled()
+    await act(async () => { analyticsReady.set(true) })
+    await screen.findAllByText('deepseek-v4.1-flash')
+    expect(screen.queryByText(en.analyticsUnavailable)).toBeNull()
+    expect(p.readAnalytics).toHaveBeenCalledExactlyOnceWith({ accountRef: 'ACCOUNT_A', range: '30d' }, expect.any(AbortSignal))
+  })
+
   it('shows exact totals, correct currency units, cache hit input denominator and official scope', async () => {
     const p = props(); render(<AnalyticsDialog {...p} />)
     await screen.findAllByText('deepseek-v4.1-flash')

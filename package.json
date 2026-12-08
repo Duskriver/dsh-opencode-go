@@ -1,6 +1,6 @@
 {
   "name": "dsh-opencode-go",
-  "version": "0.5.6",
+  "version": "0.6.0",
   "description": "OpenCode Go model provider and settings UI for DeepSeek Harness",
   "icon": "assets/icon.png",
   "type": "module",
@@ -115,6 +115,7 @@
   },
   "peerDependencies": {
     "@deepseek-ai/cordis": "^4.0.5",
+    "@deepseek-ai/dsh-agent": ">=0.2.1-rc.5",
     "@deepseek-ai/dsh-api-gateway": ">=0.2.1-rc.5",
     "@deepseek-ai/dsh-api-remotes": ">=0.2.1-rc.5",
     "@deepseek-ai/dsh-api-settings-controller": ">=0.2.1-rc.5",
@@ -131,6 +132,7 @@
     "@deepseek-ai/dsh-fs": ">=0.2.1-rc.5",
     "@deepseek-ai/dsh-launch-environment": ">=0.2.1-rc.5",
     "@deepseek-ai/dsh-llm": ">=0.2.1-rc.5",
+    "@deepseek-ai/dsh-session-projection": ">=0.2.1-rc.5",
     "@deepseek-ai/dsh-settings": ">=0.2.1-rc.5",
     "@deepseek-ai/dsh-timeout": ">=0.2.1-rc.5",
     "@deepseek-ai/dsh-typert-protocol": ">=0.2.1-rc.5",
@@ -228,6 +230,12 @@
     "zustand": "~4.4.7"
   },
   "peerDependenciesMeta": {
+    "@deepseek-ai/dsh-agent": {
+      "optional": true
+    },
+    "@deepseek-ai/dsh-session-projection": {
+      "optional": true
+    },
     "@deepseek-ai/dsh-api-remotes": {
       "optional": true
     },

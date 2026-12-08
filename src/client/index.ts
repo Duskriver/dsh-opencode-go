@@ -101,7 +101,12 @@ export function apply(ctx: ClientContext): void {
 }
 
 function mountSettings(ctx: ClientContext, scope: ConfigForm<OpencodeGoSettings>, modelsReady: Promise<unknown>): void {
-  const executeAccountCommand = accountCommands(ctx)
+  let readSubagentPool: ClientContext['remote']['opencodeGoAccounts']['readSubagentPool'] | undefined
+  let onPoolReaderReady: (() => void) | undefined
+  const executeAccountCommand = accountCommands(ctx, read => {
+    readSubagentPool = read
+    if (read) onPoolReaderReady?.()
+  })
   const endpointKey = (): string => {
     const value = scope.getSnapshot().value
     return JSON.stringify([value?.baseURL ?? '', value?.freeBaseURL ?? '', value?.proxyURL ?? ''])
@@ -114,14 +119,17 @@ function mountSettings(ctx: ClientContext, scope: ConfigForm<OpencodeGoSettings>
   let layout: GoLayoutService | undefined
   ctx.inject(['layout'], child => { layout = (child as unknown as { layout: GoLayoutService }).layout })
   ctx.effect(() => () => { layout = undefined }, 'llm-opencode-go: layout release')
-  const openPage = (tab: PageTab = 'overview'): void => {
-    setPageTab(tab)
+  const openPage = (tab: PageTab = 'overview', accountRef?: string): boolean => {
+    if (layout === undefined) return false
     try {
-      layout?.selectPanel(PAGE_PANEL_ID)
+      layout.selectPanel(PAGE_PANEL_ID)
     } catch {
       // The host rejects ids that are not registered yet (for example while the
-      // page's slot is still declaring). The tab choice is kept for the next open.
+      // page's slot is still declaring). Let the entry point open its dialog.
+      return false
     }
+    setPageTab(tab, accountRef)
+    return true
   }
   let readAccount: ((ref: string) => Promise<GoUsage>) | undefined
   ctx.inject(['remote.opencodeGoUsage'], ready => {
@@ -162,7 +170,12 @@ function mountSettings(ctx: ClientContext, scope: ConfigForm<OpencodeGoSettings>
     // of reaching for a context that never injected it.
     if (readAccount === undefined) throw new Error('OpenCode Go account usage is unavailable in this session')
     return readAccount(ref)
-  }, executeAccountCommand)
+  }, executeAccountCommand, async () => {
+    await modelsReady
+    return readSubagentPool?.()
+  })
+  onPoolReaderReady = () => { controller.notifySubagentPoolAvailable() }
+  if (readSubagentPool) controller.notifySubagentPoolAvailable()
   ctx.effect(() => () => controller.dispose())
   const t = ctx.locale.bind(NS) as OpencodeGoSectionInjected['t']
   const localeOf = (): string => ctx.locale.getLocale().active
@@ -254,7 +267,8 @@ function createPageReaders(
   ctx: ClientContext,
   endpointKey?: () => string,
 ): { readers: PageReaders; usageStore: () => SharedUsageStore | undefined } {
-  const readers: PageReaders = {}
+  const analyticsReady = createSnapshotStore(false)
+  const readers: PageReaders = { analyticsReady }
   let sharedUsage: SharedUsageStore | undefined
   ctx.inject(['remote.opencodeGoUsage'], usageScope => {
     const remote = (usageScope as ClientContext).remote
@@ -285,6 +299,12 @@ function createPageReaders(
         if (!result.ok) throw result.error
         return result.value
       }
+      analyticsReady.set(true)
+      analyticsScope.effect(() => () => {
+        readers.readAnalytics = undefined
+        readers.exportAnalytics = undefined
+        analyticsReady.set(false)
+      })
     })
   })
   return { readers, usageStore: () => sharedUsage }
@@ -448,7 +468,9 @@ function registerModelLabel(
   }, 'llm-opencode-go: model label opt-in')
 }
 
-export function accountCommands(ctx: Context): ExecuteAccountCommand {
+export function accountCommands(ctx: Context,
+  poolReader?: (read: ClientContext['remote']['opencodeGoAccounts']['readSubagentPool'] | undefined) => void,
+): ExecuteAccountCommand {
   const unavailable: ExecuteAccountCommand = async () => 'unknown'
   let execute = unavailable
   ctx.inject(['remote.opencodeGoAccounts'], ready => {
@@ -458,7 +480,13 @@ export function accountCommands(ctx: Context): ExecuteAccountCommand {
         return result.ok ? result.value : 'unknown'
       }
       execute = connected
-      return () => { if (execute === connected) execute = unavailable }
+      const remote = ready.remote.opencodeGoAccounts
+      poolReader?.(typeof remote.readSubagentPool === 'function' ? () => remote.readSubagentPool() : undefined)
+      return () => {
+        if (execute !== connected) return
+        execute = unavailable
+        poolReader?.(undefined)
+      }
     })
   })
   return command => execute(command)
@@ -469,7 +497,7 @@ export function accountCommands(ctx: Context): ExecuteAccountCommand {
  * @param settings - the profile ConfigForm backing every account surface.
  * @param selectAccount - optional selection handler for hosts embedding the indicator.
  * @param readers - shared usage/analytics readers (page and pill share one set).
- * @param openPage - open the console page, or undefined on hosts without it.
+ * @param openPage - open the console page and report whether the host accepted it.
  * @param canOpenPage - whether the opt-in console page is registered right now;
  * read at click time so withdrawing the entry restores the in-place dialog.
  * @param readModels - model catalog reader for the pill's active-model estimate.
@@ -483,7 +511,7 @@ export function registerUsagePill(
   settings: ConfigForm<OpencodeGoSettings>,
   selectAccount?: (ref: string) => Promise<boolean>,
   readers?: PageReaders,
-  openPage?: (tab?: PageTab) => void,
+  openPage?: (tab?: PageTab, accountRef?: string) => void | boolean,
   canOpenPage: () => boolean = () => false,
   readModels?: () => Promise<GoModelCatalog>,
   catalog?: SharedModelCatalog,
@@ -612,7 +640,11 @@ export function registerUsagePill(
       if (!result.ok) throw result.error
       return result.value
     }
-    const readAccountUsage = readers?.readAccountUsage ?? fallbackAccountUsage
+    // Resolve the reader at call time: the sidebar footer mounts before the
+    // analytics remote finishes injecting, so a captured fallback would keep its
+    // dialog permanently broken even after the real reader is available.
+    const readAccountUsage = (ref: string, force?: boolean): Promise<GoUsage> =>
+      (readers?.readAccountUsage ?? fallbackAccountUsage)(ref, force)
     const unavailableAnalytics = async (): Promise<AnalyticsReport> => {
       throw Object.assign(new Error('OpenCode Go analytics is unavailable in this session'), {
         code: 'opencode-go/analytics-unavailable', details: { reason: 'unavailable', retryable: false },
@@ -630,19 +662,19 @@ export function registerUsagePill(
         if (!snapshot.writable || !accountsOf(snapshot.value ?? {}).some(account => account.apiKeyEnv === ref)) return false
         return selectAccount ? selectAccount(ref).catch(() => false) : false
       },
-      readUsage: readers?.readUsage ?? fallbackUsage,
+      readUsage: (force?: boolean) => (readers?.readUsage ?? fallbackUsage)(force),
       readAccountUsage,
       ...(readModels ? { readModels } : {}),
       ...(catalog ? { catalog } : {}),
-      readAnalytics: readers?.readAnalytics ?? unavailableAnalytics,
-      exportAnalytics: readers?.exportAnalytics ?? unavailableExport,
+      readAnalytics: (query, signal) => (readers?.readAnalytics ?? unavailableAnalytics)(query, signal),
+      exportAnalytics: (query, signal) => (readers?.exportAnalytics ?? unavailableExport)(query, signal),
+      analyticsReady: readers?.analyticsReady,
       // The page may have been withdrawn since this face was built: report the
       // miss so the pill falls back to its own dialog instead of doing nothing.
       ...(openPage ? {
-        openUsagePage: (): boolean => {
+        openUsagePage: (accountRef?: string): boolean => {
           if (!canOpenPage()) return false
-          openPage('usage')
-          return true
+          return openPage('usage', accountRef) === true
         },
       } : {}),
       getLocale: () => ready.locale.getLocale().active,

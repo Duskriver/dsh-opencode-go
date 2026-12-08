@@ -212,9 +212,9 @@ describe("settings page and typed capacity editing", () => {
       expect(within(panel).getByRole('button', { name: en.usageDisplayHint })).toBeTruthy()
       expect(within(panel).getByRole('button', { name: en.showSidebarQuotaHint })).toBeTruthy()
       expect(en.showSidebarQuotaHint).toContain('dragged by its header')
-      expect(en.showSidebarQuotaHint).toContain('compact floating pill')
+      expect(en.showSidebarQuotaHint).toContain('resized from either edge')
       expect(zh.showSidebarQuotaHint).toContain('标题栏')
-      expect(zh.showSidebarQuotaHint).toContain('悬浮胶囊')
+      expect(zh.showSidebarQuotaHint).toContain('调宽')
       expect(within(panel).getByRole('button', { name: en.showModelMultiplierHint })).toBeTruthy()
       expect(panel.textContent).toContain(en.usagePillBorderSummary)
       expect(panel.textContent).toContain(en.showSidebarQuotaSummary)
@@ -358,7 +358,7 @@ describe("settings page and typed capacity editing", () => {
       renderSection(stateOf({ freeEnabled: field('true', { overridden: true }) }), reading, { foldedModels: true })
       const free = screen.getByRole<HTMLButtonElement>('switch', { name: en.freeEnabledLabel })
       expect(free.getAttribute('aria-checked')).toBe('true')
-      expect(free.title).toBe(en.freeEnabledSummary)
+      expect(free.title).toBe('')
       expect(screen.getByText(en.freeEnabledSummary)).toBeTruthy()
       expect(screen.getByRole('button', { name: en.freeEnabledHint })).toBeTruthy()
       fireEvent.click(free)
@@ -385,8 +385,9 @@ describe("settings page and typed capacity editing", () => {
       const control = within(overview).getByRole<HTMLButtonElement>('switch', { name: en.sidebarEntryLabel })
       expect(heading.compareDocumentPosition(control) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
       expect(control.getAttribute('aria-checked')).toBe('true')
-      // Sidebar entry uses an L2 inline subtitle with no redundant `?` mark.
-      expect(control.title).toBe(en.sidebarEntrySummary)
+      // Sidebar entry uses an L2 inline subtitle with no redundant `?` mark or
+      // duplicate title on the switch.
+      expect(control.title).toBe('')
       expect(overview.textContent).toContain(en.sidebarEntrySummary)
       expect(within(control.closest('section') as HTMLElement).queryByRole('button')).toBeNull()
 
@@ -574,8 +575,8 @@ describe("settings page and typed capacity editing", () => {
 
       const control = screen.getByRole('switch', { name: en.enabledLabel })
       expect(control.getAttribute('aria-checked')).toBe('true')
-      // The sentence is the switch's description, not a paragraph under it.
-      expect(control.getAttribute('title')).toBe(en.enabledHint)
+      // The sentence stays a visible subtitle; the switch carries no duplicate title.
+      expect(control.getAttribute('title')).toBeNull()
 
       // The toggle writes on the click: no save gesture stands between the user
       // and the route leaving the pickers.
@@ -589,7 +590,7 @@ describe("settings page and typed capacity editing", () => {
 
       const control = screen.getByRole('switch', { name: en.enabledLabel })
       expect(control.getAttribute('aria-checked')).toBe('false')
-      expect(control.getAttribute('title')).toBe(en.enabledOff)
+      expect(control.getAttribute('title')).toBeNull()
     })
 
     it('locks the switch with the same read-only document that locks the form', () => {
@@ -771,7 +772,7 @@ describe("settings page and typed capacity editing", () => {
       expect(screen.queryByRole('button', { name: en.save })).toBeNull()
     })
 
-    it('commits a capacity after 700ms of idle typing', () => {
+    it('waits for blur or Enter instead of committing a paused keystroke', () => {
       vi.useFakeTimers()
       try {
         const edits = actions()
@@ -781,9 +782,9 @@ describe("settings page and typed capacity editing", () => {
         }), edits)
         const input = screen.getByLabelText<HTMLInputElement>(t('limitsContextLabel', { name: 'Model' }))
         fireEvent.change(input, { target: { value: '250000' } })
-        act(() => { vi.advanceTimersByTime(699) })
+        act(() => { vi.advanceTimersByTime(5000) })
         expect(edits.editModelLimits).not.toHaveBeenCalled()
-        act(() => { vi.advanceTimersByTime(1) })
+        fireEvent.keyDown(input, { key: 'Enter' })
         expect(edits.editModelLimits).toHaveBeenCalledExactlyOnceWith({ m: { contextWindow: 250000 } })
       } finally { vi.useRealTimers() }
     })
@@ -1191,7 +1192,7 @@ describe("settings page and typed capacity editing", () => {
     it('shows the provider switch subtitle inline without a redundant question mark', () => {
       renderSection(stateOf(), {}, { foldedModels: true })
       const toggle = screen.getByRole('switch', { name: en.enabledLabel })
-      expect(toggle.getAttribute('title')).toBe(en.enabledHint)
+      expect(toggle.getAttribute('title')).toBeNull()
       expect(screen.getByText(en.enabledHint)).toBeTruthy()
       expect(within(toggle.closest('section') as HTMLElement).queryByRole('button')).toBeNull()
     })
@@ -1753,10 +1754,8 @@ describe("installed Host localization", () => {
     fireEvent.click(screen.getByRole('button', { name: `${copy.usageTitle}: ${copy.usageRollingShort} 0% · ${copy.usageWeekShort} 10% · ${copy.accountDefault}` }))
     expect(screen.getByRole('dialog', { name: copy.usageTitle })).toBeTruthy()
     expect(screen.getByRole('progressbar', { name: copy.usage_monthly })).toBeTruthy()
-    // Panel timestamps stop at minutes: seconds only add noise at this size.
-    expect(screen.getAllByText(`${copy.usageResets} ${new Date(windowUsage.resetsAt).toLocaleString(active, {
-      year: 'numeric', month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit',
-    })}`)).toHaveLength(3)
+    // The window row shows a relative countdown; the exact time stays in the title.
+    expect(screen.getAllByTitle(new RegExp(`^${copy.usageResets} `))).toHaveLength(3)
   })
 
   it('honors an explicit Host English preference over a Chinese browser', async () => {
@@ -1788,9 +1787,7 @@ describe("installed Host localization", () => {
     await act(async () => { fireEvent.click(document.getElementById('opencode-go-tab-models') as HTMLElement) })
     expectCopy('en')
     expect(screen.getByRole('dialog', { name: en.usageTitle })).toBeTruthy()
-    expect(screen.getAllByText(`${en.usageResets} ${new Date(windowUsage.resetsAt).toLocaleString('en', {
-      year: 'numeric', month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit',
-    })}`)).toHaveLength(3)
+    expect(screen.getAllByTitle(new RegExp(`^${en.usageResets} `))).toHaveLength(3)
     expect(host.set).toHaveBeenCalledExactlyOnceWith('preference', 'en')
     expect(readModels).toHaveBeenCalledTimes(1)
     expect(readUsage).toHaveBeenCalledTimes(1)
@@ -2282,13 +2279,14 @@ describe('typed ConfigForm immediate writes and advanced drafts', () => {
 })
 
 describe('client registration and remote lifecycle', () => {
-  function clientHarness({ guardAccountNamespace = false } = {}) {
+  function clientHarness({ guardAccountNamespace = false, deferAnalytics = false } = {}) {
     const settings = createConfigForm<OpencodeGoSettings>({})
     const effects: unknown[] = []
     const listeners = new Set<(ref: string) => void>()
     const slotsRegister = vi.fn(() => () => {})
     const slotsInject = vi.fn((_slot: string, install: () => void) => install())
     const localeRegister = vi.fn(() => () => {})
+    const deferredAnalytics: Array<() => void> = []
     const analyticsRead = vi.fn(async (query: AnalyticsQuery, _signal?: AbortSignal) => ({ ok: true, value: createAnalyticsReport(query) }))
     const analyticsExport = vi.fn(async (_query: AnalyticsQuery, _signal?: AbortSignal) => ({ ok: true, value: { filename: 'usage.csv', csv: 'date,requests\n2026-11-05,12\n' } }))
     const configForms = { get: vi.fn(() => settings.form) }
@@ -2299,6 +2297,12 @@ describe('client registration and remote lifecycle', () => {
         serviceRequests.push([...services])
         if (!services.every(path => path.split('.').reduce<unknown>((value, key) =>
           value && typeof value === 'object' ? (value as Record<string, unknown>)[key] : undefined, ctx))) return
+        // The real host may bind the analytics remote after the sidebar footer
+        // has already mounted; keep the install pending so tests can model that.
+        if (deferAnalytics && services.includes('remote.opencodeGoAnalytics')) {
+          deferredAnalytics.push(() => install(ctx))
+          return
+        }
         if (!guardAccountNamespace || services.includes('remote.opencodeGoAccounts')) {
           install(ctx)
           return
@@ -2326,7 +2330,7 @@ describe('client registration and remote lifecycle', () => {
       },
       slots: { inject: slotsInject, register: slotsRegister },
     }
-    return { ctx, settings, slotsRegister, slotsInject, localeRegister, configForms, analyticsRead, analyticsExport, listeners, serviceRequests,
+    return { ctx, settings, slotsRegister, slotsInject, localeRegister, configForms, analyticsRead, analyticsExport, listeners, serviceRequests, deferredAnalytics,
       dispose: async () => { for (const effect of effects.splice(0).reverse()) { const dispose = await effect; if (typeof dispose === 'function') dispose() } },
     }
   }
@@ -2449,13 +2453,17 @@ describe('client registration and remote lifecycle', () => {
     let connect!: (ready: unknown) => void
     let disconnect!: () => void
     const execute = vi.fn(async () => ({ ok: true, value: 'applied' }))
-    const command = accountCommands({ inject: (_services: unknown, install: typeof connect) => { connect = install } } as never)
+    const read = vi.fn(async () => ({ ok: true, value: { accounts: [], eligibleRefs: [], configuredCount: 0, ready: false } }))
+    const poolConnection = vi.fn()
+    const command = accountCommands({ inject: (_services: unknown, install: typeof connect) => { connect = install } } as never, poolConnection)
     await expect(command({ kind: 'auto-switch', value: true })).resolves.toBe('unknown')
-    connect({ remote: { opencodeGoAccounts: { execute } }, effect: (install: () => () => void) => { disconnect = install() } })
+    connect({ remote: { opencodeGoAccounts: { execute, readSubagentPool: read } }, effect: (install: () => () => void) => { disconnect = install() } })
     await expect(command({ kind: 'auto-switch', value: true })).resolves.toBe('applied')
+    await expect(poolConnection.mock.lastCall?.[0]()).resolves.toMatchObject({ ok: true, value: { ready: false } })
     disconnect()
     await expect(command({ kind: 'auto-switch', value: false })).resolves.toBe('unknown')
     expect(execute).toHaveBeenCalledExactlyOnceWith({ kind: 'auto-switch', value: true })
+    expect(poolConnection).toHaveBeenLastCalledWith(undefined)
   })
   it('registers the conversation pill without falling back to profile writes and filters credential invalidations', async () => {
     const harness = clientHarness()
@@ -2538,6 +2546,32 @@ describe('client registration and remote lifecycle', () => {
     view.unmount()
     await harness.dispose()
     expect(harness.listeners.size).toBe(0)
+  })
+
+  it('reads analytics through a remote bound after the sidebar surface mounted', async () => {
+    const harness = clientHarness({ deferAnalytics: true })
+    harness.settings.publish({ value: { showSidebarQuota: true, apiKeyEnv: 'ACCOUNT_A', accounts: [
+      { id: 'a', name: 'Primary', apiKeyEnv: 'ACCOUNT_A' },
+    ] } })
+    const window = { status: 'ok', percent: 12, resetsAt: '2026-12-01T00:00:00Z' }
+    Object.assign(harness.ctx.remote, { opencodeGoUsage: {
+      read: vi.fn(async () => ({ ok: true, value: { rolling: window, weekly: window, monthly: window } })),
+      readAccount: vi.fn(async () => ({ ok: true, value: { rolling: window, weekly: window, monthly: window } })),
+    } })
+    apply(harness.ctx as never)
+    const registrations = harness.slotsRegister.mock.calls as unknown as Array<[
+      { id: string; inject: () => Omit<SidebarQuotaProps, 'wide'> }, unknown,
+    ]>
+    const props = registrations.find(([entry]) => entry.id === 'opencode-go-sidebar-quota')![0].inject()
+    const query = { accountRef: 'ACCOUNT_A', range: '30d' as const }
+    // Before the remote binds, the surface reports it is unavailable...
+    await expect(props.readAnalytics!(query)).rejects.toThrow()
+    expect(harness.analyticsRead).not.toHaveBeenCalled()
+    // ...but the same captured props must pick up the real reader once it arrives.
+    for (const install of harness.deferredAnalytics.splice(0)) install()
+    await expect(props.readAnalytics!(query)).resolves.toMatchObject({ accountRef: 'ACCOUNT_A', period: '30d' })
+    expect(harness.analyticsRead).toHaveBeenCalledOnce()
+    await harness.dispose()
   })
 
   it('withdraws the sidebar quota overlay when the native island marker arrives', async () => {

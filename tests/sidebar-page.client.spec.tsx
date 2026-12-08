@@ -66,6 +66,23 @@ describe('console page foundation', () => {
     expect(screen.getByRole('status').textContent).toContain(en.analyticsUnavailable)
   })
 
+  it('opens the requested account in an already visible Usage tab and consumes the selection', async () => {
+    const state = pageStateOf({ accounts: accountsStateOf([ACCOUNT, RESEARCH]) })
+    const page = pagePropsOf({ state })
+    setPageTab('usage')
+    const view = render(<UsagePage {...page} />)
+    const account = () => screen.getByRole<HTMLSelectElement>('combobox', { name: en.analyticsAccount }).value
+    expect(account()).toBe(ACCOUNT.apiKeyEnv)
+    await act(async () => { setPageTab('usage', RESEARCH.apiKeyEnv) })
+    expect(account()).toBe(RESEARCH.apiKeyEnv)
+    expect(page.actions.readers!.readAnalytics).toHaveBeenLastCalledWith(
+      { accountRef: RESEARCH.apiKeyEnv, range: '30d' }, expect.any(AbortSignal),
+    )
+    view.unmount()
+    render(<UsagePage {...page} />)
+    expect(account()).toBe(ACCOUNT.apiKeyEnv)
+  })
+
   it('mounts the shared dashboard as a page surface, not a dialog', async () => {
     const state = pageStateOf({ appliedAppearanceTheme: 'classic' })
     state.accounts = { ...state.accounts, entries: [{ id: 'primary', name: 'Primary', apiKeyEnv: 'OPENCODE_API_KEY' }] }
@@ -152,6 +169,24 @@ describe('console page shell', () => {
     expect(screen.getByRole('tabpanel').getAttribute('aria-labelledby')).toBe(
       screen.getByRole('tab', { name: en.tabOverview }).id,
     )
+  })
+
+  it('uses the same assignment setting in the sidebar overview and links to participation controls', () => {
+    const assign = vi.fn(async () => true)
+    const fallback = vi.fn(async () => true)
+    renderShell({ actions: { setAutoAssignSubagents: assign, setAutoSwitch: fallback,
+      setSubagentPoolParticipation: vi.fn(async () => true), setExcludeDefaultFromSubagentPool: vi.fn(async () => true) },
+    state: { accounts: accountsStateOf([ACCOUNT, { ...RESEARCH, participateInSubagentPool: true }], {
+      autoAssignSubagents: true,
+      subagentPool: { accounts: [ACCOUNT, RESEARCH].map(account => ({ ref: account.apiKeyEnv, state: 'configured' })),
+        configuredCount: 2, eligibleRefs: [RESEARCH.apiKeyEnv], ready: true },
+    }) } })
+    fireEvent.click(screen.getByRole('switch', { name: en.subagentAutoAssign }))
+    expect(assign).toHaveBeenCalledExactlyOnceWith(false)
+    expect(fallback).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: en.overviewManageAccounts }))
+    expect(pageTabStore.getSnapshot()).toBe('accounts')
+    expect(screen.getByRole('checkbox', { name: en.subagentPoolExcludeDefault })).toBeTruthy()
   })
 
   it('moves the selection with the arrow/Home/End keys and focuses the new tab', () => {
@@ -517,13 +552,13 @@ describe('console sub-pages', () => {
     expect(screen.queryByLabelText(en.accountName)).toBeNull()
   })
 
-  it('renders the models card, its visibility switch and the catalog note', () => {
+  it('renders the models card and its visibility switch without a trailing catalog note', () => {
     const props = pagePropsOf({ state: { models: modelsOf([GO_MODEL]) } })
     render(<ModelsPage {...props} />)
     expect(screen.getByRole('tablist', { name: en.modelSourcesLabel })).toBeTruthy()
     expect(screen.getAllByText(GO_MODEL.name)).toHaveLength(2)
     expect(screen.getByText('0 customized')).toBeTruthy()
-    expect(screen.getByText(en.modelsPageHint)).toBeTruthy()
+    expect(screen.queryByText(en.modelsPageHint)).toBeNull()
     expect(screen.getByText(en.visibilityHint)).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: en.modelsRefresh }))
     expect(props.actions.loadModels).toHaveBeenCalledTimes(1)
@@ -633,7 +668,7 @@ describe('console sub-pages', () => {
     })
     render(<AboutPage {...props} />)
     expect(screen.getByRole('heading', { level: 2, name: en.aboutTitle })).toBeTruthy()
-    expect(screen.getAllByText('v' + CLIENT_BUILD_INFO.version)).toHaveLength(2)
+    expect(screen.getAllByText('v' + CLIENT_BUILD_INFO.version)).toHaveLength(1)
     expect(screen.getByText(CLIENT_BUILD_INFO.packageName)).toBeTruthy()
     expect(screen.getByText(CLIENT_BUILD_INFO.minHost)).toBeTruthy()
     expect(screen.getByText(en.aboutEntryValue)).toBeTruthy()
