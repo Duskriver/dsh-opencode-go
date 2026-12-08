@@ -540,4 +540,35 @@ describe('DSH Go native console', () => {
     expect(result).not.toContain('"type":"refresh"')
     close()
   })
+
+  it('uses muted tone on notice lines, clears drafts on removal, and rolls back failed pool toggles', async () => {
+    const { consolePanel, execute } = await fixture()
+    const view = JSON.stringify(consolePanel.view({ sessionId: 's1' }, v2))
+    expect(view).toContain('"text":{"$":"data.quotaNotice"},"tone":"muted"')
+    expect(view).toContain('"text":{"$":"data.accountsNotice"},"tone":"muted"')
+    expect(view).toContain('"text":{"$":"data.poolNotice"},"tone":"muted"')
+
+    const { close } = await consoleData(consolePanel, { sessionId: 's1' })
+    execute.mockResolvedValueOnce('rejected')
+    const failedPool = await consolePanel.actions['set-auto-assign']({ sessionId: 's1' }, { value: { value: true }, locale: 'zh-CN' })
+    expect(failedPool).toMatchObject({ patch: { pool: { enabled: false }, poolNoticeColor: 'red' } })
+
+    consolePanel.actions['focus-account']({ sessionId: 's1' }, { value: { id: ID_B }, locale: 'zh-CN' })
+    const removePending = consolePanel.actions['remove-account']({ sessionId: 's1' }, { value: { confirmed: true }, locale: 'zh-CN' }) as { result: () => Promise<unknown> }
+    const removed = await removePending.result()
+    expect(removed).toEqual([
+      expect.objectContaining({ type: 'patch', data: expect.objectContaining({ form: { rename: 'work', key: '' } }) }),
+      { type: 'toast', text: '当前账号已删除' },
+    ])
+    close()
+
+    const single = await fixture({ accounts: [baseConfig().accounts![0]] })
+    const singleData = await consoleData(single.consolePanel)
+    const addSecond = single.consolePanel.actions['add-account']({}, {
+      locale: 'zh-CN',
+      value: { values: { 'data.form.add.name': 'second', 'data.form.add.key': 'secret-key-2', 'data.form.add.plan': 'go', 'data.form.add.participate': false } },
+    }) as { result: () => Promise<unknown> }
+    expect(JSON.stringify(await addSecond.result())).toContain('可在下拉中选择')
+    singleData.close()
+  })
 })

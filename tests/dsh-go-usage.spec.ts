@@ -196,6 +196,7 @@ describe('DSH Go usage history panel', () => {
     expect(serialized).toContain('"type":"grid"')
     expect(serialized).toContain('"columns":2')
     expect(serialized).toContain('"trend"')
+    expect(serialized).toContain('"text":{"$":"data.notice"},"tone":"muted"')
     expect(serialized).not.toContain('"color":"gray"')
     const measured = measureView(view)
     expect(Buffer.byteLength(serialized, 'utf8')).toBeLessThan(32 * 1024)
@@ -204,7 +205,8 @@ describe('DSH Go usage history panel', () => {
 
     const { emit, close } = await dataOf(panel)
     const data = emit.mock.lastCall?.[0]
-    expect(data.notice).toBe('')
+    expect(data.notice).toContain('更新于')
+    expect(data.noticeStyle).not.toHaveProperty('color')
     expect(data.generated).toContain('更新于')
     expect(data.trends.tokens).toEqual([6000, 6000])
     expect(data.trends.requests).toEqual([120, 120])
@@ -268,5 +270,11 @@ describe('DSH Go usage history panel', () => {
     const data = emit.mock.lastCall?.[0]
     expect(data.trends).toEqual({ tokens: undefined, requests: undefined, cost: undefined })
     close()
+  })
+
+  it('uses the session account when switching range before explicit account selection', async () => {
+    const { panel, read } = await fixture()
+    await panel.actions['usage-range']({ sessionId: 's1' }, { value: { value: '30d' }, locale: 'zh-CN' })
+    await vi.waitFor(() => expect(read).toHaveBeenCalledWith({ accountRef: REF_B, range: '30d' }))
   })
 })

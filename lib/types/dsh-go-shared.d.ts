@@ -242,10 +242,11 @@ export declare const COPY: {
         readonly quotaEmptyMessage: "切到「账号」页添加 API Key 后，即可查看 5 小时、本周与本月额度。";
         readonly refreshView: "刷新界面";
         readonly addedRefresh: "账号已添加，点「刷新界面」查看详情";
+        readonly addedRefreshMulti: "账号已添加，可在下拉中选择；点「刷新额度」或重开以显示多账号控件";
         readonly accountsEmptyHint: "添加首个账号后即可切换、改套餐、替换 Key 或加入分配池。";
         readonly keyWarning: "API Key 只写入主机凭据服务，不会在页面回显；输入框本身是明文，请确保周围无人。";
         readonly added: "账号已添加";
-        readonly addedSelect: "账号已添加，点一下列表可切换";
+        readonly addedSelect: "账号已添加，可在下拉中选择切换";
         readonly addFailed: "添加账号失败，请检查名称与 Key 后重试";
         readonly switched: "已切换账号";
         readonly switchFailed: "切换失败，请重试";
@@ -475,10 +476,11 @@ export declare const COPY: {
         readonly quotaEmptyMessage: "Add an API key on the Accounts tab to see the 5-hour, weekly and monthly quota.";
         readonly refreshView: "Refresh view";
         readonly addedRefresh: "Account added; tap “Refresh view” for details";
+        readonly addedRefreshMulti: "Account added; pick it in the dropdown, or refresh quota for multi-account controls";
         readonly accountsEmptyHint: "Add the first account to switch, change plans, replace keys or join the pool.";
         readonly keyWarning: "The API key is written to the host credential service and is never echoed; the input itself is plain text.";
         readonly added: "Account added";
-        readonly addedSelect: "Account added; tap a row to switch";
+        readonly addedSelect: "Account added; choose it in the dropdown to switch";
         readonly addFailed: "Could not add the account; check the name and key";
         readonly switched: "Account switched";
         readonly switchFailed: "Switch failed; try again";

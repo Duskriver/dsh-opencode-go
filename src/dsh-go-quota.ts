@@ -639,7 +639,7 @@ export function installDshGoConsole(ctx: Context, options: DshGoConsoleOptions):
       onChange: action,
     })
     const noticeLine = (field: string, styleField: string): object =>
-      ({ type: 'text', text: { $: field }, style: { $: styleField } })
+      ({ type: 'text', text: { $: field }, tone: 'muted', style: { $: styleField } })
     const scopeLine = (): object => ({
       type: 'text',
       text: { $: 'data.scopeLine' },
@@ -993,11 +993,29 @@ export function installDshGoConsole(ctx: Context, options: DshGoConsoleOptions):
           if (status === 'applied') {
             state.accountId = undefined
             state.previewId = undefined
+            state.form.rename = ''
+            state.form.key = ''
+            const remaining = accountsOf(config()).filter(entry => entry.apiKeyEnv !== account.apiKeyEnv)
+            const nextFocused = remaining.find(entry => entry.apiKeyEnv === activeRef(normalized)) ?? remaining[0]
+            const nextRename = nextFocused && !nextFocused.id.startsWith('legacy:')
+              ? (cleanAccountName(nextFocused.name) || COPY[locale].defaultAccount)
+              : ''
             setNotice(normalized, 'accounts', t.removed, 'good')
             notify()
             void readQuota(activeRef(normalized), true)
             syncQuotaTimer()
-            return { toast: t.removed }
+            return [
+              {
+                type: 'patch',
+                data: {
+                  form: { rename: nextRename, key: '' },
+                  accountsNotice: t.removed,
+                  accountsNoticeColor: 'green',
+                  accountsNoticeStyle: noticeStyle('green'),
+                },
+              },
+              { type: 'toast', text: t.removed },
+            ]
           }
           setNotice(normalized, 'accounts', t.removeFailed, 'bad')
           notify()
@@ -1212,9 +1230,21 @@ export function installDshGoConsole(ctx: Context, options: DshGoConsoleOptions):
           }
         }
         const status = await options.accountManager.execute({ kind: 'set-auto-assign-subagents', value })
-        setNotice(normalized, 'pool', status === 'applied' ? t.poolChanged : t.poolChangeFailed, status === 'applied' ? 'good' : 'bad')
+        if (status !== 'applied') {
+          setNotice(normalized, 'pool', t.poolChangeFailed, 'bad')
+          notify()
+          return {
+            patch: {
+              pool: { enabled: !value },
+              poolNotice: t.poolChangeFailed,
+              poolNoticeColor: 'red',
+              poolNoticeStyle: noticeStyle('red'),
+            },
+          }
+        }
+        setNotice(normalized, 'pool', t.poolChanged, 'good')
         notify()
-        return patchNotice(normalized, 'pool', status === 'applied' ? t.poolChanged : t.poolChangeFailed, status === 'applied' ? 'good' : 'bad')
+        return patchNotice(normalized, 'pool', t.poolChanged, 'good')
       },
       'set-exclude-default': async (scope, event) => {
         const normalized: Scope = isScope(scope) ? scope : {}
@@ -1455,7 +1485,7 @@ export function installDshGoConsole(ctx: Context, options: DshGoConsoleOptions):
                 }).catch(() => 'unknown')
               }
               state.form.add = { name: '', key: '', plan: FORM_PLAN_DEFAULT, participate: false }
-              const message = before === 0 ? t.addedRefresh : t.addedSelect
+              const message = before === 0 ? t.addedRefresh : before === 1 ? t.addedRefreshMulti : t.addedSelect
               setNotice(normalized, 'accounts', message, 'good')
               notify()
               void readQuota(activeRef(normalized), true)

@@ -256,9 +256,9 @@ export function installDshGoUsage(ctx: Context, options: DshGoUsageOptions): voi
         formatNumber(row.tokens, locale, true),
         formatMoney(row.costMicroCents, locale),
       ])
-      const notice = error || (empty ? t.usageEmpty : loading ? t.usageLoading : '')
-      const noticeColor = error ? 'red' : empty ? 'amber' : 'gray'
       const updatedAt = report ? t.usageUpdated(clockLabel(report.generatedAt, locale)) : ''
+      const notice = error || (empty ? t.usageEmpty : loading ? t.usageLoading : updatedAt || t.usageGenerated)
+      const noticeColor = error ? 'red' : empty ? 'amber' : 'gray'
       return {
         loading,
         error,
@@ -351,9 +351,9 @@ export function installDshGoUsage(ctx: Context, options: DshGoUsageOptions): voi
                   ],
               choice(t.usageRange, 'data.range', { $: 'data.rangeOptions' }, 'usage-range'),
               choice(t.usageMetric, 'data.metric', { $: 'data.metricOptions' }, 'usage-metric'),
+              { type: 'text', text: { $: 'data.notice' }, tone: 'muted', style: { $: 'data.noticeStyle' } },
             ],
           },
-          { type: 'text', text: { $: 'data.notice' }, style: { $: 'data.noticeStyle' } },
           {
             type: 'stack',
             style: { card: 'surface', padding: 'M', gap: 'S' },
@@ -434,8 +434,7 @@ export function installDshGoUsage(ctx: Context, options: DshGoUsageOptions): voi
         if (value === 'today' || value === '7d' || value === '30d' || value === '90d') {
           state.range = value
           notify(normalized)
-          const accounts = accountsOf(config())
-          const selected = accounts.find(account => accountIdOf(account) === state.accountId) ?? accounts[0]
+          const selected = selectedAccount(normalized)
           if (selected) void load(selected.apiKeyEnv, state.range)
         }
         return undefined
