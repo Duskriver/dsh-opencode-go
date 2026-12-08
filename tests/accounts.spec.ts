@@ -928,6 +928,13 @@ describe('serialized account commands and primary selection', () => {
     expect(host.value().apiKeyEnv).toBe(configured ? 'OPENCODE_API_KEY' : ACCOUNT_REF_PREFIX + 'A'.repeat(32))
   })
 
+  it('selects the implicit environment account without persisting a legacy row', async () => {
+    const host = accountHarness({ accounts: null, apiKeyEnv: 'OPENCODE_API_KEY' })
+    expect(await host.manager.execute({ kind: 'select', ref: 'OPENCODE_API_KEY' })).toBe('applied')
+    expect(host.value().accounts).toBeNull()
+    expect(host.value().apiKeyEnv).toBe('OPENCODE_API_KEY')
+  })
+
   it('enforces twenty accounts before changing credentials and refuses unknown references', async () => {
     const accounts = Array.from({ length: MAX_ACCOUNTS }, (_, i) => ({ id: String(i), name: `Account ${i}`, apiKeyEnv: `ACCOUNT_${i}` }))
     const host = accountHarness({ accounts, apiKeyEnv: accounts[0]!.apiKeyEnv })

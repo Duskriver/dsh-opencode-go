@@ -6,30 +6,10 @@ import { DEFAULT_CONFIG } from '../src/config.ts'
 import { installDshGoConsole } from '../src/dsh-go-quota.ts'
 import type { GoModelCatalog, GoUsage, OpencodeGoConfig } from '../src/contracts.ts'
 
-interface Row { title: string; subtitle?: string; trailing?: string }
-interface Data {
-  accountLabel: string
-  planLabel: string
-  updated: string
-  notice: string
-  quota: { label: string; percent: number; caption: string; tone?: string }[]
-  quotaRows: Row[]
-  accounts: Row[]
-  currentPlan: string
-  autoSwitch: boolean
-  models: Row[]
-  modelQuery: string
-  modelsNote: string
-}
-interface Panel {
-  view(scope: unknown, caps: { locale?: string; components?: string[] }): { v?: number; type: string; children: unknown[] }
-  data(scope: unknown, emit: (data: Data) => void, caps: { locale?: string }): () => void
-  actions: Record<string, (scope: unknown, event: { value?: unknown; locale?: string }) => unknown>
-}
-interface StripData { text: string | null; tone?: string }
-interface StripFeed {
-  (scope: unknown, emit: (data: StripData) => void, caps: { locale?: string }): () => void
-}
+const REF_A = 'DSH_OPENCODE_GO_ACCOUNT_' + 'A'.repeat(32)
+const REF_B = 'DSH_OPENCODE_GO_ACCOUNT_' + 'B'.repeat(32)
+const ID_A = 'a'.repeat(32)
+const ID_B = 'b'.repeat(32)
 
 const usage: GoUsage = {
   rolling: { status: 'ok', percent: 0, resetsAt: '2026-12-01T04:30:00Z' },
@@ -42,17 +22,18 @@ const catalog: GoModelCatalog = {
   stale: false,
   models: [
     { id: 'claude-sonnet-4-5', name: 'Claude Sonnet 4.5' },
+    { id: 'free-a', name: 'Free A', source: 'free' },
     { id: 'gpt-5-codex', deprecated: true },
   ],
 }
 
-const config = (): OpencodeGoConfig => ({
+const baseConfig = (): OpencodeGoConfig => ({
   ...DEFAULT_CONFIG,
   accounts: [
-    { id: 'a'.repeat(32), name: 'work', apiKeyEnv: 'DSH_OPENCODE_GO_ACCOUNT_' + 'A'.repeat(32), plan: 'go-plus' },
-    { id: 'b'.repeat(32), name: 'home', apiKeyEnv: 'DSH_OPENCODE_GO_ACCOUNT_' + 'B'.repeat(32), plan: 'go' },
+    { id: ID_A, name: 'work', apiKeyEnv: REF_A, plan: 'go-plus', participateInSubagentPool: true },
+    { id: ID_B, name: 'home', apiKeyEnv: REF_B, plan: 'go', participateInSubagentPool: false },
   ],
-  apiKeyEnv: 'DSH_OPENCODE_GO_ACCOUNT_' + 'A'.repeat(32),
+  apiKeyEnv: REF_A,
   modelVisibility: { 'gpt-5-codex': false },
 })
 
@@ -64,105 +45,263 @@ afterEach(async () => {
 async function fixture(overrides: Partial<OpencodeGoConfig> = {}, clock: () => number = () => Date.parse('2026-12-01T00:00:00Z')) {
   const context = new Context()
   contexts.push(context)
-  const panel = vi.fn<(id: string, definition: Panel) => void>()
-  const strip = vi.fn<(id: string, feed: StripFeed) => void>()
+  const panels = new Map<string, any>()
+  const panel = vi.fn((id: string, definition: any) => { panels.set(id, definition) })
+  const strip = vi.fn<(id: string, feed: any) => void>()
   const readAccount = vi.fn<(ref: string) => Promise<GoUsage>>().mockResolvedValue(usage)
   const readModels = vi.fn<() => Promise<GoModelCatalog>>().mockResolvedValue(catalog)
   const execute = vi.fn<(command: Record<string, unknown>) => Promise<string>>().mockResolvedValue('applied')
   const selectSession = vi.fn<(sessionId: string, ref: string) => unknown>().mockImplementation((_sessionId, ref) => ({ ref }))
   const updateProfile = vi.fn<(patch: Record<string, unknown>) => Promise<string>>().mockResolvedValue('applied')
-  const sessionAccount = vi.fn<(sessionId: string) => { ref: string }>().mockReturnValue({ ref: 'DSH_OPENCODE_GO_ACCOUNT_' + 'B'.repeat(32) })
-  const current = { ...config(), ...overrides }
+  const sessionAccount = vi.fn<(sessionId: string) => { ref: string }>().mockReturnValue({ ref: REF_B })
+  const subagentPool = vi.fn().mockReturnValue({
+    accounts: [
+      { ref: REF_A, state: 'configured' },
+      { ref: REF_B, state: 'configured' },
+    ],
+    eligibleRefs: [REF_A, REF_B], configuredCount: 2, ready: true,
+  })
+  const current = { ...baseConfig(), ...overrides }
   context.provide('dshGo', { panel, strip })
   context.provide('opencodeGoUsage', { readAccount })
   context.provide('opencodeGoModels', { read: readModels })
   installDshGoConsole(context, {
     current: () => current,
-    accountManager: { execute, selectSession, updateProfile, sessionAccount } as never,
+    accountManager: { execute, selectSession, updateProfile, sessionAccount, subagentPool } as never,
     now: clock,
   })
-  await vi.waitFor(() => expect(panel).toHaveBeenCalledOnce())
+  await vi.waitFor(() => expect(panels.has('go-console')).toBe(true))
+  await vi.waitFor(() => expect(panels.has('go-accounts')).toBe(true))
   await vi.waitFor(() => expect(strip).toHaveBeenCalledOnce())
-  return { panel: panel.mock.calls[0][1], strip: strip.mock.calls[0][1], readAccount, readModels, execute, selectSession, updateProfile, sessionAccount }
+  return {
+    panels,
+    consolePanel: panels.get('go-console'),
+    accountsPanel: panels.get('go-accounts'),
+    strip: strip.mock.calls[0][1],
+    readAccount, readModels, execute, selectSession, updateProfile, sessionAccount, subagentPool,
+  }
+}
+
+const v2 = { locale: 'zh-CN', components: ['tabs', 'keyValue', 'progress', 'text', 'actions', 'select', 'toggle', 'collapsible', 'form', 'textField', 'options', 'confirm', 'chips', 'callout'] }
+
+/** Count view nodes and depth the same way the bridge measures a panel. */
+function measureView(node: unknown): { nodes: number; depth: number } {
+  let nodes = 0
+  let depth = 0
+  const walk = (value: unknown, level: number): void => {
+    if (!value || typeof value !== 'object') return
+    if (Array.isArray(value)) {
+      for (const child of value) walk(child, level)
+      return
+    }
+    const record = value as Record<string, unknown>
+    if (typeof record.type === 'string') {
+      nodes++
+      depth = Math.max(depth, level + 1)
+      level++
+    }
+    for (const child of Object.values(record)) walk(child, level)
+  }
+  walk(node, 0)
+  return { nodes, depth }
+}
+
+async function consoleData(panel: any, scope: Record<string, unknown> = {}) {
+  const emit = vi.fn<(data: any) => void>()
+  const close = panel.data(scope, emit, { locale: 'zh-CN' })
+  await vi.waitFor(() => expect(emit.mock.lastCall?.[0]?.accountLabel).toBeTruthy())
+  return { emit, close }
 }
 
 describe('DSH Go native console', () => {
-  it('registers a v2 console with account and model entry points', async () => {
-    const { panel } = await fixture()
-    expect(manifest.dshGo.contributes.panels.map(item => item.id)).toEqual(['go-console'])
-    expect(manifest.dshGo.contributes['composer.actions'].map(item => item.effect))
+  it('registers console, account and usage entry points within manifest limits', async () => {
+    const { panels } = await fixture()
+    const dsh = (manifest as any).dshGo
+    expect([...panels.keys()]).toEqual(['go-console', 'go-accounts'])
+    expect(dsh.contributes.panels.map((item: any) => item.id)).toEqual(['go-console', 'go-accounts', 'go-usage'])
+    expect(dsh.contributes['composer.actions'].map((item: any) => item.effect))
       .toEqual([{ type: 'open', page: 'panel:go-console' }])
-    expect(manifest.dshGo.contributes['composer.strip'])
-      .toEqual([{ id: 'go-quota', panel: 'go-console' }])
-    const view = panel.view({}, { locale: 'zh-CN', components: ['form', 'textField', 'select', 'tabs', 'options', 'collapsible', 'progress'] })
+    expect(dsh.contributes['composer.strip']).toEqual([{ id: 'go-quota', panel: 'go-console' }])
+    expect(dsh.contributes['composer.tools'].map((item: any) => item.panel)).toEqual(['go-accounts', 'go-usage'])
+    expect(dsh.contributes['session.actions'].map((item: any) => item.effect.page))
+      .toEqual(['panel:go-accounts', 'panel:go-usage'])
+
+    const ids = new Set<string>()
+    for (const entries of Object.values(dsh.contributes) as any[]) {
+      for (const entry of entries) {
+        expect(ids.has(entry.id)).toBe(false)
+        ids.add(entry.id)
+      }
+    }
+    expect(Buffer.byteLength(JSON.stringify(dsh), 'utf8')).toBeLessThan(16 * 1024)
+
+    const view = panels.get('go-console').view({}, v2)
     expect(view.v).toBe(2)
     expect(view.type).toBe('tabs')
-    expect(JSON.stringify(view)).toContain('data.form.key')
-    expect(JSON.stringify(view)).toContain('"submit":"add-account"')
-    expect(JSON.stringify(view)).toContain('models-toggle')
+    expect(view.items).toHaveLength(4)
+    expect(JSON.stringify(view)).toContain('data.form.add.key')
+    expect(JSON.stringify(view)).toContain('set-pool-participation')
+    expect(JSON.stringify(view)).toContain('data.focusedAccountId')
+    expect(JSON.stringify(view)).not.toContain('set-session-account')
 
-    const v1 = panel.view({}, { locale: 'en-US', components: [] })
+    const sessionView = panels.get('go-console').view({ sessionId: 's1' }, v2)
+    expect(JSON.stringify(sessionView)).toContain('set-session-account')
+
+    const accountsView = panels.get('go-accounts').view({}, v2)
+    expect(accountsView.items).toHaveLength(2)
+    expect(JSON.stringify(accountsView)).toContain('data.focusedAccountId')
+    expect(JSON.stringify(accountsView)).not.toContain('"type":"list"')
+    expect(JSON.stringify(accountsView)).toContain('data.accountsNotice')
+
+    for (const candidate of [view, accountsView]) {
+      const measured = measureView(candidate)
+      expect(Buffer.byteLength(JSON.stringify(candidate), 'utf8')).toBeLessThan(32 * 1024)
+      expect(measured.nodes).toBeLessThanOrEqual(120)
+      expect(measured.depth).toBeLessThanOrEqual(8)
+    }
+
+    const v1 = panels.get('go-console').view({}, { locale: 'en-US', components: [] })
     expect(v1.v).toBeUndefined()
     expect(v1.type).toBe('stack')
   })
 
-  it('publishes quota, accounts, plans and model switches without credentials', async () => {
-    const { panel, readAccount, readModels } = await fixture()
-    const emit = vi.fn<(data: Data) => void>()
-    const close = panel.data({}, emit, { locale: 'zh-CN' })
-    await vi.waitFor(() => expect(readAccount).toHaveBeenCalledOnce())
+  it('publishes quota, account rows, pool state and prefixed free-model keys', async () => {
+    const { consolePanel, readAccount, readModels } = await fixture({ autoAssignSubagents: true })
+    const { emit, close } = await consoleData(consolePanel, { sessionId: 's1' })
+    await vi.waitFor(() => expect(readAccount).toHaveBeenCalled())
     await vi.waitFor(() => expect(readModels).toHaveBeenCalledOnce())
-    await vi.waitFor(() => expect(emit).toHaveBeenCalledTimes(3))
     const data = emit.mock.lastCall?.[0]!
-    expect(data.accountLabel).toBe('work')
-    expect(data.planLabel).toBe('Go Plus ($40)')
-    expect(data.quota.map(row => row.percent)).toEqual([0, 84, 100])
+    expect(data.accountLabel).toBe('home')
+    expect(data.scopeLabel).toBe('本会话账号')
+    expect(data.planLabel).toBe('Go ($10)')
+    expect(data.quota.map((row: any) => row.percent)).toEqual([0, 84, 100])
     expect(data.quota[1]).toMatchObject({ tone: 'warn' })
     expect(data.quota[2]).toMatchObject({ tone: 'bad' })
-    expect(data.quota[0].caption).toContain('已用')
-    expect(data.accounts).toHaveLength(2)
-    expect(data.accounts[0]).toMatchObject({ title: 'work', trailing: '当前' })
-    expect(data.models[0]).toMatchObject({ title: 'Claude Sonnet 4.5', trailing: '开' })
-    expect(data.models[1]).toMatchObject({ title: 'gpt-5-codex', trailing: '关' })
+    expect(data.accountRows.map((row: any) => row.label)).toEqual(['work', 'home'])
+    expect(data.accountRows.find((row: any) => row.active)?.id).toBe(ID_B)
+    expect(data.focusedAccountId).toBe(ID_B)
+    expect(data.accountsSummary).toBe('2 个账号 · 当前 home')
+    expect(data.previewPlanLabel).toBe('Go ($10)')
+    expect(data.pool.selected).toEqual([ID_A])
+    expect(data.pool.status).toBe('已开启 · 2 个账号参与轮换')
+    expect(data.modelOptions.map((option: any) => option.value)).toContain('dsh-opencode-free/free-a')
+    expect(data.modelSelected).toContain('dsh-opencode-free/free-a')
     expect(JSON.stringify(data)).not.toMatch(/DSH_OPENCODE_GO_ACCOUNT|source-1|API Key/)
+    expect(data.form.add).toEqual({ name: '', key: '', plan: 'go', participate: false })
     close()
   })
 
-  it('switches accounts, updates plan/model visibility, and adds an account', async () => {
-    const { panel, execute, selectSession, updateProfile } = await fixture()
-    const emit = vi.fn<(data: Data) => void>()
-    panel.data({ sessionId: 's1' }, emit, { locale: 'zh-CN' })
-    await vi.waitFor(() => expect(emit).toHaveBeenCalled())
+  it('keeps the add-account form in every snapshot', async () => {
+    const { consolePanel, readAccount } = await fixture()
+    const { emit, close } = await consoleData(consolePanel)
+    const before = emit.mock.calls.length
+    readAccount.mockResolvedValue({ ...usage, rolling: { ...usage.rolling, percent: 1 } })
+    consolePanel.actions['refresh-quota']({}, { locale: 'zh-CN' })
+    await vi.waitFor(() => expect(emit.mock.calls.length).toBeGreaterThan(before))
+    for (const call of emit.mock.calls) {
+      expect(call[0].form.add).toMatchObject({ plan: 'go', participate: false })
+    }
+    close()
+  })
 
-    expect(await panel.actions['switch-account']({ sessionId: 's1' }, { value: { bind: 'data.selectedAccount', value: '1' }, locale: 'zh-CN' }))
-      .toEqual({ toast: '已切换账号' })
-    expect(selectSession).toHaveBeenCalledWith('s1', 'DSH_OPENCODE_GO_ACCOUNT_' + 'B'.repeat(32))
+  it('switches accounts by stable id and returns inline notices instead of toasts', async () => {
+    const { consolePanel, execute, selectSession, updateProfile } = await fixture()
+    const { emit, close } = await consoleData(consolePanel, { sessionId: 's1' })
 
-    await panel.actions['set-plan']({ sessionId: 's1' }, { value: { value: 'go-teams' }, locale: 'zh-CN' })
-    expect(execute).toHaveBeenCalledWith({ kind: 'set-plan', ref: 'DSH_OPENCODE_GO_ACCOUNT_' + 'B'.repeat(32), plan: 'go-teams' })
+    const switched = await consolePanel.actions['switch-account']({ sessionId: 's1' }, { value: { value: ID_A }, locale: 'zh-CN' })
+    expect(switched).toMatchObject({ patch: { quotaNotice: '已切换账号', quotaNoticeColor: 'green' } })
+    expect(selectSession).toHaveBeenCalledWith('s1', REF_A)
 
-    await panel.actions['auto-switch']({}, { value: { value: true }, locale: 'zh-CN' })
+    await consolePanel.actions['set-plan']({ sessionId: 's1' }, { value: { value: 'go-teams' }, locale: 'zh-CN' })
+    expect(execute).toHaveBeenCalledWith({ kind: 'set-plan', ref: REF_A, plan: 'go-teams' })
+
+    const auto = await consolePanel.actions['auto-switch']({}, { value: { value: true }, locale: 'zh-CN' })
+    expect(auto).toMatchObject({ patch: { accountsNoticeColor: 'green' } })
     expect(execute).toHaveBeenCalledWith({ kind: 'auto-switch', value: true })
 
-    await panel.actions['models-toggle']({}, { value: { values: [] }, locale: 'zh-CN' })
-    expect(updateProfile).toHaveBeenCalledWith({ modelVisibility: expect.objectContaining({ 'claude-sonnet-4-5': false }) })
+    await consolePanel.actions['models-toggle']({}, { value: { values: ['dsh-opencode-free/free-a'] }, locale: 'zh-CN' })
+    expect(updateProfile).toHaveBeenCalledWith({
+      modelVisibility: expect.objectContaining({ 'dsh-opencode-free/free-a': true, 'claude-sonnet-4-5': false }),
+    })
+    close()
+  })
 
-    const pending = panel.actions['add-account']({}, {
+  it('previews a backup quota and switches from the quota tab', async () => {
+    const { consolePanel, selectSession } = await fixture()
+    const { emit, close } = await consoleData(consolePanel, { sessionId: 's1' })
+    await consolePanel.actions['preview-account']({ sessionId: 's1' }, { value: { value: ID_A }, locale: 'zh-CN' })
+    await vi.waitFor(() => expect(emit.mock.lastCall?.[0].previewAccountLabel).toBe('work'))
+    expect(emit.mock.lastCall?.[0].previewPlanLabel).toBe('Go Plus ($40)')
+
+    const result = await consolePanel.actions['switch-preview']({ sessionId: 's1' }, { locale: 'zh-CN' })
+    expect(result).toEqual({ toast: '已切换账号' })
+    expect(selectSession).toHaveBeenCalledWith('s1', REF_A)
+    close()
+  })
+
+  it('reports the top boundary without treating it as a failure', async () => {
+    const { consolePanel } = await fixture()
+    const { close } = await consoleData(consolePanel)
+    consolePanel.actions['focus-account']({}, { value: { value: ID_A }, locale: 'zh-CN' })
+    const result = await consolePanel.actions['move-account-up']({}, { locale: 'zh-CN' })
+    expect(result).toEqual({ toast: '已经在列表顶部' })
+    close()
+  })
+
+  it('keeps the pool disabled until it is ready', async () => {
+    const { consolePanel, execute, subagentPool } = await fixture()
+    subagentPool.mockReturnValue({ accounts: [{ ref: REF_A, state: 'configured' }], eligibleRefs: [], configuredCount: 1, ready: false })
+    const { close } = await consoleData(consolePanel)
+    const result = await consolePanel.actions['set-auto-assign']({}, { value: { value: true }, locale: 'zh-CN' })
+    expect(result).toMatchObject({ patch: { poolNotice: '需要至少两个使用不同 API Key 的账号' } })
+    expect(execute).not.toHaveBeenCalledWith(expect.objectContaining({ kind: 'set-auto-assign-subagents' }))
+    close()
+  })
+
+  it('adds an account with initial pool participation and clears the form', async () => {
+    const { consolePanel, execute } = await fixture()
+    const { emit, close } = await consoleData(consolePanel)
+    const pending = consolePanel.actions['add-account']({}, {
       locale: 'zh-CN',
-      value: { values: { 'data.form.name': 'new', 'data.form.key': 'secret-key', 'data.form.plan': 'go' } },
+      value: { values: {
+        'data.form.add.name': 'new', 'data.form.add.key': 'secret-key',
+        'data.form.add.plan': 'go', 'data.form.add.participate': true,
+      } },
     }) as { result: () => Promise<unknown> }
     const result = await pending.result()
-    const command = execute.mock.calls.at(-1)![0]
-    expect(command).toMatchObject({ kind: 'add', name: 'new', key: 'secret-key', plan: 'go' })
-    expect(String(command.id)).toMatch(/^[a-f0-9]{32}$/)
-    expect(JSON.stringify(result)).toContain('\"key\":\"\"')
-    const lastData = emit.mock.lastCall?.[0]
-    expect(JSON.stringify(lastData)).not.toContain('secret-key')
+    expect(execute).toHaveBeenCalledWith(expect.objectContaining({ kind: 'add', name: 'new', key: 'secret-key' }))
+    const add = execute.mock.calls.find(call => call[0].kind === 'add')?.[0] as any
+    expect(execute).toHaveBeenCalledWith(expect.objectContaining({
+      kind: 'set-subagent-pool-participation',
+      ref: 'DSH_OPENCODE_GO_ACCOUNT_' + String(add.id).toUpperCase(),
+      value: true,
+    }))
+    expect(JSON.stringify(result)).toContain('"key":""')
+    expect(emit.mock.lastCall?.[0].form.add).toEqual({ name: '', key: '', plan: 'go', participate: false })
+    close()
+  })
+
+  it('defers account removal and keeps the pool write atomic', async () => {
+    const { consolePanel, execute, updateProfile } = await fixture()
+    const { close } = await consoleData(consolePanel)
+    consolePanel.actions['focus-account']({}, { value: { id: ID_B }, locale: 'zh-CN' })
+    const pending = consolePanel.actions['remove-account']({}, { value: { confirmed: true }, locale: 'zh-CN' }) as { result: () => Promise<unknown> }
+    await pending.result()
+    expect(execute).toHaveBeenCalledWith({ kind: 'remove', ref: REF_B })
+
+    await consolePanel.actions['set-pool-participation']({}, { value: { value: [ID_B] }, locale: 'zh-CN' })
+    expect(updateProfile).toHaveBeenLastCalledWith({
+      accounts: [
+        expect.objectContaining({ id: ID_A, participateInSubagentPool: false }),
+        expect.objectContaining({ id: ID_B, participateInSubagentPool: true }),
+      ],
+    })
+    close()
   })
 
   it('shows the account and all three quota windows in the composer strip', async () => {
     const { strip, readAccount } = await fixture()
-    const emit = vi.fn<(data: StripData) => void>()
+    const emit = vi.fn<(data: any) => void>()
     strip({ sessionId: 's1' }, emit, { locale: 'zh-CN' })
     await vi.waitFor(() => expect(readAccount).toHaveBeenCalledOnce())
     await vi.waitFor(() => expect(emit.mock.lastCall?.[0].text).toBe('home 5h 0%·周 84%·月 100%'))
@@ -171,7 +310,7 @@ describe('DSH Go native console', () => {
   })
 
   it('uses the requested spaced text when all values fit', async () => {
-    const base = config()
+    const base = baseConfig()
     const { strip, readAccount } = await fixture({
       accounts: [
         { ...base.accounts![0], name: '工作' },
@@ -184,14 +323,14 @@ describe('DSH Go native console', () => {
       weekly: { ...usage.weekly, status: 'ok', percent: 7 },
       monthly: { ...usage.monthly, status: 'ok', percent: 12 },
     })
-    const emit = vi.fn<(data: StripData) => void>()
+    const emit = vi.fn<(data: any) => void>()
     strip({}, emit, { locale: 'zh-CN' })
     await vi.waitFor(() => expect(emit.mock.lastCall?.[0].text).toBe('工作 5h 6% · 周 7% · 月 12%'))
     expect([...(emit.mock.lastCall?.[0].text ?? '')].length).toBe(23)
   })
 
   it('keeps every number at 100% by tightening separators', async () => {
-    const base = config()
+    const base = baseConfig()
     const { strip, readAccount } = await fixture({
       accounts: [
         { ...base.accounts![0], name: '工作' },
@@ -204,18 +343,19 @@ describe('DSH Go native console', () => {
       weekly: { ...usage.weekly, status: 'ok', percent: 100 },
       monthly: { ...usage.monthly, status: 'ok', percent: 100 },
     })
-    const emit = vi.fn<(data: StripData) => void>()
+    const emit = vi.fn<(data: any) => void>()
     strip({}, emit, { locale: 'zh-CN' })
     await vi.waitFor(() => expect(emit.mock.lastCall?.[0].text).toBe('工作 5h 100%·周 100%·月 100%'))
     expect([...(emit.mock.lastCall?.[0].text ?? '')].length).toBe(24)
   })
 
-  it('hides the composer strip when showComposerQuota is off', async () => {
-    const { strip } = await fixture({ showComposerQuota: false })
-    const emit = vi.fn<(data: StripData) => void>()
+  it('stops reading quota when the composer strip is disabled', async () => {
+    const { strip, readAccount } = await fixture({ showComposerQuota: false })
+    const emit = vi.fn<(data: any) => void>()
     strip({}, emit, { locale: 'zh-CN' })
     await vi.waitFor(() => expect(emit).toHaveBeenCalled())
     expect(emit.mock.lastCall?.[0]).toEqual({ text: null })
+    expect(readAccount).not.toHaveBeenCalled()
   })
 
   it('refreshes the strip on the shared quota timer', async () => {
@@ -223,7 +363,7 @@ describe('DSH Go native console', () => {
     try {
       let clock = Date.parse('2026-12-01T00:00:00Z')
       const { strip, readAccount } = await fixture({}, () => clock)
-      const emit = vi.fn<(data: StripData) => void>()
+      const emit = vi.fn<(data: any) => void>()
       strip({ sessionId: 's1' }, emit, { locale: 'zh-CN' })
       await vi.waitFor(() => expect(readAccount).toHaveBeenCalledTimes(1))
       clock += 61_000
@@ -235,28 +375,25 @@ describe('DSH Go native console', () => {
   })
 
   it('loads the new account quota after a switch without a manual refresh', async () => {
-    const { panel, readAccount, sessionAccount, selectSession } = await fixture()
-    const first = 'DSH_OPENCODE_GO_ACCOUNT_' + 'A'.repeat(32)
-    const second = 'DSH_OPENCODE_GO_ACCOUNT_' + 'B'.repeat(32)
-    let active = first
+    const { consolePanel, readAccount, sessionAccount, selectSession } = await fixture()
+    let active = REF_A
     sessionAccount.mockImplementation(() => ({ ref: active }))
     selectSession.mockImplementation((_sessionId, ref) => { active = ref; return { ref } })
-    const emit = vi.fn<(data: Data) => void>()
-    panel.data({ sessionId: 's1' }, emit, { locale: 'zh-CN' })
-    await vi.waitFor(() => expect(readAccount).toHaveBeenLastCalledWith(first))
-    expect(await panel.actions['switch-account']({ sessionId: 's1' }, { value: { value: '1' }, locale: 'zh-CN' }))
-      .toEqual({ toast: '已切换账号' })
-    await vi.waitFor(() => expect(readAccount).toHaveBeenLastCalledWith(second))
+    const { close } = await consoleData(consolePanel, { sessionId: 's1' })
+    await vi.waitFor(() => expect(readAccount).toHaveBeenLastCalledWith(REF_A))
+    await consolePanel.actions['switch-account']({ sessionId: 's1' }, { value: { value: ID_B }, locale: 'zh-CN' })
+    await vi.waitFor(() => expect(readAccount).toHaveBeenLastCalledWith(REF_B))
+    close()
   })
 
   it('keeps the last quota and explains a missing credential', async () => {
-    const { panel, readAccount } = await fixture()
+    const { consolePanel, readAccount } = await fixture()
     readAccount.mockRejectedValueOnce(new RemoteError('opencode-go/usage-unavailable', 'private detail', {
       retryable: false, retainPrevious: false, missingCredential: true,
     }))
-    const emit = vi.fn<(data: Data) => void>()
-    panel.data({}, emit, { locale: 'en-US' })
-    await vi.waitFor(() => expect(emit.mock.lastCall?.[0].notice).toContain('No API key'))
+    const { emit, close } = await consoleData(consolePanel)
+    await vi.waitFor(() => expect(emit.mock.lastCall?.[0].quotaNotice).toContain('还没有可用的 API Key'))
     expect(JSON.stringify(emit.mock.lastCall?.[0])).not.toContain('private detail')
+    close()
   })
 })

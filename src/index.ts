@@ -36,6 +36,7 @@ import { GoAccountHealth } from './go-account-health.ts'
 import { routeSubagentSteps } from './subagent-routing.ts'
 import { GoAnalyticsService } from './analytics.ts'
 import { installDshGoConsole } from './dsh-go-quota.ts'
+import { installDshGoUsage } from './dsh-go-usage.ts'
 import { resolveActiveGoPlan } from './model-badge.ts'
 import { accountsOf, accountRefOf, isLegalApiKey, PROFILE_ENTRY_ID, SETTINGS_NAMESPACE, goRemote } from './contracts.ts'
 import { ProxyTransport } from './transport.ts'
@@ -158,6 +159,7 @@ export function apply(ctx: Context, raw?: OpencodeGoConfig | LiveConfig): void {
     lastSwitch: () => accountManager.lastSwitch(),
   })
   installDshGoConsole(ctx, { current, accountManager })
+  installDshGoUsage(ctx, { current, accountManager })
   // The official Models settings page (DSH 0.2.2+) lists configurable providers
   // from this directory. Declaring the route keeps it visible there, where the
   // client card opens this plugin's own settings page (#124, #133).

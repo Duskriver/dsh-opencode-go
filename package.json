@@ -1,6 +1,6 @@
 {
   "name": "dsh-opencode-go",
-  "version": "0.6.0",
+  "version": "0.6.1",
   "description": "OpenCode Go model provider and settings UI for DeepSeek Harness",
   "icon": "assets/icon.png",
   "type": "module",
@@ -82,16 +82,88 @@
           "panel": "go-console"
         }
       ],
+      "composer.tools": [
+        {
+          "id": "tool-go-accounts",
+          "label": {
+            "zh": "账号",
+            "en": "Accounts"
+          },
+          "icon": "team",
+          "panel": "go-accounts"
+        },
+        {
+          "id": "tool-go-usage",
+          "label": {
+            "zh": "用量",
+            "en": "Usage"
+          },
+          "icon": "chart",
+          "panel": "go-usage"
+        }
+      ],
+      "session.actions": [
+        {
+          "id": "session-go-accounts",
+          "label": {
+            "zh": "Go 账号",
+            "en": "Go accounts"
+          },
+          "icon": "team",
+          "effect": {
+            "type": "open",
+            "page": "panel:go-accounts"
+          }
+        },
+        {
+          "id": "session-go-usage",
+          "label": {
+            "zh": "Go 用量",
+            "en": "Go usage"
+          },
+          "icon": "chart",
+          "effect": {
+            "type": "open",
+            "page": "panel:go-usage"
+          }
+        }
+      ],
       "panels": [
         {
           "id": "go-console",
           "title": {
-            "zh": "OpenCode Go",
-            "en": "OpenCode Go"
+            "zh": "Go 控制台",
+            "en": "Go console"
           },
           "icon": "wallet",
           "placement": [
-            "features"
+            "features",
+            "plugin",
+            "chat.panel"
+          ]
+        },
+        {
+          "id": "go-accounts",
+          "title": {
+            "zh": "Go 账号",
+            "en": "Go accounts"
+          },
+          "icon": "team",
+          "placement": [
+            "session.tab",
+            "chat.panel"
+          ]
+        },
+        {
+          "id": "go-usage",
+          "title": {
+            "zh": "Go 用量",
+            "en": "Go usage"
+          },
+          "icon": "chart",
+          "placement": [
+            "features",
+            "session.tab"
           ]
         }
       ]
