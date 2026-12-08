@@ -537,14 +537,33 @@
 .themeBentoFill { display: block; width: 42%; height: 100%; border-radius: inherit; background: var(--go-accent); }
 
 /* Full-width preview bar above the grid: a live sample of the active style,
-   border and alert states, not a sixth radio option. */
-.appearanceSandbox { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 20px; min-width: 0; margin-top: 10px; padding: 9px 12px; border: 1px solid var(--go-border-subtle); border-radius: var(--go-radius-card); background: var(--go-surface-sunken); color: var(--go-text); }
-.sandboxHead { display: flex; align-items: baseline; gap: 8px; flex: none; font-size: var(--go-fs-2xs); line-height: 1.4; }
-.sandboxTitle { font-weight: 600; color: var(--go-text); }
-.sandboxTag { font-size: var(--go-fs-2xs); color: var(--go-accent); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.sandboxRows { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 22px; min-width: 0; flex: 1 1 auto; }
-.sandboxRow { display: flex; align-items: center; gap: 8px; min-width: 0; }
+   border and alert states, not a sixth radio option. On wide columns the header
+   sits beside the samples; on narrow ones it moves above them, and both sample
+   labels share one column so their pills start on the same x. */
+.appearanceSandbox {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  align-items: center;
+  gap: 6px 16px;
+  min-width: 0;
+  margin-top: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--go-border-subtle);
+  border-radius: var(--go-radius-card);
+  background: var(--go-surface-sunken);
+  color: var(--go-text);
+}
+.sandboxHead { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.sandboxTitle { font-size: var(--go-fs-xs); font-weight: 600; line-height: 1.4; color: var(--go-text); }
+.sandboxTag { font-size: var(--go-fs-2xs); line-height: 1.3; color: var(--go-accent); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sandboxRows { display: grid; grid-template-columns: max-content minmax(0, 1fr); align-items: center; gap: 6px 12px; min-width: 0; }
+.sandboxRow { display: contents; }
 .sandboxLabel { font-size: var(--go-fs-2xs); line-height: 1.2; color: var(--go-muted); white-space: nowrap; }
+
+@container (max-width: 720px) {
+  .appearanceSandbox { grid-template-columns: minmax(0, 1fr); gap: 8px; }
+  .sandboxHead { flex-direction: row; align-items: baseline; justify-content: space-between; gap: 10px; }
+}
 
 /* Causal notice + dimmed styling when Usage display is switched Off. */
 .causalNotice { margin: 2px 0 6px; padding: 7px 10px; border: 1px solid color-mix(in srgb, var(--go-warning) 35%, var(--go-border)); border-radius: var(--go-radius-option); background: color-mix(in srgb, var(--go-warning) 8%, var(--go-surface-sunken)); font-size: var(--go-fs-xs); line-height: 1.5; color: var(--go-muted); }

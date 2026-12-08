@@ -319,10 +319,8 @@ button.accChip:disabled { opacity: .5; cursor: default; }
 .sidebarWindow progress.high { --go-progress: var(--go-warning); }
 .sidebarWindow progress.limited { --go-progress: var(--go-danger); }
 .sidebarStatus { color: var(--go-warning); font-size: var(--go-fs-2xs); }
-.sidebarFooter { display: flex; align-items: center; gap: 6px; margin-top: 2px; border-top: 1px solid var(--go-border); }
-.sidebarHistory { display: flex; align-items: center; gap: 7px; flex: 1 1 auto; width: auto; min-height: 33px; margin-top: 0; padding: 0;
-  border: 0; background: transparent; color: var(--go-muted); font: inherit; font-size: var(--go-fs-xs); text-align: left; cursor: pointer; }
-.sidebarFooter .sidebarRefresh { width: 33px; height: 33px; }
+.sidebarHistory { display: flex; align-items: center; gap: 7px; width: 100%; min-height: 33px; margin-top: 2px; padding: 0;
+  border: 0; border-top: 1px solid var(--go-border); background: transparent; color: var(--go-muted); font: inherit; font-size: var(--go-fs-xs); text-align: left; cursor: pointer; }
 .sidebarHistory span { flex: 1; }
 .sidebarHistory > .icon:first-child { color: var(--go-accent); }
 .sidebarHistory:hover { color: var(--go-text); }
