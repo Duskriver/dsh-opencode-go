@@ -317,6 +317,63 @@ describe("requests and deadlines", () => {
       expect(gateway.paths.filter(path => path === '/chat/completions')).toHaveLength(1)
     })
 
+    it('raises the DSH title allowance and defaults to the lowest supported effort', async () => {
+      const gateway = await mockGateway({ status: 200, body: listingBody(fullLiveListing()) })
+      const adapter = await adapterFor(gateway.url)
+      const title = requestOf({ purpose: 'session-title', maxTokens: 64 })
+      const prepared = await adapter.prepareCall(title.provider, title.model)
+      for (let i = 0; i < 5; i++) gateway.pushCompletions({ events: textEvents })
+
+      const chunks = await drain(prepared.stream(title))
+      expect(finishOf(chunks).reason).toEqual({ kind: 'stop' })
+      expect(gateway.bodies[0]).toMatchObject({ max_tokens: 1024, reasoning_effort: 'low' })
+
+      await drain(adapter.stream({ ...title, maxTokens: 2048, reasoningEffort: ReasoningEffortId('high') }))
+      expect(gateway.bodies[1]).toMatchObject({ max_tokens: 2048, reasoning_effort: 'high' })
+
+      await drain(adapter.stream(requestOf({ model: 'deepseek-v4-pro', purpose: 'session-title' })))
+      expect(gateway.bodies[2]).toMatchObject({ max_tokens: 1024, thinking: { type: 'disabled' } })
+      expect(gateway.bodies[2]).not.toHaveProperty('reasoning_effort')
+
+      await drain(adapter.stream(requestOf({ maxTokens: 64 })))
+      await drain(adapter.stream(requestOf({ maxTokens: 64, purpose: 'compaction' })))
+      for (const body of gateway.bodies.slice(3)) {
+        expect(body).toMatchObject({ max_tokens: 64 })
+        expect(body).not.toHaveProperty('reasoning_effort')
+      }
+    })
+
+    it.each([
+      { modelMax: 128, userMax: undefined, expected: 128 },
+      { modelMax: 4096, userMax: 192, expected: 192 },
+    ])('respects the effective title output cap of $expected tokens', async ({ modelMax, userMax, expected }) => {
+      const model = 'small-text-model'
+      const gateway = await mockGateway({ status: 200, body: modelsDocument({ [model]: modelEntry({
+        capabilities: { reasoning: { supported: false } }, limit: { context: 65_536, output: modelMax },
+      }) }) })
+      gateway.pushCompletions({ events: textEvents })
+      const adapter = new OpencodeGoAdapter({
+        config: () => configOf(gateway.url, { modelLimits: userMax === undefined ? {} : { [model]: { maxTokens: userMax } } }),
+        resolveApiKey: async () => 'test-key',
+      })
+      await drain(adapter.stream(requestOf({ model, purpose: 'session-title', maxTokens: 64 })))
+      expect(gateway.bodies[0]).toMatchObject({ max_tokens: expected })
+      expect(gateway.bodies[0]).not.toHaveProperty('reasoning_effort')
+      expect(gateway.bodies[0]).not.toHaveProperty('thinking')
+    })
+
+    it('leaves answer room for a DSH title on a model with mandatory numeric thinking', async () => {
+      const model = 'mandatory-thinking'
+      const gateway = await mockGateway({ status: 200, body: modelsDocument({ [model]: modelEntry({
+        family: 'qwen', capabilities: { reasoning: { supported: true, budget: { min: 1024, max: 8192 } } },
+      }) }) })
+      gateway.pushCompletions({ events: textEvents })
+      const adapter = await adapterFor(gateway.url)
+      const chunks = await drain(adapter.stream(requestOf({ model, purpose: 'session-title', maxTokens: 64 })))
+      expect(finishOf(chunks).reason).toEqual({ kind: 'stop' })
+      expect(gateway.bodies[0]).toMatchObject({ max_tokens: 2048, thinking_token_budget: 1024 })
+    })
+
     it('omits the reasoning option for the off effort', async () => {
       const gateway = await mockGateway({ status: 200, body: listingBody(fullLiveListing()) })
       gateway.pushCompletions({ events: textEvents })

@@ -51,6 +51,12 @@ Vitest tests are organized by domain:
 
 All test imports target current modules directly. `tests/setup.ts` gives each test a temporary `DSH_HOME`, provides synthetic `/models` entries, allows loopback HTTP fixtures and explicit `.invalid` destinations, and rejects external network requests.
 
+## DSH host compatibility
+
+DSH can dispatch auxiliary LLM calls through the selected conversation provider. Review model capability and output-budget changes against chat, compaction, and rolling session titles. The rolling-title provider sends a 64-token allowance and discards length-truncated responses. Thinking can consume that allowance before the title starts. [Issue #151](https://github.com/Duskriver/dsh-opencode-go/issues/151)
+
+For `purpose: 'session-title'`, the adapter requests at least 1024 output tokens within the effective model cap and defaults to the lowest advertised thinking level. It honors an explicit supported effort and a larger allowance from the host. Models that require numeric thinking retain the SDK's answer reserve where the cap permits it. Keep this policy scoped to title generation and verify the emitted provider payload when adding a protocol or changing reasoning controls. For host compatibility, verify initial title generation, an unchanged title on a follow-up, and a new title after a clear topic change.
+
 ## Modules
 
 | Domain | Modules |
