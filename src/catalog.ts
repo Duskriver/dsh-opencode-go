@@ -394,6 +394,11 @@ export function readModelDirectory(body: unknown, baseURL: string, source: Model
       const merged = { ...data, capabilities }, compat = compatibility(api, merged, endpoint)
       if (!input?.includes('text')) throw new Error('missing text input modality')
       const controls = reasoningControls(api, merged, compat)
+      // The official Go gateway accepts disabled thinking for Flash even when its catalog omits the toggle.
+      if (source === 'go' && baseURL === DEFAULT_BASE_URL && id === 'deepseek-v4.1-flash' && api === 'openai-completions'
+        && controls.reasoning && controls.thinkingLevelMap?.off === null) {
+        controls.thinkingLevelMap.off = 'none'
+      }
       if (controls.reasoningBudget && controls.reasoningBudget.max < controls.reasoningBudget.min) throw new Error('invalid reasoning budget range')
       models.set(id, {
         id, source, name: typeof data.name === 'string' && data.name.length > 0 ? data.name : id,

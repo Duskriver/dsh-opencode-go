@@ -71,7 +71,8 @@ import { FreeChannelState } from './free-channel.ts'
 import { accountGateway, credentialFingerprint, GoAccountHealth, type GoCooldown } from './go-account-health.ts'
 
 const DEFAULT_MAX_TOKENS = 65_536
-const MIN_SESSION_TITLE_MAX_TOKENS = 1024
+const DEFAULT_SESSION_TITLE_MAX_TOKENS = 1024
+const OPENAI_RESPONSES_MIN_OUTPUT_TOKENS = 16
 
 /** setTimeout's ceiling: a distant effective-date change is re-armed once it is this close. */
 const BADGE_CLOCK_MAX_DELAY_MS = 2_147_483_647
@@ -304,14 +305,16 @@ export class OpencodeGoRequestExecutor {
     const intent = reasoningIntent(model, reasoning, onWarning)
     let requested = options.maxTokens
     if (sessionTitle) {
-      // DSH's rolling title provider asks for 64 tokens. Thinking can use that up before the title starts.
-      // For numeric budgets Anthropic's SDK adds thinking tokens to the requested answer allowance.
-      const budgetFloor = intent.kind === 'budget'
-        ? THINKING_BUDGET_OUTPUT_RESERVE + (model.api === 'anthropic-messages' ? 0 : intent.tokens)
-        : 0
-      requested = Math.min(model.maxTokens, Math.max(requested ?? 0, MIN_SESSION_TITLE_MAX_TOKENS, budgetFloor))
+      requested ??= intent.kind === 'budget'
+        ? Math.max(DEFAULT_SESSION_TITLE_MAX_TOKENS, intent.tokens + THINKING_BUDGET_OUTPUT_RESERVE)
+        : DEFAULT_SESSION_TITLE_MAX_TOKENS
+      requested = Math.min(requested, model.maxTokens)
     }
     const maxTokens = requestMaxTokens(model, config.modelLimits, requested)
+    // The Responses SDK rounds up to its protocol minimum.
+    if (sessionTitle && model.api === 'openai-responses' && maxTokens !== undefined && maxTokens < OPENAI_RESPONSES_MIN_OUTPUT_TOKENS) {
+      throw new LlmError(`OpenAI Responses needs a title output budget of at least ${OPENAI_RESPONSES_MIN_OUTPUT_TOKENS} tokens`, 'INVALID_REQUEST')
+    }
 
     const consumer = new AbortController()
     const upstream = options.signal === undefined
@@ -410,7 +413,11 @@ export class OpencodeGoRequestExecutor {
         }
       }
       const reasoningOptions = reasoningRequest(intent)
-      const events = provider.streamSimple(model, transcript, {
+      // The Anthropic SDK adds thinking tokens to its answer allowance, up to the model cap.
+      const requestModel = sessionTitle && model.api === 'anthropic-messages' && maxTokens !== undefined
+        ? { ...model, maxTokens }
+        : model
+      const events = provider.streamSimple(requestModel, transcript, {
         apiKey,
         fetch: observedFetch,
         ...reasoningOptions,
