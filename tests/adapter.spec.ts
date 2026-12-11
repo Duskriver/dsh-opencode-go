@@ -11,7 +11,7 @@ import {
   type StreamChunk,
 } from '@deepseek-ai/dsh-llm'
 import { OpencodeGoAdapter } from '../src/adapter.ts'
-import { discoverCatalogModels, discoverSettingsModels, OpencodeGoCatalog, PROVIDER_ID } from '../src/catalog.ts'
+import { DEFAULT_BASE_URL, discoverCatalogModels, discoverSettingsModels, OpencodeGoCatalog, PROVIDER_ID } from '../src/catalog.ts'
 import { PlainConfig } from '../src/config.ts'
 import { FREE_PROVIDER_ID, type OpencodeGoConfig } from '../src/contracts.ts'
 import { configOf } from './support/host.ts'
@@ -317,12 +317,100 @@ describe("requests and deadlines", () => {
       expect(gateway.paths.filter(path => path === '/chat/completions')).toHaveLength(1)
     })
 
+    it('keeps the title allowance and defaults to the lowest supported effort on a custom gateway', async () => {
+      const gateway = await mockGateway({ status: 200, body: listingBody(fullLiveListing()) })
+      const adapter = await adapterFor(gateway.url)
+      const title = requestOf({ purpose: 'session-title', maxTokens: 64 })
+      const prepared = await adapter.prepareCall(title.provider, title.model)
+      for (let i = 0; i < 5; i++) gateway.pushCompletions({ events: textEvents })
+
+      const chunks = await drain(prepared.stream(title))
+      expect(finishOf(chunks).reason).toEqual({ kind: 'stop' })
+      expect(gateway.bodies[0]).toMatchObject({ max_tokens: 64, reasoning_effort: 'low' })
+
+      await drain(adapter.stream({ ...title, maxTokens: 2048, reasoningEffort: ReasoningEffortId('high') }))
+      expect(gateway.bodies[1]).toMatchObject({ max_tokens: 2048, reasoning_effort: 'high' })
+
+      await drain(adapter.stream(requestOf({ model: 'deepseek-v4-pro', purpose: 'session-title' })))
+      expect(gateway.bodies[2]).toMatchObject({ max_tokens: 1024, thinking: { type: 'disabled' } })
+      expect(gateway.bodies[2]).not.toHaveProperty('reasoning_effort')
+
+      await drain(adapter.stream(requestOf({ maxTokens: 64 })))
+      await drain(adapter.stream(requestOf({ maxTokens: 64, purpose: 'compaction' })))
+      for (const body of gateway.bodies.slice(3)) {
+        expect(body).toMatchObject({ max_tokens: 64 })
+        expect(body).not.toHaveProperty('reasoning_effort')
+      }
+    })
+
+    it('lets DSH select Off for official DeepSeek Flash within the default title budget', async () => {
+      const gateway = await mockGateway({ status: 200, body: listingBody(fullLiveListing()) })
+      gateway.pushCompletions({ events: textEvents })
+      const fetch = globalThis.fetch
+      vi.stubGlobal('fetch', (input: string | URL | Request, init?: RequestInit) => {
+        const url = new URL(input instanceof Request ? input.url : String(input))
+        if (url.href === `${DEFAULT_BASE_URL}/models`) return fetch(`${gateway.url}/models`, init)
+        if (url.href === 'https://opencode.ai/inference/go/openai/v1/chat/completions') {
+          return fetch(`${gateway.url}/chat/completions`, init)
+        }
+        return fetch(input, init)
+      })
+
+      const adapter = await adapterFor(DEFAULT_BASE_URL)
+      const ctx = new Context()
+      await ctx.plugin(LlmRuntime)
+      ctx.llm.registerAdapter([PROVIDER_ID], adapter)
+      try {
+        const { provider, model } = requestOf()
+        const call = await ctx.llm.prepareCall({ provider, model, maxTokens: 64 }, undefined, (controls, info) => ({
+          ...controls,
+          reasoningEffort: info.reasoning?.efforts[0]?.id,
+        }))
+        expect(call.config).toMatchObject({ maxTokens: 64, reasoningEffort: 'off' })
+        const chunks = await drain(call.stream(requestOf({ ...call.config, purpose: 'session-title' })))
+        expect(finishOf(chunks).reason).toEqual({ kind: 'stop' })
+        expect(gateway.bodies[0]).toMatchObject({ max_tokens: 64, thinking: { type: 'disabled' } })
+        expect(gateway.bodies[0]).not.toHaveProperty('reasoning_effort')
+      } finally { await ctx.fiber.dispose() }
+    })
+
+    it.each([
+      { modelMax: 4096, userMax: undefined, requested: 32, expected: 32 },
+      { modelMax: 128, userMax: undefined, requested: 512, expected: 128 },
+      { modelMax: 4096, userMax: 192, requested: 512, expected: 192 },
+    ])('respects the effective title output cap of $expected tokens', async ({ modelMax, userMax, requested, expected }) => {
+      const model = 'small-text-model'
+      const gateway = await mockGateway({ status: 200, body: modelsDocument({ [model]: modelEntry({
+        capabilities: { reasoning: { supported: false } }, limit: { context: 65_536, output: modelMax },
+      }) }) })
+      gateway.pushCompletions({ events: textEvents })
+      const adapter = new OpencodeGoAdapter({
+        config: () => configOf(gateway.url, { modelLimits: userMax === undefined ? {} : { [model]: { maxTokens: userMax } } }),
+        resolveApiKey: async () => 'test-key',
+      })
+      await drain(adapter.stream(requestOf({ model, purpose: 'session-title', maxTokens: requested })))
+      expect(gateway.bodies[0]).toMatchObject({ max_tokens: expected })
+      expect(gateway.bodies[0]).not.toHaveProperty('reasoning_effort')
+      expect(gateway.bodies[0]).not.toHaveProperty('thinking')
+    })
+
+    it('defaults a title budget with room for mandatory numeric thinking and the answer', async () => {
+      const model = 'mandatory-thinking'
+      const gateway = await mockGateway({ status: 200, body: modelsDocument({ [model]: modelEntry({
+        family: 'qwen', capabilities: { reasoning: { supported: true, budget: { min: 1024, max: 8192 } } },
+      }) }) })
+      gateway.pushCompletions({ events: textEvents })
+      const adapter = await adapterFor(gateway.url)
+      const chunks = await drain(adapter.stream(requestOf({ model, purpose: 'session-title' })))
+      expect(finishOf(chunks).reason).toEqual({ kind: 'stop' })
+      expect(gateway.bodies[0]).toMatchObject({ max_tokens: 2048, thinking_token_budget: 1024 })
+    })
+
     it('omits the reasoning option for the off effort', async () => {
       const gateway = await mockGateway({ status: 200, body: listingBody(fullLiveListing()) })
       gateway.pushCompletions({ events: textEvents })
       const adapter = await adapterFor(gateway.url)
 
-      // V4.1 Flash does not advertise Off; V4 Pro supports the native disable flag.
       await drain(adapter.stream(requestOf({ model: 'deepseek-v4-pro', reasoningEffort: ReasoningEffortId('off') })))
 
       expect(gateway.bodies[0]).toMatchObject({ thinking: { type: 'disabled' } })

@@ -7,6 +7,7 @@ import { TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol';
 export declare const THINKING_LEVELS: readonly ModelThinkingLevel[];
 /** Protocol formats whose switch/budget is understood by pi-ai. */
 export declare const NATIVE_THINKING_FLAGS: ReadonlySet<string>;
+export declare const THINKING_BUDGET_OUTPUT_RESERVE = 1024;
 /** Expose budgets only when the SDK knows where to serialize a numeric limit. */
 export declare function supportsThinkingBudget(api: Api, compat: Model<Api>['compat']): boolean;
 export declare function reasoningBudgetRange(model: Model<Api>): ThinkingBudgetRange | undefined;

@@ -51,6 +51,7 @@ import {
   reasoningChoices,
   reasoningIntent,
   reasoningRequest,
+  THINKING_BUDGET_OUTPUT_RESERVE,
   PROVIDER_ID,
   DISPLAY_NAME,
   OpencodeGoCatalog,
@@ -70,6 +71,8 @@ import { FreeChannelState } from './free-channel.ts'
 import { accountGateway, credentialFingerprint, GoAccountHealth, type GoCooldown } from './go-account-health.ts'
 
 const DEFAULT_MAX_TOKENS = 65_536
+const DEFAULT_SESSION_TITLE_MAX_TOKENS = 1024
+const OPENAI_RESPONSES_MIN_OUTPUT_TOKENS = 16
 
 /** setTimeout's ceiling: a distant effective-date change is re-armed once it is this close. */
 const BADGE_CLOCK_MAX_DELAY_MS = 2_147_483_647
@@ -217,10 +220,12 @@ function resolveReasoningLevel(
   model: Model<Api>,
   effort: GenerateOptions['reasoningEffort'],
   onWarning?: (reason: string) => void,
+  useLowest = false,
 ): string | undefined {
-  if (effort === undefined) return undefined
-  const supported = reasoningChoices(model, onWarning).map(choice => choice.id)
-  if (supported.some(level => level === effort)) return effort
+  if (effort === undefined && !useLowest) return undefined
+  const supported = reasoningChoices(model, onWarning)
+  if (effort === undefined) return supported[0]?.id
+  if (supported.some(choice => choice.id === effort)) return effort
   throw new LlmError(
     `opencode-go model "${model.id}" does not support reasoning effort "${effort}"`,
     'UNSUPPORTED_REASONING_EFFORT',
@@ -294,8 +299,22 @@ export class OpencodeGoRequestExecutor {
       throw new LlmError('llm-opencode-go does not support GenerateOptions.stop', 'UNSUPPORTED_OPTION')
     }
     const { config, provider, model, sessionId } = snapshot
-    const maxTokens = requestMaxTokens(model, config.modelLimits, options.maxTokens)
-    const reasoning = resolveReasoningLevel(model, options.reasoningEffort, reason => observe(() => this.options.onModelWarning?.({ model: model.id, reason })))
+    const sessionTitle = options.purpose === 'session-title'
+    const onWarning = (reason: string): void => observe(() => this.options.onModelWarning?.({ model: model.id, reason }))
+    const reasoning = resolveReasoningLevel(model, options.reasoningEffort, onWarning, sessionTitle)
+    const intent = reasoningIntent(model, reasoning, onWarning)
+    let requested = options.maxTokens
+    if (sessionTitle) {
+      requested ??= intent.kind === 'budget'
+        ? Math.max(DEFAULT_SESSION_TITLE_MAX_TOKENS, intent.tokens + THINKING_BUDGET_OUTPUT_RESERVE)
+        : DEFAULT_SESSION_TITLE_MAX_TOKENS
+      requested = Math.min(requested, model.maxTokens)
+    }
+    const maxTokens = requestMaxTokens(model, config.modelLimits, requested)
+    // The Responses SDK rounds up to its protocol minimum.
+    if (sessionTitle && model.api === 'openai-responses' && maxTokens !== undefined && maxTokens < OPENAI_RESPONSES_MIN_OUTPUT_TOKENS) {
+      throw new LlmError(`OpenAI Responses needs a title output budget of at least ${OPENAI_RESPONSES_MIN_OUTPUT_TOKENS} tokens`, 'INVALID_REQUEST')
+    }
 
     const consumer = new AbortController()
     const upstream = options.signal === undefined
@@ -393,8 +412,12 @@ export class OpencodeGoRequestExecutor {
             ? {} : { providerRetryAfterMs: retryAfterMs },
         }
       }
-      const reasoningOptions = reasoningRequest(reasoningIntent(model, reasoning, reason => observe(() => this.options.onModelWarning?.({ model: model.id, reason }))))
-      const events = provider.streamSimple(model, transcript, {
+      const reasoningOptions = reasoningRequest(intent)
+      // The Anthropic SDK adds thinking tokens to its answer allowance, up to the model cap.
+      const requestModel = sessionTitle && model.api === 'anthropic-messages' && maxTokens !== undefined
+        ? { ...model, maxTokens }
+        : model
+      const events = provider.streamSimple(requestModel, transcript, {
         apiKey,
         fetch: observedFetch,
         ...reasoningOptions,

@@ -53,6 +53,7 @@ export const THINKING_LEVELS: readonly ModelThinkingLevel[] = ['off', 'minimal',
 export const NATIVE_THINKING_FLAGS: ReadonlySet<string> = new Set(['deepseek', 'zai', 'qwen', 'qwen-chat-template'])
 
 const BUDGET_PRESETS = { minimal: 1024, low: 2048, medium: 8192, high: 16384 } as const
+export const THINKING_BUDGET_OUTPUT_RESERVE = 1024
 
 /** Expose budgets only when the SDK knows where to serialize a numeric limit. */
 export function supportsThinkingBudget(api: Api, compat: Model<Api>['compat']): boolean {
@@ -64,7 +65,7 @@ export function supportsThinkingBudget(api: Api, compat: Model<Api>['compat']): 
 
 export function reasoningBudgetRange(model: Model<Api>): ThinkingBudgetRange | undefined {
   if (!model.reasoning || !model.reasoningBudget) return undefined
-  const max = Math.min(model.reasoningBudget.max, model.maxTokens - 1024)
+  const max = Math.min(model.reasoningBudget.max, model.maxTokens - THINKING_BUDGET_OUTPUT_RESERVE)
   // A gateway declaring a ceiling below the floor (or a model too small for the
   // floor) has no usable numeric budget; omit the control instead of throwing
   // later, which would make the whole model unresolvable.
@@ -216,7 +217,7 @@ export function reasoningRequest(intent: ReasoningIntent): {
         const actual = thinking?.budget_tokens ?? body.thinking_token_budget ?? body.thinking_budget ?? body.thinking_budget_tokens ?? googleThinking?.thinkingBudget
         const ceiling = body.max_tokens ?? body.max_completion_tokens ?? config?.maxOutputTokens
         if (typeof actual !== 'number' || actual < intent.min
-          || typeof ceiling === 'number' && actual > ceiling - 1024) {
+          || typeof ceiling === 'number' && actual > ceiling - THINKING_BUDGET_OUTPUT_RESERVE) {
           throw new LlmError(`opencode-go thinking budget requires at least ${intent.min} tokens of available thinking space`, 'INVALID_REQUEST')
         }
       }
@@ -393,6 +394,11 @@ export function readModelDirectory(body: unknown, baseURL: string, source: Model
       const merged = { ...data, capabilities }, compat = compatibility(api, merged, endpoint)
       if (!input?.includes('text')) throw new Error('missing text input modality')
       const controls = reasoningControls(api, merged, compat)
+      // The official Go gateway accepts disabled thinking for Flash even when its catalog omits the toggle.
+      if (source === 'go' && baseURL === DEFAULT_BASE_URL && id === 'deepseek-v4.1-flash' && api === 'openai-completions'
+        && controls.reasoning && controls.thinkingLevelMap?.off === null) {
+        controls.thinkingLevelMap.off = 'none'
+      }
       if (controls.reasoningBudget && controls.reasoningBudget.max < controls.reasoningBudget.min) throw new Error('invalid reasoning budget range')
       models.set(id, {
         id, source, name: typeof data.name === 'string' && data.name.length > 0 ? data.name : id,
