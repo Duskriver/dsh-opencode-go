@@ -57,7 +57,7 @@ describe("model availability and picker visibility", () => {
   it('shows a mixed-listing warning while keeping valid models usable', async () => {
     const warning = 'Model listing ignored 1 of 3 rows with invalid model ids; the listing may be incomplete'
     const { snapshot } = await mountOpen({ catalog: { models, stale: false,
-      sources: { go: { warning }, free: {} } } })
+      sources: { go: { warning } } } })
     expect(screen.getByRole('alert').textContent).toContain(warning)
     expect(toggle('Alpha').disabled).toBe(false)
     expect(snapshot().models).toMatchObject({ stale: false, count: 3 })
@@ -76,7 +76,7 @@ describe("model availability and picker visibility", () => {
       const id = 'future-model', missing = { id, configurationMissing: true }
       const { read, host } = await mountOpen({ catalog: {
         models: [missing, ...models], stale: true, error: 'Go answered HTTP 503',
-        sources: { go: { error: 'Go answered HTTP 503' }, free: { updatedAt: Date.now() } },
+        sources: { go: { error: 'Go answered HTTP 503' } },
       } })
       expect(screen.getByRole('alert').textContent).toBe(en.modelsStale)
       expect(screen.getAllByText(en.configurationMissing).length).toBeGreaterThan(0)
@@ -91,13 +91,13 @@ describe("model availability and picker visibility", () => {
       expect(screen.getByRole('alert').textContent).toBe(en.modelsStale)
       expect(screen.getByText('Go answered HTTP 503')).toBeTruthy()
       await act(async () => { pending.resolve({ ok: true, value: {
-        models: [missing, ...models], stale: false, sources: { go: { updatedAt: Date.now() }, free: { updatedAt: Date.now() } },
+        models: [missing, ...models], stale: false, sources: { go: { updatedAt: Date.now() } },
       } }) })
       expect(screen.queryByRole('alert')).toBeNull()
       expect(toggle(id).disabled).toBe(true)
       read.mockResolvedValueOnce({ ok: true, value: {
         models: [{ id, name: 'Future Model' }, ...models], stale: false,
-        sources: { go: { updatedAt: Date.now() }, free: { updatedAt: Date.now() } },
+        sources: { go: { updatedAt: Date.now() } },
       } })
       await refresh()
       expect(screen.queryByText(en.configurationMissing)).toBeNull()
@@ -105,89 +105,26 @@ describe("model availability and picker visibility", () => {
       expect(checked('Future Model')).toBe(true)
     })
 
-    it('keeps the healthy Go view usable during a Free source outage and isolates empty-source diagnostics', async () => {
-      const { read } = await mountOpen({ catalog: {
-        models, stale: true, error: 'Free answered HTTP 503',
-        sources: { go: { updatedAt: Date.now() }, free: { error: 'Free answered HTTP 503' } },
-      } })
-      expect(screen.queryByRole('alert')).toBeNull()
-      expect(toggle('Alpha').disabled).toBe(false)
-      fireEvent.click(screen.getByRole('tab', { name: en.modelsFreeTab }))
-      expect(screen.getByRole('alert').textContent).toBe(en.modelsStale)
-      expect(screen.getByText('Free answered HTTP 503')).toBeTruthy()
-      expect(screen.queryByRole('switch', { name: t('modelVisibleLabel', { name: 'Alpha' }) })).toBeNull()
-      read.mockResolvedValueOnce({ ok: true, value: { models, stale: false, sources: { go: {}, free: { updatedAt: Date.now() } } } })
-      await refresh()
-      expect(screen.queryByRole('alert')).toBeNull()
-      expect(screen.getByText(en.modelsEmpty)).toBeTruthy()
-    })
-
-    it('carries independent source timestamps through the controller and clears stale diagnostics after recovery', async () => {
-      const goTime = Date.UTC(2026, 8, 25, 10), freeTime = goTime - 60000
-      const { read } = await mountOpen({ catalog: {
-        models, stale: true, error: 'Free answered HTTP 503',
-        sources: { go: { updatedAt: goTime }, free: { updatedAt: freeTime, error: 'HTTP 503' } },
-      } })
-      expect(screen.getByRole('status', { name: /Go model source: Up to date/ }).title).toContain(new Date(goTime).toLocaleString())
-      expect(screen.queryByRole('status', { name: /Free model source:/ })).toBeNull()
-      fireEvent.click(screen.getByRole('tab', { name: en.modelsFreeTab }))
-      expect(screen.getByRole('status', { name: /Free model source: Refresh failed/ }).title).toContain(new Date(freeTime).toLocaleString())
-      fireEvent.click(screen.getByRole('tab', { name: en.modelsGoTab }))
-      read.mockRejectedValueOnce(new Error('Host unreachable'))
-      await refresh()
-      expect(screen.getByText('Host unreachable')).toBeTruthy()
-      expect(screen.queryByRole('status', { name: /Go model source: Up to date/ })).toBeNull()
-      read.mockResolvedValueOnce({ ok: true, value: { models, stale: false } })
-      await refresh()
-      expect(screen.queryByRole('alert')).toBeNull()
-      expect(screen.queryByRole('status', { name: /Free model source: Refresh failed/ })).toBeNull()
-      expect(toggle('Alpha').disabled).toBe(false)
-    })
-
-    it('keeps duplicate ids in separate tabs and persists Free switches without changing Go', async () => {
-      const { host } = await mountOpen({ value: { modelVisibility: { same: false } }, catalog: { stale: false, models: [
-        { id: 'same', name: 'Same Go', source: 'go' }, { id: 'same', name: 'Same Free', source: 'free' },
-      ] } })
-      expect(checked('Same Go')).toBe(false)
-      expect(screen.queryByRole('switch', { name: t('modelVisibleLabel', { name: 'Same Free' }) })).toBeNull()
-      const free = screen.getByRole('tab', { name: en.modelsFreeTab })
-      fireEvent.keyDown(screen.getByRole('tab', { name: en.modelsGoTab }), { key: 'ArrowRight' })
-      expect(document.activeElement).toBe(free)
-      expect(free.getAttribute('aria-selected')).toBe('true')
-      expect(checked('Same Free')).toBe(true)
-      await flip('Same Free')
-      expect(host.set).toHaveBeenLastCalledWith('modelVisibility', { same: false, 'dsh-opencode-free/same': false })
-      fireEvent.click(screen.getByRole('tab', { name: en.modelsGoTab }))
-      expect(checked('Same Go')).toBe(false)
-    })
-
-    it('writes capacities immediately and resets only the active source while preserving the other route', async () => {
+    it('writes capacities immediately and resets the Go catalog', async () => {
       const { host, snapshot } = await mountOpen({ value: { modelLimits: {
-        same: { contextWindow: 10000, maxTokens: 1000 }, 'dsh-opencode-free/same': { contextWindow: 20000, maxTokens: 2000 },
+        same: { contextWindow: 10000, maxTokens: 1000 },
       } }, catalog: { stale: false, models: [
         { id: 'same', name: 'Same Go', source: 'go', contextWindow: 100000, maxTokens: 10000 },
-        { id: 'same', name: 'Same Free', source: 'free', contextWindow: 200000, maxTokens: 20000 },
       ] } })
       expect(screen.getByRole<HTMLInputElement>('spinbutton', { name: t('limitsContextLabel', { name: 'Same Go' }) }).value).toBe('10000')
-      fireEvent.click(screen.getByRole('tab', { name: en.modelsFreeTab }))
-      const input = screen.getByRole('spinbutton', { name: t('limitsContextLabel', { name: 'Same Free' }) })
+      const input = screen.getByRole('spinbutton', { name: t('limitsContextLabel', { name: 'Same Go' }) })
       fireEvent.change(input, { target: { value: '30000' } })
       expect(host.set).not.toHaveBeenCalled()
       expect(screen.queryByRole('button', { name: en.save })).toBeNull()
       fireEvent.blur(input)
       await act(async () => { await Promise.resolve() })
-      expect(host.set).toHaveBeenLastCalledWith('modelLimits', { same: { contextWindow: 10000, maxTokens: 1000 },
-        'dsh-opencode-free/same': { contextWindow: 30000, maxTokens: 2000 } })
-      expect(snapshot().modelLimitDraft).toEqual({ same: { contextWindow: 10000, maxTokens: 1000 },
-        'dsh-opencode-free/same': { contextWindow: 30000, maxTokens: 2000 } })
-      expect(host.form.getSnapshot().value?.modelLimits?.['dsh-opencode-free/same']?.contextWindow).toBe(30000)
+      expect(host.set).toHaveBeenLastCalledWith('modelLimits', { same: { contextWindow: 30000, maxTokens: 1000 } })
+      expect(snapshot().modelLimitDraft).toEqual({ same: { contextWindow: 30000, maxTokens: 1000 } })
 
       openBatchMenu()
       fireEvent.click(screen.getByRole('button', { name: en.limitsResetAll }))
       await act(async () => { await Promise.resolve() })
-      expect(snapshot().modelLimitDraft).toEqual({ same: { contextWindow: 10000, maxTokens: 1000 }, 'dsh-opencode-free/same': null })
-      fireEvent.click(screen.getByRole('tab', { name: en.modelsGoTab }))
-      expect(screen.getByRole<HTMLInputElement>('spinbutton', { name: t('limitsContextLabel', { name: 'Same Go' }) }).value).toBe('10000')
+      expect(snapshot().modelLimitDraft).toEqual({ same: null })
     })
 
     it('defaults normal models on and deprecated models off, applying each switch immediately', async () => {
@@ -217,7 +154,7 @@ describe("model availability and picker visibility", () => {
       const tier = { inputTokensAbove: 200000, input: 2, output: 8, cacheRead: 0.2, cacheWrite: 0 }
       const priced: GoModel = { id: 'priced', name: 'Priced', price: {
         input: 1, output: 4, cacheRead: 0.1, cacheWrite: 0, multipliers: true, tiers: [tier] } }
-      const free: GoModel = { id: 'free-model', name: 'Free Model', source: 'free',
+      const free: GoModel = { id: 'free-model', name: 'Free Model', source: 'go',
         price: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 } }
       await mountOpen({ catalog: { models: [priced, free, { id: 'bare', name: 'Bare' }], stale: false } })
 
@@ -233,9 +170,7 @@ describe("model availability and picker visibility", () => {
       await act(async () => { fireEvent.click(within(list).getByRole('button', { name: /^Bare$/ })) })
       expect(card.getByText(en.priceUnpublished)).toBeTruthy()
 
-      await act(async () => { fireEvent.click(screen.getByRole('tab', { name: en.modelsFreeTab })) })
-      const freeList = screen.getByRole('group', { name: en.modelsLabel })
-      expect(within(freeList).queryByText(en.priceFree)).toBeNull()
+      await act(async () => { fireEvent.click(within(list).getByRole('button', { name: /^Free Model/ })) })
       const freeCard = within(screen.getByRole('region', { name: en.modelDetails }))
       expect(freeCard.getByText(en.priceFree)).toBeTruthy()
     })
@@ -518,7 +453,7 @@ describe("model availability and picker visibility", () => {
         value: { modelVisibility: { alpha: true, beta: false, old: false } },
         catalog: {
           stale: false,
-          models: [...models, { id: 'free-one', name: 'Free One', source: 'free' }],
+          models,
         },
       })
       const batchButtons = () => {
@@ -549,12 +484,6 @@ describe("model availability and picker visibility", () => {
       expect(batchButtons().enableAll.disabled).toBe(true)
       expect(batchButtons().disableAll.disabled).toBe(true)
 
-      fireEvent.click(screen.getByRole('tab', { name: en.modelsFreeTab }))
-      const freeDisable = batchButtons().disableAll
-      await act(async () => { fireEvent.click(freeDisable) })
-      expect(host.set).toHaveBeenLastCalledWith('modelVisibility', {
-        alpha: true, beta: true, old: true, 'dsh-opencode-free/free-one': false,
-      })
     })
 
     it('disables batch buttons while a write is pending, when read-only, or when only configurationMissing models exist', async () => {
@@ -585,27 +514,6 @@ describe("model availability and picker visibility", () => {
       await act(async () => { next.host.publish({ writable: false }) })
       expect(screen.getByRole<HTMLButtonElement>('button', { name: en.modelsEnableAll }).disabled).toBe(true)
       expect(screen.getByRole<HTMLButtonElement>('button', { name: en.modelsDisableAll }).disabled).toBe(true)
-    })
-
-    it('renders the Free disabled guidance card and enables + refreshes in one click', async () => {
-      const { host, read } = await mountOpen({
-        value: { freeEnabled: false },
-        catalog: { models, stale: false, sources: { go: { updatedAt: Date.now() }, free: {} } },
-      })
-      fireEvent.click(screen.getByRole('tab', { name: en.modelsFreeTab }))
-      expect(screen.getByText(en.modelsFreeDisabledTitle)).toBeTruthy()
-      expect(screen.queryByText(en.modelsEmpty)).toBeNull()
-      read.mockResolvedValueOnce({
-        ok: true,
-        value: {
-          models: [...models, { id: 'free-chat', name: 'Free Chat', source: 'free' }],
-          stale: false,
-          sources: { go: { updatedAt: Date.now() }, free: { updatedAt: Date.now() } },
-        },
-      })
-      await act(async () => { fireEvent.click(screen.getByRole('button', { name: en.modelsFreeEnableAction })) })
-      expect(host.set).toHaveBeenCalledWith('freeEnabled', true)
-      expect(screen.getByRole('switch', { name: t('modelVisibleLabel', { name: 'Free Chat' }) })).toBeTruthy()
     })
 
     it('supports enabled/disabled filters, sorting, undo for batch toggles, upstream modality states, workload/plan estimate switchers and quick budget chips', async () => {

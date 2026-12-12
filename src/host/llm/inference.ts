@@ -1,0 +1,296 @@
+import { createHash } from 'node:crypto'
+import { ReadableStream } from 'node:stream/web'
+import { WebSocket as UndiciSocket } from 'undici'
+import { AI, AIError, WebSocket, type StreamEvent } from '@opencode/ai'
+import { model as chat } from '@opencode/ai/providers/openai-compatible'
+import { model as responses } from '@opencode/ai/providers/openai/responses'
+import { model as anthropic } from '@opencode/ai/providers/anthropic'
+import { model as google } from '@opencode/ai/providers/google'
+import { LlmError } from '@deepseek-ai/dsh-llm'
+import { accountsOf, DEFAULT_BASE_URL, type OpencodeGoConfig } from '../../shared/contracts.ts'
+import type { Api, Model } from '../../shared/sdk-types.ts'
+import { classifyGatewayError, type ProxyTransport } from '../transport.ts'
+import { assertBaseURL } from '../config.ts'
+import { modelBaseURL, reasoningRequest, type ReasoningIntent } from './catalog.ts'
+import type { InferenceContext } from './conversion.ts'
+
+const CONNECT_MS = 15_000
+const IDLE_MS = 10 * 60_000
+const ROTATE_MS = 45 * 60_000
+
+export interface SocketSettings {
+  connect?: WebSocket.Connector['connect']
+  rotateAfter?: number
+  closeIdleAfter?: number
+}
+
+interface Request {
+  model: Model
+  config: OpencodeGoConfig
+  context: InferenceContext
+  intent: ReasoningIntent
+  sessionId: string
+  stableSession: boolean
+  apiKey: string
+  credentialVersion?: number
+  contextTokens: number
+  maxTokens?: number
+  temperature?: number
+  headers: Record<string, string>
+  fetch: typeof globalThis.fetch
+  signal: AbortSignal
+  beforeSend: () => void
+  delivery: { pending: boolean }
+}
+
+interface Attempt {
+  request: Request
+  observed: boolean
+  rejected?: 'fallback' | LlmError
+}
+
+interface Connection {
+  session: string
+  account: string
+  lifetime: AbortController
+  active?: Attempt
+  timer?: NodeJS.Timeout
+}
+
+export function connectSocket(
+  handshake: WebSocket.Handshake, transport: ProxyTransport, proxy: string | undefined, signal: AbortSignal,
+): Promise<WebSocket.Channel> {
+  return new Promise((resolve, reject) => {
+    signal.throwIfAborted()
+    const socket = new UndiciSocket(handshake.url, { headers: { ...handshake.headers }, dispatcher: transport.dispatcherFor(proxy) })
+    socket.binaryType = 'arraybuffer'
+    let ended = false
+    let endReceive: (() => void) | undefined
+    const close = () => {
+      if (ended) return
+      ended = true
+      endReceive?.()
+      clearTimeout(timer)
+      signal.removeEventListener('abort', close)
+      reject(new Error('WebSocket handshake failed'))
+      if (socket.readyState < UndiciSocket.CLOSING) socket.close()
+    }
+    const timer = setTimeout(close, CONNECT_MS).unref()
+    signal.addEventListener('abort', close, { once: true })
+    const receive = new ReadableStream<string | Uint8Array>({
+      start(controller) {
+        endReceive = () => controller.close()
+        socket.addEventListener('message', ({ data }) => {
+          if (!ended) controller.enqueue(typeof data === 'string' ? data : new Uint8Array(data))
+        })
+        socket.addEventListener('error', () => {
+          endReceive = undefined
+          if (!ended) controller.error(new Error('WebSocket connection failed'))
+          close()
+        })
+        socket.addEventListener('close', close)
+      },
+      cancel() { endReceive = undefined; close() },
+    })
+    socket.addEventListener('open', () => {
+      clearTimeout(timer)
+      resolve({ receive, close, send(frame) {
+        if (socket.readyState !== UndiciSocket.OPEN) throw new Error('WebSocket not open')
+        socket.send(frame)
+      } })
+    })
+  })
+}
+
+function socketEligible({ stableSession, model, config }: Request): boolean {
+  return config.transport === 'websocket' && stableSession
+    && (model.api === 'openai-responses' || model.api === 'openai-completions')
+    && assertBaseURL(config.baseURL) === DEFAULT_BASE_URL
+    && model.baseUrl === modelBaseURL(model.api, DEFAULT_BASE_URL)
+}
+
+function route(api: Api, req: Request) {
+  const { model: { id, baseUrl }, apiKey, headers } = req
+  const settings = { apiKey, headers, baseURL: baseUrl }
+  switch (api) {
+    case 'openai-responses': return responses(id, { ...settings, store: false })
+    case 'openai-completions': {
+      const model = chat(id, settings)
+      return { ...model, compatibility: { ...model.compatibility, maxTokensField: 'max_tokens' as const, reasoningField: 'reasoning_content' as const } }
+    }
+    case 'anthropic-messages': return anthropic(id, { ...settings, baseURL: baseUrl + '/v1' })
+    case 'google-generative-ai': return google(id, settings)
+  }
+}
+
+function observeFrame(attempt: Attempt, frame: string): void {
+  if (attempt.observed) return
+  let data
+  try { data = JSON.parse(frame) } catch { attempt.observed = true; return }
+  const error = data?.error ?? data?.response?.error ?? data
+  const usage = data?.usage ?? data?.response?.usage
+  if ((data?.type !== 'error' && data?.type !== 'response.failed') || data?.response?.output?.length
+    || usage && Object.values(usage).some(value => typeof value === 'number' && value > 0)) {
+    attempt.observed = true
+    return
+  }
+  if (error.code === 'previous_response_not_found' || error.code === 'first_frame_timeout'
+    || (error.code === 'websocket_connection_limit_reached' && error.param === 'first_frame_timeout')) {
+    attempt.rejected = 'fallback'
+    return
+  }
+  const code = classifyGatewayError(Number(data.status ?? error.status ?? 0), JSON.stringify(error), 'AI_ERROR')
+  attempt.rejected = new LlmError(String(error.message ?? 'WebSocket request rejected'), code)
+}
+
+function digest(values: unknown[]): string {
+  return createHash('sha256').update(JSON.stringify(values)).digest('hex')
+}
+
+export function ambiguousDelivery(): LlmError {
+  return new LlmError('WebSocket delivery uncertain. Check this turn before retrying.', 'AMBIGUOUS_DELIVERY')
+}
+
+export class Inference {
+  private readonly connections = new Map<string, Connection>()
+  private readonly pool: WebSocket.Pool
+  private readonly client: ReturnType<typeof AI.make>
+  private network?: string
+  private disposed = false
+
+  constructor(transport: ProxyTransport, private readonly settings: SocketSettings = {}) {
+    this.pool = WebSocket.pool({
+      fallback: 'never', connectTimeout: CONNECT_MS, rotateAfter: settings.rotateAfter ?? ROTATE_MS,
+      closeIdleAfter: settings.closeIdleAfter ?? IDLE_MS,
+      connector: { connect: (session, handshake) => {
+        const entry = this.connections.get(session)
+        if (!entry?.active) throw new Error('WebSocket session closed')
+        const { request } = entry.active
+        request.beforeSend()
+        return settings.connect ? settings.connect(session, handshake)
+          : connectSocket(handshake, transport, request.config.proxyURL, entry.lifetime.signal)
+      } },
+      onSend: ({ session, frame }) => {
+        const attempt = this.connections.get(session)?.active
+        if (!attempt) throw new Error('WebSocket session closed')
+        attempt.request.beforeSend()
+        attempt.request.delivery.pending = true
+        return frame
+      },
+      onReceive: ({ session, frame }) => {
+        const attempt = this.connections.get(session)?.active
+        if (attempt) observeFrame(attempt, frame)
+        return frame
+      },
+    })
+    this.client = AI.make({ webSocket: this.pool })
+  }
+
+  private close(key: string): void {
+    const entry = this.connections.get(key)
+    if (!entry) return
+    this.connections.delete(key)
+    clearTimeout(entry.timer)
+    entry.lifetime.abort()
+    void this.pool.close(key).catch(() => {})
+  }
+
+  closeSession(session: string): void {
+    for (const [key, entry] of this.connections) if (entry.session === session) this.close(key)
+  }
+
+  closeAccount(account: string): void {
+    for (const [key, entry] of this.connections) if (entry.account === account) this.close(key)
+  }
+
+  clear(): void {
+    for (const key of this.connections.keys()) this.close(key)
+  }
+
+  sync(config: OpencodeGoConfig): void {
+    const network = digest([config.enabled, config.baseURL, config.proxyURL, config.transport, config.apiKeyEnv])
+    if (this.network !== network) this.clear()
+    this.network = network
+    const accounts = new Set(accountsOf(config).map(account => account.apiKeyEnv))
+    for (const [key, entry] of this.connections) if (!accounts.has(entry.account)) this.close(key)
+  }
+
+  async dispose(): Promise<void> {
+    this.disposed = true
+    this.clear()
+    await this.pool.closeAll()
+    await this.client.dispose()
+  }
+
+  private run(req: Request, key?: string) {
+    const api = key ? 'openai-responses' : req.model.api
+    const room = Math.max(1, req.model.contextWindow - 4096 - req.contextTokens)
+    const { body, maxTokens } = reasoningRequest(req.model, req.intent, api, req.maxTokens, room)
+    if (api === 'openai-responses') body.prompt_cache_key = req.sessionId
+    return this.client.stream({
+      ...req.context, model: route(api, req), maxTokens, includeRaw: api === 'google-generative-ai',
+      temperature: req.model.compat?.supportsTemperature === false ? undefined : req.temperature,
+      http: { fetch: req.fetch, timeout: false, body },
+    }, { signal: req.signal, webSocket: key ? { session: key, idleTimeout: false } : undefined })
+  }
+
+  async *stream(req: Request): AsyncGenerator<StreamEvent> {
+    req.signal.throwIfAborted()
+    if (this.disposed) throw new LlmError('OpenCode adapter disposed', 'NO_ADAPTER')
+    if (!socketEligible(req)) { yield* this.run(req); return }
+    const { sessionId, config, model, signal } = req
+    const account = config.apiKeyEnv
+    const key = digest([sessionId, account, req.credentialVersion, req.apiKey, model.id, model.api, model.baseUrl, config.proxyURL])
+    // Concurrent branches of one conversation must not mutate one another's checkpoint.
+    if (this.connections.get(key)?.active) { yield* this.run(req); return }
+    for (const [other, entry] of this.connections) {
+      if (other !== key && entry.session === sessionId && !entry.active) this.close(other)
+    }
+    const entry: Connection = this.connections.get(key) ?? { session: sessionId, account, lifetime: new AbortController() }
+    clearTimeout(entry.timer)
+    const attempt: Attempt = { request: req, observed: false }
+    entry.active = attempt
+    this.connections.set(key, entry)
+    const abort = () => { if (this.connections.get(key) === entry) this.close(key) }
+    signal.addEventListener('abort', abort, { once: true })
+    // Drain through SDK completion before exposing finish. DSH consumers may
+    // stop at that event, which would otherwise abort the pending checkpoint.
+    let finish: Extract<StreamEvent, { type: 'finish' }> | undefined
+    try {
+      for await (const event of this.run(req, key)) {
+        attempt.observed = true
+        if (event.type === 'finish') finish = event
+        else yield event
+      }
+      if (!finish) throw new LlmError('Missing WebSocket terminal event', 'AMBIGUOUS_DELIVERY')
+    } catch (error) {
+      finish = undefined
+      signal.throwIfAborted()
+      if (entry.lifetime.signal.aborted) {
+        if (req.delivery.pending) throw ambiguousDelivery()
+        throw new LlmError('WebSocket session closed', 'INVALID_PREPARED_CALL')
+      }
+      const unsent = error instanceof AIError && error.reason._tag === 'Network' && error.reason.delivery === 'not-sent'
+      if (!attempt.observed && attempt.rejected instanceof LlmError) {
+        req.delivery.pending = false
+        throw attempt.rejected
+      }
+      if (attempt.observed || (!unsent && attempt.rejected !== 'fallback')) {
+        if (!req.delivery.pending) throw error
+        throw ambiguousDelivery()
+      }
+      req.delivery.pending = false
+    } finally {
+      signal.removeEventListener('abort', abort)
+      entry.active = undefined
+      if (!finish) abort()
+      else if (this.connections.get(key) === entry) {
+        entry.timer = setTimeout(() => this.close(key), this.settings.closeIdleAfter ?? IDLE_MS).unref()
+      }
+    }
+    if (finish) { yield finish; return }
+    // A confirmed rejection is the only post-send path back to native HTTP.
+    signal.throwIfAborted()
+    yield* this.run(req)
+  }
+}

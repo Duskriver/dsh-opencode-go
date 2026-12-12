@@ -21,7 +21,10 @@ const server = createServer((request, response) => {
   request.on('end', () => {
     if (request.url === '/models') {
       response.writeHead(200, { 'content-type': 'application/json' })
-      response.end(JSON.stringify({ data: [{ id: 'deepseek-v4.1-flash' }] }))
+      response.end(JSON.stringify({ data: [{
+        id: 'deepseek-v4.1-flash', type: 'chat', api: { 'chat-completions': {} },
+        modalities: { input: ['text'], output: ['text'] }, limit: { context: 262144, output: 131072 },
+      }] }))
       return
     }
     requests.push(request.headers)

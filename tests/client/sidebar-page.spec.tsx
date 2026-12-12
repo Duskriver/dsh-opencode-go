@@ -275,7 +275,6 @@ describe('console page shell', () => {
       shell.store.set(pageStateOf({
         usageDisplay: field('off'),
         appearanceTheme: field('classic'),
-        freeEnabled: field('true'),
         modelVisibility: { [GO_MODEL.id]: false },
       }))
     })
@@ -302,13 +301,9 @@ describe('console page shell', () => {
     expect(screen.getByText(en.aboutEntryHidden)).toBeTruthy()
   })
 
-  it('names the refused immediate write on the overview, appearance and models surfaces', () => {
+  it('names the refused immediate write on the appearance and models surfaces', () => {
     const shell = pageShellOf({ state: { models: modelsOf([GO_MODEL]), accounts: accountsStateOf([ACCOUNT]) } })
     render(<GoPage {...shell} />)
-    act(() => {
-      shell.store.set(pageStateOf({ accounts: accountsStateOf([ACCOUNT]), writeFailed: 'freeEnabled' }))
-    })
-    expect(screen.getByRole('alert').textContent).toBe(en.immediateWriteFailed)
     fireEvent.click(screen.getByRole('tab', { name: en.tabAppearance }))
     act(() => { shell.store.set(pageStateOf({ writeFailed: 'appearanceTheme' })) })
     expect(screen.getByRole('alert').textContent).toBe(en.immediateWriteFailed)
@@ -485,16 +480,12 @@ describe('console sub-pages', () => {
     expect(container.querySelector('[data-inactive="true"]')).not.toBeNull()
   })
 
-  it('wires the provider, free-channel and fallback switches', () => {
+  it('wires the provider and fallback switches', () => {
     const props = pagePropsOf({ state: { accounts: accountsStateOf([ACCOUNT]) } })
     render(<OverviewPage {...props} />)
     expect(props.actions.loadAccounts).toHaveBeenCalledTimes(1)
     fireEvent.click(screen.getByRole('switch', { name: en.enabledLabel }))
     expect(props.actions.setEnabled).toHaveBeenCalledWith(false)
-    fireEvent.click(screen.getByRole('switch', { name: en.freeEnabledLabel }))
-    expect(props.actions.edit).toHaveBeenCalledWith('freeEnabled', 'true')
-    expect(screen.getByText(en.freeEnabledSummary)).toBeTruthy()
-    expect(screen.getByRole('button', { name: en.freeEnabledHint })).toBeTruthy()
     fireEvent.click(screen.getByRole('switch', { name: en.accountAutoSwitch }))
     expect(props.actions.setAutoSwitch).toHaveBeenCalledWith(true)
   })
@@ -536,7 +527,6 @@ describe('console sub-pages', () => {
   it('renders the models card and its visibility switch without a trailing catalog note', () => {
     const props = pagePropsOf({ state: { models: modelsOf([GO_MODEL]) } })
     render(<SettingsPage tab="models" {...props} />)
-    expect(screen.getByRole('tablist', { name: en.modelSourcesLabel })).toBeTruthy()
     expect(screen.getAllByText(GO_MODEL.name)).toHaveLength(2)
     expect(screen.getByText('0 customized')).toBeTruthy()
     expect(screen.queryByText(en.modelsPageHint)).toBeNull()
@@ -643,7 +633,7 @@ describe('console sub-pages', () => {
 
   it('renders the build facts, project links and diagnostics', () => {
     const props = pagePropsOf({
-      state: { accounts: accountsStateOf([ACCOUNT, RESEARCH]), freeEnabled: field('true'), sidebarEntry: true },
+      state: { accounts: accountsStateOf([ACCOUNT, RESEARCH]), sidebarEntry: true },
     })
     render(<AboutPage {...props} />)
     expect(screen.getByRole('heading', { level: 2, name: en.aboutTitle })).toBeTruthy()
@@ -659,7 +649,7 @@ describe('console sub-pages', () => {
     expect(screen.getByRole('link', { name: en.aboutReleases }).getAttribute('href'))
       .toBe('https://github.com/Duskriver/dsh-opencode-go/releases')
     expect(screen.getByText(en.pageStatusOn)).toBeTruthy()
-    expect(screen.getAllByText(en.aboutOk)).toHaveLength(2)
+    expect(screen.getAllByText(en.aboutOk)).toHaveLength(1)
     expect(screen.getByText(en.aboutNa)).toBeTruthy()
     const countRow = screen.getByText(en.accountsTitle).closest('div') as HTMLElement
     expect(within(countRow).getByText('2')).toBeTruthy()
@@ -675,7 +665,7 @@ describe('console sub-pages', () => {
     render(<AboutPage {...pagePropsOf({ state: { enabled: false }, readers: null })} />)
     expect(screen.getByText(en.aboutEntryHidden)).toBeTruthy()
     expect(screen.getByText(en.pageStatusOff)).toBeTruthy()
-    expect(screen.getAllByText(en.aboutOff)).toHaveLength(2)
+    expect(screen.getAllByText(en.aboutOff)).toHaveLength(1)
     expect(screen.getByText(en.aboutNa)).toBeTruthy()
     expect(screen.queryByText(en.pageStatusOn)).toBeNull()
   })

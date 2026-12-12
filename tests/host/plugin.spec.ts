@@ -35,7 +35,6 @@ import {
 } from '@deepseek-ai/dsh-attachment'
 import { Config, DEFAULT_CONFIG, normalizeConfig, type LiveConfig, type OpencodeGoConfig } from '../../src/host/config.ts'
 import { OpencodeGoCatalog } from '../../src/host/llm/catalog.ts'
-import { FreeBunTransport } from '../../src/host/free/transport.ts'
 import { ProxyTransport } from '../../src/host/transport.ts'
 import { modelsDocument, modelEntry, pricedGoEntry, protocolEntry } from '../support/data.ts'
 import { tmpdir } from 'node:os'
@@ -524,24 +523,21 @@ describe("route lifecycle", () => {
       }
     })
 
-    it('releases both adapters and their Free transports when the plugin unloads', async () => {
+    it('releases the adapter and transport when the plugin unloads', async () => {
       vi.stubEnv('OPENCODE_API_KEY', 'test-key')
       const gateway = await mockGateway({ status: 200, body: listingBody(fullLiveListing()) })
       const ctx = new Context()
       await ctx.plugin(LlmRuntime)
-      const freeTransportDispose = vi.spyOn(FreeBunTransport.prototype, 'dispose')
       const transportDispose = vi.spyOn(ProxyTransport.prototype, 'dispose')
       try {
-        apply(ctx, configOf(gateway.url, { freeEnabled: true }))
+        apply(ctx, configOf(gateway.url))
         await expect.poll(() => ctx.llm.listProviders().map(provider => provider.id).sort())
-          .toEqual(['dsh-opencode-free', 'dsh-opencode-go'])
+          .toEqual(['dsh-opencode-go'])
 
         await ctx.fiber.dispose()
 
-        expect(freeTransportDispose).toHaveBeenCalledTimes(2)
         expect(transportDispose).toHaveBeenCalledTimes(1)
       } finally {
-        freeTransportDispose.mockRestore()
         transportDispose.mockRestore()
         await ctx.fiber.dispose()
       }
@@ -840,15 +836,15 @@ describe("route lifecycle", () => {
       }
     })
 
-    it('activates only Free until a usable credential enables Go', async () => {
+    it('keeps Go inactive until a usable credential is available', async () => {
       Reflect.deleteProperty(process.env, 'OPENCODE_API_KEY')
       const gateway = await mockGateway({ status: 200, body: listingBody(fullLiveListing()) })
       const ctx = new Context()
       await ctx.plugin(LlmRuntime)
-      apply(ctx, configOf(gateway.url, { freeEnabled: true }))
+      apply(ctx, configOf(gateway.url))
 
       await new Promise(resolve => setTimeout(resolve, 200))
-      expect(ctx.llm.listProviders()).toEqual([{ id: 'dsh-opencode-free', name: 'DSH OpenCode Free' }])
+      expect(ctx.llm.listProviders()).toEqual([])
       expect(gateway.paths).toEqual([])
     })
 
@@ -862,9 +858,9 @@ describe("route lifecycle", () => {
       const ctx = new Context()
       await ctx.plugin(LlmRuntime)
       try {
-        apply(ctx, configOf(gateway.url, { freeEnabled: true }))
+        apply(ctx, configOf(gateway.url))
         await new Promise(resolve => setTimeout(resolve, 200))
-        expect(ctx.llm.listProviders()).toEqual([{ id: 'dsh-opencode-free', name: 'DSH OpenCode Free' }])
+        expect(ctx.llm.listProviders()).toEqual([])
         expect(gateway.paths).toEqual([])
       } finally {
         await ctx.fiber.dispose()
@@ -1276,7 +1272,7 @@ describe('profile forms and live configuration', () => {
     expect(() => normalizeConfig({ showSidebarQuota: 'true' as never })).toThrow()
   })
 
-  async function profile(baseURL: string) {
+  async function profile(baseURL: string, saved: Record<string, unknown> = {}) {
     const ctx = context()
     const secrets = new Map([['OPENCODE_API_KEY', 'profile-key']])
     ctx.provide('credentials', {
@@ -1293,7 +1289,7 @@ describe('profile forms and live configuration', () => {
       throw new Error(`Unexpected test profile module ${name}`)
     } } as never
     await ctx.loader.create({ id: 'runtime', name: 'runtime' })
-    const id = await ctx.loader.create({ id: 'opencode-go', name: 'opencode-go', config: { baseURL } })
+    const id = await ctx.loader.create({ id: 'opencode-go', name: 'opencode-go', config: { baseURL, ...saved } })
     await ctx.loader.await()
     const entry = ctx.loader.resolve(id), fiber = entry.fiber!
     expect(fiber).toBeDefined()
@@ -1359,6 +1355,24 @@ describe('profile forms and live configuration', () => {
     await ctx.settings.update('opencode-go', { modelLimits: { budgeted: { thinkingBudgets: [3000] } } })
     await ctx.llm.resolveModelInfo('dsh-opencode-go', 'budgeted')
     expect(budgetWarnings()).toHaveLength(1)
+  })
+
+  it('upgrades a previous profile and persists transport without remounting or enabling a legacy route', async () => {
+    const gateway = await mockGateway({ status: 200, body: listingBody(['deepseek-v4.1-flash']) })
+    const { ctx, entry, fiber, view } = await profile(gateway.url, {
+      freeEnabled: true, freeBaseURL: 'https://retired.invalid/v1',
+      modelLimits: { 'dsh-opencode-free/old': { contextWindow: 4096 }, active: { contextWindow: 8192 } },
+      modelVisibility: { 'dsh-opencode-free/old': true, active: false },
+    })
+    await vi.waitFor(() => expect(entry.options.config).toEqual({
+      baseURL: gateway.url, modelLimits: { active: { contextWindow: 8192 } }, modelVisibility: { active: false },
+    }))
+    expect(view().value).toMatchObject({ transport: 'http' })
+    await ctx.settings.update('opencode-go', { transport: 'websocket' }, view().revision)
+    expect(view().value).toMatchObject({ transport: 'websocket' })
+    expect(entry.fiber).toBe(fiber)
+    await expect.poll(() => ctx.llm.listProviders().map(provider => provider.id)).toEqual(['dsh-opencode-go'])
+    expect(JSON.stringify(view().schema)).not.toContain('freeEnabled')
   })
 
   it('persists quota placement and appearance through the live profile without remounting the provider', async () => {
@@ -1483,6 +1497,12 @@ describe('profile forms and live configuration', () => {
     const pkg = JSON.parse(await readFile(new URL('../../package.json', import.meta.url), 'utf8'))
     for (const version of ['0.2.1-rc.4', '0.2.0', '0.1.6']) expect(satisfies(version, pkg.engines.dsh, { includePrerelease: true })).toBe(false)
     for (const version of ['0.2.1-rc.5', '0.2.1', '0.3.0']) expect(satisfies(version, pkg.engines.dsh, { includePrerelease: true })).toBe(true)
+    // npm excludes prereleases of a different minor or patch unless named in the range.
+    for (const [name, range] of Object.entries<string>(pkg.peerDependencies)) {
+      if (!name.startsWith('@deepseek-ai/dsh-')) continue
+      expect(satisfies('0.2.1-rc.5', range), name).toBe(true)
+      expect(satisfies('0.2.2-rc.1', range), name).toBe(true)
+    }
     expect(satisfies('4.0.5', pkg.peerDependencies['@deepseek-ai/cordis'])).toBe(true)
     expect(satisfies('4.1.0', pkg.peerDependencies['@deepseek-ai/cordis'])).toBe(true)
     expect(satisfies('4.0.4', pkg.peerDependencies['@deepseek-ai/cordis'])).toBe(false)
@@ -1497,7 +1517,7 @@ describe("independent provider identity and durable continuation", () => {
   const route = 'dsh-opencode-go'
 
   class HostAdapter extends LlmAdapter {
-    override providerInfo(provider: string) { return { id: provider, name: 'Host pi-ai' } }
+    override providerInfo(provider: string) { return { id: provider, name: 'Host Go' } }
     override async listModels(provider: string) { return [{ provider, id: 'host-model', name: 'Host model' }] }
     override async resolveModel(provider: string, id: string) { return { provider, id, name: 'Host model' } }
     override async *stream(_options: GenerateOptions): AsyncIterable<StreamChunk> {
@@ -1530,7 +1550,7 @@ describe("independent provider identity and durable continuation", () => {
       apply(ctx, configOf(gateway.url))
       if (order === 'before') ctx.llm.registerAdapter(['opencode-go'], new HostAdapter())
       expect(ctx.llm.listProviders()).toEqual(expect.arrayContaining([
-        { id: 'opencode-go', name: 'Host pi-ai' }, { id: route, name: 'DSH OpenCode Go' },
+        { id: 'opencode-go', name: 'Host Go' }, { id: route, name: 'DSH OpenCode Go' },
       ]))
       expect(await ctx.llm.listModels('opencode-go')).toEqual([{ provider: 'opencode-go', id: 'host-model', name: 'Host model' }])
       expect(await ctx.llm.resolveModelInfo(route, 'deepseek-v4.1-flash')).toMatchObject({ provider: route })
@@ -1562,8 +1582,8 @@ describe("independent provider identity and durable continuation", () => {
       const chunks = await drain(ctx, request)
       const finish = chunks.find(chunk => chunk.type === 'finish')
       expect(finish?.replayState).toMatchObject({
-        response: { provider: route, sdkProvider: 'opencode-go' },
-        blocks: expect.arrayContaining([{ type: 'reasoning', thinkingSignature: 'reasoning_content' }]),
+        response: { provider: route, kind: 'opencode-ai', version: 1 },
+        blocks: expect.arrayContaining([{ type: 'reasoning', native: { 'openai-compatible': { reasoningField: 'reasoning_content' } } }]),
       })
       const assistant = createMessage({ role: 'assistant',
         content: chunks.filter(chunk => chunk.type === 'block-end').map(chunk => chunk.block),
@@ -1576,7 +1596,6 @@ describe("independent provider identity and durable continuation", () => {
 
       restored.source.provider = 'opencode-go'
       restored.source.replayState.response.provider = 'opencode-go'
-      delete restored.source.replayState.response.sdkProvider
       await drain(ctx, { ...request, messages: [...request.messages, restored, user()] })
       const migrated = gateway.bodies[2] as { messages: { role: string; content?: string }[] }
       expect(migrated.messages.find(message => message.role === 'assistant')?.content).toContain('answer')
@@ -1610,7 +1629,7 @@ describe("independent provider identity and durable continuation", () => {
       const chunks = await drain(ctx, request)
       const finish = chunks.find(chunk => chunk.type === 'finish')
       expect(finish).toMatchObject({ reason: { kind: 'stop' }, replayState: { response: {
-        model: request.model, responseModel: `${modelId}-reported-alias`, provider: route, sdkProvider: 'opencode-go',
+        model: request.model, provider: route, kind: 'opencode-ai', version: 1,
       } } })
       const restored = JSON.parse(JSON.stringify(createMessage({ role: 'assistant',
         content: chunks.filter(chunk => chunk.type === 'block-end').map(chunk => chunk.block),

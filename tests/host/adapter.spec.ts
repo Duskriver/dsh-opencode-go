@@ -13,7 +13,7 @@ import {
 import { OpencodeGoAdapter } from '../../src/host/llm/adapter.ts'
 import { discoverCatalogModels, discoverSettingsModels, OpencodeGoCatalog, PROVIDER_ID } from '../../src/host/llm/catalog.ts'
 import { PlainConfig } from '../../src/host/config.ts'
-import { FREE_PROVIDER_ID, type OpencodeGoConfig } from '../../src/shared/contracts.ts'
+import { type OpencodeGoConfig } from '../../src/shared/contracts.ts'
 import { configOf } from '../support/host.ts'
 import { closeMockGateways, listingBody, mockGateway, textEvents, fullLiveListing } from '../support/gateway.ts'
 import { modelsDocument, modelEntry, pricedGoEntry } from '../support/data.ts'
@@ -641,7 +641,7 @@ describe("requests and deadlines", () => {
       expect(adapter.providerInfo(PROVIDER_ID)).toEqual({ id: PROVIDER_ID, name: 'DSH OpenCode Go' })
     })
 
-    it('publishes each Go model quota badge on the catalog, keeps Free rows plain and republishes when a tariff window flips', async () => {
+    it('publishes each Go model quota badge on the catalog, republishes when a tariff window flips', async () => {
       vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] })
       vi.setSystemTime(Date.parse('2026-11-16T00:59:30Z'))
       const document = modelsDocument({
@@ -674,8 +674,6 @@ describe("requests and deadlines", () => {
         const quiet = new OpencodeGoAdapter({ config: () => config({ showModelMultiplier: false }), resolveApiKey: key, catalog: () => listing })
         expect(badges(await quiet.listModels(PROVIDER_ID))).toEqual({})
 
-        const free = new OpencodeGoAdapter({ source: 'free', config, resolveApiKey: key, catalog: () => listing })
-        expect(badges(await free.listModels(FREE_PROVIDER_ID))).toEqual({})
       } finally {
         await go.dispose()
       }
@@ -1236,16 +1234,14 @@ describe("host and wire capacity alignment", () => {
 })
 
 describe("provider retry policy", () => {
-  it('exposes the configured Go retry policy on LlmRuntime while keeping Free on host defaults', async () => {
+  it('exposes the configured Go retry policy on LlmRuntime', async () => {
     const config = configOf('https://gateway.example/v1')
     const adapter = new OpencodeGoAdapter({ config: () => config, resolveApiKey: async () => 'test-key' })
-    const freeAdapter = new OpencodeGoAdapter({ source: 'free', config: () => config, resolveApiKey: async () => 'test-key' })
     expect(adapter.providerRetryPolicy('dsh-opencode-go')).toMatchObject({
       mode: 'normal',
       maxRetries: 5,
       maxDelayMs: 30_000,
     })
-    expect(freeAdapter.providerRetryPolicy('dsh-opencode-free')).toBeUndefined()
 
     const customAdapter = new OpencodeGoAdapter({
       config: () => configOf('https://gateway.example/v1', {
@@ -1256,7 +1252,6 @@ describe("provider retry policy", () => {
     const ctx = new Context()
     await ctx.plugin(LlmRuntime)
     ctx.llm.registerAdapter(['dsh-opencode-go'], customAdapter)
-    ctx.llm.registerAdapter(['dsh-opencode-free'], freeAdapter)
     try {
       expect(ctx.llm.providerRetryPolicy('dsh-opencode-go')).toEqual({
         mode: 'normal',
@@ -1265,11 +1260,6 @@ describe("provider retry policy", () => {
         initialDelayMs: 500,
         maxDelayMs: 45_000,
         jitterRatio: 0.2,
-      })
-      expect(ctx.llm.providerRetryPolicy('dsh-opencode-free')).toMatchObject({
-        mode: 'normal',
-        maxRetries: 5,
-        maxDelayMs: 10_000,
       })
     } finally {
       await ctx.fiber.dispose()

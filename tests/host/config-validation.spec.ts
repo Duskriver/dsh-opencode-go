@@ -43,10 +43,9 @@ describe('gateway base URL validation', () => {
     expect(assertBaseURL('https://gateway.example/v1/')).toBe('https://gateway.example/v1')
     expect(assertBaseURL('http://127.0.0.1:8080')).toBe('http://127.0.0.1:8080')
     expect(assertBaseURL('https://opencode.ai/zen/go/v1')).toBe('https://opencode.ai/inference/go/v1')
-    expect(assertBaseURL('https://free.example/v1/', 'freeBaseURL')).toBe('https://free.example/v1')
   })
 
-  it.each(['baseURL', 'freeBaseURL'] as const)('rejects embedded credentials in %s without echoing them', field => {
+  it.each(['baseURL'] as const)('rejects embedded credentials in %s without echoing them', field => {
     let message = ''
     try {
       assertBaseURL('https://gateway-user:gateway-super-secret@gateway.example/v1', field)
@@ -82,8 +81,6 @@ describe('gateway base URL validation', () => {
   it('validateGoConfig rejects both base URLs before any request is built', () => {
     expect(() => validateGoConfig(config({ baseURL: 'https://user:secret@gateway.example/v1' })))
       .toThrow(/baseURL must not embed credentials/)
-    expect(() => validateGoConfig(config({ freeBaseURL: 'https://user:secret@gateway.example/v1' })))
-      .toThrow(/freeBaseURL must not embed credentials/)
     expect(() => validateGoConfig(config())).not.toThrow()
   })
 })

@@ -16,8 +16,6 @@ import {
   DEFAULT_BASE_URL,
   DISPLAY_NAME,
   PROVIDER_ID,
-  FREE_DISPLAY_NAME,
-  FREE_PROVIDER_ID,
   discoverCatalogModels,
   GoModelsService,
   GoCatalogManager,
@@ -55,11 +53,8 @@ export type { OpencodeGoAdapterOptions, OpencodeGoImageAccess, GoAccountSettleme
 
 export {
   DEFAULT_BASE_URL,
-  DEFAULT_FREE_BASE_URL,
   DISPLAY_NAME,
   PROVIDER_ID,
-  FREE_DISPLAY_NAME,
-  FREE_PROVIDER_ID,
   OpencodeGoCatalog,
   discoverCatalogModels,
   readLiveModelIds,
@@ -118,9 +113,9 @@ export function apply(ctx: Context, raw?: OpencodeGoConfig | LiveConfig): void {
   }
   registerGoRemotes(ctx)
   const goAccountHealth = new GoAccountHealth()
-  const accountManager = new GoAccountManager(current, ctx.logger, goAccountHealth)
+  const accountManager = new GoAccountManager(current, ctx.logger, goAccountHealth, id => adapter.closeSession(id))
   const subagents = routeSubagentSteps(ctx)
-  ctx.on('api-session/removed', sessionId => accountManager.removeSession(String(sessionId)))
+  ctx.on('api-session/removed', sessionId => { accountManager.removeSession(String(sessionId)); adapter.closeSession(String(sessionId)) })
   ctx.plugin(GoAccountsService, { manager: accountManager })
   ctx.inject(['settings', 'credentials'], ready => {
     ready.effect(() => accountManager.connect(ready.settings, ready.credentials))
@@ -168,14 +163,11 @@ export function apply(ctx: Context, raw?: OpencodeGoConfig | LiveConfig): void {
     },
   }
   let registration: AdapterRegistrationHandle | undefined
-  let freeRegistration: AdapterRegistrationHandle | undefined
   const warnedModelSettings = new Set<string>()
   const refreshPickers = (): void => {
     registration?.replace([PROVIDER_ID])
-    freeRegistration?.replace([FREE_PROVIDER_ID])
   }
   let callSequence = 0
-  const withheldFreeEndpoints = new Set<string>()
   const catalogs = new GoCatalogManager({
     transport, onFallback: logger.fallback, onOmitted: logger.omitted,
     onWarning: warning => { ctx.logger.warn(`llm-opencode-go: ${warning}`) },
@@ -206,12 +198,6 @@ export function apply(ctx: Context, raw?: OpencodeGoConfig | LiveConfig): void {
         ref,
       ),
     },
-    onFreeCredentialWithheld: (detail: { reason: 'unbound-free-endpoint'; freeBaseURL: string }) => {
-      if (withheldFreeEndpoints.has(detail.freeBaseURL)) return
-      if (withheldFreeEndpoints.size >= 8) withheldFreeEndpoints.clear()
-      withheldFreeEndpoints.add(detail.freeBaseURL)
-      ctx.logger.info(`llm-opencode-go: not reusing saved credentials for the Free endpoint ${detail.freeBaseURL}; using public access`)
-    },
     onReplayDegrade: (reason: string) => {
       ctx.logger.warn(`llm-opencode-go: unusable replay state on assistant history; sending provider-neutral content (${reason})`)
     },
@@ -225,47 +211,34 @@ export function apply(ctx: Context, raw?: OpencodeGoConfig | LiveConfig): void {
     },
   }
   const adapter = new OpencodeGoAdapter({ ...adapterOptions, goAccountHealth, catalog: config => catalogs.forConfig(config) })
-  const freeAdapter = new OpencodeGoAdapter({ ...adapterOptions, onAccountSettled: undefined, source: 'free', catalog: config => catalogs.forConfig(config, 'free') })
   ctx.plugin(GoModelsService, {
     catalog: () => catalogs.forConfig(current()),
-    freeCatalog: () => {
-      const config = current()
-      return config.freeEnabled ? catalogs.forConfig(config, 'free') : undefined
-    },
     config: current,
     transport,
     onRefresh: refreshPickers,
   })
   ctx.plugin(GoAnalyticsService, accountServiceOptions)
   const pickerVisibilityOf = (cfg: OpencodeGoConfig): string => JSON.stringify([
-    cfg.modelVisibility ?? {}, cfg.modelLimits ?? {}, cfg.baseURL, cfg.freeBaseURL, cfg.proxyURL,
+    cfg.modelVisibility ?? {}, cfg.modelLimits ?? {}, cfg.baseURL, cfg.transport, cfg.proxyURL,
     cfg.showModelMultiplier !== false, resolveActiveGoPlan(cfg),
   ])
   let pickerVisibility = pickerVisibilityOf(entry)
   let retryPolicyKey = JSON.stringify(entry.retryPolicy ?? null)
-  const syncAdapter = (source: 'go' | 'free', active: boolean): void => {
-    const id = source === 'go' ? PROVIDER_ID : FREE_PROVIDER_ID
-    const handle = source === 'go' ? registration : freeRegistration
-    if (active && !handle) {
+  const syncAdapter = (active: boolean): void => {
+    if (active && !registration) {
       try {
-        const next = ctx.llm.registerAdapter([id], source === 'go' ? adapter : freeAdapter)
-        if (source === 'go') registration = next
-        else freeRegistration = next
-        ctx.logger.info(`llm-opencode-go: route "${id}" registered as ${source === 'go' ? DISPLAY_NAME : FREE_DISPLAY_NAME}`)
-      } catch (error) { ctx.logger.error(`llm-opencode-go: not registering the "${id}" route (${String(error)})`) }
-    } else if (!active && handle) {
-      handle()
-      if (source === 'go') registration = undefined
-      else {
-        freeRegistration = undefined
-        ctx.logger.info(`llm-opencode-go: route "${id}" withdrawn (Free channel disabled)`)
-      }
+        registration = ctx.llm.registerAdapter([PROVIDER_ID], adapter)
+        ctx.logger.info('llm-opencode-go: route registered')
+      } catch (error) { ctx.logger.error('llm-opencode-go: registration failed (' + String(error) + ')') }
+    } else if (!active && registration) {
+      registration()
+      registration = undefined
+      adapter.clearConnections()
     }
   }
   const applyRoute = (configured: boolean): void => {
     const cfg = current()
-    syncAdapter('go', cfg.enabled && configured)
-    syncAdapter('free', cfg.enabled && cfg.freeEnabled)
+    syncAdapter(cfg.enabled && configured)
   }
   let routeCheck = 0
   let selectedRef = accountRefOf(entry)
@@ -289,25 +262,25 @@ export function apply(ctx: Context, raw?: OpencodeGoConfig | LiveConfig): void {
     }
     retryPolicyKey = nextRetryPolicy
     const credentials = ctx.get('credentials')
+    adapter.syncConnections(config)
     const selected = accountRefOf(config)
     if (selected !== selectedRef) {
       selectedRef = selected
       adapter.forgetRejectedKey(selected, false)
-      freeAdapter.forgetRejectedKey(selected)
     }
     const refs = accountsOf(config).map(account => account.apiKeyEnv)
     for (const ref of routeRefs) if (!refs.includes(ref)) routeRefs.delete(ref)
     for (const ref of invalidatedRefs) if (!refs.includes(ref)) invalidatedRefs.delete(ref)
     if (credentials !== credentialProvider) {
       credentialProvider = credentials
+      adapter.clearConnections()
       for (const ref of refs) {
         goAccountHealth.forget(ref)
         invalidatedRefs.add(ref)
       }
       routeRefs.clear()
     }
-    if (!config.enabled) syncAdapter('go', false)
-    syncAdapter('free', config.enabled && config.freeEnabled)
+    if (!config.enabled) syncAdapter(false)
     const needsCheck = (ref: string): boolean => invalidatedRefs.has(ref)
       || !routeRefs.has(ref) || goAccountHealth.credentialState(ref) === 'unknown'
     if (credentials === undefined) {
@@ -375,23 +348,14 @@ export function apply(ctx: Context, raw?: OpencodeGoConfig | LiveConfig): void {
   let undiscover: () => void = () => {}
   try {
     undiscover = ctx.llm.registerModelDiscovery(name, async (request: LlmModelDiscoveryRequest, signal?: AbortSignal) => {
-      if (request.provider !== PROVIDER_ID && request.provider !== FREE_PROVIDER_ID
+      if (request.provider !== PROVIDER_ID
         && !isOfficialEndpoint(request.baseURL)) {
         throw new LlmError(
-          'llm-opencode-go discovers only OpenCode Go and Free endpoints; enter this provider\'s models by hand',
+          'llm-opencode-go discovers only OpenCode Go endpoints; enter this provider\'s models by hand',
           'DISCOVERY_UNSUPPORTED',
         )
       }
-      const source = request.provider === FREE_PROVIDER_ID || request.provider !== PROVIDER_ID
-        && request.baseURL !== undefined && !new URL(request.baseURL).pathname.includes('/go/') ? 'free' : 'go'
-      const config = current()
-      if (source === 'free' && !config.freeEnabled) {
-        throw new LlmError(
-          'llm-opencode-go: the Free channel is disabled; enable it in Settings → Advanced settings',
-          'DISCOVERY_UNSUPPORTED',
-        )
-      }
-      return discoverCatalogModels(catalogs.forConfig(config, source), signal)
+      return discoverCatalogModels(catalogs.forConfig(current()), signal)
     })
   } catch (error: unknown) {
     ctx.logger.error(`llm-opencode-go: not registering model discovery for "${name}" (${String(error)})`)
@@ -400,17 +364,15 @@ export function apply(ctx: Context, raw?: OpencodeGoConfig | LiveConfig): void {
     routeCheck++
     registration?.()
     registration = undefined
-    freeRegistration?.()
-    freeRegistration = undefined
     undiscover()
-    return Promise.all([adapter.dispose(), freeAdapter.dispose()]).then(() => {})
+    return adapter.dispose()
   })
   installHostSettings(ctx)
   ctx.on('loader/volatile-update', syncRoute)
   ctx.inject(['credentials'], (credentialsCtx) => {
     credentialsCtx.on('credentials/reference-updated', (ref) => {
-      freeAdapter.forgetRejectedKey(ref)
       if (accountsOf(current()).some(account => account.apiKeyEnv === ref)) {
+        adapter.closeAccount(ref)
         goAccountHealth.invalidate(ref)
         invalidatedRefs.add(ref)
         accountManager.credentialChanged()
@@ -429,5 +391,5 @@ export function registerGoRemotes(ctx: Context): void {
 }
 
 function isOfficialEndpoint(raw: string | undefined): boolean {
-  try { return raw !== undefined && new URL(raw).hostname === 'opencode.ai' } catch { return false }
+  try { return raw !== undefined && new URL(raw).hostname === 'opencode.ai' && new URL(raw).pathname.includes('/go/') } catch { return false }
 }

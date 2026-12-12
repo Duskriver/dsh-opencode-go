@@ -1,7 +1,7 @@
+import { GeminiSegments, contentKey, usageKey, record, type Segment } from './replay.ts'
 import {
   LlmError,
   type Message as HistoryMessage,
-  type ModelMessageSource,
   type ReplayEnvelope,
   requiredImageOffload,
   projectOffloadedImages,
@@ -23,18 +23,8 @@ import {
   type StreamChunk,
   type TokenUsage,
 } from '@deepseek-ai/dsh-llm'
-import type {
-  Api,
-  AssistantMessage,
-  ToolCall,
-  Usage as PiUsage,
-  Context as PiContext,
-  ImageContent,
-  Message as PiMessage,
-  TextContent,
-  Tool as PiTool,
-  AssistantMessageEvent,
-} from '../../shared/sdk-types.ts'
+import { AIError, Message as AIMessage, Media, tool, type AssistantMessage, type StreamEvent, type Usage } from '@opencode/ai'
+import type { Api } from '../../shared/sdk-types.ts'
 import {
   type ImageAttachmentRef,
   type AttachmentId,
@@ -46,266 +36,73 @@ import {
 import { brandString } from '@deepseek-ai/dsh-brand'
 import { DEFAULT_REQUEST_IMAGE_MAX_BYTES, DEFAULT_REQUEST_IMAGE_PIXEL_BUDGET } from '../../shared/contracts.ts'
 import { waitWithSignal } from '../transport.ts'
-import { isContextOverflow } from 'opencode-go-pi-ai'
-import { createHash } from 'node:crypto'
 
-export type PiAiReplayBlock =
-  | { type: 'text'; textSignature?: string }
-  | { type: 'reasoning'; thinkingSignature?: string; redacted?: boolean }
-  | { type: 'tool-call'; thoughtSignature?: string }
+interface TextContent { type: 'text'; text: string }
+interface ImageContent { type: 'image'; data: string; mimeType: string }
 
-export interface PiAiReplayResponse {
-  kind: 'pi-ai'
-  version: 2
-  api: Api
-  provider: string
-  sdkProvider?: string
-  model: string
-  responseModel?: string
-  responseId?: string
-  providerThinkingLevel?: string
-  stopReason: AssistantMessage['stopReason']
-  usage?: Pick<PiUsage, 'input' | 'output' | 'cacheRead' | 'cacheWrite' | 'totalTokens'>
-  usageContext?: string
-}
-
-interface PiAiReplayState {
-  response: PiAiReplayResponse
-  blocks: PiAiReplayBlock[]
-}
-
-function parseArguments(raw: string): ToolCall['arguments'] {
+function parseArguments(raw: string): Record<string, unknown> {
   try {
-    const parsed: unknown = JSON.parse(raw)
-    if (typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed)) {
-      return parsed as ToolCall['arguments']
-    }
+    const value: unknown = JSON.parse(raw)
+    if (record(value)) return value
   } catch {}
   return {}
 }
 
-function emptyPiUsage(): PiUsage {
-  return {
-    input: 0,
-    output: 0,
-    cacheRead: 0,
-    cacheWrite: 0,
-    totalTokens: 0,
-    cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
-  }
-}
+type ReplayPart = { segments?: Segment[]; type: string; native?: Extract<AssistantMessage['content'][number], { type: 'text' }>['native']; encrypted?: string }
 
-function contextFingerprint(value: unknown): string {
-  const serialized = JSON.stringify(value, (_key, item) => item && typeof item === 'object' && !Array.isArray(item)
-    ? Object.fromEntries(Object.keys(item).sort().map(key => [key, item[key]])) : item)
-  return createHash('sha256').update(serialized).digest('hex')
-}
-
-function usageContextSeed(context: PiContext, provider: string, model: string): string {
-  return contextFingerprint([provider, model, context.systemPrompt ?? '', context.tools ?? []])
-}
-
-function appendUsageContext(prefix: string, message: PiMessage): string {
-  if (message.role === 'assistant') return contextFingerprint([prefix, {
-    role: message.role, api: message.api, provider: message.provider, model: message.model,
-    content: message.content, responseId: message.responseId, providerThinkingLevel: message.providerThinkingLevel,
-  }])
-  const { timestamp: _timestamp, ...content } = message
-  return contextFingerprint([prefix, content])
-}
-
-const usageKeys = new WeakMap<PiContext, { provider: string; model: string; key: string }>()
-
-export function piContextUsageKey(context: PiContext, provider: string, model: string): string {
-  const cached = usageKeys.get(context)
-  if (cached && cached.provider === provider && cached.model === model) return cached.key
-  const key = context.messages.reduce(appendUsageContext, usageContextSeed(context, provider, model))
-  usageKeys.set(context, { provider, model, key })
-  return key
-}
-
-export function toPiReplayState(message: AssistantMessage, requestedModel = message.model, requestedProvider = message.provider,
-  usageContext?: string,
-): ReplayEnvelope {
-  const responseModel = message.api === 'anthropic-messages' && message.model !== requestedModel
-    ? message.model : message.responseModel
-  const { input, output, cacheRead, cacheWrite, totalTokens } = message.usage
-  const response: PiAiReplayResponse = {
-    kind: 'pi-ai',
-    version: 2,
-    api: message.api,
-    provider: requestedProvider,
-    ...requestedProvider === message.provider ? {} : { sdkProvider: message.provider },
-    model: requestedModel,
-    ...responseModel === undefined ? {} : { responseModel },
-    ...message.responseId === undefined ? {} : { responseId: message.responseId },
-    ...message.providerThinkingLevel === undefined ? {} : { providerThinkingLevel: message.providerThinkingLevel },
-    stopReason: message.stopReason,
-  }
-  if (hasUsage(message.usage)) {
-    response.usage = { input, output, cacheRead, cacheWrite, totalTokens }
-    if (usageContext !== undefined) response.usageContext = appendUsageContext(usageContext, { ...message, model: requestedModel })
-  }
-  return {
-    response,
-    blocks: message.content.map((block): PiAiReplayBlock => {
-      switch (block.type) {
-        case 'text': return {
-          type: 'text',
-          ...block.textSignature === undefined ? {} : { textSignature: block.textSignature },
-        }
-        case 'thinking': return {
-          type: 'reasoning',
-          ...block.thinkingSignature === undefined ? {} : { thinkingSignature: block.thinkingSignature },
-          ...block.redacted === undefined ? {} : { redacted: block.redacted },
-        }
-        case 'toolCall': return {
-          type: 'tool-call',
-          ...block.thoughtSignature === undefined ? {} : { thoughtSignature: block.thoughtSignature },
-        }
-      }
-    }),
-  }
-}
-
-function invalidReplay(message: string): never {
-  throw new LlmError(`invalid pi-ai replay state: ${message}`, 'INVALID_REPLAY_STATE')
-}
-
-function readReplayState(value: unknown): PiAiReplayState {
-  if (typeof value !== 'object' || value === null || Array.isArray(value)) return invalidReplay('expected a replay envelope')
-  const envelope = value as Record<string, unknown>
-  const rawResponse = envelope['response']
-  if (typeof rawResponse !== 'object' || rawResponse === null || Array.isArray(rawResponse)) return invalidReplay('expected a response object')
-  const response = rawResponse as Record<string, unknown>
-  if (response['kind'] !== 'pi-ai') return invalidReplay('unknown state kind')
-  if (response['version'] !== 2) return invalidReplay(`unsupported version ${String(response['version'])}`)
-  for (const key of ['api', 'provider', 'model'] as const) {
-    if (typeof response[key] !== 'string' || response[key].length === 0) return invalidReplay(`${key} must be a non-empty string`)
-  }
-  if (response['sdkProvider'] !== undefined && (typeof response['sdkProvider'] !== 'string' || response['sdkProvider'].length === 0)) {
-    return invalidReplay('sdkProvider must be a non-empty string')
-  }
-  if (!['stop', 'length', 'toolUse', 'error', 'aborted'].includes(String(response['stopReason']))) {
-    return invalidReplay('unknown stopReason')
-  }
-  if (response['responseModel'] !== undefined && typeof response['responseModel'] !== 'string') return invalidReplay('responseModel must be a string')
-  if (response['responseId'] !== undefined && typeof response['responseId'] !== 'string') return invalidReplay('responseId must be a string')
-  if (response['providerThinkingLevel'] !== undefined && typeof response['providerThinkingLevel'] !== 'string') return invalidReplay('providerThinkingLevel must be a string')
-  if (response['usageContext'] !== undefined
-    && (typeof response['usageContext'] !== 'string' || !/^[a-f0-9]{64}$/.test(response['usageContext']))) {
-    return invalidReplay('usageContext must be a SHA-256 fingerprint')
-  }
-  if (response['usage'] !== undefined) {
-    const usage = response['usage']
-    if (typeof usage !== 'object' || usage === null || Array.isArray(usage)) return invalidReplay('usage must be an object')
-    for (const field of ['input', 'output', 'cacheRead', 'cacheWrite', 'totalTokens'] as const) {
-      const tokens = (usage as Record<string, unknown>)[field]
-      if (typeof tokens !== 'number' || !Number.isFinite(tokens) || tokens < 0) return invalidReplay(`usage ${field} must be a non-negative finite number`)
-    }
-  }
-  const blocks = envelope['blocks']
-  if (!Array.isArray(blocks)) return invalidReplay('blocks must be an array')
-  for (const [index, value] of blocks.entries()) {
-    if (typeof value !== 'object' || value === null || Array.isArray(value)) return invalidReplay(`block ${index} must be an object`)
-    const block = value as Record<string, unknown>
-    if (!['text', 'reasoning', 'tool-call'].includes(String(block['type']))) return invalidReplay(`block ${index} has an unknown type`)
-    for (const signature of ['textSignature', 'thinkingSignature', 'thoughtSignature'] as const) {
-      if (block[signature] !== undefined && typeof block[signature] !== 'string') return invalidReplay(`block ${index} ${signature} must be a string`)
-    }
-    if (block['redacted'] !== undefined && typeof block['redacted'] !== 'boolean') return invalidReplay(`block ${index} redacted must be boolean`)
-  }
-  return {
-    response: response as unknown as PiAiReplayResponse,
-    blocks: blocks as PiAiReplayBlock[],
-  }
-}
-
-function foreignAssistant(message: HistoryMessage): AssistantMessage {
-  const source = message.source.kind === 'model' ? message.source : undefined
-  const content: AssistantMessage['content'] = []
-  for (const block of message.content) {
-    switch (block.type) {
-      case 'text': content.push({ type: 'text', text: block.text }); break
-      case 'reasoning': content.push({ type: 'thinking', thinking: block.text }); break
-      case 'tool-call': content.push({
-        type: 'toolCall',
-        id: block.id,
-        name: block.name,
-        arguments: parseArguments(block.arguments),
-      }); break
-      case 'image':
-        throw new LlmError('pi-ai chat history cannot represent structured assistant image output', 'UNSUPPORTED_CONTENT')
-      default:
-        break
-    }
-  }
-  return {
-    role: 'assistant',
-    content,
-    api: 'dsh-foreign',
-    provider: source?.provider ?? 'dsh-foreign',
-    model: source?.model ?? 'dsh-foreign',
-    usage: emptyPiUsage(),
-    stopReason: content.some(piece => piece.type === 'toolCall') ? 'toolUse' : 'stop',
-    timestamp: 0,
-  }
-}
-
-function replayedAssistant(message: HistoryMessage, source: ModelMessageSource, rawState: unknown): AssistantMessage {
-  const state = readReplayState(rawState)
-  if (state.response.provider !== source.provider) return invalidReplay('provider does not match assistant source')
-  if (state.response.model !== source.model) return invalidReplay('model does not match assistant source')
-  if (state.blocks.length !== message.content.length) return invalidReplay('block count does not match assistant content')
-  const content: AssistantMessage['content'] = message.content.map((block, index) => {
-    const replay = state.blocks[index]
-    if (replay === undefined || replay.type !== block.type) return invalidReplay(`block ${index} does not match assistant content`)
-    switch (block.type) {
-      case 'text': return {
-        type: 'text',
-        text: block.text,
-        ...replay.type === 'text' && replay.textSignature !== undefined ? { textSignature: replay.textSignature } : {},
-      }
-      case 'reasoning': return {
-        type: 'thinking',
-        thinking: block.text,
-        ...replay.type === 'reasoning' && replay.thinkingSignature !== undefined ? { thinkingSignature: replay.thinkingSignature } : {},
-        ...replay.type === 'reasoning' && replay.redacted !== undefined ? { redacted: replay.redacted } : {},
-      }
-      case 'tool-call': return {
-        type: 'toolCall',
-        id: block.id,
-        name: block.name,
-        arguments: parseArguments(block.arguments),
-        ...replay.type === 'tool-call' && replay.thoughtSignature !== undefined ? { thoughtSignature: replay.thoughtSignature } : {},
-      }
-      default: return invalidReplay(`block ${index} has an unsupported Harness type`)
-    }
-  })
-  return {
-    role: 'assistant',
-    content,
-    api: state.response.api,
-    provider: state.response.sdkProvider ?? state.response.provider,
-    model: state.response.model,
-    ...state.response.responseModel === undefined ? {} : { responseModel: state.response.responseModel },
-    ...state.response.responseId === undefined ? {} : { responseId: state.response.responseId },
-    ...state.response.providerThinkingLevel === undefined ? {} : { providerThinkingLevel: state.response.providerThinkingLevel },
-    usage: { ...emptyPiUsage(), ...state.response.usage },
-    stopReason: state.response.stopReason,
-    timestamp: 0,
-  }
-}
-
-export function toPiAssistant(message: HistoryMessage, onDegrade?: (reason: string) => void): AssistantMessage {
+function replayBlocks(message: HistoryMessage, api: Api, options: GenerateOptions, warn?: (reason: string) => void): ReplayPart[] {
   const source = message.source
-  if (source.kind !== 'model' || source.replayState === undefined) return foreignAssistant(message)
-  try {
-    return replayedAssistant(message, source, source.replayState)
-  } catch (error: unknown) {
-    if (!(error instanceof LlmError) || error.code !== 'INVALID_REPLAY_STATE') throw error
-    onDegrade?.(error.message)
-    return foreignAssistant(message)
+  if (source.kind !== 'model' || source.replayState === undefined) return []
+  const degrade = (reason: string): [] => { warn?.(reason); return [] }
+  if (!record(source.replayState)) return degrade('Invalid replay envelope')
+  const { response, blocks } = source.replayState
+  if (!record(response) || !Array.isArray(blocks)) return degrade('Invalid replay envelope')
+  if (response.provider !== source.provider || response.model !== source.model) return degrade('Replay provider or model mismatch')
+  if (source.model !== options.model || source.provider !== options.provider || response.api !== api) return []
+  const legacy = response.kind === 'pi-ai' && response.version === 2
+  if (!legacy && !(response.kind === 'opencode-ai' && response.version === 1)) return degrade('Unsupported replay version')
+  if (blocks.length !== message.content.length || !blocks.every((part, index) =>
+    record(part) && part.type === message.content[index]?.type
+      && (part.segments === undefined || Array.isArray(part.segments) && part.segments.every((piece: unknown) =>
+        record(piece) && typeof piece.length === 'number' && Number.isSafeInteger(piece.length) && piece.length >= 0
+          && (piece.signature === undefined || typeof piece.signature === 'string')))
+      && (part.encrypted === undefined || typeof part.encrypted === 'string')
+      && (part.native === undefined || record(part.native) && Object.values(part.native).every(record)))) {
+    return degrade('Replay blocks do not match assistant content')
+  }
+  if (!legacy && response.contentKey !== contentKey(message.content)) return degrade('Edited assistant content')
+  if (!legacy) return blocks as ReplayPart[]
+  // Only portable signatures can be recovered from the previous provider's opaque state.
+  return blocks.map((part): ReplayPart => {
+    if (api === 'anthropic-messages' && part.type === 'reasoning' && typeof part.thinkingSignature === 'string') {
+      return part.redacted ? { type: part.type, native: { anthropic: { data: part.thinkingSignature } } }
+        : { type: part.type, encrypted: part.thinkingSignature }
+    }
+    const signature = part.thoughtSignature ?? part.thinkingSignature ?? part.textSignature
+    if (api === 'google-generative-ai' && typeof signature === 'string') {
+      return { type: part.type, native: { google: { thoughtSignature: signature } } }
+    }
+    return { type: part.type }
+  })
+}
+
+function replayState(message: AssistantMessage, api: Api, model: string, provider: string, segments: GeminiSegments,
+  key: string | undefined, output: readonly ContentBlock[], usage?: TokenUsage,
+): ReplayEnvelope {
+  return {
+    response: { kind: 'opencode-ai', version: 1, api, model, provider, contentKey: contentKey(output),
+      ...(usage?.totalTokens && key ? {
+        usage: { input: usage.inputTokens, output: usage.outputTokens, cacheRead: usage.cacheReadTokens ?? 0,
+          cacheWrite: usage.cacheWriteTokens ?? 0, totalTokens: usage.totalTokens },
+        usageContext: usageKey(key, output),
+      } : {}),
+    },
+    blocks: message.content.map((part, index) => ({
+      type: part.type,
+      ...(segments.forBlock(index, part.type) && { segments: segments.forBlock(index, part.type) }),
+      ...('native' in part && part.native && { native: part.native }),
+      ...(part.type === 'reasoning' && part.encrypted !== undefined && { encrypted: part.encrypted }),
+    })),
   }
 }
 
@@ -323,7 +120,7 @@ export function projectRequestImages(messages: readonly Message[], policy: Image
       { representation: 'base64', maxBytes: policy.exact ? policy.maxBytes : undefined, maxImages: policy.maxImages, countQuantum: 1 },
       block => policy.exact ? policy.byteLength(block.attachment) : 0)
     if (offloadImages > 0) throw new LlmError(
-      `pi-ai request images exceed the configured image count or base64 payload bound; ${offloadImages} more oldest occurrence(s) must be offloaded.`,
+      `OpenCode request images exceed the configured image count or base64 payload bound; ${offloadImages} more oldest occurrence(s) must be offloaded.`,
       IMAGE_OFFLOAD_REQUIRED_CODE, { offloadImages })
   }
   return policy.exact ? projectOffloadedImages(messages, policy.placeholder) : messages
@@ -347,7 +144,7 @@ function assertSupportedHistory(messages: readonly Message[]): void {
     }
     if (message.role !== 'user' && message.role !== 'tool' && contentHasImage(message.content)) {
       throw new LlmError(
-        `pi-ai cannot represent an image in an in-history ${message.role} message`,
+        `OpenCode cannot represent an image in an in-history ${message.role} message`,
         'UNSUPPORTED_CONTENT',
       )
     }
@@ -404,7 +201,7 @@ function collectImageRefs(
 async function prepareRequestImages(
   messages: readonly Message[],
   attachments: AttachmentStore,
-  budget: PiImageRequestBudget,
+  budget: ImageRequestBudget,
   signal?: AbortSignal,
   maxEncodedBytes?: number,
   checkBudget?: (versions: ReadonlyMap<AttachmentId, RequestImageAttachment>) => void,
@@ -440,17 +237,6 @@ async function prepareRequestImages(
   return versions
 }
 
-function toolsOf(options: GenerateOptions): PiTool[] | undefined {
-  if ((options.tools as readonly { deferLoading?: unknown }[] | undefined)?.some(tool => tool.deferLoading === true)) {
-    throw new LlmError('Deferred tool loading is not supported yet', 'UNSUPPORTED_CONTENT')
-  }
-  return options.tools?.map(tool => ({
-    name: tool.name,
-    description: tool.description,
-    parameters: tool.parameters,
-  }))
-}
-
 interface SystemPromptSplit {
   systemPrompt: string | undefined
   messages: readonly Message[]
@@ -464,89 +250,15 @@ function splitSystemPrompt(options: GenerateOptions): SystemPromptSplit {
   return { systemPrompt: text.length > 0 ? text : undefined, messages: rest }
 }
 
-function piContext(systemPrompt: string | undefined, options: GenerateOptions, messages: PiMessage[],
-  usageContexts: ReadonlyMap<AssistantMessage, string>,
-): PiContext {
-  const tools = toolsOf(options)
-  const context: PiContext = {
-    ...systemPrompt !== undefined ? { systemPrompt } : {},
-    messages,
-    ...tools !== undefined && tools.length > 0 ? { tools } : {},
-  }
-  if (usageContexts.size === 0) {
-    for (const message of messages) {
-      if (message.role === 'assistant') message.usage = emptyPiUsage()
-    }
-    return context
-  }
-  let prefix = usageContextSeed(context, options.provider, options.model)
-  for (const message of messages) {
-    prefix = appendUsageContext(prefix, message)
-    if (message.role === 'assistant' && usageContexts.get(message) !== prefix) message.usage = emptyPiUsage()
-  }
-  usageKeys.set(context, { provider: options.provider, model: options.model, key: prefix })
-  return context
-}
-
-function appendAssistant(
-  message: Extract<Message, { role: 'assistant' }>,
-  messages: PiMessage[],
-  toolNames: Map<ToolCallId, string>,
-  usageContexts: Map<AssistantMessage, string>,
-  onReplayDegrade?: (reason: string) => void,
-): void {
-  const assistant = toPiAssistant(message, onReplayDegrade)
-  const replay = message.source.replayState as Partial<PiAiReplayState> | undefined
-  const usageContext = replay?.response?.usageContext
-  if (typeof usageContext === 'string') usageContexts.set(assistant, usageContext)
-  for (const block of assistant.content) {
-    if (block.type === 'toolCall') toolNames.set(brandString<ToolCallId>(block.id), block.name)
-  }
-  messages.push(assistant)
-}
-
-function textOnlyContext(options: GenerateOptions, onReplayDegrade?: (reason: string) => void): PiContext {
-  assertSupportedHistory(options.messages)
-  const split = splitSystemPrompt(options)
-  const toolNames = new Map<ToolCallId, string>()
-  const usageContexts = new Map<AssistantMessage, string>()
-  const messages: PiMessage[] = []
-  for (const message of split.messages) {
-    if (contentHasImage(message.content)) {
-      throw new LlmError('pi-ai image conversion requires the durable attachment service', 'UNSUPPORTED_CONTENT')
-    }
-    if (message.role === 'tool') {
-      const tool = message
-      messages.push({
-        role: 'toolResult', toolCallId: tool.toolCallId,
-        toolName: toolNames.get(tool.toolCallId) ?? 'unknown',
-        content: [{ type: 'text', text: flattenText(tool) || '(no output)' }],
-        isError: tool.isError ?? false, timestamp: 0,
-      })
-      continue
-    }
-    if (message.role === 'system') {
-      messages.push({ role: 'user', content: flattenText(message), timestamp: 0 })
-      continue
-    }
-    if (message.role === 'assistant') {
-      appendAssistant(message, messages, toolNames, usageContexts, onReplayDegrade)
-      continue
-    }
-    messages.push({ role: 'user', content: flattenText(message), timestamp: 0 })
-  }
-  return piContext(split.systemPrompt, options, messages, usageContexts)
-}
-
-export interface PiImageRequestContext {
+export interface ImageRequestContext {
   attachments: AttachmentStore
   resolveImageAccess: ImageAttachmentAccessResolver
   maxImages?: number
   maxRequestImageBytes?: number
-  requestImagePolicy?: PiImageRequestBudget
+  requestImagePolicy?: ImageRequestBudget
 }
 
-export interface PiImageRequestBudget {
+export interface ImageRequestBudget {
   maxPixels: number
   maxBytes: number
 }
@@ -559,8 +271,8 @@ export type CompatibleImageRequestTarget = ImageRequestTarget & {
 
 export function requestImageTargetFor(
   ref: ImageAttachmentRef,
-  budget: PiImageRequestBudget,
-): CompatibleImageRequestTarget & PiImageRequestBudget {
+  budget: ImageRequestBudget,
+): CompatibleImageRequestTarget & ImageRequestBudget {
   return {
     ...requestImageDimensions(ref.width, ref.height, budget.maxPixels),
     maxPixels: budget.maxPixels,
@@ -570,104 +282,123 @@ export function requestImageTargetFor(
   }
 }
 
-export function toPiContext(
-  options: GenerateOptions,
-  images?: undefined,
-  onReplayDegrade?: (reason: string) => void,
-): PiContext
 
-export function toPiContext(
-  options: GenerateOptions,
-  images: PiImageRequestContext,
-  onReplayDegrade?: (reason: string) => void,
-): Promise<PiContext>
-
-export function toPiContext(
-  options: GenerateOptions,
-  images?: PiImageRequestContext,
-  onReplayDegrade?: (reason: string) => void,
-): PiContext | Promise<PiContext> {
-  return images === undefined
-    ? textOnlyContext(options, onReplayDegrade)
-    : toPiContextWithImages(options, images, onReplayDegrade)
+export interface InferenceContext {
+  messages: AIMessage[]
+  system?: string
+  tools?: ReturnType<typeof tool>[]
 }
 
-async function toPiContextWithImages(
-  options: GenerateOptions,
-  images: PiImageRequestContext,
-  onReplayDegrade?: (reason: string) => void,
-): Promise<PiContext> {
-  const { attachments, resolveImageAccess, maxImages, maxRequestImageBytes } = images
-  const requestImagePolicy = images.requestImagePolicy ?? {
-    maxPixels: DEFAULT_REQUEST_IMAGE_PIXEL_BUDGET,
-    maxBytes: DEFAULT_REQUEST_IMAGE_MAX_BYTES,
+export async function toContext(options: GenerateOptions, api: Api, images?: ImageRequestContext, warn?: (reason: string) => void): Promise<InferenceContext> {
+  if ((options.tools as readonly { deferLoading?: unknown }[] | undefined)?.some(tool => tool.deferLoading === true)) {
+    throw new LlmError('Deferred tool loading is not supported yet', 'UNSUPPORTED_CONTENT')
   }
   assertSupportedHistory(options.messages)
   const split = splitSystemPrompt(options)
-  const projection = {
-    maxImages,
-    maxBytes: maxRequestImageBytes,
-    placeholder: (ref: ImageAttachmentRef) => offloadedImageText(ref, resolveImageAccess(ref)),
+  let exactMessages = split.messages
+  let requestImages = new Map<AttachmentId, RequestImageAttachment>()
+  const resolveImageAccess = images?.resolveImageAccess ?? (() => undefined)
+  if (images) {
+    const { attachments, maxImages, maxRequestImageBytes } = images
+    const requestImagePolicy = images.requestImagePolicy ?? {
+      maxPixels: DEFAULT_REQUEST_IMAGE_PIXEL_BUDGET,
+      maxBytes: DEFAULT_REQUEST_IMAGE_MAX_BYTES,
+    }
+    const projection = {
+      maxImages,
+      maxBytes: maxRequestImageBytes,
+      placeholder: (ref: ImageAttachmentRef) => offloadedImageText(ref, resolveImageAccess(ref)),
+    }
+    const requestMessages = projectRequestImages(split.messages, {
+      ...projection, exact: false,
+      byteLength: ref => Math.min(ref.bytes, requestImagePolicy.maxBytes),
+    })
+    requestImages = await prepareRequestImages(requestMessages, attachments, requestImagePolicy, options.signal, maxRequestImageBytes, versions => {
+      projectRequestImages(requestMessages, { ...projection, exact: true,
+        byteLength: ref => versions.get(ref.attachmentId)?.bytes ?? 0 })
+    })
+    exactMessages = projectRequestImages(requestMessages, {
+      ...projection, exact: true,
+      byteLength: ref => (requestImages.get(ref.attachmentId) as RequestImageAttachment).bytes,
+    })
+  } else if (options.messages.some(message => contentHasImage(message.content))) {
+    throw new LlmError('Image input requires attachment access', 'UNSUPPORTED_CONTENT')
   }
-  const requestMessages = projectRequestImages(split.messages, {
-    ...projection, exact: false,
-    byteLength: ref => Math.min(ref.bytes, requestImagePolicy.maxBytes),
-  })
-  const requestImages = await prepareRequestImages(requestMessages, attachments, requestImagePolicy, options.signal, maxRequestImageBytes, versions => {
-    projectRequestImages(requestMessages, { ...projection, exact: true,
-      byteLength: ref => versions.get(ref.attachmentId)?.bytes ?? 0 })
-  })
-  const exactMessages = projectRequestImages(requestMessages, {
-    ...projection, exact: true,
-    byteLength: ref => (requestImages.get(ref.attachmentId) as RequestImageAttachment).bytes,
-  })
-  const toolNames = new Map<ToolCallId, string>()
-  const usageContexts = new Map<AssistantMessage, string>()
-  const messages: PiMessage[] = []
-
+  const messages: AIMessage[] = []
+  const toolNames = new Map<string, string>()
   for (const message of exactMessages) {
-    if (message.role === 'tool') {
-      const tool = message
-      const content = await userContent(tool.content, requestImages, resolveImageAccess)
-      messages.push({
-        role: 'toolResult', toolCallId: tool.toolCallId,
-        toolName: toolNames.get(tool.toolCallId) ?? 'unknown',
-        content: typeof content === 'string' ? [{ type: 'text', text: content || '(no output)' }] : content,
-        isError: tool.isError ?? false, timestamp: 0,
-      })
-      continue
-    }
-    if (message.role === 'system') {
-      messages.push({ role: 'user', content: flattenText(message), timestamp: 0 })
-      continue
-    }
     if (message.role === 'assistant') {
-      appendAssistant(message, messages, toolNames, usageContexts, onReplayDegrade)
+      const metadata = replayBlocks(message, api, options, warn)
+      const parts: AssistantMessage['content'][number][] = []
+      message.content.forEach((block, index) => {
+        const { native, encrypted, segments } = metadata[index] ?? {}
+        if (api === 'google-generative-ai' && segments && (block.type === 'text' || block.type === 'reasoning')
+          && segments.reduce((n, part) => n + part.length, 0) === block.text.length) {
+          let start = 0
+          for (const { length, signature } of segments) {
+            parts.push({ type: block.type, text: block.text.slice(start, start + length),
+              native: signature ? { google: { thoughtSignature: signature } } : undefined })
+            start += length
+          }
+          return
+        }
+        switch (block.type) {
+          case 'text': parts.push({ type: 'text', text: block.text, native }); break
+          case 'reasoning': parts.push({ type: 'reasoning', text: block.text, native, encrypted }); break
+          case 'tool-call':
+            toolNames.set(block.id, block.name)
+            parts.push({ type: 'tool-call', name: block.name, id: block.id, input: parseArguments(block.arguments), native })
+            break
+        }
+      })
+      if (parts.length) messages.push(AIMessage.assistant(parts))
       continue
     }
     const content = await userContent(message.content, requestImages, resolveImageAccess)
-    messages.push({ role: 'user', content, timestamp: 0 })
+    if (message.role === 'tool') {
+      const args = { id: message.toolCallId, name: toolNames.get(message.toolCallId) ?? 'unknown' }
+      messages.push(typeof content === 'string'
+        ? AIMessage.tool({ ...args, resultType: message.isError ? 'error' : 'text', result: content || '(no output)' })
+        : AIMessage.tool({ ...args, resultType: 'content', result: content.map(part => part.type === 'text' ? part
+          : { type: 'file', mime: part.mimeType, uri: 'data:' + part.mimeType + ';base64,' + part.data }) }))
+    } else {
+      messages.push(AIMessage.user(typeof content === 'string' ? content : content.map(part => part.type === 'text' ? part
+        : { type: 'media', media: Media.base64(part.data, part.mimeType) })))
+    }
   }
-
-  return piContext(split.systemPrompt, options, messages, usageContexts)
+  const tools = options.tools?.map(({ name, description, parameters }) => tool({ name, description, input: parameters }))
+  return { system: split.systemPrompt, messages, tools }
 }
 
-export function mapUsage(usage: PiUsage): TokenUsage {
+export function mapUsage(usage: Usage): TokenUsage {
+  const read = usage.cacheReadInputTokens ?? 0
+  const write = usage.cacheWriteInputTokens ?? 0
   return {
-    inputTokens: usage.input,
-    outputTokens: usage.output,
-    totalTokens: usage.totalTokens,
-    ...usage.cacheRead > 0 ? { cacheReadTokens: usage.cacheRead } : {},
-    ...usage.cacheWrite > 0 ? { cacheWriteTokens: usage.cacheWrite } : {},
+    inputTokens: usage.nonCachedInputTokens ?? Math.max(0, (usage.inputTokens ?? 0) - read - write),
+    outputTokens: usage.outputTokens ?? 0,
+    totalTokens: usage.totalTokens ?? (usage.inputTokens ?? 0) + (usage.outputTokens ?? 0),
+    ...(read && { cacheReadTokens: read }),
+    ...(write && { cacheWriteTokens: write }),
+    ...(usage.reasoningTokens && { reasoningTokens: usage.reasoningTokens }),
   }
 }
 
-function hasUsage(usage: PiUsage): boolean {
-  return usage.input > 0 || usage.output > 0 || usage.cacheRead > 0
-    || usage.cacheWrite > 0 || usage.totalTokens > 0
-}
-
-function classifyPiAiError(message: string): string {
+function classifyError(error: unknown, message: string): string {
+  if (error instanceof LlmError) return error.code
+  if (error instanceof AIError) {
+    switch (error.reason._tag) {
+      case 'ContextOverflow': return CONTEXT_WINDOW_EXCEEDED_CODE
+      case 'QuotaExceeded': return QUOTA_EXCEEDED_CODE
+      case 'RateLimit': return 'RATE_LIMIT'
+      case 'Authentication': return 'AUTH'
+      case 'Timeout': return 'TIMEOUT'
+      case 'Network': return 'TRANSPORT'
+      case 'PayloadTooLarge':
+      case 'InvalidReasoning':
+      case 'MediaLimit': return 'INVALID_REQUEST'
+    }
+  }
+  if (isContextWindowExceededError(message)) return CONTEXT_WINDOW_EXCEEDED_CODE
   if (isQuotaExceededError(message)) return QUOTA_EXCEEDED_CODE
   if (/\b(?:401|403)\b/.test(message)) return 'AUTH'
   if (/\b429\b|rate.?limit/i.test(message)) return 'RATE_LIMIT'
@@ -681,49 +412,37 @@ function classifyPiAiError(message: string): string {
     || /\bterminated\b|premature close/i.test(message)) {
     return 'TRANSPORT'
   }
-  return 'PI_AI_ERROR'
+  return 'AI_ERROR'
 }
 
 const MIN_ANSWER_ALLOWANCE = 1_024
 
-export function mapStopReason(message: AssistantMessage, contextWindow?: number, reservedMaxTokens?: number): FinishReason {
-  const piAiOverflow = isContextOverflow(message, contextWindow)
-  const harnessOverflow = message.stopReason === 'error'
-    && message.errorMessage !== undefined
-    && isContextWindowExceededError(message.errorMessage)
-  if (piAiOverflow || harnessOverflow) {
-    return {
-      kind: 'error',
-      failure: {
-        message: message.errorMessage ?? `pi-ai detected context overflow for model "${message.model}"`,
-        code: CONTEXT_WINDOW_EXCEEDED_CODE,
-      },
-    }
-  }
+type Finish = Extract<StreamEvent, { type: 'finish' }>
 
-  switch (message.stopReason) {
+function mapStopReason(event: Finish, model: string, contextWindow?: number, reservedMaxTokens?: number): FinishReason {
+  switch (event.reason) {
     case 'stop':
-      if (message.content.length === 0) {
+      if (!event.message?.content.length) {
         return {
           kind: 'error',
           failure: {
-            message: `model "${message.model}" returned a completed response with no content`,
+            message: `model "${model}" returned a completed response with no content`,
             code: EMPTY_RESPONSE_CODE,
           },
         }
       }
       return { kind: 'stop' }
     case 'length':
-      if (message.content.length === 0) {
+      if (!event.message?.content.length) {
         const raiseOutputLimit = reservedMaxTokens !== undefined
-          && (reservedMaxTokens <= MIN_ANSWER_ALLOWANCE || message.usage.output >= reservedMaxTokens)
+          && (reservedMaxTokens <= MIN_ANSWER_ALLOWANCE || (event.usage?.outputTokens ?? 0) >= reservedMaxTokens)
         return {
           kind: 'error',
           failure: {
             message: raiseOutputLimit
-              ? `model "${message.model}" produced no content at its ${reservedMaxTokens}-token output`
+              ? `model "${model}" produced no content at its ${reservedMaxTokens}-token output`
                 + ' allowance. Increase this model\'s "max output" in the plugin settings, then retry'
-              : `model "${message.model}" produced no content at the output cap`
+              : `model "${model}" produced no content at the output cap`
                 + `${contextWindow === undefined ? '' : ` in a ${contextWindow}-token window`}`
                 + '. The prompt may leave too little room for an answer. Compact the context (/compact)'
                 + ' or lower this model\'s "max output" in the plugin settings, then retry',
@@ -732,118 +451,85 @@ export function mapStopReason(message: AssistantMessage, contextWindow?: number,
         }
       }
       return { kind: 'max-tokens' }
-    case 'toolUse': return { kind: 'tool-calls' }
-    case 'pending': return {
-      kind: 'error',
-      failure: { message: `pi-ai stream for model "${message.model}" ended pending`, code: 'PI_AI_ERROR' },
-    }
-    case 'deferred': return {
-      kind: 'error',
-      failure: { message: `pi-ai deferred response for model "${message.model}" is not supported`, code: 'PI_AI_ERROR' },
-    }
-    case 'aborted': return {
-      kind: 'aborted',
-      failure: { message: message.errorMessage ?? 'pi-ai stream aborted', code: 'ABORTED' },
-    }
-    case 'error': {
-      const text = message.errorMessage ?? 'pi-ai stream error'
-      return { kind: 'error', failure: { message: text, code: classifyPiAiError(text) } }
-    }
+    case 'tool-calls': return { kind: 'tool-calls' }
+    default: return { kind: 'error', failure: { code: 'AI_ERROR', message: 'OpenCode stream ended with ' + event.reason } }
   }
 }
 
 export async function* toStreamChunks(
-  events: AsyncIterable<AssistantMessageEvent>,
-  contextWindow?: number,
-  callerSignal?: AbortSignal,
-  requestedModel?: string,
-  requestedProvider?: string,
-  reservedMaxTokens?: number,
-  usageContext?: string,
+  events: AsyncIterable<StreamEvent>, api: Api, model: string, provider: string, signal?: AbortSignal,
+  contextWindow?: number, reservedMaxTokens?: number, key?: string,
 ): AsyncGenerator<StreamChunk> {
-  const toolIds = new Map<number, { id: string; name: string }>()
-
-  for await (const event of events) {
-    switch (event.type) {
-      case 'start':
-        break
-      case 'text_start':
-        yield { type: 'block-start', index: event.contentIndex, blockType: 'text' }
-        break
-      case 'text_delta':
-        yield { type: 'text-delta', index: event.contentIndex, text: event.delta }
-        break
-      case 'text_end':
-        yield { type: 'block-end', index: event.contentIndex, block: { type: 'text', text: event.content } }
-        break
-      case 'thinking_start':
-        yield { type: 'block-start', index: event.contentIndex, blockType: 'reasoning' }
-        break
-      case 'thinking_delta':
-        yield { type: 'reasoning-delta', index: event.contentIndex, text: event.delta }
-        break
-      case 'thinking_end':
-        yield { type: 'block-end', index: event.contentIndex, block: { type: 'reasoning', text: event.content } }
-        break
-      case 'toolcall_start': {
-        const partial = event.partial.content[event.contentIndex]
-        const id = partial?.type === 'toolCall' ? partial.id : ''
-        const name = partial?.type === 'toolCall' ? partial.name : ''
-        toolIds.set(event.contentIndex, { id, name })
-        yield { type: 'block-start', index: event.contentIndex, blockType: 'tool-call' }
-        break
-      }
-      case 'toolcall_delta': {
-        const known = toolIds.get(event.contentIndex)
-        yield {
-          type: 'tool-call-delta',
-          index: event.contentIndex,
-          id: brandString<ToolCallId>(known?.id ?? ''),
-          ...known?.name !== undefined && known.name.length > 0 ? { name: known.name } : {},
-          argumentsDelta: event.delta,
+  const segments = new GeminiSegments()
+  const output: ContentBlock[] = []
+  const active = new Map<string, { index: number; text: string }>()
+  let next = 0
+  try {
+    for await (const event of events) {
+      switch (event.type) {
+        case 'raw': segments.collect(event.data); break
+        case 'text-start':
+        case 'reasoning-start':
+        case 'tool-input-start': {
+          const blockType = event.type === 'text-start' ? 'text' : event.type === 'reasoning-start' ? 'reasoning' : 'tool-call'
+          const index = next++
+          active.set(blockType + event.id, { index, text: '' })
+          yield { type: 'block-start', index, blockType }
+          if (event.type === 'tool-input-start') {
+            yield { type: 'tool-call-delta', index, id: brandString<ToolCallId>(event.id), name: event.name, argumentsDelta: '' }
+          }
+          break
         }
-        break
-      }
-      case 'toolcall_end':
-        yield {
-          type: 'block-end',
-          index: event.contentIndex,
-          block: {
-            type: 'tool-call',
-            id: brandString<ToolCallId>(event.toolCall.id),
-            name: event.toolCall.name,
-            arguments: JSON.stringify(event.toolCall.arguments),
-          },
+        case 'text-delta':
+        case 'reasoning-delta':
+        case 'text-end':
+        case 'reasoning-end': {
+          const type = event.type === 'text-delta' || event.type === 'text-end' ? 'text' : 'reasoning'
+          const key = type + event.id
+          const part = active.get(key)!
+          if (event.type === 'text-end' || event.type === 'reasoning-end') {
+            active.delete(key)
+            const block = output[part.index] = { type, text: event.text ?? part.text }
+            yield { type: 'block-end', index: part.index, block }
+          } else {
+            part.text += event.text
+            yield { type: event.type, index: part.index, text: event.text }
+          }
+          break
         }
-        break
-      case 'done': {
-        const reason = mapStopReason(event.message, contextWindow, reservedMaxTokens)
-        if (reason.kind !== 'error' || hasUsage(event.message.usage)) {
-          yield { type: 'usage', usage: mapUsage(event.message.usage) }
+        case 'tool-input-delta': {
+          const part = active.get('tool-call' + event.id)!
+          part.text += event.text
+          yield { type: 'tool-call-delta', index: part.index, id: brandString<ToolCallId>(event.id), argumentsDelta: event.text }
+          break
         }
-        yield {
-          type: 'finish',
-          reason,
-          replayState: toPiReplayState(event.message, requestedModel, requestedProvider, usageContext),
+        case 'tool-call':
+        case 'tool-input-error': {
+          const part = active.get('tool-call' + event.id)
+          active.delete('tool-call' + event.id)
+          const index = part?.index ?? next++
+          const id = brandString<ToolCallId>(event.id)
+          const args = event.type === 'tool-call' ? JSON.stringify(event.input) : event.raw
+          if (!part) yield { type: 'block-start', index, blockType: 'tool-call' }
+          if (!part?.text) yield { type: 'tool-call-delta', index, id, name: event.name, argumentsDelta: args }
+          const block = output[index] = { type: 'tool-call', id, name: event.name, arguments: args }
+          yield { type: 'block-end', index, block }
+          break
         }
-        return
-      }
-      case 'error':
-        if (hasUsage(event.error.usage)) yield { type: 'usage', usage: mapUsage(event.error.usage) }
-        yield {
-          type: 'finish',
-          reason: mapStopReason(
-            callerSignal?.aborted ? { ...event.error, stopReason: 'aborted' } : event.error,
-            contextWindow,
-            reservedMaxTokens,
-          ),
+        case 'finish': {
+          const reason = mapStopReason(event, model, contextWindow, reservedMaxTokens)
+          const usage = event.usage && mapUsage(event.usage)
+          if (usage && (reason.kind !== 'error' || usage.totalTokens)) yield { type: 'usage', usage }
+          yield { type: 'finish', reason, replayState: event.message && replayState(event.message, api, model, provider, segments, key, output, usage) }
+          return
         }
-        return
-      default: {
-        const unsupported: never = event
-        throw new LlmError(`Unsupported pi-ai stream event: ${(unsupported as { type?: unknown }).type}`, 'UNSUPPORTED_CONTENT')
       }
     }
+    throw new LlmError('OpenCode stream ended without finish', 'STREAM_CLOSED')
+  } catch (error) {
+    signal?.throwIfAborted()
+    const message = error instanceof Error ? error.message : String(error)
+    const code = classifyError(error, message)
+    yield { type: 'finish', reason: { kind: 'error', failure: { code, message } } }
   }
-  throw new LlmError('pi-ai event stream ended without done/error', 'STREAM_CLOSED')
 }

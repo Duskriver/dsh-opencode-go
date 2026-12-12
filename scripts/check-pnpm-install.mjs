@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
 import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
-import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -47,18 +46,17 @@ try {
 
   const manifestPath = join(consumer, 'node_modules/dsh-opencode-go/package.json')
   const manifest = JSON.parse(await readFile(manifestPath, 'utf8'))
-  assert.equal(manifest.optionalDependencies?.bun, undefined, 'the script-bearing bun wrapper must not be installed')
-  const platform = process.platform === 'win32' ? 'windows' : process.platform === 'android' ? 'linux' : process.platform
-  const arch = process.arch === 'arm64' ? 'aarch64' : process.arch
-  const report = process.platform === 'linux' ? process.report?.getReport() : undefined
-  const libc = process.platform === 'android' ? '-android' : process.platform === 'linux' && !report?.header?.glibcVersionRuntime ? '-musl' : ''
-  const name = `@oven/bun-${platform}-${arch}${libc}`
-  const version = manifest.optionalDependencies?.[name]
-  assert.equal(typeof version, 'string', `the direct optional runtime ${name} must be declared`)
-  const require = createRequire(await realpath(manifestPath))
-  const binary = join(dirname(require.resolve(`${name}/package.json`)), 'bin', process.platform === 'win32' ? 'bun.exe' : 'bun')
-  assert.equal((await run(binary, ['--version'], consumer, env)).trim(), version)
-  console.log(`PASS: pnpm 11.28.5 installs the packed plugin without build approvals; ${name}@${version} runs`)
+  assert.ok(!Object.keys(manifest.optionalDependencies ?? {}).some(name => name === 'bun' || name.startsWith('@oven/bun-')))
+  // Resolve import-only exports from the installed plugin's isolated pnpm tree.
+  await run(process.execPath, ['--input-type=module', '--eval', [
+    "import assert from 'node:assert/strict'",
+    "import { AI, WebSocket } from '@opencode/ai'",
+    "import { model } from '@opencode/ai/providers/openai/responses'",
+    "assert.equal(typeof AI.make, 'function')",
+    "assert.equal(typeof WebSocket.pool, 'function')",
+    "assert.equal(typeof model, 'function')",
+  ].join('\n')], dirname(await realpath(manifestPath)))
+  console.log('PASS: pnpm installs the plugin and resolves the OpenCode AI SDK without build approvals')
 } finally {
   await rm(scratch, { recursive: true, force: true })
 }

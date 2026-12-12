@@ -22,7 +22,6 @@ import { configOf } from '../support/host.ts'
 import { mockProxy } from '../support/proxy.ts'
 import { closeMockGateways, googleTextEvents, listingBody, mockGateway, textEvents } from '../support/gateway.ts'
 import { modelsDocument, modelEntry, protocolEntry } from '../support/data.ts'
-import { matchesGoogleModuleId } from '../../scripts/google-fetch-bridge.mjs'
 
 describe("bounded HTTP", () => {
   const cleanups: Array<() => Promise<unknown>> = []
@@ -426,7 +425,7 @@ describe("HTTP classification", () => {
     [500, { error: { type: 'CreditsError', message: 'Limit reached' } }, 'SERVER', 'QUOTA'],
     [402, { error: { message: 'insufficient credits' } }, 'AUTH', 'QUOTA'],
     [401, { error: { type: 'ModelError', message: 'invalid API key for this model' } }, 'AUTH', 'UNKNOWN_MODEL'],
-    [401, { error: { type: 'AuthError', message: 'Access denied' } }, 'PI_AI_ERROR', 'INVALID_CREDENTIAL'],
+    [401, { error: { type: 'AuthError', message: 'Access denied' } }, 'AI_ERROR', 'INVALID_CREDENTIAL'],
     [403, { error: { type: 'RegionError', message: 'Unavailable in region' } }, 'AUTH', 'PERMISSION_DENIED'],
     [403, { error: { type: 'DataPolicyError', message: 'Privacy policy restriction' } }, 'AUTH', 'PERMISSION_DENIED'],
     [402, { error: { type: 'PermissionError', message: 'Access denied' } }, 'AUTH', 'PERMISSION_DENIED'],
@@ -437,11 +436,7 @@ describe("HTTP classification", () => {
     [402, { error: { message: 'Expired key' } }, 'AUTH', 'INVALID_CREDENTIAL'],
     [401, { error: { message: 'insufficient credits' } }, 'AUTH', 'QUOTA'],
     [401, {}, 'AUTH', 'AUTH'],
-    [429, { error: { type: 'RateLimitError' } }, 'PI_AI_ERROR', 'RATE_LIMIT'],
-    [429, { error: { type: 'FreeUsageLimitError', message: 'Free models work in OpenCode (https://opencode.ai)' } }, 'PI_AI_ERROR', 'QUOTA'],
-    [429, { type: 'FreeUsageLimitError', message: 'Free models require OpenCode' }, 'PI_AI_ERROR', 'QUOTA'],
-    [429, { error: { type: 'FreeUsageLimitError', message: 'Limit reached' } }, 'RATE_LIMIT', 'QUOTA'],
-    [500, { error: { message: 'Diagnostic: Free models work in OpenCode' } }, 'QUOTA', 'SERVER'],
+    [429, { error: { type: 'RateLimitError' } }, 'AI_ERROR', 'RATE_LIMIT'],
     [400, {}, 'CONTEXT_WINDOW_EXCEEDED', 'CONTEXT_WINDOW_EXCEEDED'],
     [400, { error: { code: 'context_length_exceeded', message: 'Limit reached' } }, 'INVALID_REQUEST', 'CONTEXT_WINDOW_EXCEEDED'],
     [422, { error: { type: 'context_window_exceeded', message: 'Limit reached' } }, 'INVALID_REQUEST', 'CONTEXT_WINDOW_EXCEEDED'],
@@ -514,7 +509,7 @@ describe("proxy dispatch", () => {
   const responseEvents = [
     { type: 'response.created', response: { id: 'resp' } },
     { type: 'response.output_item.added', output_index: 0, item: { ...responseMessage, content: [] } },
-    { type: 'response.output_text.delta', output_index: 0, content_index: 0, delta: 'hello' },
+    { type: 'response.output_text.delta', item_id: 'msg', output_index: 0, content_index: 0, delta: 'hello' },
     { type: 'response.output_item.done', output_index: 0, item: responseMessage },
     { type: 'response.completed', response: { id: 'resp', status: 'completed', output: [responseMessage], usage: { input_tokens: 3, output_tokens: 1, total_tokens: 4 } } },
   ].map(event => JSON.stringify(event))
@@ -694,29 +689,5 @@ describe("proxy dispatch", () => {
     await (await captured(gateway.url + '/models')).json()
     expect(first.destinations.length).toBeGreaterThan(before)
     expect(transport.forProxy('')).toBeUndefined()
-  })
-})
-
-describe("guarded SDK bridge", () => {
-  const sdk = String.raw`C:\work\node_modules\@google\genai\dist\node\index.mjs`
-
-  const adapter = String.raw`C:\work\node_modules\opencode-go-pi-ai\dist\api\google-generative-ai.js`
-
-  it.each([
-    ['C:/work/node_modules/@google/genai/dist/node/index.mjs', sdk],
-    ['/C:/work/node_modules/@google/genai/dist/node/index.mjs?v=hash', sdk],
-    ['C:/work/node_modules/opencode-go-pi-ai/dist/api/google-generative-ai.js', adapter],
-    ['/project/node_modules/@google/genai/dist/node/index.mjs?import', '/project/node_modules/@google/genai/dist/node/index.mjs'],
-    ['//server/share/node_modules/@google/genai/dist/node/index.mjs', String.raw`\\server\share\node_modules\@google\genai\dist\node\index.mjs`],
-  ])('binds normalized loader ID %s to its native module path', (id, filename) => {
-    expect(matchesGoogleModuleId(id, filename)).toBe(true)
-  })
-
-  it.each([
-    'C:/other/node_modules/@google/genai/dist/node/index.mjs',
-    'D:/work/node_modules/@google/genai/dist/node/index.mjs',
-    'C:/work/node_modules/@google/genai/dist/web/index.mjs',
-  ])('leaves other Google SDK modules untouched: %s', id => {
-    expect(matchesGoogleModuleId(id, sdk)).toBe(false)
   })
 })

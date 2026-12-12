@@ -7,11 +7,7 @@ export const PROVIDER_ID = 'dsh-opencode-go'
 
 export const DISPLAY_NAME = 'DSH OpenCode Go'
 
-export const FREE_PROVIDER_ID = 'dsh-opencode-free'
-
-export const FREE_DISPLAY_NAME = 'DSH OpenCode Free'
-
-export type ModelSource = 'go' | 'free'
+export type ModelSource = 'go'
 
 export const LEGAL_API_KEY = /^[\x21-\x7E]+$/
 
@@ -20,14 +16,10 @@ export function isLegalApiKey(raw: string): boolean {
 }
 
 export function modelSettingsKey(model: { id: string; source?: ModelSource }): string {
-  return model.source === 'free' ? `${FREE_PROVIDER_ID}/${model.id}` : model.id
+  return model.id
 }
 
-export const SDK_PROVIDER_ID = 'opencode-go'
-
 export const DEFAULT_BASE_URL = 'https://opencode.ai/inference/go/v1'
-
-export const DEFAULT_FREE_BASE_URL = 'https://opencode.ai/inference/v1'
 
 export const DEFAULT_REFRESH_MINUTES = 60
 
@@ -306,7 +298,7 @@ export function mergeGoRetryPolicy(
 
 export interface OpencodeGoConfig {
   enabled: boolean
-  freeEnabled: boolean
+  transport: 'http' | 'websocket'
   sidebarEntry: boolean
   usageDisplay: UsageDisplayMode
   showSidebarQuota: boolean
@@ -323,7 +315,6 @@ export interface OpencodeGoConfig {
   autoAssignSubagents?: boolean
   excludeDefaultFromSubagentPool?: boolean
   baseURL: string
-  freeBaseURL: string
   proxyURL: string
   refreshMinutes: number
   streamIdleTimeoutMs: number
@@ -445,7 +436,7 @@ export interface GoModelCatalog {
   readonly models: readonly GoModel[]
   readonly stale: boolean
   readonly error?: string
-  readonly sources?: { readonly go: GoCatalogSourceStatus; readonly free: GoCatalogSourceStatus }
+  readonly sources?: { readonly go: GoCatalogSourceStatus }
 }
 
 export function isModelEnabled(
@@ -478,7 +469,7 @@ export function parseGoModels(value: unknown): GoModel[] {
     if (typeof row.id !== 'string' || !row.id) throw new Error('Missing OpenCode Go model id')
     const model: GoModel = { id: row.id }
     if (row.source !== undefined) {
-      if (row.source !== 'go' && row.source !== 'free') throw new Error('Invalid OpenCode model source')
+      if (row.source !== 'go') throw new Error('Invalid OpenCode model source')
       model.source = row.source
     }
     if (typeof row.name === 'string') model.name = row.name
@@ -540,14 +531,12 @@ function parseSources(value: unknown): NonNullable<GoModelCatalog['sources']> {
       ...(source.warning === undefined ? {} : { warning: source.warning as string }),
     }
   }
-  return { go: parse(sources.go), free: parse(sources.free) }
+  return { go: parse(sources.go) }
 }
 
 export interface ConnectionProbeInput {
   baseURL?: string
-  freeBaseURL?: string
   proxyURL?: string
-  includeFree?: boolean
 }
 
 export interface ProbeEndpointResult {
@@ -561,25 +550,20 @@ export interface ProbeEndpointResult {
 
 export interface ConnectionProbeResult {
   readonly go: ProbeEndpointResult
-  readonly free?: ProbeEndpointResult
 }
 
 export function parseConnectionProbeInput(value: unknown): ConnectionProbeInput {
   if (value === undefined || value === null) return {}
   if (typeof value !== 'object' || Array.isArray(value)) throw new Error('Invalid connection probe input')
   const row = value as Record<string, unknown>
-  const allowed = ['baseURL', 'freeBaseURL', 'proxyURL', 'includeFree']
+  const allowed = ['baseURL', 'proxyURL']
   if (Object.keys(row).some(key => !allowed.includes(key))) throw new Error('Invalid connection probe input')
   const result: ConnectionProbeInput = {}
-  for (const key of ['baseURL', 'freeBaseURL', 'proxyURL'] as const) {
+  for (const key of ['baseURL', 'proxyURL'] as const) {
     if (row[key] !== undefined) {
       if (typeof row[key] !== 'string' || row[key].length > 2048) throw new Error(`Invalid probe ${key}`)
       result[key] = row[key]
     }
-  }
-  if (row.includeFree !== undefined) {
-    if (typeof row.includeFree !== 'boolean') throw new Error('Invalid probe includeFree')
-    result.includeFree = row.includeFree
   }
   return result
 }
@@ -614,7 +598,6 @@ export function parseConnectionProbeResult(value: unknown): ConnectionProbeResul
   const row = value as Record<string, unknown>
   return {
     go: parseProbeEndpointResult(row.go),
-    ...(row.free === undefined ? {} : { free: parseProbeEndpointResult(row.free) }),
   }
 }
 

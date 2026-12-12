@@ -8,7 +8,7 @@ import { resolveModelMultiplierBadge } from '../../src/client/models/quota-badge
 import { resolveModelCatalogBadge } from '../../src/shared/model-badge.ts'
 import { en as enCopy, zh as zhCopy } from '../../src/client/presentation.ts'
 import { createConfigForm, translator } from '../support/client.ts'
-import { FREE_PROVIDER_ID, PROVIDER_ID, type GoModel, type GoModelCatalog } from '../../src/shared/contracts.ts'
+import { PROVIDER_ID, type GoModel, type GoModelCatalog } from '../../src/shared/contracts.ts'
 import type { OpencodeGoSettings } from '../../src/client/settings/controller.ts'
 
 const LABEL_SLOT = 'conversation.input.model.label'
@@ -155,7 +155,6 @@ describe('composer model-label slot and multiplier rendering', () => {
     }))
     const catalog = createSharedModelCatalog(readModels)
     const provider = { id: PROVIDER_ID, name: 'DSH OpenCode Go' }
-    const freeProvider = { id: FREE_PROVIDER_ID, name: 'DSH OpenCode Free' }
     const otherProvider = { id: 'deepseek', name: 'DeepSeek' }
 
     await act(async () => {
@@ -181,10 +180,6 @@ describe('composer model-label slot and multiplier rendering', () => {
             <ModelLabel provider={provider} model={{ id: 'deepseek-v4-pro', name: 'DeepSeek V4 Pro' }}
               placement="menu" selected={true} settings={host.form} catalog={catalog} t={t} />
           </span>
-          <span data-testid="free-option">
-            <ModelLabel provider={freeProvider} model={{ id: 'beam-free', name: 'Beam Free' }}
-              placement="option" selected={false} settings={host.form} catalog={catalog} t={t} />
-          </span>
           <span data-testid="other-option">
             <ModelLabel provider={otherProvider} model={{ id: 'deepseek-chat', name: 'DeepSeek Chat' }}
               placement="option" selected={false} settings={host.form} catalog={catalog} t={t} />
@@ -202,7 +197,6 @@ describe('composer model-label slot and multiplier rendering', () => {
     expect(screen.getByTestId('go-menu').textContent).toBe('DeepSeek V4 Pro')
     expect(screen.getByTestId('go-option-unpriced').textContent).toBe('Unpriced Model')
     expect(screen.getByTestId('other-option').textContent).toBe('DeepSeek Chat')
-    expect(screen.getByTestId('free-option').textContent).toBe('Beam Free')
 
     await act(async () => { await vi.advanceTimersByTimeAsync(31_000) })
     const peakBadge = screen.getByText('16.8×')

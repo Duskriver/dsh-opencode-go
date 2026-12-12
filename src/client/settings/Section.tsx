@@ -9,7 +9,6 @@ import type { InjectFace } from '@deepseek-ai/dsh-client-ui-slots'
 import { AccountsCard } from './Accounts.tsx'
 import { AdvancedSettings } from './Advanced.tsx'
 import { AppearanceSettings } from './Appearance.tsx'
-import { HintMark } from './Fields.tsx'
 import { ModelsSettings } from './Models.tsx'
 
 const SETTINGS_TABS = ['overview', 'models', 'appearance', 'advanced'] as const
@@ -62,7 +61,7 @@ export function SettingsContent({ tab, state, actions, locale, surface }: {
     case 'models':
       return <ModelsSettings state={state} t={t} locale={locale} disabled={disabled} surface={surface}
         onEdit={actions.editModelLimits} setModelEnabled={actions.setModelEnabled} loadModels={actions.loadModels}
-        onEnableFree={() => { edit('freeEnabled', 'true') }} />
+        />
     case 'appearance':
       return <AppearanceSettings state={state} t={t} disabled={disabled} saving={state.saving}
         onEdit={edit} resetField={resetField} surface={surface} />
@@ -154,22 +153,6 @@ function Loaded(props: SectionProps) {
           />
         </div>
         {state.enabledFailed ? <p className={css.failedNote} role="alert">{t('enabledFailed')}</p> : null}
-      </section>
-      <section className={css.card}>
-        <div className={css.overviewToggle}>
-          <div className={css.settingCopy}>
-            <h3 className={css.cardTitle}>{t('freeEnabledLabel')}<HintMark hint={t('freeEnabledHint')} /></h3>
-            <p className={css.settingDesc}>{t('freeEnabledSummary')}</p>
-          </div>
-          <Switch
-            checked={state.freeEnabled.text === 'true'}
-            label={t('freeEnabledLabel')}
-            disabled={disabled || state.saving}
-            onChange={next => { props.edit('freeEnabled', String(next)) }}
-          />
-        </div>
-        {state.writeFailed === 'freeEnabled'
-          ? <p className={css.failedNote} role="alert">{t('immediateWriteFailed')}</p> : null}
       </section>
       <section className={css.card}>
         <div className={css.overviewToggle}>

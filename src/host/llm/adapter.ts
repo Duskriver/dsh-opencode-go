@@ -9,15 +9,13 @@ import {
   assertProxyURL,
   type GoAccountSwitch,
   type ModelSource,
-  FREE_PROVIDER_ID,
-  FREE_DISPLAY_NAME,
   modelSettingsKey,
   defaultGoRetryPolicy,
 } from '../../shared/contracts.ts'
 import { nextCatalogMultiplierTransitionMs, type PriceMultiplier } from '../../shared/pricing.ts'
 import { resolveActiveGoPlan, resolveModelCatalogBadge, type CatalogBadge } from '../../shared/model-badge.ts'
-import { normalizeContext } from 'opencode-go-pi-ai'
-import { estimateContextTokens } from 'opencode-go-pi-ai/utils/estimate'
+import { contextBudget } from './replay.ts'
+import { ambiguousDelivery, Inference, type SocketSettings } from './inference.ts'
 import {
   LlmError,
   attributionHeaders,
@@ -34,20 +32,18 @@ import {
 } from '@deepseek-ai/dsh-llm'
 import type { AttachmentStore, ImageAttachmentRef } from '@deepseek-ai/dsh-attachment'
 import { deadline, idleWatchdog, timeoutOf } from '@deepseek-ai/dsh-timeout'
-import type { Api, Model, Provider } from '../../shared/sdk-types.ts'
+import type { Api, Model } from '../../shared/sdk-types.ts'
 import {
-  toPiContext,
+  toContext,
   toStreamChunks,
-  piContextUsageKey,
   requestImageTargetFor,
   type CompatibleImageRequestTarget,
-  type PiImageRequestContext,
+  type ImageRequestContext,
 } from './conversion.ts'
 import { GatewayDiagnostics, waitWithSignal, ProxyTransport } from '../transport.ts'
 import {
   reasoningChoices,
   reasoningIntent,
-  reasoningRequest,
   PROVIDER_ID,
   DISPLAY_NAME,
   OpencodeGoCatalog,
@@ -62,8 +58,6 @@ import {
   gatewayKeyRejectionTtlMs,
   type GoSessionRoute,
 } from '../accounts/index.ts'
-import { FreeBunTransport, OPENCODE_FREE_USER_AGENT } from '../free/transport.ts'
-import { FreeChannelState } from '../free/channel.ts'
 import { accountGateway, credentialFingerprint, GoAccountHealth, type GoCooldown } from '../accounts/health.ts'
 
 const DEFAULT_MAX_TOKENS = 65_536
@@ -75,16 +69,6 @@ function observe(observer: (() => void) | undefined): void {
   try { observer() } catch {}
 }
 
-function endpointOrigin(raw: string): string {
-  try { return new URL(raw).origin } catch { return '[invalid URL]' }
-}
-
-export function freeReusesSavedKeys(config: Pick<OpencodeGoConfig, 'baseURL' | 'freeBaseURL'>): boolean {
-  let free: URL
-  try { free = new URL(config.freeBaseURL) } catch { return false }
-  if (free.hostname.toLowerCase() === 'opencode.ai') return free.protocol === 'https:' && free.port === ''
-  try { return free.origin === new URL(config.baseURL).origin } catch { return false }
-}
 
 export function requestMaxTokens(
   model: { id: string; maxTokens: number; source?: ModelSource },
@@ -102,7 +86,7 @@ export interface OpencodeGoImageAccess {
 }
 
 export interface OpencodeGoRequestExecutorOptions {
-  freeChannel?: FreeChannelState
+  sockets?: SocketSettings
   resolveApiKey: (config: OpencodeGoConfig, signal?: AbortSignal) => Promise<string | undefined>
   imageAccess?: OpencodeGoImageAccess
   onReplayDegrade?: (reason: string) => void
@@ -112,7 +96,7 @@ export interface OpencodeGoRequestExecutorOptions {
 export interface OpencodeGoRequestSnapshot {
   config: OpencodeGoConfig
   model: Model<Api>
-  provider: Provider
+  credentialVersion?: number
   sessionId: string
   apiKey?: string
   checkApiKey?: (key: string) => void
@@ -160,7 +144,7 @@ function cooldownRank(cooldown: GoCooldown): number {
 }
 
 function assertGoNetwork(snapshot: OpencodeGoConfig, current: OpencodeGoConfig): void {
-  if (accountGateway(snapshot) !== accountGateway(current) || assertProxyURL(snapshot.proxyURL) !== assertProxyURL(current.proxyURL)) {
+  if (snapshot.transport !== current.transport || accountGateway(snapshot) !== accountGateway(current) || assertProxyURL(snapshot.proxyURL) !== assertProxyURL(current.proxyURL)) {
     throw new LlmError('OpenCode Go endpoint or proxy changed; prepare the model call again', 'INVALID_PREPARED_CALL')
   }
   if (!current.enabled) throw new LlmError('OpenCode Go is disabled', 'NO_ADAPTER')
@@ -181,63 +165,22 @@ function resolveReasoningLevel(
 }
 
 export class OpencodeGoRequestExecutor {
-  private readonly freeTransport: FreeBunTransport
-  private readonly ownsFreeTransport: boolean
+  readonly inference: Inference
 
   constructor(
     private readonly options: OpencodeGoRequestExecutorOptions,
     private readonly transport: ProxyTransport,
-    freeTransport?: FreeBunTransport,
   ) {
-    this.ownsFreeTransport = freeTransport === undefined
-    this.freeTransport = freeTransport ?? new FreeBunTransport()
+    this.inference = new Inference(transport, options.sockets)
   }
 
-  async dispose(): Promise<void> {
-    if (this.ownsFreeTransport) await this.freeTransport.dispose()
-  }
+  async dispose(): Promise<void> { await this.inference.dispose() }
 
   async *stream(options: GenerateOptions, snapshot: OpencodeGoRequestSnapshot): AsyncIterable<StreamChunk> {
-    const state = snapshot.model.source === 'free' ? this.options.freeChannel : undefined
-    if (!state) { yield* this.attempt(options, snapshot); return }
-    options.signal?.throwIfAborted()
-    state.assertReady(snapshot.config)
-    const ticket = state.begin(snapshot.config)
-    let diagnostics: GatewayDiagnostics | undefined
-    let finished = false
-    const record = async (outcome: 'success' | 'error' | 'aborted', code?: string): Promise<void> => {
-      if (finished) return
-      finished = true
-      const failureCode = code === 'TIMEOUT' ? code
-        : diagnostics ? await diagnostics.failureCode(code ?? 'PI_AI_ERROR') : code ?? 'UNKNOWN'
-      state.finish(ticket, { outcome,
-        code: outcome === 'error' ? failureCode : undefined, retryAt: diagnostics?.retryDeadline() })
-    }
-    try {
-      for await (const chunk of this.attempt(options, snapshot, value => { diagnostics = value })) {
-        if (chunk.type === 'finish') {
-          await record(chunk.reason.kind === 'error' ? 'error' : chunk.reason.kind === 'aborted' ? 'aborted' : 'success',
-            chunk.reason.kind === 'error' ? chunk.reason.failure.code : undefined)
-        }
-        yield chunk
-      }
-      if (!finished) await record('error', 'PI_AI_ERROR')
-    } catch (error) {
-      await record(options.signal?.aborted && !(error instanceof LlmError && error.code === 'TIMEOUT') ? 'aborted' : 'error',
-        error instanceof LlmError ? error.code : 'UNKNOWN')
-      throw error
-    } finally {
-      if (!finished) await record('aborted')
-    }
-  }
-
-  private async *attempt(options: GenerateOptions, snapshot: OpencodeGoRequestSnapshot,
-    onDiagnostics?: (diagnostics: GatewayDiagnostics) => void,
-  ): AsyncIterable<StreamChunk> {
     if (options.stop !== undefined) {
       throw new LlmError('llm-opencode-go does not support GenerateOptions.stop', 'UNSUPPORTED_OPTION')
     }
-    const { config, provider, model, sessionId } = snapshot
+    const { config, model, sessionId } = snapshot
     const maxTokens = requestMaxTokens(model, config.modelLimits, options.maxTokens)
     const reasoning = resolveReasoningLevel(model, options.reasoningEffort, reason => observe(() => this.options.onModelWarning?.({ model: model.id, reason })))
 
@@ -247,6 +190,7 @@ export class OpencodeGoRequestExecutor {
       : AbortSignal.any([options.signal, consumer.signal])
     using watchdog = idleWatchdog(upstream, config.streamIdleTimeoutMs, 'LLM_STREAM_IDLE_TIMEOUT')
     using preparation = deadline(watchdog.signal, config.requestPreparationTimeoutMs ?? DEFAULT_REQUEST_PREPARATION_TIMEOUT_MS, 'LLM_PREPARATION_TIMEOUT')
+    const delivery = { pending: false }
     let sendRejection: { error: unknown } | undefined
 
     try {
@@ -259,7 +203,7 @@ export class OpencodeGoRequestExecutor {
       if (containsImage && !model.input.includes('image')) {
         throw new LlmError(`opencode-go model "${model.id}" does not support image input`, 'UNSUPPORTED_CONTENT')
       }
-      let imageRequest: PiImageRequestContext | undefined
+      let imageRequest: ImageRequestContext | undefined
       if (containsImage) {
         const access = this.options.imageAccess
         const store = access?.resolveAttachments()
@@ -279,34 +223,29 @@ export class OpencodeGoRequestExecutor {
       }
       const onReplayDegrade = this.options.onReplayDegrade === undefined ? undefined
         : (reason: string): void => { observe(() => this.options.onReplayDegrade?.(reason)) }
-      const context = await waitWithSignal(() => imageRequest === undefined
-        ? Promise.resolve(toPiContext(options, undefined, onReplayDegrade))
-        : toPiContext({ ...options, signal: preparation.signal }, imageRequest, onReplayDegrade), preparation.signal)
+      const context = await waitWithSignal(() => toContext({ ...options, signal: preparation.signal },
+        model.api, imageRequest, onReplayDegrade), preparation.signal)
       preparation[Symbol.dispose]()
       watchdog.signal.throwIfAborted()
-      const transcript = normalizeContext(context)
-      const usageContext = piContextUsageKey(context, options.provider, model.id)
+      const budget = contextBudget(options)
       const diagnostics = new GatewayDiagnostics({
         provider: String(options.provider), model: model.id, apiKey, proxyURL: config.proxyURL,
-        free: model.source === 'free',
-        fetch: model.source === 'free'
-          ? this.freeTransport.forProxy(config.proxyURL, config.streamIdleTimeoutMs)
-          : this.transport.forProxy(config.proxyURL),
+        fetch: this.transport.forProxy(config.proxyURL),
         contextWindow: model.contextWindow, maxTokens: maxTokens ?? model.maxTokens,
-        get estimatedContextTokens(): number { return estimateContextTokens(transcript).tokens },
+        estimatedContextTokens: budget.tokens,
       })
-      onDiagnostics?.(diagnostics)
       const diagnosticsFetch = diagnostics.fetch
       let httpStatus: number | undefined
-      let sent = false
-      const observedFetch: typeof globalThis.fetch = async (input, init) => {
-        if (!sent && snapshot.beforeSend) {
+      const beforeSend = (): void => {
+        if (snapshot.beforeSend) {
           try { snapshot.beforeSend() } catch (error) {
             sendRejection = { error }
             throw error
           }
-          sent = true
         }
+      }
+      const observedFetch: typeof globalThis.fetch = async (input, init) => {
+        beforeSend()
         const response = await diagnosticsFetch(input, init)
         if (!response.ok) httpStatus = response.status
         return response
@@ -320,26 +259,16 @@ export class OpencodeGoRequestExecutor {
             ? {} : { providerRetryAfterMs: retryAfterMs },
         }
       }
-      const reasoningOptions = reasoningRequest(reasoningIntent(model, reasoning, reason => observe(() => this.options.onModelWarning?.({ model: model.id, reason }))))
-      const events = provider.streamSimple(model, transcript, {
-        apiKey,
-        fetch: observedFetch,
-        ...reasoningOptions,
-        ...options.temperature === undefined ? {} : { temperature: options.temperature },
-        ...maxTokens === undefined ? {} : { maxTokens },
-        sessionId,
-        signal: watchdog.signal,
-        headers: model.source === 'free' ? {
-          'x-opencode-session': sessionId,
-          'user-agent': OPENCODE_FREE_USER_AGENT,
-          authorization: `Bearer ${apiKey}`,
-        } : {
-          'x-opencode-session': sessionId,
-          ...attributionHeaders(),
-        },
-        maxRetries: 0,
+      const intent = reasoningIntent(model, reasoning, reason => observe(() => this.options.onModelWarning?.({ model: model.id, reason })))
+      const events = this.inference.stream({
+        ...snapshot, apiKey, context, delivery, intent, signal: watchdog.signal, beforeSend,
+        maxTokens: maxTokens ?? model.maxTokens, contextTokens: budget.tokens,
+        sessionId, stableSession: Boolean(options.sessionId?.trim() && !options.purpose),
+        headers: { ...attributionHeaders(), 'x-opencode-session': sessionId },
+        temperature: options.temperature, fetch: observedFetch,
       })
-      const iterator = toStreamChunks(events, model.contextWindow, options.signal, model.id, options.provider, maxTokens, usageContext)[Symbol.asyncIterator]()
+      const iterator = toStreamChunks(events, model.api, model.id, options.provider, watchdog.signal,
+        model.contextWindow, maxTokens, budget.key)[Symbol.asyncIterator]()
       let exhausted = false
       try {
         while (true) {
@@ -375,6 +304,9 @@ export class OpencodeGoRequestExecutor {
         }
       }
     } catch (error: unknown) {
+      // TIMEOUT is retryable in DSH. A sent WebSocket turn may still be executing.
+      if (delivery.pending && (timeoutOf(watchdog.signal, 'LLM_STREAM_IDLE_TIMEOUT')
+        || timeoutOf(watchdog.signal, 'LLM_REQUEST_TIMEOUT'))) throw ambiguousDelivery()
       if (timeoutOf(preparation.signal, 'LLM_PREPARATION_TIMEOUT')) {
         throw new LlmError('opencode-go credential/image preparation timeout', 'TIMEOUT', { cause: error })
       }
@@ -415,7 +347,6 @@ export interface GoAccountSettlement {
 }
 
 export interface OpencodeGoAdapterOptions extends OpencodeGoRequestExecutorOptions {
-  source?: ModelSource
   transport?: ProxyTransport
   catalog?: (config: OpencodeGoConfig) => OpencodeGoCatalog
   config: () => OpencodeGoConfig
@@ -432,7 +363,6 @@ export interface OpencodeGoAdapterOptions extends OpencodeGoRequestExecutorOptio
   nextCallSequence?: () => number
   onAccountSettled?: (event: GoAccountSettlement) => void
   onAccountSwitch?: (notice: GoAccountSwitch | undefined, config: OpencodeGoConfig, seq: number) => void
-  onFreeCredentialWithheld?: (detail: { reason: 'unbound-free-endpoint'; freeBaseURL: string }) => void
 }
 
 interface OpencodeGoModelSnapshot {
@@ -451,13 +381,6 @@ interface OpencodeGoDispatchSnapshot extends OpencodeGoCallSnapshot {
   sessionAccount?: GoSessionRoute
 }
 
-interface AccountCandidate {
-  ref: string
-  apiKey?: string
-  credentialVersion: number
-  skippedRef?: string
-}
-
 const SESSION_HEADER_PREFIX = 'dsh-go-session-v1-'
 
 function opencodeSessionValue(sessionId: string | undefined): string {
@@ -467,13 +390,10 @@ function opencodeSessionValue(sessionId: string | undefined): string {
 }
 
 export class OpencodeGoAdapter extends LlmAdapter {
-  private readonly source: ModelSource
   private readonly resolveCatalog: (config: OpencodeGoConfig) => OpencodeGoCatalog
   private readonly transport: ProxyTransport
   private readonly ownsTransport: boolean
   private readonly requestExecutor: OpencodeGoRequestExecutor
-  private readonly freeTransport = new FreeBunTransport()
-  private readonly freeChannel: FreeChannelState
 
   private readonly accountHealth: GoAccountHealth
 
@@ -486,17 +406,15 @@ export class OpencodeGoAdapter extends LlmAdapter {
 
   constructor(private readonly options: OpencodeGoAdapterOptions) {
     super()
-    this.source = options.source ?? 'go'
-    this.accountHealth = (this.source === 'go' ? options.goAccountHealth : undefined) ?? new GoAccountHealth(this.source)
-    this.freeChannel = options.freeChannel ?? new FreeChannelState()
+    this.accountHealth = options.goAccountHealth ?? new GoAccountHealth()
     this.ownsTransport = options.transport === undefined
     this.transport = options.transport ?? new ProxyTransport()
-    this.requestExecutor = new OpencodeGoRequestExecutor({ ...options, freeChannel: this.freeChannel }, this.transport, this.freeTransport)
+    this.requestExecutor = new OpencodeGoRequestExecutor(options, this.transport)
     const catalogs = options.catalog ? undefined : new GoCatalogManager({
       transport: this.transport, onFallback: options.onFallback, onOmitted: options.onOmitted,
       onRefresh: options.onCatalogRefresh, onWarning: options.onCatalogWarning,
     })
-    this.resolveCatalog = options.catalog ?? (config => catalogs!.forConfig(config, this.source))
+    this.resolveCatalog = options.catalog ?? (config => catalogs!.forConfig(config))
   }
 
   async dispose(): Promise<void> {
@@ -504,20 +422,24 @@ export class OpencodeGoAdapter extends LlmAdapter {
     this.badgeClock = undefined
     await Promise.all([
       this.ownsTransport ? this.transport.dispose() : Promise.resolve(),
-      this.freeTransport.dispose(),
+      this.requestExecutor.dispose(),
     ])
   }
+
+  closeSession(session: string): void { this.requestExecutor.inference.closeSession(opencodeSessionValue(session)) }
+  closeAccount(ref: string): void { this.requestExecutor.inference.closeAccount(ref) }
+  clearConnections(): void { this.requestExecutor.inference.clear() }
+  syncConnections(config: OpencodeGoConfig): void { this.requestExecutor.inference.sync(config) }
 
   catalogOf(config: OpencodeGoConfig): OpencodeGoCatalog {
     return this.resolveCatalog(config)
   }
 
   override providerInfo(provider: string): { id: string; name: string } {
-    return { id: provider, name: this.source === 'go' ? DISPLAY_NAME : FREE_DISPLAY_NAME }
+    return { id: provider, name: DISPLAY_NAME }
   }
 
   override providerRetryPolicy(_provider: string): ResolvedRetryPolicy | undefined {
-    if (this.source !== 'go') return undefined
     const config = this.options.config()
     return resolveRetryPolicy(config.retryPolicy ?? defaultGoRetryPolicy(), 'llm-opencode-go.retryPolicy')
   }
@@ -541,11 +463,11 @@ export class OpencodeGoAdapter extends LlmAdapter {
     const config = this.options.config()
     const snapshot = await this.catalogOf(config).snapshot()
     const listed = [...snapshot.models.values()]
-      .filter(model => isModelEnabled({ id: model.id, source: this.source, ...snapshot.details.get(model.id) }, config.modelVisibility))
+      .filter(model => isModelEnabled({ id: model.id, source: 'go', ...snapshot.details.get(model.id) }, config.modelVisibility))
     const badgeOf = this.badgePublisherOf(config, snapshot)
     this.armBadgeClock(badgeOf === undefined ? [] : listed.map(model => snapshot.details.get(model.id)?.pricingMultipliers))
     return listed.map(model => ({
-      provider: this.source === 'go' ? PROVIDER_ID : FREE_PROVIDER_ID,
+      provider: PROVIDER_ID,
       id: model.id,
       name: model.name,
       inputModalities: [...model.input],
@@ -555,7 +477,7 @@ export class OpencodeGoAdapter extends LlmAdapter {
 
   private badgePublisherOf(config: OpencodeGoConfig, snapshot: CatalogSnapshot):
     ((model: Model<Api>) => { badge: CatalogBadge } | undefined) | undefined {
-    if (this.source !== 'go' || config.showModelMultiplier === false) return undefined
+    if (config.showModelMultiplier === false) return undefined
     const plan = resolveActiveGoPlan(config)
     const nowMs = Date.now()
     return model => {
@@ -627,7 +549,7 @@ export class OpencodeGoAdapter extends LlmAdapter {
       }
     }
     return {
-      provider: this.source === 'go' ? PROVIDER_ID : FREE_PROVIDER_ID,
+      provider: PROVIDER_ID,
       id: model.id,
       name: model.name,
       inputModalities: [...model.input],
@@ -649,19 +571,17 @@ export class OpencodeGoAdapter extends LlmAdapter {
   }
 
   private async *dispatch(options: GenerateOptions, seq: number, prepared?: OpencodeGoCallSnapshot): AsyncIterable<StreamChunk> {
+    if (options.provider === 'dsh-opencode-free') throw new LlmError('This historical provider is unavailable', 'NO_ADAPTER')
     const captured = prepared ?? { generation: this.options.accountGeneration?.() ?? 0, config: structuredClone(this.options.config()) }
     const routeSessionId = options.sessionId === undefined ? undefined : String(options.sessionId) || undefined
     const sessionId = opencodeSessionValue(routeSessionId)
     using whole = deadline(options.signal, captured.config.requestTimeoutMs ?? DEFAULT_REQUEST_TIMEOUT_MS, 'LLM_REQUEST_TIMEOUT')
     try {
       whole.signal.throwIfAborted()
-      if (this.source === 'free') {
-        this.freeChannel.assertReady(captured.config)
-      }
-      const routeConfig = this.source === 'go' ? structuredClone(this.options.config()) : captured.config
-      if (this.source === 'go') assertGoNetwork(captured.config, routeConfig)
-      const generation = this.source === 'go' ? this.options.accountGeneration?.() ?? 0 : captured.generation
-      const sessionAccount = routeSessionId && this.source === 'go'
+      const routeConfig = structuredClone(this.options.config())
+      assertGoNetwork(captured.config, routeConfig)
+      const generation = this.options.accountGeneration?.() ?? 0
+      const sessionAccount = routeSessionId
         ? this.options.sessionAccount?.(routeSessionId, routeConfig, options) : undefined
       const snapshot = prepared ?? {
         generation: captured.generation,
@@ -669,13 +589,13 @@ export class OpencodeGoAdapter extends LlmAdapter {
       }
       const call = { ...snapshot, generation, sessionId, routeSessionId, sessionAccount }
       const request = { ...options, signal: whole.signal }
-      const stream = this.source === 'go'
-        ? this.streamGoAccounts(request, call, routeConfig, seq, !options.purpose && (!routeSessionId || this.options.canSettleSession?.(routeSessionId, options) !== false))
-        : this.streamFreeAccounts(request, call, seq)
+      const stream = this.streamGoAccounts(request, call, routeConfig, seq,
+        !options.purpose && (!routeSessionId || this.options.canSettleSession?.(routeSessionId, options) !== false))
       for await (const chunk of stream) {
         yield chunk
       }
     } catch (error) {
+      if (error instanceof LlmError && error.code === 'AMBIGUOUS_DELIVERY') throw error
       if (timeoutOf(whole.signal, 'LLM_REQUEST_TIMEOUT')) {
         throw new LlmError('opencode-go whole request timeout', 'TIMEOUT', { cause: error })
       }
@@ -722,7 +642,7 @@ export class OpencodeGoAdapter extends LlmAdapter {
         && (entry.retryUntil ?? Infinity) < (lastFailure.retryUntil ?? Infinity)) lastFailure = entry
     }
 
-    const check = (ref: string, version?: number, fingerprint?: string): void => {
+    const check = (ref: string, version?: number, fingerprint?: string, replay = false): void => {
       options.signal?.throwIfAborted()
       const current = this.options.config()
       assertGoNetwork(snapshot.config, current)
@@ -741,7 +661,7 @@ export class OpencodeGoAdapter extends LlmAdapter {
         || version !== undefined && !this.accountHealth.isCurrent(ref, version)) throw new GoAttemptSkipped('missing')
       const cooldown = this.accountHealth.cooldown(ref, gateway, Date.now(), fingerprint)
       if (cooldown) throw new GoAttemptSkipped({ cooldown })
-      if (fingerprint && attemptedKeys.has(fingerprint)) throw new GoAttemptSkipped('duplicate')
+      if (!replay && fingerprint && attemptedKeys.has(fingerprint)) throw new GoAttemptSkipped('duplicate')
     }
 
     if (preferred === undefined) {
@@ -760,6 +680,7 @@ export class OpencodeGoAdapter extends LlmAdapter {
       let announced = false
       const pendingBlocks: StreamChunk[] = []
       let fingerprint: string | undefined
+      let sent = false
       let version: number | undefined
       let retry = false
       const reject = (failure: LlmError['failure']): boolean => {
@@ -793,14 +714,15 @@ export class OpencodeGoAdapter extends LlmAdapter {
         const candidateVersion = version
         for await (const chunk of this.requestExecutor.stream(options, {
           config: { ...snapshot.config, apiKeyEnv: ref },
-          model: snapshot.model, provider: snapshot.catalog.provider, sessionId: snapshot.sessionId,
+          model: snapshot.model, credentialVersion: candidateVersion, sessionId: snapshot.sessionId,
           checkApiKey: key => {
             fingerprint = credentialFingerprint(key)
             check(ref, candidateVersion, fingerprint)
             this.accountHealth.noteAttemptKey(ref, candidateVersion, fingerprint)
           },
           beforeSend: () => {
-            check(ref, candidateVersion, fingerprint)
+            check(ref, candidateVersion, fingerprint, sent)
+            sent = true
             if (fingerprint !== undefined) attemptedKeys.add(fingerprint)
           },
         })) {
@@ -834,6 +756,7 @@ export class OpencodeGoAdapter extends LlmAdapter {
         }
         if (!retry) { yield* pendingBlocks; if (usage) yield usage; return }
       } catch (error) {
+        if (error instanceof LlmError && error.code === 'AMBIGUOUS_DELIVERY') throw error
         options.signal?.throwIfAborted()
         if (error instanceof GoAttemptSkipped) {
           skips.set(ref, error.reason)
@@ -876,120 +799,9 @@ export class OpencodeGoAdapter extends LlmAdapter {
     yield lastFailure.chunk
   }
 
-  private async *streamFreeAccounts(options: GenerateOptions, snapshot: OpencodeGoDispatchSnapshot, seq: number): AsyncIterable<StreamChunk> {
-    const config = snapshot.config
-    const streamPublic = () => this.requestExecutor.stream(options, { config, model: snapshot.model,
-      provider: snapshot.catalog.provider, sessionId: snapshot.sessionId, apiKey: 'public' })
-    if (!freeReusesSavedKeys(config)) {
-      observe(() => this.options.onFreeCredentialWithheld?.({
-        reason: 'unbound-free-endpoint', freeBaseURL: endpointOrigin(config.freeBaseURL),
-      }))
-      yield* streamPublic()
-      return
-    }
-    const preferred = accountRefOf(config)
-    const ordered = accountsOf(config).map(account => account.apiKeyEnv)
-    const now = Date.now()
-    const gateway = accountGateway(config, 'free')
-    const usable = ordered.filter(ref => !this.accountHealth.cooldown(ref, gateway, now))
-    const candidates = this.freeAccountCandidates(config, ordered, usable, options.signal)
-    let candidate = await candidates.next()
-    if (candidate.done) { yield* streamPublic(); return }
-    let switchReason: GoAccountSwitch['reason'] | undefined
-    let failedRef: string | undefined
-    let publicFallback = false
-    while (!candidate.done && !publicFallback) {
-      const { ref, apiKey, credentialVersion, skippedRef } = candidate.value
-      let emitted = false
-      let usage: Extract<StreamChunk, { type: 'usage' }> | undefined
-      let retry = false
-      const retryFailure = async (failure: { code: string; providerRetryAfterMs?: number } | undefined): Promise<boolean> => {
-        const reason = accountFallback({ failure, emitted, totalTokens: usage?.usage.totalTokens ?? 0,
-          aborted: options.signal?.aborted === true, hasNext: true })
-        const ttl = failure ? gatewayKeyRejectionTtlMs(failure) : undefined
-        if (!emitted && !options.signal?.aborted && !usage?.usage.totalTokens && ttl !== undefined) {
-          const rejectionReason = failure?.code === 'RATE_LIMIT' ? 'rate-limit' : failure?.code === 'QUOTA' ? 'quota' : 'credential'
-          this.accountHealth.remember(ref, credentialVersion, gateway, ttl, rejectionReason)
-        }
-        if (!reason || !failure) return false
-        if (config.autoSwitch) {
-          const next = await candidates.next()
-          if (!next.done) {
-            switchReason ??= reason
-            failedRef ??= ref
-            candidate = next
-            return true
-          }
-        }
-        publicFallback = ['INVALID_CREDENTIAL', 'AUTH'].includes(failure.code)
-        return publicFallback
-      }
-      const announce = (): void => {
-        if (emitted) return
-        const skippedMain = skippedRef === preferred ? this.accountHealth.cooldown(preferred, gateway) : undefined
-        const replaced = skippedMain ? preferred : failedRef ?? skippedRef ?? preferred
-        const notice: GoAccountSwitch | undefined = ref === preferred ? undefined : {
-          fromRef: replaced, toRef: ref, at: Date.now(),
-          reason: skippedMain?.reason ?? switchReason ?? this.accountHealth.cooldown(replaced, gateway)?.reason ?? 'credential',
-        }
-        observe(() => this.options.onAccountSettled?.({ seq, generation: snapshot.generation, config, ref, notice }))
-        observe(() => this.options.onAccountSwitch?.(notice, config, seq))
-      }
-      try {
-        for await (const chunk of this.requestExecutor.stream(options, {
-          config: { ...config, apiKeyEnv: ref },
-          model: snapshot.model, provider: snapshot.catalog.provider, sessionId: snapshot.sessionId,
-          ...apiKey === undefined ? {} : { apiKey },
-        })) {
-          if (chunk.type === 'usage') { usage = chunk; continue }
-          if (chunk.type === 'finish') {
-            const failure = chunk.reason.kind === 'error' ? chunk.reason.failure : undefined
-            if (await retryFailure(failure)) { retry = true; break }
-            if (chunk.reason.kind === 'stop' || chunk.reason.kind === 'tool-calls' || chunk.reason.kind === 'max-tokens') announce()
-            if (usage) yield usage
-            yield chunk
-            return
-          }
-          announce()
-          emitted = true
-          yield chunk
-        }
-        if (!retry) return
-      } catch (error) {
-        if (!await retryFailure(error instanceof LlmError ? error : undefined)) throw error
-      }
-    }
-    if (publicFallback) yield* streamPublic()
-  }
-
-  private async *freeAccountCandidates(config: OpencodeGoConfig, ordered: readonly string[], usable: readonly string[], signal?: AbortSignal): AsyncGenerator<AccountCandidate> {
-    const groups = config.autoSwitch ? [usable, ordered.filter(ref => !usable.includes(ref))] : [ordered]
-    for (const refs of groups) {
-      let found = false
-      const skippedRef = refs === usable ? ordered.find(ref => !usable.includes(ref)) : undefined
-      for (const ref of refs) {
-        const credentialVersion = this.accountHealth.version(ref)
-        let apiKey: string | undefined
-        {
-          using preparation = deadline(signal, config.requestPreparationTimeoutMs ?? DEFAULT_REQUEST_PREPARATION_TIMEOUT_MS, 'LLM_PREPARATION_TIMEOUT')
-          try {
-            apiKey = await waitWithSignal(() => this.options.resolveApiKey({ ...config, apiKeyEnv: ref }, preparation.signal), preparation.signal)
-          } catch (error) {
-            if (timeoutOf(preparation.signal, 'LLM_PREPARATION_TIMEOUT')) throw new LlmError('opencode-free credential preparation timeout', 'TIMEOUT', { cause: error })
-            if (!(error instanceof LlmError) || !['MISSING_CREDENTIAL', 'INVALID_CREDENTIAL'].includes(error.code)) throw error
-          }
-        }
-        if (!apiKey?.trim()) continue
-        found = true
-        yield { ref, apiKey, credentialVersion, skippedRef }
-        if (!config.autoSwitch) return
-      }
-      if (found) return
-    }
-  }
-
   forgetRejectedKey(ref: string, credentialChanged = true): void {
-    if (!this.options.goAccountHealth || this.source === 'free') this.accountHealth.reconcile(this.options.config())
+    if (!this.options.goAccountHealth) this.accountHealth.reconcile(this.options.config())
+    if (credentialChanged) this.closeAccount(ref)
     this.accountHealth.forget(ref, credentialChanged)
   }
 }

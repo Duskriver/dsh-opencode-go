@@ -1,16 +1,9 @@
-import * as anthropicMessagesApi from 'opencode-go-pi-ai/api/anthropic-messages'
-import * as openAICompletionsApi from 'opencode-go-pi-ai/api/openai-completions'
-import * as openAIResponsesApi from 'opencode-go-pi-ai/api/openai-responses'
-import * as googleGenerativeAI from './google.ts'
-import { getSupportedThinkingLevels, createProvider } from 'opencode-go-pi-ai'
 import { LlmError, attributionHeaders, type LlmDiscoveredModel } from '@deepseek-ai/dsh-llm'
 import type {
   Api,
   Model,
   ModelThinkingLevel,
-  ThinkingBudgets,
   ThinkingLevelMap,
-  Provider,
 } from '../../shared/sdk-types.ts'
 import {
   type ThinkingBudgetRange,
@@ -21,14 +14,10 @@ import {
   parseGoMonthlyUsage,
   DEFAULT_BASE_URL,
   type OpencodeGoConfig,
-  DEFAULT_FREE_BASE_URL,
-  FREE_DISPLAY_NAME,
   type ModelSource,
   type GoCatalogSourceStatus,
   sortModels,
   type GoModelCatalog,
-  DISPLAY_NAME,
-  SDK_PROVIDER_ID,
   MAX_THINKING_BUDGET_TOKENS,
   assertProxyURL,
   type ConnectionProbeInput,
@@ -63,6 +52,11 @@ export function reasoningBudgetRange(model: Model<Api>): ThinkingBudgetRange | u
   if (!model.reasoning || !model.reasoningBudget) return undefined
   const max = Math.min(model.reasoningBudget.max, model.maxTokens - 1024)
   return max >= model.reasoningBudget.min ? { min: model.reasoningBudget.min, max } : undefined
+}
+
+export function getSupportedThinkingLevels(model: Model<Api>): ModelThinkingLevel[] {
+  return THINKING_LEVELS.filter(level => model.thinkingLevelMap?.[level] !== null
+    && (level === 'off' || model.thinkingLevelMap?.[level] !== undefined))
 }
 
 export function unsupportedThinkingLevels(): ThinkingLevelMap {
@@ -151,54 +145,47 @@ function object(value: unknown): Record<string, unknown> | undefined {
     ? value as Record<string, unknown> : undefined
 }
 
-function withoutKeys(value: unknown, keys: readonly string[]): unknown {
-  const source = object(value)
-  if (!source) return value
-  const result = { ...source }
-  for (const key of keys) delete result[key]
-  return Object.keys(result).length > 0 ? result : undefined
-}
-
-export function reasoningRequest(intent: ReasoningIntent): {
-  reasoning?: Exclude<ModelThinkingLevel, 'off'>
-  thinkingBudgets?: ThinkingBudgets
-  onPayload: (payload: unknown) => unknown
-} {
-  return {
-    ...intent.kind === 'effort' ? { reasoning: intent.level }
-      : intent.kind === 'budget' ? { reasoning: 'high' as const, thinkingBudgets: { high: intent.tokens } }
-        : intent.kind === 'on' ? { reasoning: 'high' as const } : {},
-    onPayload(payload) {
-      if (intent.kind === 'off' || intent.kind === 'effort') return payload
-      const source = object(payload)
-      if (!source) return payload
-      const body = { ...source }
-      if (intent.kind === 'budget') {
-        const thinking = object(body.thinking)
-        const config = object(body.config)
-        const googleThinking = object(config?.thinkingConfig)
-        const actual = thinking?.budget_tokens ?? body.thinking_token_budget ?? body.thinking_budget ?? body.thinking_budget_tokens ?? googleThinking?.thinkingBudget
-        const ceiling = body.max_tokens ?? body.max_completion_tokens ?? config?.maxOutputTokens
-        if (typeof actual !== 'number' || actual < intent.min
-          || typeof ceiling === 'number' && actual > ceiling - 1024) {
-          throw new LlmError(`opencode-go thinking budget requires at least ${intent.min} tokens of available thinking space`, 'INVALID_REQUEST')
-        }
-      }
-      delete body.reasoning_effort
-      body.reasoning = withoutKeys(body.reasoning, ['effort'])
-      body.output_config = withoutKeys(body.output_config, ['effort'])
-      if (intent.kind === 'default') {
-        delete body.thinking
-        delete body.enable_thinking
-        body.chat_template_kwargs = withoutKeys(body.chat_template_kwargs, ['enable_thinking'])
-        body.config = withoutKeys(body.config, ['thinkingConfig'])
-      }
-      for (const key of ['reasoning', 'output_config', 'chat_template_kwargs', 'config']) {
-        if (body[key] === undefined) delete body[key]
-      }
-      return body
-    },
+// These are gateway declarations. SDK defaults inferred from a public model name
+// cannot be used for aliases, especially for numeric budgets and native toggles.
+export function reasoningRequest(model: Model, intent: ReasoningIntent, api: Api, requested?: number, room = model.contextWindow - 4096) {
+  const enabled = intent.kind !== 'off'
+  const effort = intent.kind === 'effort' ? model.thinkingLevelMap?.[intent.level] ?? intent.level
+    : !enabled ? model.thinkingLevelMap?.off : undefined
+  const limit = Math.max(1, Math.min(model.maxTokens, room))
+  const budget = intent.kind === 'budget' ? Math.min(intent.tokens, limit - 1024)
+    : intent.kind === 'on' && api === 'anthropic-messages' ? Math.min(16384, limit - 1024) : undefined
+  if (budget !== undefined && budget < (intent.kind === 'budget' ? intent.min : 1024)) {
+    throw new LlmError('Not enough space for the requested thinking budget', 'INVALID_REQUEST')
   }
+  const maxTokens = budget === undefined ? Math.min(room, requested ?? model.maxTokens)
+    : Math.min(limit, (requested ?? model.maxTokens) + budget)
+  const body: Record<string, unknown> = {}
+  if (intent.kind === 'default') return { body, maxTokens }
+  switch (api) {
+    case 'openai-completions': {
+      const format = model.compat?.thinkingFormat
+      if (effort) body.reasoning_effort = effort
+      if (format === 'qwen') body.enable_thinking = enabled
+      if (format === 'qwen-chat-template') body.chat_template_kwargs = { enable_thinking: enabled, preserve_thinking: true }
+      if (format === 'zai' || format === 'deepseek') body.thinking = { type: enabled ? 'enabled' : 'disabled' }
+      if (budget) body[String(model.compat?.thinkingTokenBudgetField ?? 'thinking_token_budget')] = budget
+      break
+    }
+    case 'openai-responses':
+      body.reasoning = { summary: 'auto', ...(effort ? { effort } : !enabled ? { effort: 'none' } : {}),
+        ...(budget && { budget_tokens: budget }) }
+      break
+    case 'anthropic-messages':
+      body.thinking = !enabled ? { type: 'disabled' } : effort ? { type: 'adaptive' }
+        : { type: 'enabled', budget_tokens: budget ?? Math.min(16384, (maxTokens ?? model.maxTokens) - 1024) }
+      if (enabled && effort) body.output_config = { effort }
+      break
+    case 'google-generative-ai':
+      body.generationConfig = { thinkingConfig: enabled ? { includeThoughts: true,
+        ...(budget ? { thinkingBudget: budget } : effort ? { thinkingLevel: effort.toUpperCase() } : {}) } : { thinkingBudget: 0 } }
+      break
+  }
+  return { body, maxTokens }
 }
 
 export type ModelDetails = Pick<GoModel, 'deprecated' | 'releaseDate' | 'inputModalities' | 'goMonthlyUsage' | 'pricingMultipliers'>
@@ -225,9 +212,9 @@ const PROTOCOLS = {
   'generate-content': 'google-generative-ai',
 } as const
 
-export function modelBaseURL(api: Api, baseURL: string, declared?: unknown, source: ModelSource = 'go'): string {
-  const base = assertBaseURL(baseURL, source === 'free' ? 'freeBaseURL' : 'baseURL')
-  const official = base === (source === 'go' ? DEFAULT_BASE_URL : DEFAULT_FREE_BASE_URL)
+export function modelBaseURL(api: Api, baseURL: string, declared?: unknown): string {
+  const base = assertBaseURL(baseURL)
+  const official = base === DEFAULT_BASE_URL
   let endpoint = base
   if (official) {
     if (typeof declared === 'string') endpoint = assertBaseURL(declared)
@@ -329,10 +316,9 @@ export function readModelDirectory(body: unknown, baseURL: string, source: Model
   for (const data of listingRows(body, value => { warning = value })) {
     if (data.type !== 'chat') continue
     const id = data.id as string, pricing = readModelCost(data.cost)
-    if (source === 'free' && !pricing?.free) continue
     if (details.has(id)) continue
     const input = normalizeInputModalities(record(data.modalities).input)
-    const goMonthlyUsage = source === 'go' ? parseGoMonthlyUsage(record(data.go).monthly_usage) : undefined
+    const goMonthlyUsage = parseGoMonthlyUsage(record(data.go).monthly_usage)
     details.set(id, { deprecated: data.status === 'deprecated' || data.deprecated === true,
       ...validReleaseDate(data.release_date) ? { releaseDate: data.release_date } : {},
       ...input === undefined ? {} : { inputModalities: input },
@@ -355,8 +341,8 @@ export function readModelDirectory(body: unknown, baseURL: string, source: Model
       if (controls.reasoningBudget && controls.reasoningBudget.max < controls.reasoningBudget.min) throw new Error('invalid reasoning budget range')
       models.set(id, {
         id, source, name: typeof data.name === 'string' && data.name.length > 0 ? data.name : id,
-        provider: source === 'go' ? SDK_PROVIDER_ID : 'opencode-free', api,
-        baseUrl: modelBaseURL(api, baseURL, endpoint.base_url, source), compat,
+        api,
+        baseUrl: modelBaseURL(api, baseURL, endpoint.base_url), compat,
         ...controls, input: input.filter((modality): modality is 'text' | 'image' => modality === 'text' || modality === 'image'),
         contextWindow: positiveInteger(record(data.limit).context, 'context limit'),
         maxTokens: positiveInteger(record(data.limit).output, 'output limit'),
@@ -414,14 +400,13 @@ export async function writeCatalogCache(path: string, sourceURL: string, value: 
   finally { await rm(temporary, { force: true }).catch(() => {}) }
 }
 
-export { PROVIDER_ID, DISPLAY_NAME, FREE_PROVIDER_ID, FREE_DISPLAY_NAME, DEFAULT_BASE_URL, DEFAULT_FREE_BASE_URL } from '../../shared/contracts.ts'
+export { PROVIDER_ID, DISPLAY_NAME, DEFAULT_BASE_URL } from '../../shared/contracts.ts'
 
 export interface CatalogSnapshot {
   readonly source: ModelSource
   readonly details: ModelDirectory['details']
   readonly models: ReadonlyMap<string, Model<Api>>
   readonly unavailable: ReadonlyMap<string, string>
-  readonly provider: Provider
   readonly live: boolean
   readonly failure?: unknown
   readonly warning?: string
@@ -436,17 +421,6 @@ function waitForSnapshot(pending: Promise<CatalogSnapshot>, signal?: AbortSignal
     pending.then(value => { signal.removeEventListener('abort', abort); resolve(value) }, error => { signal.removeEventListener('abort', abort); reject(error) })
     if (signal.aborted) abort()
     else signal.addEventListener('abort', abort, { once: true })
-  })
-}
-
-function buildProvider(baseURL: string, models: readonly Model<Api>[], source: ModelSource): Provider {
-  return createProvider({
-    id: source === 'go' ? SDK_PROVIDER_ID : 'opencode-free', name: source === 'go' ? DISPLAY_NAME : FREE_DISPLAY_NAME, baseUrl: baseURL,
-    auth: { apiKey: { name: 'OpenCode API key', resolve: () => Promise.resolve({ auth: {}, source: 'OpenCode API key' }) } },
-    models: [...models], api: {
-      'anthropic-messages': anthropicMessagesApi, 'openai-completions': openAICompletionsApi,
-      'openai-responses': openAIResponsesApi, 'google-generative-ai': googleGenerativeAI,
-    },
   })
 }
 
@@ -471,7 +445,7 @@ export class OpencodeGoCatalog {
     private readonly onWarning?: (warning: string) => void,
     readonly source: ModelSource = 'go',
   ) {
-    this.baseURL = assertBaseURL(baseURL, source === 'go' ? 'baseURL' : 'freeBaseURL')
+    this.baseURL = assertBaseURL(baseURL)
     this.url = `${this.baseURL}/models`
     this.cachePath = catalogCachePath(source)
   }
@@ -488,12 +462,12 @@ export class OpencodeGoCatalog {
 
   private empty(): CatalogSnapshot {
     return { source: this.source, details: new Map(), models: new Map(), unavailable: new Map(),
-      provider: buildProvider(this.baseURL, [], this.source), live: false, fetchedAtMs: Date.now() }
+      live: false, fetchedAtMs: Date.now() }
   }
 
   private build(directory: ModelDirectory, live: boolean, updatedAtMs: number): CatalogSnapshot {
     return { source: this.source, details: directory.details, models: directory.models, unavailable: directory.errors,
-      provider: buildProvider(this.baseURL, [...directory.models.values()], this.source), live,
+      live,
       updatedAtMs, fetchedAtMs: Date.now(), ...directory.warning === undefined ? {} : { warning: directory.warning } }
   }
 
@@ -601,21 +575,19 @@ export async function discoverCatalogModels(catalog: OpencodeGoCatalog, signal?:
     contextWindow, maxTokens }))
 }
 
-export async function discoverSettingsModels(catalog: OpencodeGoCatalog, freeCatalog?: OpencodeGoCatalog): Promise<GoModelCatalog> {
-  const snapshots = await Promise.all([catalog.snapshot(true), ...freeCatalog ? [freeCatalog.snapshot(true)] : []])
-  const sources: Record<ModelSource, GoCatalogSourceStatus> = { go: {}, free: {} }
-  for (const snapshot of snapshots) sources[snapshot.source] = {
+export async function discoverSettingsModels(catalog: OpencodeGoCatalog): Promise<GoModelCatalog> {
+  const snapshot = await catalog.snapshot(true)
+  const error = snapshot.live ? undefined : listingError(snapshot).message
+  const go: GoCatalogSourceStatus = {
     ...snapshot.updatedAtMs === undefined ? {} : { updatedAt: snapshot.updatedAtMs },
-    ...snapshot.live ? {} : { error: listingError(snapshot).message },
+    ...(error && { error }),
     ...snapshot.warning === undefined ? {} : { warning: snapshot.warning },
   }
-  const errors = snapshots.filter(snapshot => !snapshot.live).map(snapshot => listingError(snapshot).message)
-  return { models: snapshots.flatMap(describeCatalog), stale: errors.length > 0, sources,
-    ...errors.length > 0 ? { error: errors.join('; ') } : {} }
+  return { models: describeCatalog(snapshot), stale: !snapshot.live, sources: { go }, ...(error && { error }) }
 }
 
 export class GoCatalogManager {
-  private readonly current = new Map<ModelSource, { key: string; catalog: OpencodeGoCatalog }>()
+  private current?: { key: string; catalog: OpencodeGoCatalog }
   constructor(private readonly options: {
     transport: ProxyTransport
     onFallback?: (detail: { url: string; error: unknown; kept: number }) => void
@@ -624,16 +596,16 @@ export class GoCatalogManager {
     onWarning?: (warning: string) => void
   }) {}
 
-  forConfig(config: OpencodeGoConfig, source: ModelSource = 'go'): OpencodeGoCatalog {
-    const baseURL = assertBaseURL(source === 'go' ? config.baseURL : config.freeBaseURL, source === 'go' ? 'baseURL' : 'freeBaseURL')
+  forConfig(config: OpencodeGoConfig): OpencodeGoCatalog {
+    const baseURL = assertBaseURL(config.baseURL)
     const key = JSON.stringify([baseURL, config.refreshMinutes, assertProxyURL(config.proxyURL)])
-    if (this.current.get(source)?.key !== key) {
+    if (this.current?.key !== key) {
       const catalog = new OpencodeGoCatalog(baseURL, config.refreshMinutes * 60_000, this.options.onFallback, this.options.onOmitted,
-        () => { if (this.current.get(source)?.catalog === catalog) this.options.onRefresh?.() },
-        this.options.transport.forProxy(config.proxyURL), this.options.onWarning, source)
-      this.current.set(source, { key, catalog })
+        () => { if (this.current?.catalog === catalog) this.options.onRefresh?.() },
+        this.options.transport.forProxy(config.proxyURL), this.options.onWarning)
+      this.current = { key, catalog }
     }
-    return this.current.get(source)!.catalog
+    return this.current.catalog
   }
 }
 
@@ -647,7 +619,7 @@ export async function probeGatewayEndpoint(
   const started = Date.now()
   let baseURL: string
   try {
-    baseURL = assertBaseURL(rawBaseURL, source === 'go' ? 'baseURL' : 'freeBaseURL')
+    baseURL = assertBaseURL(rawBaseURL)
   } catch (error) {
     return { ok: false, latencyMs: 0, error: error instanceof Error ? error.message : String(error) }
   }
@@ -690,14 +662,13 @@ export async function probeGatewayEndpoint(
 export class GoModelsService extends TypertRemoteService {
   constructor(ctx: Context, private readonly options: {
     catalog: () => OpencodeGoCatalog
-    freeCatalog?: () => OpencodeGoCatalog | undefined
     config?: () => OpencodeGoConfig
     transport?: ProxyTransport
     onRefresh?: () => void
   }) { super(ctx, 'opencodeGoModels') }
 
   async read(): Promise<GoModelCatalog> {
-    try { return await discoverSettingsModels(this.options.catalog(), this.options.freeCatalog?.()) }
+    try { return await discoverSettingsModels(this.options.catalog()) }
     finally { this.options.onRefresh?.() }
   }
 
@@ -713,12 +684,6 @@ export class GoModelsService extends TypertRemoteService {
       return { go: { ok: false, latencyMs: 0, error: message } }
     }
     const goBase = input.baseURL?.trim() || live?.baseURL || DEFAULT_BASE_URL
-    const freeBase = input.freeBaseURL?.trim() || live?.freeBaseURL || DEFAULT_FREE_BASE_URL
-    const includeFree = input.includeFree ?? (live?.freeEnabled === true)
-    const [go, free] = await Promise.all([
-      probeGatewayEndpoint(goBase, 'go', fetcher),
-      includeFree ? probeGatewayEndpoint(freeBase, 'free', fetcher) : Promise.resolve(undefined),
-    ])
-    return free === undefined ? { go } : { go, free }
+    return { go: await probeGatewayEndpoint(goBase, 'go', fetcher) }
   }
 }

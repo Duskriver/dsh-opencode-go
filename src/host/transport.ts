@@ -1,4 +1,3 @@
-import { AsyncLocalStorage } from 'node:async_hooks'
 import { ProxyAgent, Socks5ProxyAgent, buildConnector, type Dispatcher } from 'undici'
 import { assertProxyURL } from '../shared/contracts.ts'
 import { setTimeout as delay } from 'node:timers/promises'
@@ -6,7 +5,21 @@ import { Readable, Writable } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
 import { createGunzip } from 'node:zlib'
 import { isContextWindowExceededError, isQuotaExceededError } from '@deepseek-ai/dsh-llm'
-import { classifyFreeGatewayError, retryAfterDeadline } from './free/policy.ts'
+
+export function retryAfterDeadline(value: string | null, now = Date.now(), serverDate?: string | null): number | undefined {
+  if (value === null) return undefined
+  const raw = value.trim()
+  let delay: number
+  if (/^\d+$/.test(raw)) delay = Number(raw) * 1000
+  else {
+    if (!/^(?:[A-Za-z]{3},|[A-Za-z]+,|[A-Za-z]{3} [A-Za-z]{3} )/.test(raw)) return undefined
+    const date = Date.parse(raw)
+    const server = serverDate ? Date.parse(serverDate) : NaN
+    delay = Math.max(0, date - (Number.isFinite(server) ? server : now))
+  }
+  const until = now + delay
+  return Number.isSafeInteger(until) && until >= now && until <= 8.64e15 ? until : undefined
+}
 
 export function waitWithSignal<T>(work: () => PromiseLike<T>, signal?: AbortSignal): Promise<T> {
   if (signal?.aborted) return Promise.reject(signal.reason)
@@ -33,18 +46,24 @@ export class ProxyTransport {
   private readonly retired = new Set<Dispatcher>()
   private disposed = false
 
+  dispatcherFor(raw?: string): Dispatcher | undefined {
+    if (this.disposed) throw new Error('OpenCode Go proxy transport is disposed')
+    const address = assertProxyURL(raw)
+    if (!address) { this.retire(); return undefined }
+    if (this.current?.address !== address) {
+      const url = new URL(address)
+      const dispatcher = url.protocol === 'socks5:' ? new Socks5ProxyAgent(url, { connect: socksProxyConnector }) : new ProxyAgent(address)
+      this.retire()
+      this.current = { address, dispatcher }
+    }
+    return this.current.dispatcher
+  }
+
   forProxy(raw?: string): typeof globalThis.fetch | undefined {
     const address = assertProxyURL(raw)
     if (!address) { this.retire(); return undefined }
-    return (input, init) => {
-      if (this.disposed) return Promise.reject(new Error('OpenCode Go proxy transport is disposed'))
-      if (this.current?.address !== address) {
-        const url = new URL(address)
-        const dispatcher = url.protocol === 'socks5:' ? new Socks5ProxyAgent(url, { connect: socksProxyConnector }) : new ProxyAgent(address)
-        this.retire()
-        this.current = { address, dispatcher }
-      }
-      const options: RequestInit & { dispatcher: Dispatcher } = { ...init, dispatcher: this.current.dispatcher }
+    return async (input, init) => {
+      const options: RequestInit & { dispatcher?: Dispatcher } = { ...init, dispatcher: this.dispatcherFor(address) }
       return globalThis.fetch(input, options)
     }
   }
@@ -247,7 +266,7 @@ export function classifyGatewayError(status: number, body: string, fallback: str
     .map(value => value.replace(/[^a-z0-9]/gi, '').toLowerCase())
   if (types.some(type => ['modelerror', 'modelnotfound', 'unknownmodel'].includes(type))) return 'UNKNOWN_MODEL'
   if (types.some(type => ['creditserror', 'monthlylimiterror', 'userlimiterror', 'gousagelimiterror',
-    'freeusagelimiterror', 'insufficientquota', 'quotaexceeded'].includes(type))) return 'QUOTA'
+    'insufficientquota', 'quotaexceeded'].includes(type))) return 'QUOTA'
   if (types.some(type => ['autherror', 'authenticationerror', 'invalidapikey', 'invalidkey'].includes(type))) return 'INVALID_CREDENTIAL'
   if (types.some(type => ['regionerror', 'datapolicyerror', 'permissionerror', 'permissiondenied'].includes(type))) return 'PERMISSION_DENIED'
   if (types.some(type => ['ratelimiterror', 'ratelimitexceeded'].includes(type))) return 'RATE_LIMIT'
@@ -332,7 +351,6 @@ export class GatewayDiagnostics {
     apiKey: string
     proxyURL?: string
     fetch?: typeof globalThis.fetch
-    free?: boolean
   }) {
     this.secrets = [options.apiKey]
     if (options.proxyURL) {
@@ -370,8 +388,7 @@ export class GatewayDiagnostics {
       this.retryAt = retryAfterDeadline(response.headers.get('retry-after'), Date.now(), response.headers.get('date'))
       const signal = init?.signal ?? (input instanceof Request ? input.signal : undefined)
       const preview = previewBody(response, signal)
-      this.code = preview.then(body => (this.options.free ? classifyFreeGatewayError(response.status, body.text) : undefined)
-        ?? classifyGatewayError(response.status, body.text, 'PI_AI_ERROR', this.options))
+      this.code = preview.then(body => classifyGatewayError(response.status, body.text, 'AI_ERROR', this.options))
       this.evidence = preview.then(body => ({ status: response.status,
         body: { ...body, text: this.redact(body.text, body.truncated || body.readFailed) } }))
     }
@@ -379,9 +396,9 @@ export class GatewayDiagnostics {
   }
 
   async failureCode(fallback: string): Promise<string> {
-    if (this.options.free && this.transportFailed) return 'NETWORK'
+    if (this.transportFailed) return 'NETWORK'
     const code = await this.code
-    return code === undefined || code === 'PI_AI_ERROR'
+    return code === undefined || code === 'AI_ERROR'
       || code === 'INVALID_REQUEST' && fallback === 'CONTEXT_WINDOW_EXCEEDED' ? fallback : code
   }
 
@@ -509,26 +526,4 @@ export async function readUsageError(response: Response, options: UsageErrorOpti
     .replace(/[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/g, ' ')
     .replace(/\s+/g, ' ').trim()
   return text ? text.slice(0, MAX_REASON_CHARS) + (text.length > MAX_REASON_CHARS || incomplete ? '…' : '') : undefined
-}
-
-const requests = new AsyncLocalStorage<{ fetch: typeof globalThis.fetch; userAgent?: string }>()
-
-export function withGoogleFetch<T>(options: {
-  fetch?: typeof globalThis.fetch
-  headers?: Record<string, string | null>
-} | undefined, request: () => T): T {
-  const userAgent = Object.entries(options?.headers ?? {}).find(([key]) => key.toLowerCase() === 'user-agent')?.[1]
-  return requests.run({ fetch: options?.fetch ?? globalThis.fetch,
-    ...typeof userAgent === 'string' ? { userAgent } : {},
-  }, request)
-}
-
-export const googleFetch: typeof globalThis.fetch = (input, init) => {
-  const request = requests.getStore()
-  if (request?.userAgent) {
-    const headers = new Headers(init?.headers ?? (input instanceof Request ? input.headers : undefined))
-    headers.set('user-agent', request.userAgent)
-    init = { ...init, headers }
-  }
-  return (request?.fetch ?? globalThis.fetch)(input, init)
 }

@@ -62,7 +62,7 @@ jobs:
           tarball="$PWD/$(npm pack --ignore-scripts --silent | tail -n 1)"
           cd "$consumer"
           npm init -y > /dev/null
-          npm install --no-audit --no-fund --ignore-scripts --legacy-peer-deps \
+          npm install --no-audit --no-fund --ignore-scripts --strict-peer-deps \
             "$tarball" \
             @deepseek-ai/cordis@~4.1.0 \
             @deepseek-ai/cordis-plugin-loader@~1.1.0 \
@@ -82,4 +82,6 @@ jobs:
             @deepseek-ai/dsh-timeout@0.2.2-rc.1 \
             @deepseek-ai/schemastery@^3.19.0
       - name: Run the installed-package smoke against the temporary consumer
-        run: node --expose-internals scripts/installed-smoke.mjs "$CONSUMER"
+        run: |
+          node --expose-internals scripts/installed-smoke.mjs "$CONSUMER"
+          node scripts/headless-smoke.mjs "$CONSUMER"

@@ -14,12 +14,9 @@ import type {
   OpencodeGoModels,
   OpencodeGoSectionState,
 } from './controller.ts'
-import { modelsForSource } from './controller.ts'
 import {
   MAX_THINKING_BUDGET_TOKENS,
   modelSettingsKey,
-  FREE_PROVIDER_ID,
-  type ModelSource,
   INPUT_MODALITIES,
   isModelEnabled,
   isNewModel,
@@ -136,8 +133,7 @@ function useDisclosurePopover(open: boolean, onClose: () => void) {
   return { wrapRef, triggerRef }
 }
 
-function ModelEditor({ source, draft, modelVisibility, t, locale, disabled, visibilitySaving, onEdit, onModelEnabled, plan, view }: {
-  source: ModelSource
+function ModelEditor({ draft, modelVisibility, t, locale, disabled, visibilitySaving, onEdit, onModelEnabled, plan, view }: {
   draft: OpencodeGoModelLimits
   modelVisibility: Readonly<Record<string, boolean>>
   t: Translate
@@ -203,9 +199,7 @@ function ModelEditor({ source, draft, modelVisibility, t, locale, disabled, visi
   const filterSortText = filterSortActive
     ? [extraFilterLabel, activeSortShort].filter(Boolean).join(' · ')
     : t('modelsFilterSortBtn')
-  const sortOptions: readonly [ModelSortMode, keyof typeof en][] = source === 'go'
-    ? [['default', 'modelSortDefault'], ['multiplier', 'modelSortMultiplier'], ['context', 'modelSortContext'], ['release', 'modelSortRelease']]
-    : [['default', 'modelSortDefault'], ['context', 'modelSortContext'], ['release', 'modelSortRelease']]
+  const sortOptions: readonly [ModelSortMode, keyof typeof en][] = [['default', 'modelSortDefault'], ['multiplier', 'modelSortMultiplier'], ['context', 'modelSortContext'], ['release', 'modelSortRelease']]
   return (
     <div className={css.limitsEditor}>
       <div className={css.modelSearchRow}>
@@ -266,9 +260,7 @@ function ModelEditor({ source, draft, modelVisibility, t, locale, disabled, visi
         <div className={css.modelLayout}>
           <div ref={listRef} className={css.modelList} role="group" aria-label={t('modelsLabel')}>
             {entries.map(entry => {
-              const multiplierBadge = source === 'go'
-                ? resolveModelMultiplierBadge({ model: entry, plan, t, locale, nowMs: now })
-                : undefined
+              const multiplierBadge = resolveModelMultiplierBadge({ model: entry, plan, t, locale, nowMs: now })
               const overridden = hasCapacityOverride(draft[modelSettingsKey(entry)])
               const hasBadges = Boolean(entry.configurationMissing || isNewModel(entry, now) || entry.deprecated)
               const hasRowMeta = Boolean(multiplierBadge || hasBadges || overridden)
@@ -595,20 +587,19 @@ function BudgetPresets({ model, limit, disabled, t, locale, onChange }: {
   </details>
 }
 
-function ModelSourceStatus({ models, source, t, locale }: {
+function ModelSourceStatus({ models, t, locale }: {
   models: OpencodeGoModels
-  source: ModelSource
   t: Translate
   locale?: string
 }) {
-  const status = models.status === 'ready' || models.status === 'failed' ? models.sources?.[source] : undefined
+  const status = models.status === 'ready' || models.status === 'failed' ? models.sources?.go : undefined
   const busy = models.status === 'idle' || models.status === 'loading' || models.status === 'ready' && models.refreshing
   const failed = models.status === 'failed' || models.status === 'ready' && models.stale
   const label = busy ? t('modelsRefreshingShort') : failed ? t('modelsSourceFailed')
     : status?.updatedAt === undefined && status !== undefined ? t('modelsSourceNeverFetched') : t('modelsSourceCurrent')
   const updated = status?.updatedAt === undefined ? undefined : new Date(status.updatedAt)
   const fullTime = updated ? t('modelsSourceUpdated', { time: formatDateTime(updated, locale) }) : undefined
-  const detail = `${t(source === 'go' ? 'modelsGoSource' : 'modelsFreeSource')}: ${label}${fullTime ? `. ${fullTime}` : ''}`
+  const detail = `${t('modelsGoSource')}: ${label}${fullTime ? `. ${fullTime}` : ''}`
   const sameDay = updated?.toDateString() === new Date().toDateString()
   const progressLabel = models.status === 'ready' ? t('modelsRefreshing') : t('modelsLoading')
   return <span className={css.modelSync} role="status" aria-label={busy ? progressLabel : detail}
@@ -621,9 +612,8 @@ function ModelSourceStatus({ models, source, t, locale }: {
   </span>
 }
 
-function ModelsBody({ models, t, source }: {
+function ModelsBody({ models, t }: {
   models: OpencodeGoModels
-  source: ModelSource
   t: Translate
 }) {
   if (models.status === 'failed') {
@@ -641,12 +631,12 @@ function ModelsBody({ models, t, source }: {
     <p className={css.failedNote} role="alert">{t('modelsStale')}</p>
     {models.message ? <p className={css.hint}>{models.message}</p> : null}
   </>
-  const warning = models.sources?.[source]?.warning
+  const warning = models.sources?.go?.warning
   return <>{progress}{warning ? <p className={css.failedNote} role="alert">{warning}</p> : null}
     {models.count === 0 ? <p className={css.hint}>{t('modelsEmpty')}</p> : null}</>
 }
 
-export function ModelsSettings({ state, t, locale, disabled, onEdit, setModelEnabled, loadModels, onEnableFree, surface = 'settings' }: {
+export function ModelsSettings({ state, t, locale, disabled, onEdit, setModelEnabled, loadModels, surface = 'settings' }: {
   state: OpencodeGoSectionState
   t: Translate
   locale?: string
@@ -654,45 +644,18 @@ export function ModelsSettings({ state, t, locale, disabled, onEdit, setModelEna
   onEdit: (value: OpencodeGoModelLimits) => void
   setModelEnabled: (id: string | readonly string[], next: boolean) => void
   loadModels: () => void
-  onEnableFree: () => void
   surface?: 'settings' | 'page'
 }) {
-  const [modelSource, setModelSource] = useState<ModelSource>('go')
   const [query, setQuery] = useState('')
   const [filter, setFilter] = useState<ModelFilterMode>('all')
   const [sortMode, setSortMode] = useState<ModelSortMode>('default')
   const [batchUndo, setBatchUndo] = useState<BatchUndoState | null>(null)
   const [batchMenuOpen, setBatchMenuOpen] = useState(false)
   const batchPopover = useDisclosurePopover(batchMenuOpen, () => { setBatchMenuOpen(false) })
-  const goModels = useMemo(() => modelsForSource(state.models, 'go'), [state.models])
-  const freeModels = useMemo(() => modelsForSource(state.models, 'free'), [state.models])
-  const models = modelSource === 'go' ? goModels : freeModels
-  const freeEnabled = state.freeEnabled?.text === 'true'
-  const prevFreeEnabled = useRef(freeEnabled)
-  useEffect(() => {
-    const turnedOn = !prevFreeEnabled.current && freeEnabled
-    prevFreeEnabled.current = freeEnabled
-    if (turnedOn && modelSource === 'free') loadModels()
-  }, [freeEnabled, modelSource, loadModels])
-  const switchSource = (next: ModelSource): void => {
-    if (next === modelSource) return
-    setModelSource(next)
-    setQuery('')
-    setFilter('all')
-    setSortMode('default')
-    setBatchUndo(null)
-    setBatchMenuOpen(false)
-  }
+  const models = state.models
   const activeRef = state.accounts.activeRef
   const activeAccount = state.accounts.entries.find(entry => entry.apiKeyEnv === activeRef) ?? state.accounts.entries[0]
   const plan = accountPlanOf(activeAccount, resolveGoPlan(state.goPlan?.text))
-  const showFreeDisabledGuide = modelSource === 'free'
-    && !freeEnabled
-    && models.status === 'ready'
-    && models.count === 0
-    && !models.stale
-    && models.sources?.free?.updatedAt === undefined
-    && !models.sources?.free?.error
 
   const modelEntries = models.status === 'ready' ? models.entries : undefined
   const schedules = useMemo(
@@ -707,7 +670,7 @@ export function ModelsSettings({ state, t, locale, disabled, onEdit, setModelEna
   const toggleable = useMemo(() => filteredEntries.filter(entry => !entry.configurationMissing), [filteredEntries])
   const enableTargets = useMemo(() => toggleable.filter(entry => !isModelEnabled(entry, state.modelVisibility)), [toggleable, state.modelVisibility])
   const disableTargets = useMemo(() => toggleable.filter(entry => isModelEnabled(entry, state.modelVisibility)), [toggleable, state.modelVisibility])
-  const ownKeys = Object.keys(state.modelLimitDraft).filter(key => key.startsWith(`${FREE_PROVIDER_ID}/`) === (modelSource === 'free'))
+  const ownKeys = Object.keys(state.modelLimitDraft)
   const ownOverrideCount = ownKeys.filter(key => hasCapacityOverride(state.modelLimitDraft[key])).length
   const visibilityDisabled = disabled || state.pickerSaving
   const canEnableAll = !visibilityDisabled && enableTargets.length > 0
@@ -717,44 +680,22 @@ export function ModelsSettings({ state, t, locale, disabled, onEdit, setModelEna
     all, entries: filteredEntries, now, query, filter, sortMode, batchUndo, setQuery, setFilter, setSortMode, setBatchUndo,
   }
 
-  const modelNotices = showFreeDisabledGuide ? null : (
+  const modelNotices = (
     <>
-      <ModelsBody models={models} source={modelSource} t={t} />
+      <ModelsBody models={models} t={t} />
       {state.pickerFailed ? <p className={css.failedNote} role="alert">{t('pickerFailed')}</p> : null}
     </>
   )
   return <section className={surface === 'page' ? css.cardModelsPage : css.cardModels}>
     <div id="opencode-go-models" className={css.cardBody}>
       <div className={css.modelToolbar}>
-        <div className={css.modelTabs} role="tablist" aria-label={t('modelSourcesLabel')}>
-          {(['go', 'free'] as const).map(source => {
-            const catalog = source === 'go' ? goModels : freeModels
-            const status = catalog.status === 'ready' || catalog.status === 'failed' ? catalog.sources?.[source] : undefined
-            const label = t(source === 'go' ? 'modelsGoTab' : 'modelsFreeTab')
-            return <button key={source} type="button" role="tab" aria-label={label}
-              title={status?.error ?? status?.warning}
-              id={`opencode-model-tab-${source}`} aria-selected={modelSource === source}
-              tabIndex={modelSource === source ? 0 : -1}
-              aria-controls="opencode-model-panel" className={css.modelTab}
-              onKeyDown={event => {
-                if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return
-                event.preventDefault()
-                const next = event.key === 'Home' ? 'go' : event.key === 'End' ? 'free' : source === 'go' ? 'free' : 'go'
-                switchSource(next)
-                document.getElementById(`opencode-model-tab-${next}`)?.focus()
-              }}
-              onClick={() => { switchSource(source) }}>{label}
-              {catalog.status === 'ready' ? <span className={css.modelTabCount} aria-hidden="true">{catalog.count}</span> : null}
-              {status?.error || status?.warning ? <span className={css.modelTabWarning} aria-hidden="true" /> : null}
-            </button>
-          })}
-        </div>
+        <strong>{t('modelsGoTab')}{models.status === 'ready' ? " · " + models.count : ""}</strong>
         <div className={css.modelTools}>
-          <ModelSourceStatus models={models} source={modelSource} t={t} locale={locale} />
+          <ModelSourceStatus models={models} t={t} locale={locale} />
           <Button variant="outline" size="sm"
             disabled={state.models.status === 'loading' || state.models.status === 'ready' && state.models.refreshing}
             onClick={loadModels}>{t('modelsRefresh')}</Button>
-          {!showFreeDisabledGuide ? <div ref={batchPopover.wrapRef} className={css.popoverWrap}>
+          <div ref={batchPopover.wrapRef} className={css.popoverWrap}>
             <button ref={batchPopover.triggerRef} type="button" className={css.modelBatchTrigger}
               aria-expanded={batchMenuOpen} aria-controls="opencode-go-model-batch-menu"
               aria-label={t('modelsBatchMenuLabel')}
@@ -794,27 +735,18 @@ export function ModelsSettings({ state, t, locale, disabled, onEdit, setModelEna
                 <span className={css.popoverCount} aria-hidden="true">{ownOverrideCount}</span>
               </button>
             </div> : null}
-          </div> : null}
+          </div>
         </div>
       </div>
-      <div role="tabpanel" id="opencode-model-panel" className={css.modelPanel} aria-labelledby={`opencode-model-tab-${modelSource}`}>
+      <div className={css.modelPanel}>
         {state.writeFailed === 'modelLimits'
           ? <p className={css.failedNote} role="alert">{t('immediateWriteFailed')}</p> : null}
         {modelNotices}
-        {showFreeDisabledGuide ? <div className={css.freeGuideCard} data-free-disabled-guide="">
-          <h3 className={css.freeGuideTitle}>{t('modelsFreeDisabledTitle')}</h3>
-          <p className={css.freeGuideBody}>{t('modelsFreeDisabledBody')}</p>
-          <div className={css.freeGuideActions}>
-            <Button variant="primary" size="sm" disabled={disabled || state.saving}
-              onClick={onEnableFree}>{t('modelsFreeEnableAction')}</Button>
-          </div>
-        </div> : (
-          <ModelEditor key={modelSource} source={modelSource} draft={state.modelLimitDraft} t={t} locale={locale} disabled={disabled}
+          <ModelEditor draft={state.modelLimitDraft} t={t} locale={locale} disabled={disabled}
             modelVisibility={state.modelVisibility} visibilitySaving={state.pickerSaving}
             plan={plan} view={viewState}
             onModelEnabled={setModelEnabled}
             onEdit={onEdit} />
-        )}
       </div>
     </div>
   </section>

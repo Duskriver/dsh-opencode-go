@@ -8,6 +8,13 @@ import { gunzipSync } from 'node:zlib'
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const pkg = JSON.parse(readFileSync(resolve(root, 'package.json'), 'utf8'))
 
+assert.match(pkg.dependencies['@opencode/ai'], /^\d+\.\d+\.\d+-dev-\d+$/, 'Pin the exact OpenCode AI development version')
+const runtime = { ...pkg.dependencies, ...pkg.optionalDependencies }
+for (const name of ['openai', '@anthropic-ai/sdk', '@google/genai', 'opencode-go-pi-ai', '@earendil-works/pi-ai', 'bun']) {
+  assert.equal(runtime[name], undefined, 'Unexpected legacy runtime dependency ' + name)
+}
+assert.ok(!Object.keys(runtime).some(name => name.startsWith('@oven/bun-')))
+
 const REQUIRED_FILES = [
   'package.json',
   'LICENSE',
@@ -18,9 +25,7 @@ const REQUIRED_FILES = [
   'assets/icon.png',
   'lib/index.js',
   'lib/client.js',
-  'lib/free-http-worker.js',
   'lib/build-info.json',
-  'lib/vendor-licenses.txt',
   'lib/types/index.d.ts',
   'lib/types/client/index.d.ts',
   'lib/types/shared/contracts.d.ts',
@@ -28,7 +33,6 @@ const REQUIRED_FILES = [
   'assets/readme/logo-dark.png',
   'examples/headless.patch.yml',
   'examples/migrate-from-fork.patch.yml',
-  'scripts/licenses/pi-1.5.0-LICENSE',
 ]
 
 function parsePaxPath(data) {

@@ -7,7 +7,6 @@ import { MAX_TIMER_DELAY_MS } from '@deepseek-ai/dsh-timeout'
 import type { ConfigForm } from '@deepseek-ai/dsh-client-ui-settings/client'
 import {
   modelSettingsKey,
-  type ModelSource,
   DEFAULT_USAGE_DISPLAY,
   USAGE_DISPLAY_MODES,
   DEFAULT_USAGE_PILL_STYLE,
@@ -49,11 +48,11 @@ export type { OpencodeGoSettings, OpencodeGoModelLimit, OpencodeGoModelLimits } 
 
 export const OPENCODE_GO_NS = SETTINGS_NAMESPACE
 
-export const IMMEDIATE_TEXT_FIELDS = ['usageDisplay', 'usagePillStyle', 'usagePillBorder', 'appearanceTheme', 'goPlan', 'showSidebarQuota', 'showModelMultiplier', 'freeEnabled'] as const
+export const IMMEDIATE_TEXT_FIELDS = ['usageDisplay', 'usagePillStyle', 'usagePillBorder', 'appearanceTheme', 'goPlan', 'showSidebarQuota', 'showModelMultiplier'] as const
 
 export type ImmediateTextField = typeof IMMEDIATE_TEXT_FIELDS[number]
 
-export const STAGED_TEXT_FIELDS = ['baseURL', 'freeBaseURL', 'proxyURL', 'refreshMinutes',
+export const STAGED_TEXT_FIELDS = ['baseURL', 'transport', 'proxyURL', 'refreshMinutes',
   'streamIdleTimeoutMs', 'requestPreparationTimeoutMs', 'requestTimeoutMs',
   'retryMode', 'retryMaxRetries', 'retryMaxDelayMs',
   'maxImages', 'maxRequestImageBytes', 'requestImagePixelBudget', 'requestImageMaxBytes'] as const
@@ -131,7 +130,7 @@ function formatField(field: TextField, value: unknown): string {
   if (field === 'appearanceTheme') return typeof value === 'string' ? value : DEFAULT_OPENCODE_GO_THEME
   if (field === 'goPlan') return resolveGoPlan(value)
   if (field === 'showSidebarQuota') return String(typeof value === 'boolean' ? value : DEFAULT_SHOW_SIDEBAR_QUOTA)
-  if (field === 'freeEnabled') return String(value === true)
+  if (field === 'transport') return value === 'websocket' ? 'websocket' : 'http'
   return typeof value === 'string' || typeof value === 'number' ? String(value) : ''
 }
 
@@ -141,7 +140,8 @@ function parseField(field: TextField, text: string, retryInitialDelayMs = DEFAUL
   if (field === 'usagePillBorder') return text === 'true' || text === 'false' ? { kind: 'set', value: text === 'true' } : undefined
   if (field === 'appearanceTheme') return OPENCODE_GO_THEMES.some(theme => theme === text) ? { kind: 'set', value: text as OpencodeGoTheme } : undefined
   if (field === 'goPlan') return isGoPlan(text) ? { kind: 'set', value: text } : undefined
-  if (field === 'showSidebarQuota' || field === 'showModelMultiplier' || field === 'freeEnabled') return text === 'true' || text === 'false' ? { kind: 'set', value: text === 'true' } : undefined
+  if (field === 'showSidebarQuota' || field === 'showModelMultiplier') return text === 'true' || text === 'false' ? { kind: 'set', value: text === 'true' } : undefined
+  if (field === 'transport') return text === 'http' || text === 'websocket' ? { kind: 'set', value: text } : undefined
   if (field === 'retryMode') return RETRY_MODES.some(mode => mode === text) ? { kind: 'set', value: text as RetryMode } : undefined
   const trimmed = text.trim()
   if (field === 'proxyURL') {
@@ -149,7 +149,7 @@ function parseField(field: TextField, text: string, retryInitialDelayMs = DEFAUL
     catch { return undefined }
   }
   if (!trimmed) return { kind: 'clear' }
-  if (field === 'baseURL' || field === 'freeBaseURL') {
+  if (field === 'baseURL') {
     try {
       const url = new URL(trimmed)
       return ['http:', 'https:'].includes(url.protocol) && !url.username && !url.password && !url.search && !url.hash
@@ -191,14 +191,6 @@ export type OpencodeGoModels =
     readonly sources?: GoModelCatalog['sources']
   }
   | { readonly status: 'failed'; readonly message?: string; readonly sources?: GoModelCatalog['sources'] }
-
-export function modelsForSource(models: OpencodeGoModels, source: ModelSource): OpencodeGoModels {
-  if (models.status !== 'ready') return models
-  const entries = models.entries.filter(model => (model.source ?? 'go') === source)
-  const status = models.sources?.[source]
-  return { ...models, entries, count: entries.length, preview: entries.map(model => model.name ?? model.id),
-    ...(status === undefined ? {} : { stale: status.error !== undefined, message: status.error }) }
-}
 
 export type ExecuteAccountCommand = (command: AccountCommand) => Promise<SettingsWriteResult>
 
@@ -275,7 +267,6 @@ export interface OpencodeGoSectionState extends FormShell {
   usageDisplay: FieldState
   showSidebarQuota: FieldState
   showModelMultiplier: FieldState
-  freeEnabled: FieldState
   usagePillStyle: FieldState
   usagePillBorder: FieldState
   appearanceTheme: FieldState
@@ -286,7 +277,7 @@ export interface OpencodeGoSectionState extends FormShell {
   pickerFailed: boolean
   enabledFailed: boolean
   baseURL: FieldState
-  freeBaseURL: FieldState
+  transport: FieldState
   proxyURL: FieldState
   refreshMinutes: FieldState
   streamIdleTimeoutMs: FieldState
@@ -361,7 +352,7 @@ export class OpencodeGoSectionController {
   ) {
     this.syncAccounts()
     this.store = createSnapshotStore(this.projection())
-    const endpoint = () => [scope.getSnapshot().value?.baseURL, scope.getSnapshot().value?.freeBaseURL, scope.getSnapshot().value?.proxyURL]
+    const endpoint = () => [scope.getSnapshot().value?.baseURL, scope.getSnapshot().value?.proxyURL]
     let network = endpoint()
     this.unsubscribe = scope.subscribe(() => {
       this.syncAccounts()

@@ -1,15 +1,13 @@
 import LlmRuntime, { createAssistantMessage, createUserMessage, createToolResultMessage, ReasoningEffortId, ToolCallId, type GenerateOptions, type StreamChunk, BlockAssembler, userAgent } from '@deepseek-ai/dsh-llm'
 import { Context } from '@deepseek-ai/cordis'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { getSupportedThinkingLevels, normalizeContext } from 'opencode-go-pi-ai'
-import { streamSimple as streamChat } from 'opencode-go-pi-ai/api/openai-completions'
+import { getSupportedThinkingLevels } from '../../src/host/llm/catalog.ts'
+import { AI, Message } from '@opencode/ai'
+import { model as google } from '@opencode/ai/providers/google'
 import { AttachmentId } from '@deepseek-ai/dsh-attachment'
-import { GoogleGenAI } from '@google/genai'
 import { OpencodeGoAdapter } from '../../src/host/llm/adapter.ts'
 import { readModelDirectory, reasoningBudgetRange, reasoningChoices, reasoningIntent, reasoningRequest, discoverSettingsModels, modelBaseURL } from '../../src/host/llm/catalog.ts'
 import { PlainConfig } from '../../src/host/config.ts'
-import { streamSimple } from '../../src/host/llm/google.ts'
-import type { Model } from '../../src/shared/sdk-types.ts'
 import { configOf, drain, requestOf } from '../support/host.ts'
 import { closeMockGateways, listingBody, mockGateway, textEvents, googleTextEvents } from '../support/gateway.ts'
 import { modelsDocument, modelEntry, protocolEntry } from '../support/data.ts'
@@ -180,11 +178,7 @@ describe('reasoning through Harness and SDK', () => {
       capabilities: { reasoning: { supported: true, toggle: true, budget: { min: 512, max: 10000 } } },
       api: protocolEntry('chat-completions', { compatibility: { thinking_budget_field: 'thinking_budget' } }) }) }), gateway.url).models.get('budget')!
     for (const [selection, budget] of [[undefined, undefined], ['off', undefined], ['low', 2048], ['medium', 8192]] as const) {
-      gateway.pushCompletions({ events: textEvents })
-      await Array.fromAsync(streamChat(model, { messages: [{ role: 'user', content: 'hi', timestamp: 0 }] }, {
-        apiKey: 'key', maxTokens: 10000, maxRetries: 0, ...reasoningRequest(reasoningIntent(model, selection)),
-      }))
-      const body = gateway.bodies.at(-1)
+      const { body } = reasoningRequest(model, reasoningIntent(model, selection), model.api, 10000)
       expect(body).not.toHaveProperty('reasoning_effort')
       if (selection === undefined || selection === 'off') expect(body).not.toHaveProperty('thinking_budget')
       else expect(body).toMatchObject({ enable_thinking: true, thinking_budget: budget })
@@ -201,19 +195,16 @@ describe('reasoning through Harness and SDK', () => {
     expect(reasoningChoices({ ...model, reasoningBudgetPresets: [1, 1024, 2048, 3977, 6000, 1.5, NaN] }))
       .toEqual([{ id: 'off', name: 'Off' }, { id: 'low', name: '2,048 tokens' }])
     for (const tokens of [0, -1, 1.5, NaN]) expect(() => PlainConfig({ modelLimits: { budget: { thinkingBudgets: [tokens] } } })).toThrow()
-    const request = reasoningRequest({ kind: 'budget', tokens: 3000, min: 1500 })
-    expect(request.onPayload({ thinking: { type: 'enabled', budget_tokens: 2000 }, max_tokens: 3500 })).toMatchObject({ thinking: { budget_tokens: 2000 } })
-    expect(() => request.onPayload({ thinking: { budget_tokens: 1024 }, max_tokens: 1500 })).toThrow(/at least 1500/)
-    expect(() => request.onPayload({ thinking: { budget_tokens: 1500 }, max_tokens: 1500 })).toThrow(/at least 1500/)
+    const intent = { kind: 'budget' as const, tokens: 3000, min: 1500 }
+    expect(reasoningRequest(model, intent, model.api, 2000)).toMatchObject({ maxTokens: 5000, body: { thinking: { budget_tokens: 3000 } } })
+    expect(() => reasoningRequest({ ...model, maxTokens: 2100 }, intent, model.api)).toThrow(/space/)
   })
   it.each(['deepseek', 'qwen', 'qwen-chat-template', 'zai'] as const)('preserves Default, native On and Off separately with SDK format %s', async format => {
     const gateway = await mockGateway({ status: 200, body: { data: [] } })
     const model = { ...readModelDirectory(modelsDocument({ toggle: modelEntry({ family: 'deepseek', capabilities: { reasoning: { supported: true, toggle: true } } }) }), gateway.url).models.get('toggle')!,
       compat: { thinkingFormat: format, supportsReasoningEffort: true } }
     for (const level of [undefined, 'high', 'off'] as const) {
-      gateway.pushCompletions({ events: textEvents })
-      await Array.fromAsync(streamChat(model, { messages: [{ role: 'user', content: 'hi', timestamp: 0 }] }, { apiKey: 'key', maxRetries: 0, ...reasoningRequest(reasoningIntent(model, level)) }))
-      const body = gateway.bodies.at(-1)
+      const { body } = reasoningRequest(model, reasoningIntent(model, level), model.api)
       expect(body).not.toHaveProperty('reasoning_effort')
       if (level === undefined) {
         expect(body).not.toHaveProperty('thinking'); expect(body).not.toHaveProperty('enable_thinking'); expect(body).not.toHaveProperty('chat_template_kwargs.enable_thinking')
@@ -221,14 +212,6 @@ describe('reasoning through Harness and SDK', () => {
       else if (format === 'qwen-chat-template') expect(body).toMatchObject({ chat_template_kwargs: { enable_thinking: level !== 'off', preserve_thinking: true } })
       else expect(body).toHaveProperty('thinking.type', level === 'off' ? 'disabled' : 'enabled')
     }
-  })
-  it('preserves non-policy fields and leaves shared payloads intact', () => {
-    const source = { model: 'future', thinking: { type: 'disabled' }, reasoning_effort: 'none', reasoning: { effort: 'none', summary: 'auto' },
-      output_config: { effort: 'high', format: { type: 'json_schema' } }, chat_template_kwargs: { enable_thinking: false, preserve_thinking: true }, tools: [{ name: 'probe' }] }
-    const original = structuredClone(source)
-    expect(reasoningRequest({ kind: 'default' }).onPayload(source)).toEqual({ model: 'future', reasoning: { summary: 'auto' },
-      output_config: { format: { type: 'json_schema' } }, chat_template_kwargs: { preserve_thinking: true }, tools: [{ name: 'probe' }] })
-    expect(source).toEqual(original)
   })
 })
 
@@ -255,11 +238,11 @@ describe('declared Responses routing', () => {
     return [
       { type: 'response.created', response: { id: 'resp_probe' } },
       { type: 'response.output_item.added', output_index: 0, item: { ...reasoning, summary: [], encrypted_content: null } },
-      { type: 'response.reasoning_summary_text.delta', output_index: 0, summary_index: 0, delta: 'visible thought' },
+      { type: 'response.reasoning_summary_text.delta', item_id: 'rs_probe', output_index: 0, summary_index: 0, delta: 'visible thought' },
       { type: 'response.output_item.done', output_index: 0, item: reasoning },
       { type: 'response.output_item.added', output_index: 1, item: callingTool ? { ...item, arguments: '' } : { ...item, content: [] } },
-      callingTool ? { type: 'response.function_call_arguments.delta', output_index: 1, delta: '{}' }
-        : { type: 'response.output_text.delta', output_index: 1, content_index: 0, delta: 'hello' },
+      callingTool ? { type: 'response.function_call_arguments.delta', item_id: 'fc_probe', output_index: 1, delta: '{}' }
+        : { type: 'response.output_text.delta', item_id: 'msg_probe', output_index: 1, content_index: 0, delta: 'hello' },
       { type: 'response.output_item.done', output_index: 1, item },
       { type: 'response.completed', response: { id: 'resp_probe', status: 'completed', output: [reasoning, item],
         usage: { input_tokens: 10, output_tokens: 3, total_tokens: 13, input_tokens_details: { cached_tokens: 4 }, output_tokens_details: { reasoning_tokens: 2 } } } },
@@ -363,6 +346,70 @@ describe('declared Responses routing', () => {
     expect(gateway.bodies).toHaveLength(1)
     expect(gateway.paths.at(-1)).toBe('/responses')
   })
+
+  it.each(['chat-completions', 'responses', 'messages', 'generate-content'])(
+    'round-trips images, reasoning and tool results over native %s', async protocol => {
+      const model = 'mixed'
+      const gateway = await mockGateway({ status: 200, body: modelsDocument({
+        [model]: modelEntry({ family: 'deepseek', api: protocolEntry(protocol) }),
+      }) })
+      const attachment = { attachmentId: AttachmentId('sha256:' + 'a'.repeat(64)), mediaType: 'image/png', bytes: 1, width: 1, height: 1 }
+      const adapter = new OpencodeGoAdapter({
+        config: () => configOf(gateway.url, { transport: 'websocket' }), resolveApiKey: async () => 'fixture-key',
+        imageAccess: { resolveImageAccess: () => undefined, resolveAttachments: () => ({ readImageRequest: async () => ({
+          variantId: 'sha256:' + 'b'.repeat(64), attachment, data: Uint8Array.of(1), mediaType: 'image/png', bytes: 1,
+          width: 1, height: 1, depth: 'uchar', space: 'srgb', hasAlpha: true,
+        }) }) as never },
+      })
+      const callId = ToolCallId('call_probe')
+      const namedEvents = protocol === 'messages'
+      const anthroTool = [
+        anthropicEvents(model).map(row => JSON.parse(row))[0],
+        { type: 'content_block_start', index: 0, content_block: { type: 'thinking', thinking: '', signature: '' } },
+        { type: 'content_block_delta', index: 0, delta: { type: 'thinking_delta', thinking: 'visible thought' } },
+        { type: 'content_block_delta', index: 0, delta: { type: 'signature_delta', signature: 'test-signature' } },
+        { type: 'content_block_stop', index: 0 },
+        { type: 'content_block_start', index: 1, content_block: { type: 'tool_use', id: callId, name: tool.name, input: {} } },
+        { type: 'content_block_delta', index: 1, delta: { type: 'input_json_delta', partial_json: '{}' } },
+        { type: 'content_block_stop', index: 1 },
+        { type: 'message_delta', delta: { stop_reason: 'tool_use' }, usage: { output_tokens: 1 } },
+        { type: 'message_stop' },
+      ].map(event => JSON.stringify(event))
+      const geminiTool = [JSON.stringify({
+        candidates: [{ content: { role: 'model', parts: [{ text: 'visible thought', thought: true }, {
+          functionCall: { id: callId, name: tool.name, args: {} }, thoughtSignature: 'test-signature',
+        }] }, finishReason: 'STOP' }],
+        usageMetadata: { promptTokenCount: 3, candidatesTokenCount: 2, totalTokenCount: 5 },
+      })]
+      gateway.pushCompletions({ namedEvents, events: protocol === 'responses' ? responsesEvents(true) : namedEvents
+        ? anthroTool : protocol === 'generate-content' ? geminiTool : chatToolEvents })
+      gateway.pushCompletions({ namedEvents, events: protocol === 'responses' ? responsesEvents() : namedEvents
+        ? anthropicEvents(model) : protocol === 'generate-content' ? googleTextEvents : textEvents })
+      try {
+        const options = request({ model, tools: [tool], messages: [createUserMessage({
+          content: [{ type: 'text', text: 'inspect' }, { type: 'image', attachment }], source: { kind: 'plugin', plugin: 'test' },
+        })] })
+        const first = await drain(adapter.stream(options))
+        expect(first.at(-1)).toMatchObject({ reason: { kind: 'tool-calls' }, replayState: { response: { kind: 'opencode-ai' } } })
+        expect(first).toContainEqual(expect.objectContaining({ type: 'reasoning-delta', text: 'visible thought' }))
+        expect(first).toContainEqual(expect.objectContaining({ type: 'tool-call-delta', id: callId }))
+        const assembler = new BlockAssembler()
+        for (const chunk of first) assembler.push(chunk)
+        const previous = JSON.parse(JSON.stringify(assembler.message({ provider: options.provider, model, replayState: assembler.replayState })))
+        const result = createToolResultMessage({ callId, content: [{ type: 'text', text: 'probe output' }], isError: false })
+        const second = await drain(adapter.stream({ ...options, messages: [...options.messages, previous, result] }))
+        expect(second.at(-1)).toMatchObject({ reason: { kind: 'stop' } })
+        expect(second).toContainEqual(expect.objectContaining({ type: 'text-delta', text: 'hello' }))
+        expect(second).toContainEqual(expect.objectContaining({ type: 'usage' }))
+        expect(gateway.bodies).toHaveLength(2)
+        const replay = JSON.stringify(gateway.bodies[1])
+        expect(replay).toContain('AQ==')
+        expect(replay).toContain('probe output')
+        expect(replay).toContain(protocol === 'responses' ? 'OPAQUE_REASONING'
+          : protocol === 'chat-completions' ? 'visible thought' : 'test-signature')
+      } finally { await adapter.dispose() }
+    },
+  )
 })
 describe("Google transport and replay", () => {
   const id = 'gemini-4-argon'
@@ -437,7 +484,6 @@ describe("Google transport and replay", () => {
       expect(chunks.find(chunk => chunk.type === 'finish')).toMatchObject({ reason: { kind: 'stop' } })
       expect(gateway.paths.map(path => path.split('?')[0])).toEqual(['/v1/models', `/v1/models/${id}:streamGenerateContent`])
       expect(process.env[flag]).toBe('true')
-      expect(new GoogleGenAI({ apiKey: 'another-provider-key' }).vertexai).toBe(true)
     },
   )
 
@@ -486,20 +532,23 @@ describe("Google transport and replay", () => {
   })
 
   it('keeps simultaneous Google requests on their own fetch binding without replacing global fetch', async () => {
-    const model = readModelDirectory(metadata, 'https://gateway.invalid/v1').models.get(id)! as Model<'google-generative-ai'>
-    const context = normalizeContext({ messages: [{ role: 'user', content: 'hi', timestamp: Date.now() }] })
+    const sdk = AI.make()
+    const run = (apiKey: string, fetch: typeof globalThis.fetch) => sdk.stream({
+      model: google(id, { apiKey, baseURL: 'https://gateway.invalid/v1' }), messages: [Message.user('hi')], http: { fetch },
+    })
     const entered = Promise.withResolvers<void>()
     const release = Promise.withResolvers<void>()
     const events = googleTextEvents.map(event => `data: ${event}\n\n`).join('')
     const first = vi.fn(async () => { entered.resolve(); await release.promise; return new Response(events) })
     const second = vi.fn(async () => new Response(events))
     const globalFetch = globalThis.fetch
-    const a = Array.fromAsync(streamSimple(model, context, { apiKey: 'a', fetch: first }))
+    const a = Array.fromAsync(run('a', first))
     await entered.promise
-    const b = await Array.fromAsync(streamSimple(model, context, { apiKey: 'b', fetch: second }))
+    const b = await Array.fromAsync(run('b', second))
     release.resolve()
-    expect((await a).at(-1)?.type).toBe('done')
-    expect(b.at(-1)?.type).toBe('done')
+    await sdk.dispose()
+    expect((await a).at(-1)?.type).toBe('finish')
+    expect(b.at(-1)?.type).toBe('finish')
     expect(first).toHaveBeenCalledTimes(1)
     expect(second).toHaveBeenCalledTimes(1)
     expect(globalThis.fetch).toBe(globalFetch)
@@ -576,7 +625,7 @@ describe("Google transport and replay", () => {
     expect(resumed.find(chunk => chunk.type === 'finish')).toMatchObject({ reason: { kind: 'stop' } })
     const replayed = gateway.bodies[0]?.contents.find((message: { role: string }) => message.role === 'model')
     expect(replayed?.parts).toEqual([{
-      functionCall: { id: callId, name: 'default_api:web_fetch', args: { url: 'https://example.com' } },
+      functionCall: { id: callId, name: 'default_api_web_fetch', args: { url: 'https://example.com' } },
       thoughtSignature: 'skip_thought_signature_validator',
     }])
   })
@@ -586,7 +635,7 @@ describe("Google transport and replay", () => {
     const callId = ToolCallId('web-fetch-1')
     gateway.pushCompletions({ events: [JSON.stringify({
       candidates: [{ content: { role: 'model', parts: [{
-        functionCall: { id: callId, name: 'default_api:web_fetch', args: { url: 'https://example.com' } },
+        functionCall: { id: callId, name: 'default_api_web_fetch', args: { url: 'https://example.com' } },
         thoughtSignature: signatureA,
       }] }, finishReason: 'STOP' }],
       usageMetadata: { promptTokenCount: 3, candidatesTokenCount: 2, totalTokenCount: 5 },
@@ -607,7 +656,7 @@ describe("Google transport and replay", () => {
     expect(resumed.find(chunk => chunk.type === 'finish')).toMatchObject({ reason: { kind: 'stop' } })
     const replayed = gateway.bodies[1]?.contents.find((message: { role: string }) => message.role === 'model')
     expect(replayed?.parts).toEqual([{
-      functionCall: { id: callId, name: 'default_api:web_fetch', args: { url: 'https://example.com' } },
+      functionCall: { id: callId, name: 'default_api_web_fetch', args: { url: 'https://example.com' } },
       thoughtSignature: signatureA,
     }])
   })

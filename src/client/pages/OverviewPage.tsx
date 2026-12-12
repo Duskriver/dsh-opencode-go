@@ -5,7 +5,6 @@ import { isModelEnabled, USAGE_WINDOWS, type AnalyticsReport, type GoUsage } fro
 import { quotaLevel, resetCountdown } from '../usage/usage-shared.tsx'
 import { cacheHitRateOf, dayText, historyMoney, historyNumber, percentOf } from '../usage/AnalyticsDialog.tsx'
 import { formatDateTime } from '../presentation.ts'
-import { HintMark } from '../settings/Fields.tsx'
 import { subagentPoolBlocker, subagentPoolCooling, subagentPoolProblem } from '../settings/controller.ts'
 import type { PageViewProps } from './types.ts'
 
@@ -267,20 +266,6 @@ export function OverviewPage({ state, actions, locale, go }: PageViewProps): Rea
               onChange={next => { actions.setEnabled(next) }} />
           </div>
           {state.enabledFailed ? <p className={css.failed} role="alert">{t('enabledFailed')}</p> : null}
-          <div className={css.switchRow}>
-            <div className={css.switchText}>
-              <span className={css.switchTitleRow}>
-                <span className={css.switchTitle}>{t('freeEnabledLabel')}</span>
-                <HintMark hint={t('freeEnabledHint')} />
-              </span>
-              <span className={css.switchHint}>{t('freeEnabledSummary')}</span>
-            </div>
-            <Switch checked={state.freeEnabled.text === 'true'} label={t('freeEnabledLabel')}
-              disabled={!state.writable || state.saving}
-              onChange={next => { actions.edit('freeEnabled', String(next)) }} />
-          </div>
-          {state.writeFailed === 'freeEnabled'
-            ? <p className={css.failed} role="alert">{t('immediateWriteFailed')}</p> : null}
         </section>
         <section className={css.card}>
           <div className={css.cardHead}>

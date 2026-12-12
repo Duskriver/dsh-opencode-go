@@ -45,13 +45,13 @@ export function buildDiagnosticsMarkdown(
     `- Version: v${CLIENT_BUILD_INFO.version} (${CLIENT_BUILD_INFO.packageName})`,
     `- Minimum host: ${CLIENT_BUILD_INFO.minHost}`,
     `- Service enabled: ${state.enabled ? 'yes' : 'no'}`,
-    `- Free channel: ${state.freeEnabled.text === 'true' ? 'enabled' : 'disabled'}`,
+    `- Transport: ${state.transport.text}`,
     `- Sidebar entry: ${state.sidebarEntry ? 'enabled' : 'disabled'}`,
     `- Console history: ${historyAvailable ? 'available' : 'unavailable'}`,
     `- Theme / Pill: ${state.appliedAppearanceTheme} / ${state.usagePillStyle.text} (border=${state.usagePillBorder.text}, display=${state.usageDisplay.text})`,
     `- Accounts: ${configured}/${entries.length} configured${unreadable > 0 ? `, ${unreadable} unreadable` : ''}, autoSwitch=${state.accounts.autoSwitch ? 'on' : 'off'}`,
     `- Models catalog: ${modelStatus}`,
-    `- Endpoints: go=${redactEndpoint(state.baseURL.text)}, free=${redactEndpoint(state.freeBaseURL.text)}, proxy=${redactProxy(state.proxyURL.text)}`,
+    `- Endpoints: go=${redactEndpoint(state.baseURL.text)}, proxy=${redactProxy(state.proxyURL.text)}`,
   ]
   if (state.models.status === 'failed' && state.models.message) {
     lines.push(`- Catalog error: ${state.models.message}`)
@@ -111,7 +111,6 @@ export function AboutPage({ state, actions, locale }: PageViewProps): ReactNode 
   useEffect(() => () => { if (copyTimer.current !== undefined) clearTimeout(copyTimer.current) }, [])
   const total = state.accounts.entries.length
   const history = actions.readers?.readAnalytics !== undefined
-  const freeEnabled = state.freeEnabled.text === 'true'
   const refreshedAt = state.accounts.entries.reduce((latest, entry) => Math.max(latest, entry.updatedAt ?? 0), 0)
   const refreshed = refreshedAt > 0
     ? formatDateTime(refreshedAt, locale, { hour: '2-digit', minute: '2-digit', second: '2-digit' })
@@ -156,7 +155,6 @@ export function AboutPage({ state, actions, locale }: PageViewProps): ReactNode 
       </div>
       <dl className={css.rows}>
         <InfoRow label={t('nav')} value={<StateTag available={state.enabled} t={t} on="pageStatusOn" off="pageStatusOff" />} />
-        <InfoRow label={t('groupFree')} value={<StateTag available={freeEnabled} t={t} />} />
         <InfoRow label={t('aboutHistory')} value={<StateTag available={history} t={t} />} />
         <InfoRow label={t('accountsTitle')} value={String(total)} mono />
         <InfoRow label={t('aboutLastRefresh')} value={refreshed} mono />

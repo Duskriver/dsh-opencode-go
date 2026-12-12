@@ -13,8 +13,8 @@ export function credentialFingerprint(key: string): string {
   return createHash('sha256').update(key.trim()).digest('hex')
 }
 
-export function accountGateway(config: { baseURL: string; freeBaseURL: string }, source: 'go' | 'free' = 'go'): string {
-  return source === 'go' ? assertBaseURL(config.baseURL) : assertBaseURL(config.freeBaseURL, 'freeBaseURL')
+export function accountGateway(config: { baseURL: string }): string {
+  return assertBaseURL(config.baseURL)
 }
 
 function mergeCooldown(current: GoCooldown | undefined, next: GoCooldown): GoCooldown {
@@ -34,7 +34,6 @@ export class GoAccountHealth {
   private readonly unboundRejections = new Map<string, Map<string, GoCooldown>>()
   private roster = new Map<string, string>()
 
-  constructor(private readonly source: 'go' | 'free' = 'go') {}
 
   reconcile(settings: AccountSettings): void {
     const next = new Map(accountsOf(settings).map(account => [account.apiKeyEnv, account.id]))
@@ -175,7 +174,7 @@ export class GoAccountHealth {
   }
 
   cooldown(ref: string, gateway: string, now = Date.now(), fingerprint = this.fingerprint(ref)): GoCooldown | undefined {
-    const key = this.source === 'go' ? fingerprint : undefined
+    const key = fingerprint
     const bound = key === undefined ? undefined : this.rejections.get(key)?.get(gateway)
     const pending = this.unboundRejections.get(ref)?.get(gateway)
     const active = (value: GoCooldown | undefined): GoCooldown | undefined =>
@@ -190,12 +189,6 @@ export class GoAccountHealth {
     const now = Date.now()
     this.pruneExpired(now)
     const next = { until: now + ttlMs, reason }
-    if (this.source === 'free') {
-      const gateways = this.unboundRejections.get(ref) ?? new Map<string, GoCooldown>()
-      gateways.set(gateway, next)
-      this.unboundRejections.set(ref, gateways)
-      return
-    }
     const fingerprint = this.fingerprint(ref)
     if (fingerprint === undefined) {
       const gateways = this.unboundRejections.get(ref) ?? new Map<string, GoCooldown>()

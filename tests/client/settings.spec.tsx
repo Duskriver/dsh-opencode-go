@@ -21,7 +21,7 @@ import {
   type TextField,
 } from '../../src/client/settings/controller.ts'
 import { en, zh, type OpencodeGoKey } from '../../src/client/presentation.ts'
-import { DEFAULT_BASE_URL, DEFAULT_FREE_BASE_URL, MAX_THINKING_BUDGET_TOKENS, type AnalyticsQuery } from '../../src/shared/contracts.ts'
+import { DEFAULT_BASE_URL, MAX_THINKING_BUDGET_TOKENS, type AnalyticsQuery } from '../../src/shared/contracts.ts'
 import { readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { resolve } from 'node:path'
@@ -201,17 +201,16 @@ describe("settings page and typed capacity editing", () => {
       expect(screen.getByRole('tabpanel', { name: en.settingsTabModels }).contains(choose)).toBe(true)
     })
 
-    it('stages the independent Free gateway URL in advanced settings and offers reset', () => {
+    it('stages the transport in advanced settings and offers reset', () => {
       const reading = actions()
-      renderSection(stateOf({ freeBaseURL: field('https://free.example/v1', { overridden: true }) }), reading)
+      renderSection(stateOf({ transport: field('websocket', { overridden: true }) }), reading)
       openAdvanced()
-      const input = screen.getByRole('textbox', { name: en.freeBaseURLLabel })
-      expect((input as HTMLInputElement).value).toBe('https://free.example/v1')
-      fireEvent.change(input, { target: { value: 'https://new-free.example/v1' } })
-      expect(reading.edit).toHaveBeenCalledWith('freeBaseURL', 'https://new-free.example/v1')
+      expect(screen.getByRole('radio', { name: en.websocketLabel }).getAttribute('aria-checked')).toBe('true')
+      fireEvent.click(screen.getByRole('radio', { name: 'HTTP (SSE)' }))
+      expect(reading.edit).toHaveBeenCalledWith('transport', 'http')
       expect(reading.save).not.toHaveBeenCalled()
       fireEvent.click(screen.getByRole('button', { name: en.advancedResetAll }))
-      expect(reading.resetField).toHaveBeenCalledWith('freeBaseURL')
+      expect(reading.resetField).toHaveBeenCalledWith('transport')
       expect(screen.queryByText('DeepSeek V4.1 Flash protocol')).toBeNull()
     })
 
@@ -237,29 +236,6 @@ describe("settings page and typed capacity editing", () => {
       selectTab('appearance')
       const choices = within(screen.getByRole('radiogroup', { name: en.usageDisplayLabel })).getAllByRole('radio')
       expect(choices.every(choice => (choice as HTMLButtonElement).disabled)).toBe(true)
-    })
-
-    it('applies the Free channel opt-in from the overview, next to the provider switch', () => {
-      const reading = actions()
-      renderSection(stateOf({ freeEnabled: field('true', { overridden: true }) }), reading, { foldedModels: true })
-      const free = screen.getByRole<HTMLButtonElement>('switch', { name: en.freeEnabledLabel })
-      expect(free.getAttribute('aria-checked')).toBe('true')
-      expect(free.title).toBe('')
-      expect(screen.getByText(en.freeEnabledSummary)).toBeTruthy()
-      expect(screen.getByRole('button', { name: en.freeEnabledHint })).toBeTruthy()
-      fireEvent.click(free)
-      expect(reading.edit).toHaveBeenCalledExactlyOnceWith('freeEnabled', 'false')
-      expect(reading.save).not.toHaveBeenCalled()
-
-      selectTab('advanced')
-      fireEvent.click(screen.getByRole('button', { name: en.advancedResetAll }))
-      expect(reading.resetField).not.toHaveBeenCalledWith('freeEnabled')
-      expect(screen.queryByText(en.groupFree)).toBeNull()
-    })
-
-    it('disables the Free channel switch in a read-only deployment', () => {
-      renderSection(stateOf({ writable: false }), {}, { foldedModels: true })
-      expect(screen.getByRole<HTMLButtonElement>('switch', { name: en.freeEnabledLabel }).disabled).toBe(true)
     })
 
     it('opts the sidebar entry in from the overview and nowhere else', () => {
@@ -305,14 +281,6 @@ describe("settings page and typed capacity editing", () => {
       }
     })
 
-    it('reports a refused Free-channel write from its own overview card', () => {
-      renderSection(stateOf({ writeFailed: 'freeEnabled' }), {}, { foldedModels: true })
-      const overview = document.getElementById('opencode-go-panel-overview') as HTMLElement
-      const freeCard = within(overview).getByRole('switch', { name: en.freeEnabledLabel }).closest('section') as HTMLElement
-      expect(within(freeCard).getByRole('alert').textContent).toBe(en.immediateWriteFailed)
-      expect(screen.queryByText(en.sidebarEntryFailed)).toBeNull()
-    })
-
     it('marks only the tabs that still keep a draft', () => {
       renderSection(stateOf({
         appearanceTheme: field('classic', { overridden: true }),
@@ -337,7 +305,7 @@ describe("settings page and typed capacity editing", () => {
       expect(within(appearance).getByRole('alert').textContent).toBe(en.immediateWriteFailed)
 
       cleanup()
-      renderSection(stateOf({ writeFailed: 'freeEnabled' }), {}, { foldedModels: true })
+      renderSection(stateOf({ writeFailed: 'modelLimits' }), {}, { foldedModels: true })
       selectTab('appearance')
       expect(screen.queryByText(en.immediateWriteFailed)).toBeNull()
     })
@@ -715,13 +683,13 @@ describe("settings page and typed capacity editing", () => {
 
     it('reports a refused capacity write inside the models tab only', () => {
       renderSection(stateOf({ writeFailed: 'modelLimits', models: listing([{ id: 'm', name: 'Model' }]) }))
-      const panel = document.getElementById('opencode-model-panel') as HTMLElement
+      const panel = document.getElementById('opencode-go-models') as HTMLElement
       expect(within(panel).getByRole('alert').textContent).toBe(en.immediateWriteFailed)
       selectTab('overview')
       expect(screen.queryByText(en.immediateWriteFailed)).toBeNull()
 
       cleanup()
-      renderSection(stateOf({ writeFailed: 'freeEnabled', models: listing([{ id: 'm', name: 'Model' }]) }))
+      renderSection(stateOf({ writeFailed: 'usageDisplay', models: listing([{ id: 'm', name: 'Model' }]) }))
       expect(screen.queryByRole('alert')).toBeNull()
     })
 
@@ -770,15 +738,13 @@ describe("settings page and typed capacity editing", () => {
       expect(screen.queryByRole('alert')).toBeNull()
     })
 
-    it('groups refresh with the source controls under the tab strip that names the page', () => {
+    it('keeps refresh in the models toolbar', () => {
       renderSection(stateOf({ models: listing([{ id: 'm', name: 'Model' }]) }))
       expect(screen.queryByRole('heading', { level: 3, name: en.modelsLabel })).toBeNull()
 
       const refresh = screen.getByRole('button', { name: en.modelsRefresh })
-      const sources = screen.getByRole('tablist', { name: en.modelSourcesLabel })
       const filters = screen.getByRole('group', { name: en.filterLabel })
       const toolbar = document.getElementById('opencode-go-models')?.firstElementChild
-      expect(toolbar?.contains(sources)).toBe(true)
       expect(toolbar?.contains(refresh)).toBe(true)
       expect(filters.contains(refresh)).toBe(false)
     })
@@ -1409,21 +1375,18 @@ describe("advanced settings reset", () => {
     const t = translator()
     const probe = vi.fn().mockResolvedValue({
       go: { ok: true, status: 200, latencyMs: 128, modelCount: 9 },
-      free: { ok: false, status: 503, latencyMs: 40, error: 'HTTP 503' },
     })
     const host = createConfigForm<OpencodeGoSettings>()
     acceptFormWrites(host)
     const base: Partial<OpencodeGoSettings> = {
       baseURL: DEFAULT_BASE_URL,
-      freeBaseURL: DEFAULT_FREE_BASE_URL,
       proxyURL: '',
       refreshMinutes: 60,
       streamIdleTimeoutMs: 300_000,
       maxRequestImageBytes: 20 * 1024 * 1024,
       requestImagePixelBudget: 2048 * 2048,
-      freeEnabled: false,
     }
-    const user: Partial<OpencodeGoSettings> = { refreshMinutes: 120, freeEnabled: true }
+    const user: Partial<OpencodeGoSettings> = { refreshMinutes: 120 }
     host.publish({ status: 'ready', writable: true, value: { ...base, ...user }, base, user })
     const controller = new OpencodeGoSectionController(host.form, { remote: {
       credentials: { describe: async () => ({ ok: true, value: {} }) },
@@ -1452,12 +1415,9 @@ describe("advanced settings reset", () => {
       await act(async () => { fireEvent.click(screen.getByRole('button', { name: en.probeConnection })) })
       expect(probe).toHaveBeenCalledWith({
         baseURL: DEFAULT_BASE_URL,
-        freeBaseURL: DEFAULT_FREE_BASE_URL,
         proxyURL: '',
-        includeFree: true,
       })
       expect(screen.getByText(t('probeOk', { latency: 128, count: 9 }))).toBeTruthy()
-      expect(screen.getByText(t('probeFailed', { error: 'HTTP 503' }))).toBeTruthy()
     } finally { controller.dispose() }
   })
 })
@@ -1638,12 +1598,11 @@ describe('typed ConfigForm immediate writes and advanced drafts', () => {
     ['goPlan', 'go-plus', 'go-plus'],
     ['showSidebarQuota', 'true', true],
     ['showModelMultiplier', 'false', false],
-    ['freeEnabled', 'true', true],
   ]
 
   const stagedFields: ReadonlyArray<readonly [StagedTextField, string]> = [
     ['baseURL', 'https://gateway.example/v1'],
-    ['freeBaseURL', 'https://free.example/v1'],
+    ['transport', 'websocket'],
     ['proxyURL', 'socks5://localhost:1080'],
     ['refreshMinutes', '30'],
     ['streamIdleTimeoutMs', '2000'],
@@ -1686,7 +1645,7 @@ describe('typed ConfigForm immediate writes and advanced drafts', () => {
     expect(snapshot()).toMatchObject({ dirty: true, invalid: false })
     await controller.save()
     const directValues = {
-      baseURL: 'https://gateway.example/v1', freeBaseURL: 'https://free.example/v1',
+      baseURL: 'https://gateway.example/v1', transport: 'websocket',
       proxyURL: 'socks5://localhost:1080', refreshMinutes: 30, streamIdleTimeoutMs: 2000,
       requestPreparationTimeoutMs: 3000, requestTimeoutMs: 4000, maxImages: 5,
       maxRequestImageBytes: 1024, requestImagePixelBudget: 4096, requestImageMaxBytes: 512,
@@ -1709,7 +1668,6 @@ describe('typed ConfigForm immediate writes and advanced drafts', () => {
   })
 
   it.each([
-    ['freeEnabled', 'maybe'],
     ['usageDisplay', 'neon'],
     ['usagePillStyle', 'neon'],
     ['usagePillBorder', 'maybe'],
@@ -1734,14 +1692,14 @@ describe('typed ConfigForm immediate writes and advanced drafts', () => {
     const { host, actions, snapshot } = setup()
     if (outcome === 'refused') host.set.mockResolvedValueOnce(false)
     else host.set.mockRejectedValueOnce(new Error('offline'))
-    actions.edit('freeEnabled', 'true')
-    await vi.waitFor(() => { expect(snapshot().writeFailed).toBe('freeEnabled') })
+    actions.edit('showModelMultiplier', 'false')
+    await vi.waitFor(() => { expect(snapshot().writeFailed).toBe('showModelMultiplier') })
     expect(snapshot()).toMatchObject({ dirty: false, invalid: false, failed: false })
-    expect(snapshot().freeEnabled).toMatchObject({ text: 'false', overridden: false })
+    expect(snapshot().showModelMultiplier).toMatchObject({ text: 'true', overridden: false })
     expect(host.form.getSnapshot().user).toEqual({})
-    actions.edit('freeEnabled', 'true')
+    actions.edit('showModelMultiplier', 'false')
     await vi.waitFor(() => { expect(snapshot().writeFailed).toBeUndefined() })
-    expect(host.form.getSnapshot().user).toEqual({ freeEnabled: true })
+    expect(host.form.getSnapshot().user).toEqual({ showModelMultiplier: false })
   })
 
   it('keeps a refused field named until that same field is retried', async () => {
@@ -1814,7 +1772,7 @@ describe('typed ConfigForm immediate writes and advanced drafts', () => {
   it('keeps dirty, invalid and Save scoped to the advanced draft', async () => {
     const { host, controller, actions, snapshot } = setup()
     actions.edit('usageDisplay', 'off')
-    actions.edit('freeEnabled', 'true')
+    actions.edit('showModelMultiplier', 'false')
     actions.edit('baseURL', 'not-a-url')
     expect(host.set).toHaveBeenCalledTimes(2)
     expect(host.mutate).not.toHaveBeenCalled()
@@ -1823,24 +1781,24 @@ describe('typed ConfigForm immediate writes and advanced drafts', () => {
     expect(host.mutate).not.toHaveBeenCalled()
     actions.discard()
     expect(snapshot()).toMatchObject({ dirty: false, invalid: false })
-    expect(host.form.getSnapshot().value).toMatchObject({ usageDisplay: 'off', freeEnabled: true })
-    expect(host.form.getSnapshot().user).toMatchObject({ usageDisplay: 'off', freeEnabled: true })
+    expect(host.form.getSnapshot().value).toMatchObject({ usageDisplay: 'off', showModelMultiplier: false })
+    expect(host.form.getSnapshot().user).toMatchObject({ usageDisplay: 'off', showModelMultiplier: false })
   })
 
   it('resets immediate fields immediately and stages advanced clears for Save', async () => {
-    const value = { apiKeyEnv: 'ACCOUNT_A', freeEnabled: true, usageDisplay: 'always' as const,
+    const value = { apiKeyEnv: 'ACCOUNT_A', showModelMultiplier: true, usageDisplay: 'always' as const,
       showSidebarQuota: true, usagePillStyle: 'concentric' as const, usagePillBorder: false, appearanceTheme: 'classic' as const, goPlan: 'go-plus' as const }
     const { host, controller, actions, snapshot } = setup(value)
-    const base = { freeEnabled: false, usageDisplay: 'auto' as const, showSidebarQuota: true,
+    const base = { showModelMultiplier: false, usageDisplay: 'auto' as const, showSidebarQuota: true,
       usagePillStyle: 'badge' as const, usagePillBorder: true, appearanceTheme: 'native' as const, goPlan: 'go' as const }
     host.publish({ base, user: value })
-    for (const field of ['freeEnabled', 'usageDisplay', 'showSidebarQuota', 'usagePillStyle', 'usagePillBorder', 'appearanceTheme', 'goPlan'] as const) {
+    for (const field of ['showModelMultiplier', 'usageDisplay', 'showSidebarQuota', 'usagePillStyle', 'usagePillBorder', 'appearanceTheme', 'goPlan'] as const) {
       actions.resetField(field)
       expect(host.unset).toHaveBeenLastCalledWith(field)
     }
     expect(host.mutate).not.toHaveBeenCalled()
     expect(snapshot()).toMatchObject({
-      freeEnabled: { text: 'false', overridden: false }, usageDisplay: { text: 'auto' },
+      showModelMultiplier: { text: 'false', overridden: false }, usageDisplay: { text: 'auto' },
       showSidebarQuota: { text: 'true' }, usagePillStyle: { text: 'badge' },
       usagePillBorder: { text: 'true' },
       appearanceTheme: { text: 'native' }, appliedAppearanceTheme: 'native',
@@ -2055,22 +2013,22 @@ describe('typed ConfigForm immediate writes and advanced drafts', () => {
     expect(host.listenerCount()).toBe(0)
   })
 
-  it('applies usage mode immediately and resets Free gateway and usage mode to inherited values while preserving account selection', async () => {
-    const value = { apiKeyEnv: 'ACCOUNT_A', usageDisplay: 'always' as const, freeBaseURL: 'https://free.example/v1' }
+  it('applies usage mode immediately and resets transport and usage mode to inherited values while preserving account selection', async () => {
+    const value = { apiKeyEnv: 'ACCOUNT_A', usageDisplay: 'always' as const, transport: 'websocket' }
     const { host, controller, actions, snapshot } = setup(value)
-    host.publish({ base: { usageDisplay: 'auto', freeBaseURL: 'https://opencode.ai/inference/v1' }, user: value })
+    host.publish({ base: { usageDisplay: 'auto', transport: 'http' }, user: value })
     actions.edit('usageDisplay', 'off')
     expect(host.set).toHaveBeenLastCalledWith('usageDisplay', 'off')
-    actions.edit('freeBaseURL', 'https://new-free.example/v1')
+    actions.edit('transport', 'http')
     expect(host.set).toHaveBeenCalledTimes(1)
     await controller.save()
-    expect(host.form.getSnapshot().value).toMatchObject({ apiKeyEnv: 'ACCOUNT_A', usageDisplay: 'off', freeBaseURL: 'https://new-free.example/v1' })
+    expect(host.form.getSnapshot().value).toMatchObject({ apiKeyEnv: 'ACCOUNT_A', usageDisplay: 'off', transport: 'http' })
     actions.resetField('usageDisplay')
     expect(host.unset).toHaveBeenLastCalledWith('usageDisplay')
-    actions.resetField('freeBaseURL')
+    actions.resetField('transport')
     await controller.save()
     expect(snapshot().usageDisplay.text).toBe('auto')
-    expect(snapshot().freeBaseURL.text).toBe('https://opencode.ai/inference/v1')
+    expect(snapshot().transport.text).toBe('http')
     expect(host.form.getSnapshot().value?.apiKeyEnv).toBe('ACCOUNT_A')
   })
 })

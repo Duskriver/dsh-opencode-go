@@ -6,7 +6,6 @@ import type { TextField, EditableField, OpencodeGoSectionState } from './control
 import { STAGED_TEXT_FIELDS, type StagedTextField, NUMERIC_FIELD_LIMITS } from './controller.ts'
 import {
   DEFAULT_BASE_URL,
-  DEFAULT_FREE_BASE_URL,
   DEFAULT_REFRESH_MINUTES,
   DEFAULT_STREAM_IDLE_TIMEOUT_MS,
   DEFAULT_REQUEST_PREPARATION_TIMEOUT_MS,
@@ -37,7 +36,7 @@ function numericBounds(field: TextField): { numeric: true; min?: number; max?: n
 
 const ADVANCED_FIELD_DEFAULTS: Record<StagedTextField, string> = {
   baseURL: DEFAULT_BASE_URL,
-  freeBaseURL: DEFAULT_FREE_BASE_URL,
+  transport: 'http',
   proxyURL: '',
   refreshMinutes: String(DEFAULT_REFRESH_MINUTES),
   streamIdleTimeoutMs: String(DEFAULT_STREAM_IDLE_TIMEOUT_MS),
@@ -100,7 +99,7 @@ function formatAdvancedDefault(
   const raw = ADVANCED_FIELD_DEFAULTS[field]
   if (!raw) return t('advancedDefaultEmpty')
   if (field === 'retryMode') return t('advancedDefaultValue', { value: t(`retryMode_${DEFAULT_RETRY_MODE}`) })
-  if (field === 'baseURL' || field === 'freeBaseURL') return t('advancedDefaultValue', { value: raw })
+  if (field === 'baseURL' || field === 'transport') return t('advancedDefaultValue', { value: field === 'transport' ? 'HTTP (SSE)' : raw })
   const formatted = formatTokenCount(Number(raw), locale)
   const unit = formatAdvancedUnit(field, raw, t, locale)
   return t('advancedDefaultValue', { value: unit ? `${formatted} (${unit})` : formatted })
@@ -112,7 +111,7 @@ function invalidDetailFor(
   locale?: string,
 ): string | undefined {
   if (field === 'proxyURL' || field === 'retryMode') return undefined
-  if (field === 'baseURL' || field === 'freeBaseURL') return t('invalidUrlDetail')
+  if (field === 'baseURL') return t('invalidUrlDetail')
   const limit = NUMERIC_FIELD_LIMITS[field]
   if (!limit) return undefined
   if (field === 'retryMaxDelayMs') {
@@ -166,7 +165,7 @@ export function AdvancedSettings({ state, t, locale, disabled, saving, invalidLa
   const probeEpoch = useRef(0)
   const advancedOverridden = STAGED_TEXT_FIELDS.some(field => state[field].overridden)
   const canReset = STAGED_TEXT_FIELDS.some(field => state[field].overridden || state[field].invalid)
-  const connectionInvalid = state.baseURL.invalid || state.freeBaseURL.invalid || state.proxyURL.invalid
+  const connectionInvalid = state.baseURL.invalid || state.proxyURL.invalid
   const runProbe = async (): Promise<void> => {
     if (!probeConnection || probing || connectionInvalid) return
     const epoch = ++probeEpoch.current
@@ -175,9 +174,7 @@ export function AdvancedSettings({ state, t, locale, disabled, saving, invalidLa
     try {
       const result = await probeConnection({
         baseURL: state.baseURL.text,
-        freeBaseURL: state.freeBaseURL.text,
         proxyURL: state.proxyURL.text,
-        includeFree: state.freeEnabled?.text === 'true',
       })
       if (epoch !== probeEpoch.current) return
       setProbeResult(result)
@@ -223,14 +220,15 @@ export function AdvancedSettings({ state, t, locale, disabled, saving, invalidLa
           onEdit={(text) => { edit('baseURL', text) }}
         />
         <ValueField
-          id="opencode-go-free-base-url"
-          label={t('freeBaseURLLabel')}
-          hint={t('freeBaseURLHint')}
-          field={state.freeBaseURL}
+          id="opencode-go-transport"
+          label={t('transportLabel')}
+          hint={t('transportHint')}
+          field={state.transport}
+          options={[{ value: 'http', label: 'HTTP (SSE)' }, { value: 'websocket', label: t('websocketLabel') }]}
           invalidLabel={invalidLabel}
-          {...metaFor('freeBaseURL', t('freeBaseURLLabel'))}
+          {...metaFor('transport', t('transportLabel'))}
           disabled={disabled}
-          onEdit={text => { edit('freeBaseURL', text) }}
+          onEdit={text => { edit('transport', text) }}
         />
         <ValueField
           id="opencode-go-proxy-url"
@@ -254,7 +252,6 @@ export function AdvancedSettings({ state, t, locale, disabled, saving, invalidLa
           {probeError ? <p className={css.failedNote} role="alert">{t('probeFailed', { error: probeError })}</p> : null}
           {probeResult ? <div className={css.probeResults} role="status">
             <ProbeRow label={t('probeGoLabel')} result={probeResult.go} t={t} />
-            {probeResult.free ? <ProbeRow label={t('probeFreeLabel')} result={probeResult.free} t={t} /> : null}
           </div> : null}
         </div> : null}
         <div className={css.groupHead}>{t('groupCacheTimeouts')}</div>
