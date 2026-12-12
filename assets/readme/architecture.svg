@@ -23,13 +23,11 @@
   <rect width="1200" height="420" rx="24" fill="#0F0F0F"/>
   <rect x="1" y="1" width="1198" height="418" rx="23" fill="none" stroke="#2B2B2E" stroke-width="1.5"/>
 
-  <!-- Header -->
   <g transform="translate(48 44)">
     <text x="0" y="0" fill="#7AAAFF" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="18" font-weight="600" letter-spacing="1.2">ARCHITECTURE · CORDIS TYPERT RPC</text>
     <text x="0" y="38" fill="#F5F5F5" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', sans-serif" font-size="30" font-weight="700">双路由协议转换与出词前无感容灾</text>
   </g>
 
-  <!-- Column 1: DSH Client -->
   <g transform="translate(48 112)">
     <rect width="310" height="260" rx="16" fill="#18181B" stroke="#3C3C3D" stroke-width="1.5"/>
     <text x="24" y="38" fill="#A2A4A6" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="18" font-weight="600">01 · DSH CLIENT</text>
@@ -46,11 +44,9 @@
     <text x="36" y="225" fill="#7AAAFF" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="18" font-weight="600">x-opencode-session</text>
   </g>
 
-  <!-- Connector 1 -> 2 -->
   <line x1="364" y1="242" x2="424" y2="242" stroke="#7AAAFF" stroke-width="2.5" marker-end="url(#arrow-blue)"/>
   <text x="394" y="226" text-anchor="middle" fill="#A2A4A6" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="16">RPC</text>
 
-  <!-- Column 2: Cordis Host Plugin -->
   <g transform="translate(432 112)">
     <rect width="360" height="260" rx="16" fill="#18181B" stroke="#4D6BFE" stroke-opacity="0.7" stroke-width="1.5"/>
     <text x="24" y="38" fill="#7AAAFF" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="18" font-weight="600">02 · CORDIS HOST PLUGIN</text>
@@ -69,20 +65,16 @@
     <text x="200" y="218" fill="#A2A4A6" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', sans-serif" font-size="18">三窗口实时换算</text>
   </g>
 
-  <!-- Connectors 2 -> 3 -->
   <path d="M 798 182 L 858 182" stroke="#4ED17E" stroke-width="2.5" marker-end="url(#arrow-green)"/>
   <path d="M 798 308 L 858 308" stroke="#F7AD31" stroke-width="2.5" stroke-dasharray="6 4" marker-end="url(#arrow-amber)"/>
 
-  <!-- Column 3: Upstream Gateways -->
   <g transform="translate(866 112)">
-    <!-- Go Route -->
     <rect width="286" height="122" rx="16" fill="#18181B" stroke="#4ED17E" stroke-opacity="0.7" stroke-width="1.5"/>
     <circle cx="28" cy="34" r="6" fill="#4ED17E"/>
     <text x="44" y="40" fill="#F5F5F5" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', sans-serif" font-size="22" font-weight="700">OpenCode Go 网关</text>
     <text x="24" y="74" fill="#A2A4A6" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', sans-serif" font-size="18">动态 /models · 三档实时额度</text>
     <text x="24" y="100" fill="#A2A4A6" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', sans-serif" font-size="18">Console 每日 CSV 看板</text>
 
-    <!-- Free Route -->
     <rect y="138" width="286" height="122" rx="16" fill="#18181B" stroke="#F7AD31" stroke-opacity="0.65" stroke-width="1.5"/>
     <circle cx="28" cy="172" r="6" fill="#F7AD31"/>
     <text x="44" y="178" fill="#F5F5F5" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', sans-serif" font-size="22" font-weight="700">Free 通道 (opt-in)</text>

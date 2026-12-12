@@ -7,37 +7,29 @@ export interface MockGateway {
   paths: string[]
   headers: IncomingMessage['headers'][]
   bodies: unknown[]
-  /** How many times `GET /models` was answered. */
   modelListings: number
   setModelListing: (status: number, body: unknown) => void
   pushCompletions: (script: CompletionsScript) => void
   close: () => Promise<void>
 }
 
-/** One scripted chat-completions behavior. */
 export interface CompletionsScript {
   status?: number
   events?: string[]
-  /** Anthropic requires named SSE events as well as each JSON event's type. */
   namedEvents?: boolean
   body?: string
   headers?: Record<string, string>
-  /** Milliseconds between SSE events; exceeding the idle timeout fails the stream. */
   delayMs?: number
-  /** Write the events and leave the response open, until the caller aborts. */
   hangOpen?: boolean
-  /** Observe whether the consumer releases a logically finished stream. */
   onClose?: () => void
 }
 
 const servers: Server[] = []
 
-/** Close every gateway opened since the last call; run from each spec's afterEach. */
 export async function closeMockGateways(): Promise<void> {
   await Promise.all(servers.splice(0).map(server => new Promise(resolve => { server.closeAllConnections(); server.close(resolve) })))
 }
 
-/** A minimal complete text generation in pi-ai's chat-completions shape. */
 export const textEvents = [
   '{"choices":[{"delta":{"role":"assistant","content":""},"index":0,"finish_reason":null}]}',
   '{"choices":[{"delta":{"content":"hello"},"index":0,"finish_reason":null}]}',
@@ -45,17 +37,12 @@ export const textEvents = [
   '[DONE]',
 ]
 
-/** A Google stream includes thinking, visible text, a finish reason and usage. */
 export const googleTextEvents = [
   { candidates: [{ content: { role: 'model', parts: [{ text: 'thought', thought: true }] } }] },
   { candidates: [{ content: { role: 'model', parts: [{ text: 'hello' }] }, finishReason: 'STOP' }],
     usageMetadata: { promptTokenCount: 3, candidatesTokenCount: 1, thoughtsTokenCount: 1, totalTokenCount: 5 } },
 ].map(event => JSON.stringify(event))
 
-/**
- * OpenCode Go gateway stand-in: `GET /models` answers the configured listing,
- * `POST /chat/completions` replays scripted SSE behaviors in order.
- */
 export async function mockGateway(modelListing: {
   status: number
   body: unknown
@@ -140,7 +127,6 @@ export async function mockGateway(modelListing: {
       completions.push(script)
     },
     close: () => new Promise<void>((resolve) => {
-      // Hanging abort-test responses keep the server alive unless destroyed.
       for (const response of openResponses) response.destroy()
       server.close(() => {
         resolve()
@@ -149,12 +135,10 @@ export async function mockGateway(modelListing: {
   }
 }
 
-/** The small shared chat fixture used by request tests. */
 export function fullLiveListing(): string[] {
   return ['deepseek-v4-pro', 'deepseek-v4.1-flash', 'kimi-k3', 'minimax-m3']
 }
 
-/** Full gateway declarations, including arbitrary models absent from the shared fixture. */
 export function listingBody(ids: readonly string[]): unknown {
   const fixtures = fixtureModels()
   return modelsDocument(Object.fromEntries(ids.map(id => [id, fixtures[id] ?? modelEntry({ name: id })])))

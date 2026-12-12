@@ -1,14 +1,14 @@
 {
+  "include": ["src/**/*"],
   "compilerOptions": {
     "target": "ES2024",
     "module": "NodeNext",
     "moduleResolution": "NodeNext",
     "strict": true,
+    "noUnusedLocals": true,
+    "noUnusedParameters": true,
     "skipLibCheck": true,
-    "rootDir": "src",
-    "outDir": "lib/types",
-    "declaration": true,
-    "emitDeclarationOnly": true,
+    "noEmit": true,
     "allowImportingTsExtensions": true,
     "jsx": "react-jsx",
     "types": [
@@ -18,7 +18,6 @@
       "ES2024",
       "DOM",
       "DOM.Iterable"
-    ],
-    "newLine": "lf"
+    ]
   }
 }

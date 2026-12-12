@@ -1,4 +1,3 @@
-/** About tab: build facts, the project links and the diagnostics a bug report needs. */
 import css from './AboutPage.module.css'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { Button, Tag } from '@deepseek-ai/dsh-client-ui-primitives'
@@ -8,10 +7,8 @@ import { formatDateTime } from '../presentation.ts'
 import type { PageViewProps } from './types.ts'
 
 const REPO_URL = 'https://github.com/Duskriver/dsh-opencode-go'
-const DOCS_URL = 'https://github.com/Duskriver/dsh-opencode-go/blob/main/docs/advanced.md'
-const CHANGELOG_URL = 'https://github.com/Duskriver/dsh-opencode-go/blob/main/CHANGELOG.md'
+const RELEASES_URL = `${REPO_URL}/releases`
 
-/** Redact endpoint URLs to protocol + host (never paths, queries, or credentials). */
 function redactEndpoint(raw: string): string {
   const trimmed = raw.trim()
   if (!trimmed) return 'default'
@@ -23,7 +20,6 @@ function redactEndpoint(raw: string): string {
   }
 }
 
-/** Redact proxy URLs to scheme only so credentials and local ports never leak. */
 function redactProxy(raw: string): string {
   const trimmed = raw.trim()
   if (!trimmed) return 'none'
@@ -34,7 +30,6 @@ function redactProxy(raw: string): string {
   }
 }
 
-/** Build a safe, credential-free Markdown diagnostics block for issue reports. */
 export function buildDiagnosticsMarkdown(
   state: PageViewProps['state'],
   historyAvailable: boolean,
@@ -72,9 +67,7 @@ async function copyText(text: string): Promise<boolean> {
       await navigator.clipboard.writeText(text)
       return true
     }
-  } catch {
-    // Fall back to execCommand when clipboard permission is denied.
-  }
+  } catch {}
   if (typeof document === 'undefined') return false
   const textarea = document.createElement('textarea')
   textarea.value = text
@@ -94,7 +87,6 @@ async function copyText(text: string): Promise<boolean> {
   return copied
 }
 
-/** One definition row of the about tables. */
 function InfoRow({ label, value, mono = false }: { label: string; value: ReactNode; mono?: boolean }): ReactNode {
   return <div className={css.row}>
     <dt className={css.rowLabel}>{label}</dt>
@@ -102,7 +94,6 @@ function InfoRow({ label, value, mono = false }: { label: string; value: ReactNo
   </div>
 }
 
-/** Availability tag shared by the diagnostics rows. */
 function StateTag({ available, t, on = 'aboutOk', off = 'aboutOff' }: {
   available: boolean
   t: PageViewProps['actions']['t']
@@ -112,14 +103,9 @@ function StateTag({ available, t, on = 'aboutOk', off = 'aboutOff' }: {
   return <Tag tone={available ? 'success' : 'quiet'}>{t(available ? on : off)}</Tag>
 }
 
-/**
- * Render the About tab: the build facts with their links, then the live
- * diagnostics with a credential-free Markdown summary copy action.
- * @param props - the snapshot, the business face and the locale.
- * @returns the two information cards.
- */
 export function AboutPage({ state, actions, locale }: PageViewProps): ReactNode {
   const t = actions.t
+  const readme = locale?.startsWith('zh') ? 'README.md' : 'README.en.md'
   const [copyState, setCopyState] = useState<'idle' | 'copied' | 'failed'>('idle')
   const copyTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
   useEffect(() => () => { if (copyTimer.current !== undefined) clearTimeout(copyTimer.current) }, [])
@@ -156,11 +142,11 @@ export function AboutPage({ state, actions, locale }: PageViewProps): ReactNode 
         <a className={css.link} href={REPO_URL} target="_blank" rel="noopener noreferrer">
           {t('aboutRepo')}<span aria-hidden="true">↗</span>
         </a>
-        <a className={css.link} href={DOCS_URL} target="_blank" rel="noopener noreferrer">
+        <a className={css.link} href={`${REPO_URL}/blob/main/${readme}`} target="_blank" rel="noopener noreferrer">
           {t('aboutDocs')}<span aria-hidden="true">↗</span>
         </a>
-        <a className={css.link} href={CHANGELOG_URL} target="_blank" rel="noopener noreferrer">
-          {t('aboutChangelog')}<span aria-hidden="true">↗</span>
+        <a className={css.link} href={RELEASES_URL} target="_blank" rel="noopener noreferrer">
+          {t('aboutReleases')}<span aria-hidden="true">↗</span>
         </a>
       </div>
     </section>

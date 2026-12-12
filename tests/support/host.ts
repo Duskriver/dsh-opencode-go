@@ -4,11 +4,11 @@ import Registry from '@deepseek-ai/dsh-typert-registry'
 import Gateway, { type InvokeRemoteRequest } from '@deepseek-ai/dsh-api-gateway'
 import type { PeerScope } from '@deepseek-ai/dsh-typert-protocol'
 import { createUserMessage, type GenerateOptions, type StreamChunk } from '@deepseek-ai/dsh-llm'
-import { PlainConfig, validateGoConfig, type OpencodeGoConfig } from '../../src/config.ts'
-import { GoAccountManager, type AccountSettingsWriter } from '../../src/accounts.ts'
-import { GoAccountHealth } from '../../src/go-account-health.ts'
+import { PlainConfig, validateGoConfig, type OpencodeGoConfig } from '../../src/host/config.ts'
+import { GoAccountManager, type AccountSettingsWriter } from '../../src/host/accounts/index.ts'
+import { GoAccountHealth } from '../../src/host/accounts/health.ts'
 import { registerGoRemotes } from '../../src/index.ts'
-import { PROVIDER_ID } from '../../src/contracts.ts'
+import { PROVIDER_ID } from '../../src/shared/contracts.ts'
 
 const contexts = new Set<Context>()
 const owners = new WeakMap<Context, PeerScope>()
@@ -41,7 +41,6 @@ export async function drain(stream: AsyncIterable<StreamChunk>): Promise<StreamC
   return result
 }
 
-/** Real registry/gateway, with an explicit local-owner Peer and no network carrier. */
 export async function mountRemotes(ctx: Context, register = true): Promise<void> {
   ctx.provide('remoteAccess', { decide: () => ({ kind: 'deny', reason: 'test-owner-only' }) } as never)
   await ctx.plugin(Registry)
@@ -60,7 +59,6 @@ export function invokeRemote(ctx: Context, request: Omit<InvokeRemoteRequest, 'p
   return ctx.typertGateway.invoke({ ...request, peer })
 }
 
-/** Credential storage and one revision-guarded profile document; no recovery journal. */
 export function accountHarness(initial: Partial<OpencodeGoConfig> = { accounts: [] }) {
   let config = PlainConfig(initial), revision = 0
   const secrets = new Map<string, string>()

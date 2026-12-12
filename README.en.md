@@ -1,21 +1,21 @@
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/logo-dark.png">
-    <img src="docs/assets/logo-light.png" alt="DSH-OCGO" width="480">
+    <source media="(prefers-color-scheme: dark)" srcset="assets/readme/logo-dark.png">
+    <img src="assets/readme/logo-light.png" alt="DSH-OCGO" width="480">
   </picture>
 </p>
 
 <h1 align="center">dsh-opencode-go</h1>
 
 <p align="center">
-  <a href="README.md">简体中文</a> · <a href="#-highlights">Highlights</a> · <a href="#-quick-start">Quick Start</a> · <a href="#-sidebar-console-7-sub-pages">Console</a> · <a href="#️-architecture--verification">Architecture</a> · <a href="#-faq">FAQ</a> · <a href="docs/advanced.en.md">Advanced Guide</a> · <a href="docs/development.md">Development</a>
+  <a href="README.md">简体中文</a> · <a href="#-highlights">Highlights</a> · <a href="#-quick-start">Quick Start</a> · <a href="#-sidebar-console-7-sub-pages">Console</a> · <a href="#️-architecture--verification">Architecture</a> · <a href="#-faq">FAQ</a>
 </p>
 
 **OpenCode Go provider, live quota visibility, smart request-budget estimation, and multi-account failover** for [DeepSeek Harness (DSH)](https://github.com/deepseek-ai/deepseek-harness). Built on Cordis, this plugin delivers full protocol conversion alongside an **in-conversation quota pill, pre-output account failover, session-level prompt-cache affinity, an official workspace history dashboard**, and an **all-in-one sidebar console**.
 
 > Supports Chinese and English, following DSH's interface language. The screenshots below show the default **DSH Native (Dark)** theme in Chinese (real redacted DSH Desktop captures alongside real plugin component views with sample data); you can switch to **OpenCode Go Classic** at any time under **Appearance**, and both themes follow the Host's light/dark scheme.
 
-![DSH Desktop overview: sidebar OpenCode Go entry, bottom-left sidebar quota card, and concentric dual-ring composer usage pill](docs/assets/dsh-desktop-overview.png)
+![DSH Desktop overview: sidebar OpenCode Go entry, bottom-left sidebar quota card, and concentric dual-ring composer usage pill](assets/readme/dsh-desktop-overview.png)
 
 ---
 
@@ -33,7 +33,7 @@
 
 ## 🚀 Quick Start
 
-Requires DSH `0.2.1-rc.5` or later. See [development](docs/development.md) for the validation workflow.
+Requires DSH `0.2.1-rc.5` or later.
 
 ### 1. Install the plugin
 
@@ -43,22 +43,19 @@ Requires DSH `0.2.1-rc.5` or later. See [development](docs/development.md) for t
 
 1. **Download the `.tgz` package**: Download [`dsh-opencode-go-0.6.2.tgz`](dsh-opencode-go-0.6.2.tgz) ([direct raw link](https://github.com/Duskriver/dsh-opencode-go/raw/main/dsh-opencode-go-0.6.2.tgz)) to a space-free local folder (e.g. `~/Downloads/dsh-opencode-go-0.6.2.tgz`). If you cloned this repo, the tarball is already in the root directory.
 2. **Install via DSH / DS Bot UI**: Go to **Plugins → Add plugin** (remove any older `dsh-opencode-go` entry first — your saved keys and settings are preserved), paste the full local path to the `.tgz` file, click **Install → Enable now**, and **fully restart** the desktop app or `dsh web`.
-3. **Or install via CLI**:
+3. To **install via CLI**, run the command for your Web or Headless profile with the local tarball path.
    ```sh
-   # Web profile (replace with your local .tgz path)
    dsh plugin --profile web add ./dsh-opencode-go-0.6.2.tgz
 
-   # Headless profile
    dsh plugin --profile headless add ./dsh-opencode-go-0.6.2.tgz
    ```
-   *See the [advanced guide](docs/advanced.en.md#manual-installation-and-offline-updates-tgz) for troubleshooting `ERR_PNPM_MISSING_TARBALL_INTEGRITY` and offline updates.*
 
 #### Option B: Install from npm (when npm has synced the latest release)
 
 1. Open **Plugins → Add plugin**, enter `dsh-opencode-go`, and click **Install → Enable now**.
 2. Or run `dsh plugin --profile web add dsh-opencode-go` and restart `dsh web`.
 
-![Install the plugin in DSH](docs/assets/install-via-dsh.gif)
+![Install the plugin in DSH](assets/readme/install-via-dsh.gif)
 
 ### 2. First-time setup
 
@@ -94,10 +91,10 @@ Install 0.6.2: download [`dsh-opencode-go-0.6.2.tgz`](dsh-opencode-go-0.6.2.tgz)
 Enabling **Settings → OpenCode Go → Overview → Sidebar entry** (`sidebarEntry`, off by default) registers a hand-drawn `go` stone entry after the plugin market in DSH's sidebar (the Settings nav row uses the same mark). Clicking it opens a full-page console in the main area:
 
 <p align="center">
-  <img src="docs/assets/dsh-sidebar-entry.png" alt="OpenCode Go hand-drawn go entry in the DSH sidebar" width="240">
+  <img src="assets/readme/dsh-sidebar-entry.png" alt="OpenCode Go hand-drawn go entry in the DSH sidebar" width="240">
 </p>
 
-![OpenCode Go sidebar console Overview page with sample data](docs/assets/console-overview.png)
+![OpenCode Go sidebar console Overview page with sample data](assets/readme/console-overview.png)
 
 | Tab | What it covers |
 | :--- | :--- |
@@ -122,10 +119,10 @@ OpenCode Go shares **percentage-based quotas across three windows** (5-hour, wee
 3. **Live remaining calls in the composer Usage Pill popover**: Computes `~N calls left` (or `0 calls left`) for the **active Go model** based on the tightest bottleneck window and any active UTC time-of-day multiplier (showing a `Peak` or `Off-peak` badge with multiplier details on hover).
 
 <p align="center">
-  <img src="docs/assets/usage-pill-popover.png" alt="Expanded composer usage pill popover showing three quota windows and live remaining call estimation for the active model" width="480">
+  <img src="assets/readme/usage-pill-popover.png" alt="Expanded composer usage pill popover showing three quota windows and live remaining call estimation for the active model" width="480">
 </p>
 
-![Models page: Go/Free channels, batch toggles, full-capacity request estimates, and gateway pricing details](docs/assets/model-settings.png)
+![Models page: Go/Free channels, batch toggles, full-capacity request estimates, and gateway pricing details](assets/readme/model-settings.png)
 
 > Actual call counts vary with conversation length and prompt-cache hit rates; treat estimates as practical planning guidance.
 
@@ -135,7 +132,7 @@ OpenCode Go shares **percentage-based quotas across three windows** (5-hour, wee
 
 Open **Appearance** (in the console or Settings — all changes apply immediately):
 
-![Appearance settings: Native/Classic live theme previews, 5 input quota pill styles, and border toggle](docs/assets/appearance-settings.png)
+![Appearance settings: Native/Classic live theme previews, 5 input quota pill styles, and border toggle](assets/readme/appearance-settings.png)
 
 - **5 input quota styles + independent border toggle**: Choose from **Badge (default)**, **Concentric rings**, **Level fill**, **Dual mini-bars**, and **Minimal rings** with live previews, and combine any style with **Show border** (framed pill fill vs. borderless transparent look).
 - **Display modes & smart polling**: **Auto** (default) shows the pill only for **DSH OpenCode Go** models; **Always** keeps it visible with other providers; **Off** hides it and stops polling. Polls quietly every minute while visible, pauses when hidden, and refreshes immediately on return. Click the account chip in the popover to switch accounts in place.
@@ -148,7 +145,7 @@ Open **Appearance** (in the console or Settings — all changes apply immediatel
 
 Manage up to 20 accounts in **Settings → OpenCode Go → Overview → Accounts** on the web, or in the sidebar console's **Accounts** tab.
 
-![Accounts page: drag reordering, subscription plans, expanded Bento quota tiles, and automatic fallback](docs/assets/accounts.png)
+![Accounts page: drag reordering, subscription plans, expanded Bento quota tiles, and automatic fallback](assets/readme/accounts.png)
 
 - **Assign accounts to new subagents.** Configure at least two accounts with different API keys, choose the participating accounts inside the **Assign accounts to subagents** card (turning the switch on with none selected auto-selects all eligible accounts, and a one-click select-eligible button is also available), and enable **Assign accounts to subagents** (off by default). Each new local subagent without an account gets an available participant on its first Go call, rotating in drag order. **Exclude the default account from subagent assignment** reserves the default for parent conversations and remembers its participation choice. Entries with the same API key count as one unit of capacity.
 - **Keep the conversation's main account.** Parent conversations use the default or their manually selected account, and existing bindings take precedence. Sessions restored after a restart use ordinary routing. If the pool loses eligibility, assignment pauses and remembers the switch setting. Configure the feature from the web settings in this release.
@@ -161,10 +158,10 @@ Manage up to 20 accounts in **Settings → OpenCode Go → Overview → Accounts
 
 Open the **Usage** tab in the sidebar console for the full-page view (or click **Usage history** in the composer pill to open the built-in dialog when the sidebar entry is off or unsupported):
 
-![Full-page official workspace history dashboard with KPIs, daily stacked chart, and model breakdown (sample data)](docs/assets/console-usage.png)
+![Full-page official workspace history dashboard with KPIs, daily stacked chart, and model breakdown (sample data)](assets/readme/console-usage.png)
 
 - **Single official CSV source**: Requests, input/output/cache tokens, official usage amount (summed directly from `cost_micro_cents`, where `1 USD = 100,000,000` units — not an extra Go charge), daily charts, and model tables all come from OpenCode Console's daily UTC CSV across **Today / 7 / 30 / 90 days**, with one-click **Export CSV**.
-- **Independent viewing & privacy-first**: Defaults to the active inference account and covers all clients in that key's workspace; switching the viewed account updates the three quota bars without changing your conversation account. Fetches on demand (30-second Host cache, no background polling); keys never leave the Host, and regular reports send only aggregate figures and `provider / model / day` to the browser. See [usage analytics notes](docs/usage-analytics.en.md).
+- **Independent viewing & privacy-first**: Defaults to the active inference account and covers all clients in that key's workspace; switching the viewed account updates the three quota bars without changing your conversation account. Fetches on demand (30-second Host cache, no background polling); keys never leave the Host, and regular reports send only aggregate figures and `provider / model / day` to the browser.
 
 ---
 
@@ -196,7 +193,7 @@ Under **Models**, manage **OpenCode Go** and **Free** catalogs separately:
 
 Open **Advanced** to tune connection, timeout, and image parameters (click **Save** in the bottom bar to apply):
 
-![Advanced settings: connection and proxy, cache and timeouts, image handling, and reset](docs/assets/advanced-settings.png)
+![Advanced settings: connection and proxy, cache and timeouts, image handling, and reset](assets/readme/advanced-settings.png)
 
 - **Connection & Proxy**: Configure `baseURL`, `freeBaseURL`, and **HTTP / HTTPS / SOCKS5** proxies (`socks5://127.0.0.1:7890`), applied to conversations, usage polling, history analytics, and catalog discovery.
 - **Cache & Timeouts**: Tune catalog refresh interval, `streamIdleTimeoutMs`, `requestPreparationTimeoutMs`, and `requestTimeoutMs`.
@@ -212,17 +209,20 @@ Open **Advanced** to tune connection, timeout, and image parameters (click **Sav
   <img src="./assets/readme/en/architecture.svg" width="100%" alt="dsh-opencode-go dual-route protocol and pre-output failover architecture">
 </p>
 
-Source modules are organized by domain, communicating between Host and browser via DSH Typert RPC:
+The host and browser communicate through DSH Typert RPC using the interfaces in `src/shared/`.
 
-| Domain | Modules |
+| Source path | Responsibility |
 | :--- | :--- |
-| Plugin composition, settings & contracts | `index.ts`, `config.ts`, `contracts.ts` |
-| Inference, catalog, pricing & quota estimation | `adapter.ts`, `catalog.ts`, `pricing.ts`, `quota-estimate.ts`, `conversion.ts`, `google.ts`, `sdk-types.ts` |
-| Accounts, live quota, CSV analytics & transport | `accounts.ts`, `analytics.ts`, `transport.ts` |
-| Opt-in Free channel & Bun HTTP worker | `free-channel.ts`, `free-runtime.ts`, `free-transport.ts`, `free-http-worker.ts`, `free-policy.ts`, `free-protocol.ts`, `free-socks-tunnel.ts` |
-| Client registration, state & host slots | `client/index.ts`, `client/controller.ts`, `client/host-slots.ts`, `client/settings-nav-icon.tsx`, `client/pages/nav.ts` |
-| Sidebar console (7 sub-pages) | `client/pages/Page.tsx`, `OverviewPage.tsx`, `UsagePage.tsx`, `AccountsPage.tsx`, `ModelsPage.tsx`, `AppearancePage.tsx`, `AdvancedPage.tsx`, `AboutPage.tsx`, `types.ts`, `client/GoMark.tsx`, `client/build-info.ts` |
-| Settings, quota pills, dashboard & themes | `client/Section.tsx`, `client/UsagePill.tsx`, `client/AnalyticsDialog.tsx`, `client/presentation.ts` |
+| `src/index.ts` | Host plugin entry, service registration and configuration updates |
+| `src/host/accounts/` | Credentials, live quota, cooldowns and subagent routing |
+| `src/host/llm/` | Model discovery, request dispatch, message and stream conversion |
+| `src/host/free/` | Free channel, backoff, Bun HTTP worker and SOCKS relay |
+| `src/host/dsh-go/` | Native DSH Go console and usage panels |
+| `src/host/config.ts`, `analytics.ts`, `transport.ts` | Settings, historical usage and network transport |
+| `src/shared/` | RPC contracts, shared types, pricing, quota estimates and model badges |
+| `src/client/index.ts`, `presentation.ts` | Browser registration, localized copy, themes and formatting |
+| `src/client/pages/`, `settings/` | Console pages, settings components, state and navigation |
+| `src/client/models/`, `usage/` | Model catalog and labels, quota pill, sidebar and dashboard |
 
 The `x-opencode-session` header carries a stable form of the conversation ID for gateway prompt-cache affinity (printable ASCII IDs pass through verbatim; non-printable or reserved-prefix IDs are hashed with `sha256 + base64url`, containing no message content).
 
@@ -232,13 +232,14 @@ Development requires Node.js `^22.19.0 || >=24.0.0`, pinning DSH `0.2.1-rc.5` an
 npm ci
 npm test
 npm run typecheck
+npm run compile
 npm run check:dist
 npm run pack:release
 npm run check:pack
 npm run verify
 ```
 
-Per repository policy, every change touching packed files updates the single tracked root tarball (`dsh-opencode-go-<version>.tgz`) via `npm run pack:release`, and `npm run check:pack` verifies byte-for-byte parity in CI. See [development](docs/development.md) for installed-consumer and Headless checks.
+Run `npm run compile` after changing the source to refresh `lib/`. Run `npm run pack:release` after changing any packaged file to update the tracked tarball. The `check:pack` command compares the archive with the workspace byte for byte.
 
 ---
 
@@ -247,7 +248,7 @@ Per repository policy, every change touching packed files updates the single tra
 <details>
 <summary><strong>Q: Why does installing by package name still give an older version (e.g. 0.4.0) or a collapsed settings panel in DS Bot?</strong></summary>
 
-The npm registry may lag behind the repository. Download [`dsh-opencode-go-0.6.2.tgz`](dsh-opencode-go-0.6.2.tgz) locally, remove the older `dsh-opencode-go` entry (saved keys and settings remain intact), install from the local `.tgz` path, and fully restart DS Bot / DSH. See [manual installation and offline updates](docs/advanced.en.md#manual-installation-and-offline-updates-tgz).
+The npm registry may lag behind the repository. Download [`dsh-opencode-go-0.6.2.tgz`](dsh-opencode-go-0.6.2.tgz) locally, remove the older `dsh-opencode-go` entry (saved keys and settings remain intact), install from the local `.tgz` path, and fully restart DS Bot / DSH.
 </details>
 
 <details>
@@ -301,25 +302,23 @@ dsh plugin --profile web add /path/to/dsh-opencode-go-0.6.2.tgz
 
 ### Online update & uninstall
 
+The first command updates the plugin and the second removes it. For the Headless profile, replace `web` with `headless`.
+
 ```sh
-# Update from npm (replace web with headless for Headless profile)
 dsh plugin --profile web update dsh-opencode-go --latest
 
-# Uninstall
 dsh plugin --profile web remove dsh-opencode-go
 ```
 
 ---
 
-## 📚 More Documentation
+## 📚 Project links
 
-- 📖 [Advanced guide (Headless, proxies, offline install, and diagnostics)](docs/advanced.en.md)
-- 📊 [Usage analytics (official source, accounting, and privacy)](docs/usage-analytics.en.md)
-- 🛠️ [Development and testing](docs/development.md)
-- 🧪 [Verification notes](docs/verification.md)
-- 📋 [Changelog](CHANGELOG.md)
+- 📦 [Releases](https://github.com/Duskriver/dsh-opencode-go/releases)
 - 🐛 [Issues and suggestions](https://github.com/Duskriver/dsh-opencode-go/issues)
 - 📄 [MIT license](LICENSE)
+
+The adapter, settings UI and message conversion code derive from DeepSeek Harness. The GitHub icon comes from Simple Icons (CC0 1.0). See the [third-party licenses](lib/vendor-licenses.txt) for bundled dependencies and attribution.
 
 ---
 

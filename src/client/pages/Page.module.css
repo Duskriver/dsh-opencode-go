@@ -1,8 +1,3 @@
-/* Page shell: a host-framed scroll column, the page head, the tab strip and the
-   sticky save bar. Colours, radii and fonts come from the --go-* variables that
-   themeStyle() writes on the root, so Native follows the Host while Classic keeps
-   the plugin palette. */
-
 .root {
   display: flex;
   flex-direction: column;
@@ -19,8 +14,6 @@
   -moz-osx-font-smoothing: auto;
 }
 
-/* The host hands the page a bare flex column, so this element is the scrollport:
-   the page scrolls inside the panel without the sidebar moving with it. */
 .scroller {
   flex: 1;
   min-height: 0;
@@ -51,18 +44,12 @@
   }
 }
 
-/* 980px is the Host's own settings-page measure. The box stays 1028px wide with
-   a fixed 24px gutter so the text column is centred by `margin: auto`; the old
-   percentage padding subtracted the measure a second time and shrank the column
-   as the panel grew. */
 .page {
   box-sizing: border-box;
   width: 100%;
   max-width: 1028px;
   margin: 0 auto;
   padding: 0 24px;
-  /* The console is also hosted in split panes, so every layout breakpoint below
-     answers to this column's inline size rather than the window. */
   container-type: inline-size;
 }
 
@@ -74,8 +61,6 @@
   margin-bottom: 16px;
 }
 
-/* Every console tab mounts under this column, so controls that fall back to the
-   browser font (the Classic theme in particular) inherit the plugin face here. */
 .page button, .page input, .page select, .page textarea { font-family: var(--go-font); }
 
 .headLead { display: flex; align-items: center; gap: 12px; min-width: 0; }
@@ -108,8 +93,6 @@
 
 .headActions { display: flex; align-items: center; gap: 8px; flex: none; padding-top: 4px; }
 
-/* The chip names the switch's state; it is a status readout, not a control, so
-   it carries no border or surface that would read as a pressable toggle. */
 .statusChip {
   display: inline-flex;
   align-items: center;
@@ -181,8 +164,6 @@
 
 .tab[aria-selected='true'] { color: var(--go-text); font-weight: 600; }
 
-/* The 2px rule is the selected marker: it sits on the strip's own hairline so the
-   strip does not grow a second border under the chosen tab. */
 .tab[aria-selected='true']::after {
   content: '';
   position: absolute;
@@ -223,8 +204,6 @@
 .crashTitle { margin: 0; font-size: var(--go-fs-md); line-height: 1.5; font-weight: 600; color: var(--go-text); }
 .crashHint { margin: 0 0 4px; color: var(--go-muted); font-size: var(--go-fs-xs); line-height: 1.6; }
 
-/* The staged draft belongs to the whole page, not to the tab that made it, so the
-   bar stays pinned to the scrollport while any tab's edits are unsaved. */
 .saveBar {
   position: sticky;
   bottom: 0;

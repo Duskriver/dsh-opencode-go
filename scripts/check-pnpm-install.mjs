@@ -1,4 +1,3 @@
-/** Install the packed plugin with the pnpm generation and strict build policy from issue #87. */
 import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
 import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
@@ -39,8 +38,6 @@ try {
   await writeFile(userConfig, '')
   await writeFile(join(consumer, 'package.json'), JSON.stringify({ name: 'dsh-opencode-go-pnpm-check', private: true }))
 
-  // Isolate user/global approvals. strict-dep-builds turns every ignored Bun
-  // postinstall into the same nonzero installation failure reported in #87.
   const env = { ...process.env, XDG_CONFIG_HOME: config, NPM_CONFIG_USERCONFIG: userConfig }
   await run(npm, [
     'exec', '--yes', '--package=pnpm@11.28.5', '--', 'pnpm', 'add',

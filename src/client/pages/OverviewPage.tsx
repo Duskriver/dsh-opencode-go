@@ -1,40 +1,28 @@
-/** Overview tab: live KPIs, current account with inline switcher, cold-start guide and interactive 7-day chart. */
 import css from './OverviewPage.module.css'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { Button, Switch } from '@deepseek-ai/dsh-client-ui-primitives'
-import { isModelEnabled, type AnalyticsReport, type GoUsage } from '../../contracts.ts'
-import { historyMoney, historyNumber } from '../AnalyticsDialog.tsx'
+import { isModelEnabled, type AnalyticsReport, type GoUsage } from '../../shared/contracts.ts'
+import { historyMoney, historyNumber } from '../usage/AnalyticsDialog.tsx'
 import { formatDateTime, type en } from '../presentation.ts'
-import { HintMark } from '../Section.tsx'
-import { subagentPoolBlocker, subagentPoolCooling, subagentPoolProblem } from '../controller.ts'
+import { HintMark } from '../settings/Section.tsx'
+import { subagentPoolBlocker, subagentPoolCooling, subagentPoolProblem } from '../settings/controller.ts'
 import type { PageTranslate, PageViewProps } from './types.ts'
 
-/** The three quota windows, in the order the gateway reports them. */
 const WINDOWS = ['rolling', 'weekly', 'monthly'] as const
 
-/** Copy key of each window's label. */
 const WINDOW_COPY = {
   rolling: 'usage_rolling', weekly: 'usage_weekly', monthly: 'usage_monthly',
 } as const satisfies Record<typeof WINDOWS[number], keyof typeof en>
 
-/** Percent of a whole on the dashboard's own scale: three decimals before display. */
 function percentOf(part: bigint, total: bigint): number {
   return total === 0n ? 0 : Number(part * 100_000n / total) / 1000
 }
 
-/** The bar reading: amber from 80%, red once the window is spent. */
 function quotaLevel(window: GoUsage['rolling']): 'ok' | 'high' | 'limited' {
   if (window.status === 'rate-limited' || window.percent >= 100) return 'limited'
   return window.percent >= 80 ? 'high' : 'ok'
 }
 
-/**
- * The rolling window's reset as a countdown. The settings section keeps its own
- * copy of this helper private; the overview states the one number beside each bar.
- * @param resetsAt - ISO timestamp the gateway reported.
- * @param t - page translator.
- * @returns the countdown text.
- */
 function resetText(resetsAt: string, t: PageTranslate): string {
   const remaining = Date.parse(resetsAt) - Date.now()
   if (!Number.isFinite(remaining)) return t('usageResetUnknown')
@@ -46,12 +34,10 @@ function resetText(resetsAt: string, t: PageTranslate): string {
   return t('usageResetDays', { days: Math.round(hours / 24) })
 }
 
-/** UTC calendar day, the granularity the official summaries are reported at. */
 function dayText(day: string, locale?: string): string {
   return formatDateTime(day + 'T00:00:00Z', locale, { month: 'short', day: 'numeric', timeZone: 'UTC' })
 }
 
-/** One KPI card: label, the big number and its one-line context. */
 function Kpi({ label, value, foot, title }: {
   label: string
   value: ReactNode
@@ -65,11 +51,6 @@ function Kpi({ label, value, foot, title }: {
   </div>
 }
 
-/**
- * Render the Overview tab.
- * @param props - the snapshot, the business face, the locale and the tab switcher.
- * @returns the KPI row, current-account / cold-start card, provider & workspace stack and interactive 7-day chart.
- */
 export function OverviewPage({ state, actions, locale, go }: PageViewProps): ReactNode {
   const t = actions.t
   const readAnalytics = actions.readers?.readAnalytics
@@ -85,16 +66,11 @@ export function OverviewPage({ state, actions, locale, go }: PageViewProps): Rea
   const [quotaRevision, setQuotaRevision] = useState(0)
   const [hoveredDay, setHoveredDay] = useState<string | null>(null)
   const [pinnedDay, setPinnedDay] = useState<string | null>(null)
-  // The injected face is rebuilt on some host events (a locale change, for one),
-  // so the readers travel through a ref and only the identity of the data being
-  // read may restart these requests.
   const readers = useRef({ readAnalytics, readUsage })
   readers.current = { readAnalytics, readUsage }
   useEffect(() => {
     const read = readers.current.readAnalytics
     if (read === undefined || !accountRef) {
-      // Nothing to read: a host without the analytics remote, or no account yet.
-      // Clear the cards instead of leaving another account's report on screen.
       setReport(null)
       setReportFailed(false)
       setReportLoading(false)
@@ -111,7 +87,6 @@ export function OverviewPage({ state, actions, locale, go }: PageViewProps): Rea
     setPinnedDay(null)
     void read({ accountRef, range: '7d' }, controller.signal).then(next => {
       if (stopped) return
-      // A report naming another identity cannot describe this card.
       if (next.accountRef !== accountRef || next.period !== '7d') throw new Error('History identity mismatch')
       setReport(next)
     }).catch(() => {
@@ -136,8 +111,6 @@ export function OverviewPage({ state, actions, locale, go }: PageViewProps): Rea
   }, [accountRef, usageReady, quotaRevision])
   const loadAccounts = useRef(actions.loadAccounts)
   loadAccounts.current = actions.loadAccounts
-  // The overview is the landing tab, so it seeds the account rows the other tabs
-  // reuse instead of leaving them empty until the accounts tab is opened.
   useEffect(() => { loadAccounts.current() }, [])
   const accounts = state.accounts.entries
   const active = accounts.find(entry => entry.apiKeyEnv === accountRef)
@@ -156,9 +129,6 @@ export function OverviewPage({ state, actions, locale, go }: PageViewProps): Rea
   const poolProblem = subagentPoolProblem(state.accounts, state.writable)
   const poolPaused = state.accounts.autoAssignSubagents && state.accounts.subagentPool?.ready === false
   const poolCooling = subagentPoolCooling(state.accounts)
-  // Prefer whichever reading (the refreshed account row or the direct active-quota
-  // read) is newer, so clicking "Refresh quota" always updates the bars as well as
-  // the timestamp.
   const activeUpdatedAt = active?.updatedAt ?? 0
   const usage = active?.usage && (!quota || activeUpdatedAt >= quota.updatedAt)
     ? active.usage
@@ -170,9 +140,6 @@ export function OverviewPage({ state, actions, locale, go }: PageViewProps): Rea
   }
   const usageNote = readUsage === undefined || quotaFailed ? t('usageUnavailable') : t('usageLoading')
   const totals = report?.totals
-  // The overview fetches a 7-day report once to power both the sparkline and
-  // the today KPIs; pick the UTC calendar day matching generatedAt (fallback to
-  // the final day row) rather than using the 7-day aggregate totals.
   const utcToday = report !== null && Number.isFinite(report.generatedAt)
     ? new Date(report.generatedAt).toISOString().slice(0, 10)
     : undefined
@@ -187,8 +154,6 @@ export function OverviewPage({ state, actions, locale, go }: PageViewProps): Rea
   const maximum = recent.reduce((max, day) => { const tokens = BigInt(day.tokens); return tokens > max ? tokens : max }, 0n)
   const activeDayKey = hoveredDay ?? pinnedDay
   const inspectedDay = activeDayKey === null ? undefined : recent.find(row => row.day === activeDayKey)
-  // First, middle and last day label the axis; a 2-day range repeats the middle
-  // sample, so the Set keeps one span per day (a duplicate React key otherwise).
   const axis = recent.length === 0 ? [] : [...new Set([
     recent[0].day, recent[Math.floor((recent.length - 1) / 2)].day, recent[recent.length - 1].day,
   ])]
@@ -285,9 +250,6 @@ export function OverviewPage({ state, actions, locale, go }: PageViewProps): Rea
             <span className={css.fallbackValue} title={fallbackOrder}>{fallbackOrder}</span>
           </div> : null}
         </>}
-        {/* With no account the onboarding card owns the whole card: a divider,
-            a fallback switch and a second primary CTA under it would compete
-            with "Add first account" and promise quota that cannot exist yet. */}
         {active === undefined ? null : <>
           <div className={css.divider} />
           <div className={css.switchRow}>
@@ -349,8 +311,6 @@ export function OverviewPage({ state, actions, locale, go }: PageViewProps): Rea
               disabled={!state.writable || state.saving}
               onChange={next => { actions.edit('freeEnabled', String(next)) }} />
           </div>
-          {/* The free channel writes immediately, so its refusal is reported here
-              instead of in the shell's staged-draft save bar. */}
           {state.writeFailed === 'freeEnabled'
             ? <p className={css.failed} role="alert">{t('immediateWriteFailed')}</p> : null}
         </section>

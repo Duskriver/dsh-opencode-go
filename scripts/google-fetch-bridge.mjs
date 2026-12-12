@@ -1,4 +1,3 @@
-/** Guarded Google transport, Gemini backend selection and signed Part boundaries. */
 import { readFileSync } from 'node:fs'
 import { findPackageJSON } from 'node:module'
 import { dirname } from 'node:path'
@@ -6,9 +5,8 @@ import { fileURLToPath } from 'node:url'
 
 const sdk = fileURLToPath(import.meta.resolve('@google/genai'))
 const adapter = fileURLToPath(import.meta.resolve('opencode-go-pi-ai/api/google-generative-ai'))
-const bridge = fileURLToPath(new URL('../src/transport.ts', import.meta.url))
+const bridge = fileURLToPath(new URL('../src/host/transport.ts', import.meta.url))
 
-/** Vite IDs use forward slashes on Windows, while Node returns native paths. */
 export function matchesGoogleModuleId(id, filename) {
   const normalize = value => value.split('?')[0].replace(/\\/g, '/').replace(/^\/(?=[a-z]:\/)/i, '')
   return normalize(id) === normalize(filename)
@@ -32,11 +30,6 @@ function adapterSource() {
   const parts = 'for (const part of candidate.content.parts) {'
   const thinking = 'const isThinking = isThinkingPart(part);'
   const boundary = 'if (!currentBlock ||'
-  // Only this adapter targets the gateway's Gemini API. Other Google clients
-  // retain their own Vertex/Enterprise flags and environment selection.
-  // Parts within one chunk are distinct, even when their content types match.
-  // Across chunks, retain continuing deltas and signatures sent on the first
-  // or final delta; a different signature starts another signed Part.
   const patches = [
     [constructor, `${constructor}\n        vertexai: false,`],
     [parts, 'for (const [partIndex, part] of candidate.content.parts.entries()) {'],

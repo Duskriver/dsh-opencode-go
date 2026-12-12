@@ -78,7 +78,12 @@ SOFTWARE.
 
 @google/genai@2.21.0
 
-Apache License
+Copyright 2025 Google LLC
+Copyright 2026 Google LLC
+Modified by dsh-opencode-go to use request-scoped fetch.
+
+
+                                 Apache License
                            Version 2.0, January 2004
                         http://www.apache.org/licenses/
 
@@ -1835,6 +1840,8 @@ THE SOFTWARE.
 ---
 
 web-streams-polyfill@3.3.3
+
+Copyright 2024 Mattias Buelens, Diwank Singh Tomer and other contributors.
 
 The MIT License (MIT)
 

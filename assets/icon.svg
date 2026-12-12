@@ -1,13 +1,4 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 36 36" width="512" height="512">
-  <!--
-    Package icon (package.json "icon"). The Host paints it as an image inside its
-    own frame (30px in plugin rows, 36px in cards), so nothing here can inherit
-    theme colours and the 24-unit GO_ROW_GEOMETRY canvas fills the 36-unit box
-    (scale 1.5) rather than adding extra inner padding.
-    Palette after the Host's built-in plugin artwork: the g outline and the
-    hollow stone share one blue gradient, the filled stone runs green to teal.
-    tests/icon.client.spec.tsx pins this file to that geometry and palette.
-  -->
   <defs>
     <linearGradient id="a" gradientUnits="userSpaceOnUse" x1="18.004" y1="4.473" x2="18.004" y2="31.425">
       <stop stop-color="#69B9FF"/>

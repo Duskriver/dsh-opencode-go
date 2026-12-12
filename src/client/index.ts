@@ -1,4 +1,3 @@
-/** Browser registration for settings, the sidebar page, conversation usage and quota. */
 import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
 import type {} from '@deepseek-ai/dsh-client-locale/client'
 import type {} from '@deepseek-ai/dsh-client-ui-model-selection/client'
@@ -19,31 +18,31 @@ import {
   type AnalyticsExport,
   goRemote,
   accountsOf,
-} from '../contracts.ts'
+} from '../shared/contracts.ts'
 import type { SessionId } from '@deepseek-ai/dsh-api-remotes/client'
-import { OpencodeGoSection, type OpencodeGoSectionInjected } from './Section.tsx'
+import { OpencodeGoSection, type OpencodeGoSectionInjected } from './settings/Section.tsx'
 import { GoRowIcon } from './GoMark.tsx'
 import { GoPage } from './pages/Page.tsx'
 import { setPageTab } from './pages/nav.ts'
 import type { PageInjected, PageReaders, PageTab } from './pages/types.ts'
 import { PAGE_PANEL_ID, PAGE_SIDEBAR_ORDER, SETTINGS_SECTION_ID, SHELL_OVERLAY_SLOT, type GoLayoutService } from './host-slots.ts'
 import { isDshGoIslandContext, watchDshGoIsland } from './dsh-go-context.ts'
-import { installSettingsNavIcon } from './settings-nav-icon.tsx'
-import { openOpencodeGoSettings } from './settings-navigation.ts'
-import { installSettingsModelsEntry } from './settings-models-entry.tsx'
-import { ModelLabel } from './ModelLabel.tsx'
-import { createSharedModelCatalog, type SharedModelCatalog } from './model-catalog-store.ts'
-import { createSharedUsageStore, type SharedUsageStore } from './usage-store.ts'
-import { createSidebarQuotaPlacement } from './sidebar-quota-placement.ts'
+import { installSettingsNavIcon } from './settings/NavIcon.tsx'
+import { openOpencodeGoSettings } from './settings/navigation.ts'
+import { installSettingsModelsEntry } from './settings/ModelsEntry.tsx'
+import { ModelLabel } from './models/ModelLabel.tsx'
+import { createSharedModelCatalog, type SharedModelCatalog } from './models/model-catalog-store.ts'
+import { createSharedUsageStore, type SharedUsageStore } from './usage/usage-store.ts'
+import { createSidebarQuotaPlacement } from './usage/sidebar-quota-placement.ts'
 import {
   OpencodeGoSectionController,
   type OpencodeGoSettings,
   type ExecuteAccountCommand,
-} from './controller.ts'
+} from './settings/controller.ts'
 import { en, zh, type OpencodeGoKey } from './presentation.ts'
-import { UsagePill, type UsagePillProps } from './UsagePill.tsx'
-import { SidebarQuota, SidebarQuotaOverlay, type SidebarQuotaProps } from './SidebarQuota.tsx'
-import type { SidebarCredentialReader } from './usage-shared.tsx'
+import { UsagePill, type UsagePillProps } from './usage/UsagePill.tsx'
+import { SidebarQuota, SidebarQuotaOverlay, type SidebarQuotaProps } from './usage/SidebarQuota.tsx'
+import type { SidebarCredentialReader } from './usage/usage-shared.tsx'
 import { createSnapshotStore } from '@deepseek-ai/dsh-client-store'
 
 declare module '@deepseek-ai/dsh-client-ui-slots' {
@@ -52,19 +51,17 @@ declare module '@deepseek-ai/dsh-client-ui-slots' {
   }
 
   interface LocaleNamespaceMap {
-    /** The OpenCode Go settings page and console page copy. */
     'settings.opencode-go': keyof typeof en
   }
 }
 
-/** Dictionary namespace owned by this plugin. */
 const NS = 'settings.opencode-go'
 
-export type { OpencodeGoSectionProps } from './Section.tsx'
+export type { OpencodeGoSectionProps } from './settings/Section.tsx'
 
-export type { OpencodeGoSectionState, OpencodeGoSettings } from './controller.ts'
+export type { OpencodeGoSectionState, OpencodeGoSettings } from './settings/controller.ts'
 
-export { OPENCODE_GO_NS } from './controller.ts'
+export { OPENCODE_GO_NS } from './settings/controller.ts'
 
 export type { OpencodeGoKey } from './presentation.ts'
 
@@ -72,25 +69,10 @@ export { PAGE_PANEL_ID, PAGE_SIDEBAR_ORDER } from './host-slots.ts'
 
 export type { PageTab } from './pages/types.ts'
 
-/** Re-exported so the host page id and the navigation helper stay discoverable. */
 export { setPageTab } from './pages/nav.ts'
 
-/**
- * Required top-level services (cordis fiber inject): the slot ledger, the locale
- * registry, the remote transport and the credential describe namespace. The
- * settings/model/analytics namespaces, \`layout\` and \`configForms\` are mounted
- * later with their own \`ctx.inject\` waits, and every target slot is reached
- * through \`slots.inject()\`, whose declaration order relative to this one is not
- * constrained.
- */
 export const inject = ['slots', 'locale', 'remote', 'remote.credentials']
 
-/**
- * Register the settings section and the console page once their slots are on
- * the ledger, and keep the credential badge fresh on Host-reported key changes
- * written from any surface.
- * @param ctx - client root context.
- */
 export function apply(ctx: ClientContext): void {
   ctx.effect(() => ctx.locale.register(NS, { zh, en }), 'llm-opencode-go: copy dictionaries')
   const modelsReady = ctx.remote.$mount(goRemote)
@@ -111,11 +93,7 @@ function mountSettings(ctx: ClientContext, scope: ConfigForm<OpencodeGoSettings>
     const value = scope.getSnapshot().value
     return JSON.stringify([value?.baseURL ?? '', value?.freeBaseURL ?? '', value?.proxyURL ?? ''])
   }
-  // One reader set feeds every surface: the composer pill, the sidebar quota
-  // card and the console page must agree on definitions and error shapes.
   const { readers, usageStore } = createPageReaders(ctx, endpointKey)
-  // The layout service arrives with the shell plugin; the page's navigation is
-  // a no-op until it does (and on hosts that never compose a sidebar).
   let layout: GoLayoutService | undefined
   ctx.inject(['layout'], child => { layout = (child as unknown as { layout: GoLayoutService }).layout })
   ctx.effect(() => () => { layout = undefined }, 'llm-opencode-go: layout release')
@@ -124,8 +102,6 @@ function mountSettings(ctx: ClientContext, scope: ConfigForm<OpencodeGoSettings>
     try {
       layout.selectPanel(PAGE_PANEL_ID)
     } catch {
-      // The host rejects ids that are not registered yet (for example while the
-      // page's slot is still declaring). Let the entry point open its dialog.
       return false
     }
     setPageTab(tab, accountRef)
@@ -166,8 +142,6 @@ function mountSettings(ctx: ClientContext, scope: ConfigForm<OpencodeGoSettings>
     return result
   }, async ref => {
     await modelsReady
-    // A session without the usage namespace cannot read a quota; say so instead
-    // of reaching for a context that never injected it.
     if (readAccount === undefined) throw new Error('OpenCode Go account usage is unavailable in this session')
     return readAccount(ref)
   }, executeAccountCommand, async () => {
@@ -179,17 +153,9 @@ function mountSettings(ctx: ClientContext, scope: ConfigForm<OpencodeGoSettings>
   ctx.effect(() => () => controller.dispose())
   const t = ctx.locale.bind(NS) as OpencodeGoSectionInjected['t']
   const localeOf = (): string => ctx.locale.getLocale().active
-  // The settings dialog's nav row: the host icon seat when this host has one
-  // (DSH 0.2.2+), the DOM stand-in for older shells. Both read the same label.
   installSettingsNavIcon(ctx, () => t('nav'))
   registerModelLabel(ctx, scope, sharedCatalog, localeOf, t)
-  // The page's own slot face always offers navigation: it only mounts while the
-  // host already shows the page.
   const pageInjected = (): PageInjected => ({ ...controller.inject(), t, getLocale: localeOf, readers, openPage, probeConnection })
-  // The settings dialog keeps its full section; the extra openPage seat lets it
-  // hand the user to the console page without coupling Section to the layout.
-  // It is only offered while the opt-in sidebar entry is registered, so the
-  // button and every other shortcut disappear together with the entry.
   let pageRegistered: () => boolean = () => false
   const injected = (): OpencodeGoSectionInjected => ({
     ...controller.inject(), t, getLocale: localeOf, probeConnection,
@@ -212,20 +178,10 @@ function mountSettings(ctx: ClientContext, scope: ConfigForm<OpencodeGoSettings>
       controller.refreshCredential(ref)
     }
     const dispose = ctx.remote.$on('credentials/reference-updated', refresh)
-    /* v8 ignore next -- fiber teardown never runs in unit tests */
     return () => { dispose() }
   }, 'llm-opencode-go: pushed credential invalidations')
 
-  // The DSH Go native app has its own console (accounts, keys, models). Hide
-  // the Web settings section inside its islands so the native settings page is
-  // the only settings surface; full Web mode (no island marker) keeps it.
   if (!isDshGoIslandContext()) {
-    // Settings → Models lists configurable providers (DSH 0.2.2+) and renders
-    // our card inside the plugin's row; the card opens this plugin's own
-    // settings page, where accounts, keys and model switches actually live.
-    // Both disposers are withdrawn together. The island can arrive after the
-    // section is registered; leaving the Models card up would hide the host
-    // Edit button and point at a navigation row that no longer exists.
     let disposeModelsEntry: (() => void) | undefined
     disposeModelsEntry = installSettingsModelsEntry(
       ctx,
@@ -256,13 +212,6 @@ function mountSettings(ctx: ClientContext, scope: ConfigForm<OpencodeGoSettings>
   }
 }
 
-/**
- * Bind the usage/analytics readers once for every surface. A missing namespace
- * leaves the matching reader undefined, so the page and the pill degrade to
- * their own unavailable notices instead of failing registration.
- * @param ctx - client root context.
- * @returns the mutable reader set (filled when the namespaces mount).
- */
 function createPageReaders(
   ctx: ClientContext,
   endpointKey?: () => string,
@@ -310,18 +259,6 @@ function createPageReaders(
   return { readers, usageStore: () => sharedUsage }
 }
 
-/**
- * Keep the sidebar row and its main panel registered as one pair, and only
- * while the opt-in `sidebarEntry` setting asks for them and the host declares
- * the list slot. The host owns the click, the label, the active state and the
- * column geometry; this function publishes the two halves under one id and
- * removes them together.
- * @param ctx - client root context.
- * @param pageInjected - injected face for the page slot (rebuilt per entry render).
- * @param readLayout - current layout service, or undefined before it mounts.
- * @param readSettings - the profile form that owns the opt-in setting.
- * @returns whether the pair is registered right now (read at click time).
- */
 function registerSidebarPage(
   ctx: ClientContext,
   pageInjected: () => PageInjected,
@@ -336,9 +273,6 @@ function registerSidebarPage(
     disposePair = undefined
     if (dispose !== undefined) dispose()
   }
-  // `slotReady` and the setting are two independent gates: the host may declare
-  // the list slot at any time, and the reader may flip the switch at any time.
-  // Either one going away withdraws the pair.
   const stopIslandWatch = watchDshGoIsland(() => { teardown() })
   ctx.effect(() => () => stopIslandWatch())
   const sync = (): void => {
@@ -359,14 +293,10 @@ function registerSidebarPage(
       locale: NS,
     }, GoRowIcon)
     disposePair = () => {
-      // Leave the page before its panel goes: a selection pointing at a key
-      // that no longer exists would strand the central column on nothing.
       try {
         const current = readLayout()
         if (current?.panelInfo.getSnapshot().activePanelId === PAGE_PANEL_ID) current.selectPanel(null)
-      } catch {
-        // The panel may already be gone with the host column.
-      }
+      } catch {}
       if (typeof disposeRow === 'function') disposeRow()
       if (typeof disposeMain === 'function') disposeMain()
     }
@@ -403,10 +333,6 @@ function warnModelLabel(ctx: ClientContext, message: string, error?: unknown): v
   else console.warn(prefix)
 }
 
-/**
- * Register the composer model-label slot at a yielding priority while the
- * feature is enabled, vacating the single-occupant slot immediately when turned off.
- */
 function registerModelLabel(
   ctx: ClientContext,
   settings: ConfigForm<OpencodeGoSettings>,
@@ -492,20 +418,6 @@ export function accountCommands(ctx: Context,
   return command => execute(command)
 }
 
-/**
- * @param ctx - client root context.
- * @param settings - the profile ConfigForm backing every account surface.
- * @param selectAccount - optional selection handler for hosts embedding the indicator.
- * @param readers - shared usage/analytics readers (page and pill share one set).
- * @param openPage - open the console page and report whether the host accepted it.
- * @param canOpenPage - whether the opt-in console page is registered right now;
- * read at click time so withdrawing the entry restores the in-place dialog.
- * @param readModels - model catalog reader for the pill's active-model estimate.
- * @param catalog - shared model catalog cache.
- * @param describeCredentials - batch credential-state reader for the sidebar board.
- * @param openSettings - open Settings → OpenCode Go for the setup guidance.
- * @param placement - shared dock/floating state for the footer and overlay.
- */
 export function registerUsagePill(
   ctx: Context,
   settings: ConfigForm<OpencodeGoSettings>,
@@ -519,10 +431,6 @@ export function registerUsagePill(
   openSettings?: () => Promise<boolean>,
   placement?: ReturnType<typeof createSidebarQuotaPlacement>,
 ): void {
-  // DSH Go renders the Web half only inside islands for its native UI. The
-  // native console owns quota/accounts/models there; keep the desktop pill and
-  // sidebar card out of those islands, while full Web mode (no island marker)
-  // keeps them.
   if (isDshGoIslandContext()) return
   ctx.inject(['remote.opencodeGoUsage'], ready => {
     let nativeSurface = false
@@ -545,8 +453,6 @@ export function registerUsagePill(
     const activeConversation = createSnapshotStore<{ id: string; account?: GoSessionAccount } | undefined>(undefined, { flush: 'sync' })
     const mountedComposers = new Map<object, { id: string; account?: GoSessionAccount }>()
     const publishConversation = () => activeConversation.set([...mountedComposers.values()].at(-1))
-    // Cordis resolves each Remote namespace as a separate service. Keep quota
-    // rendering available even while the account namespace is still mounting.
     let sessionRemote: ClientContext['remote']['opencodeGoAccounts'] | undefined
     ready.inject(['remote.opencodeGoAccounts'], connected => {
       connected.effect(() => {
@@ -589,7 +495,7 @@ export function registerUsagePill(
                 && JSON.stringify(previous.account?.notice) === JSON.stringify(result.value.notice)
                 ? previous : { id: sessionId, account: result.value })
             }
-          } catch { /* A later poll can rebind a reconnected host. */ }
+          } catch {}
           finally { pending = false }
         }
         void refresh()
@@ -627,9 +533,6 @@ export function registerUsagePill(
         credentialChanges.set(credentialChanges.getSnapshot() + 1)
       }
     }))
-    // Fallbacks keep the pill and the quota card working even if the shared
-    // reader set has not bound yet (the two inject callbacks race on hosts that
-    // declare the namespace late).
     const fallbackUsage = async (): Promise<GoUsage> => {
       const result = await (ready as ClientContext).remote.opencodeGoUsage.read()
       if (!result.ok) throw result.error
@@ -640,9 +543,6 @@ export function registerUsagePill(
       if (!result.ok) throw result.error
       return result.value
     }
-    // Resolve the reader at call time: the sidebar footer mounts before the
-    // analytics remote finishes injecting, so a captured fallback would keep its
-    // dialog permanently broken even after the real reader is available.
     const readAccountUsage = (ref: string, force?: boolean): Promise<GoUsage> =>
       (readers?.readAccountUsage ?? fallbackAccountUsage)(ref, force)
     const unavailableAnalytics = async (): Promise<AnalyticsReport> => {
@@ -669,8 +569,6 @@ export function registerUsagePill(
       readAnalytics: (query, signal) => (readers?.readAnalytics ?? unavailableAnalytics)(query, signal),
       exportAnalytics: (query, signal) => (readers?.exportAnalytics ?? unavailableExport)(query, signal),
       analyticsReady: readers?.analyticsReady,
-      // The page may have been withdrawn since this face was built: report the
-      // miss so the pill falls back to its own dialog instead of doing nothing.
       ...(openPage ? {
         openUsagePage: (accountRef?: string): boolean => {
           if (!canOpenPage()) return false
@@ -680,8 +578,6 @@ export function registerUsagePill(
       getLocale: () => ready.locale.getLocale().active,
       t: (key: string, params?: Record<string, unknown>) => translate(key as OpencodeGoKey, params),
     })
-    // Sidebar-only state stays out of the composer face: floating the board must
-    // never unmount or gate the input quota pill.
     const sidebarProps = (): Omit<SidebarQuotaProps, 'wide' | 'surface'> => ({
       ...usageProps(),
       readAccountUsage,
@@ -700,8 +596,6 @@ export function registerUsagePill(
       disposeFooter = dispose
       return () => { if (disposeFooter === dispose) disposeFooter = undefined; dispose() }
     })
-    // The app frame's root overlay is additive and exists only when the host
-    // declares it. Its absence keeps the docked card and hides the float action.
     ready.slots.inject(SHELL_OVERLAY_SLOT, () => {
       if (nativeSurface) return () => {}
       placement?.setOverlayReady(true)
@@ -720,8 +614,6 @@ export function registerUsagePill(
       disposeOverlay = teardown
       return teardown
     })
-    // The session id and the composer slot contract are already available at
-    // registration; only the model-directory service is read from this scope.
     ready.inject(['modelDirectories'], scope => {
       scope.slots.inject('conversation.input.right', () => {
         if (nativeSurface) return () => {}

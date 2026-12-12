@@ -1,15 +1,8 @@
-/**
- * Models sub-page of the OpenCode Go console.
- *
- * The reusable card carries the source tabs, the listing diagnostics and the
- * capacity editor; the shell owns the header, the tabs and the save bar.
- */
 import { useEffect } from 'react'
-import { ModelsSettings } from '../Section.tsx'
+import { ModelsSettings } from '../settings/Section.tsx'
 import type { PageViewProps } from './types.ts'
 import css from './SettingsPages.module.css'
 
-/** Models tab: the reusable model settings card. */
 export function ModelsPage({ state, actions, locale }: PageViewProps) {
   useEffect(() => {
     if (state.status === 'ready' && state.models.status === 'idle') actions.loadModels()

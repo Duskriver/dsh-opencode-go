@@ -1,13 +1,6 @@
-/**
- * Assert the published tarball contains every file the plugin needs at runtime,
- * for its docs and for its third-party notices, and verify the single tracked
- * root `<name>-<version>.tgz` matches the workspace byte-for-byte. Runs as
- * `npm run check:pack` locally and in CI; `--ignore-scripts` keeps the
- * assertion from re-running the `prepack` build it is meant to guard.
- */
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { readdirSync, readFileSync } from 'node:fs'
+import { readdirSync, readFileSync, rmSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { gunzipSync } from 'node:zlib'
@@ -20,9 +13,6 @@ const REQUIRED_FILES = [
   'LICENSE',
   'README.md',
   'README.en.md',
-  'CHANGELOG.md',
-  'SECURITY.md',
-  'THIRD_PARTY_NOTICES.md',
   'cordis.patch.yml',
   'assets/icon.svg',
   'assets/icon.png',
@@ -33,18 +23,11 @@ const REQUIRED_FILES = [
   'lib/vendor-licenses.txt',
   'lib/types/index.d.ts',
   'lib/types/client/index.d.ts',
-  'docs/advanced.md',
-  'docs/advanced.en.md',
-  'docs/development.md',
-  'docs/independent-package.md',
-  'docs/usage-analytics.md',
-  'docs/usage-analytics.en.md',
-  'docs/verification.md',
-  'docs/assets/logo-light.png',
-  'docs/assets/logo-dark.png',
+  'lib/types/shared/contracts.d.ts',
+  'assets/readme/logo-light.png',
+  'assets/readme/logo-dark.png',
   'examples/headless.patch.yml',
   'examples/migrate-from-fork.patch.yml',
-  // THIRD_PARTY_NOTICES.md points here for the pi packages' upstream license.
   'scripts/licenses/pi-1.5.0-LICENSE',
 ]
 
@@ -105,13 +88,11 @@ function readTarEntries(tgzBuffer) {
   return files
 }
 
-// The Host only reads the icon from inside the installed package, so the file the
-// manifest points at has to be one of the files asserted below.
 assert.ok(REQUIRED_FILES.includes(pkg.icon), `package.json "icon" (${pkg.icon}) is not a required packed file`)
 
-const args = ['pack', '--dry-run', '--json', '--ignore-scripts']
-// npm's own CLI path is the most portable invocation under `npm run`; the
-// fallback covers direct `node scripts/check-pack.mjs` on every platform.
+const release = process.argv[2] === '--release'
+const args = ['pack', '--json', '--ignore-scripts']
+if (!release) args.push('--dry-run')
 const npmExecPath = process.env.npm_execpath
 const output = npmExecPath
   ? execFileSync(process.execPath, [npmExecPath, ...args], { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'] })
@@ -128,6 +109,12 @@ if (typeof entry.entryCount === 'number') assert.equal(packed.size, entry.entryC
 
 const expectedTarball = `${pkg.name}-${pkg.version}.tgz`
 const tarballPattern = new RegExp(`^${pkg.name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}-.*\\.tgz$`)
+if (release) {
+  assert.equal(entry.filename, expectedTarball)
+  for (const path of readdirSync(root)) {
+    if (path !== expectedTarball && tarballPattern.test(path)) rmSync(resolve(root, path))
+  }
+}
 const rootTarballs = readdirSync(root).filter(name => tarballPattern.test(name)).sort()
 assert.deepEqual(
   rootTarballs,

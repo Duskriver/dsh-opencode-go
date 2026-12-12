@@ -1,4 +1,4 @@
-import type { AnalyticsQuery, AnalyticsReport, AnalyticsTotals } from '../../src/contracts.ts'
+import type { AnalyticsQuery, AnalyticsReport, AnalyticsTotals } from '../../src/shared/contracts.ts'
 
 export const analyticsCounts: AnalyticsTotals = {
   requests: '12', inputTokens: '1000', outputTokens: '2000', cacheReadTokens: '3000',

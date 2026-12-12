@@ -1,4 +1,3 @@
-/** Exercise a tarball installed in a separate consumer through Cordis's real package resolver. */
 import assert from 'node:assert/strict'
 import { createRequire } from 'node:module'
 import { pathToFileURL } from 'node:url'
@@ -44,7 +43,6 @@ const previous = { key: process.env.OPENCODE_GO_INSTALL_TEST_KEY, home: process.
 const smokeHome = await mkdtemp(join(tmpdir(), 'dsh-go-installed-'))
 process.env.DSH_HOME = smokeHome
 process.env.OPENCODE_GO_INSTALL_TEST_KEY = 'fixture-key'
-// Every model declaration and inference request uses the loopback gateway.
 globalThis.fetch = (input, init) => {
   const url = new URL(input instanceof Request ? input.url : String(input))
   if (url.hostname !== '127.0.0.1') throw new Error(`Unexpected smoke request: ${url.origin}`)

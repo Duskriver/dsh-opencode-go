@@ -3,7 +3,7 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { closeMockGateways } from './support/gateway.ts'
-import { DEFAULT_FREE_BASE_URL } from '../src/contracts.ts'
+import { DEFAULT_FREE_BASE_URL } from '../src/shared/contracts.ts'
 
 vi.mock('node:child_process', async importOriginal => {
   const original = await importOriginal<typeof import('node:child_process')>()
@@ -41,7 +41,5 @@ afterEach(async () => {
   vi.useRealTimers()
   vi.unstubAllGlobals()
   vi.unstubAllEnvs()
-  // Startup revalidation may finish an atomic rename while cleanup removes its
-  // parent. Retry that filesystem race without changing discovery assertions.
   await rm(testHome, { recursive: true, force: true, maxRetries: 5, retryDelay: 10 })
 })

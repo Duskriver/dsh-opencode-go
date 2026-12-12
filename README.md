@@ -1,21 +1,21 @@
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/logo-dark.png">
-    <img src="docs/assets/logo-light.png" alt="DSH-OCGO" width="480">
+    <source media="(prefers-color-scheme: dark)" srcset="assets/readme/logo-dark.png">
+    <img src="assets/readme/logo-light.png" alt="DSH-OCGO" width="480">
   </picture>
 </p>
 
 <h1 align="center">dsh-opencode-go</h1>
 
 <p align="center">
-  <a href="README.en.md">English</a> · <a href="#-核心特性">核心特性</a> · <a href="#-快速开始">快速开始</a> · <a href="#-侧边栏快捷控制台7-大子页面">控制台</a> · <a href="#️-架构设计与工作原理">架构</a> · <a href="#-常见问题-faq">常见问题</a> · <a href="docs/advanced.md">高级指南</a> · <a href="docs/development.md">开发与测试</a>
+  <a href="README.en.md">English</a> · <a href="#-核心特性">核心特性</a> · <a href="#-快速开始">快速开始</a> · <a href="#-侧边栏快捷控制台7-大子页面">控制台</a> · <a href="#️-架构设计与工作原理">架构</a> · <a href="#-常见问题-faq">常见问题</a> · <a href="#-开发与验证">开发与验证</a>
 </p>
 
 为 [DeepSeek Harness (DSH)](https://github.com/deepseek-ai/deepseek-harness) 量身打造的 **OpenCode Go 专属接入、配额透视与多账号管理插件**。基于 Cordis 微内核架构，在提供完整模型协议转换的同时，补齐**会话内实时额度与剩余次数估算、多账号出词前无感容灾、会话级 Prompt 缓存绑定、官方历史用量看板**与**一体化侧边栏控制台**。
 
 > 下方实景截图展示默认 **DSH Native（深色）** 主题；可在「外观」中随时切换为 **OpenCode Go Classic** 暖纸/陶土风主题，两套主题均跟随宿主明暗模式。
 
-![DSH 桌面端实景：左侧边栏 OpenCode Go 入口、左下角侧边栏额度卡与输入栏同心双环用量胶囊](docs/assets/dsh-desktop-overview.png)
+![DSH 桌面端实景：左侧边栏 OpenCode Go 入口、左下角侧边栏额度卡与输入栏同心双环用量胶囊](assets/readme/dsh-desktop-overview.png)
 
 ---
 
@@ -33,7 +33,7 @@
 
 ## 🚀 快速开始
 
-适用于 DSH `0.2.1-rc.5` 及以上版本；开发与验证方式见[开发说明](docs/development.md)。
+适用于 DSH `0.2.1-rc.5` 及以上版本。
 
 ### 1. 安装插件
 
@@ -43,22 +43,19 @@
 
 1. **下载安装包**：下载仓库根目录的 [`dsh-opencode-go-0.6.2.tgz`](dsh-opencode-go-0.6.2.tgz)（[Raw 直链](https://github.com/Duskriver/dsh-opencode-go/raw/main/dsh-opencode-go-0.6.2.tgz)）至无空格本地路径（如 `~/Downloads/dsh-opencode-go-0.6.2.tgz`）。若已 `git clone` 仓库，根目录已自带该文件。
 2. **图形界面安装**：打开 DSH（Web / Desktop）或 **DS Bot** → **插件 → 添加插件**（若已装旧版建议先移除，已保存的 API Key 与配置会保留），填入本地 `.tgz` 完整绝对路径，点击 **安装** → **立即启用**，随后**彻底重启客户端或 `dsh web`**。
-3. **命令行安装**：
+3. 使用**命令行安装**时，按配置选择 Web 或 Headless 命令，并替换为本地安装包路径。
    ```sh
-   # Web profile（请替换为实际的本地 .tgz 路径）
    dsh plugin --profile web add ./dsh-opencode-go-0.6.2.tgz
 
-   # Headless profile
    dsh plugin --profile headless add ./dsh-opencode-go-0.6.2.tgz
    ```
-   *更多离线升级与 `ERR_PNPM_MISSING_TARBALL_INTEGRITY` 排查细节见[高级使用指南](docs/advanced.md#手动安装与离线升级tgz)。*
 
 #### 方式 B：从 npm 在线安装（npm 已同步最新版时）
 
 1. 打开 DSH → **插件 → 添加插件**，输入 `dsh-opencode-go` 点击 **安装** → **立即启用**。
 2. 或执行命令：`dsh plugin --profile web add dsh-opencode-go`（安装后重启 `dsh web`）。
 
-![在 DSH 中安装插件](docs/assets/install-via-dsh.gif)
+![在 DSH 中安装插件](assets/readme/install-via-dsh.gif)
 
 ### 2. 首次配置
 
@@ -96,10 +93,10 @@
 在 **设置 → OpenCode Go → 概览 → 侧边栏入口** 开启开关（`sidebarEntry`，默认关闭）后，DSH 侧边栏「插件市场」之后将注册带手绘 `go` 棋石图标的 **OpenCode Go** 入口（设置页左侧导航同样使用该图标），点击在主内容区以整页控制台展开：
 
 <p align="center">
-  <img src="docs/assets/dsh-sidebar-entry.png" alt="DSH 侧边栏中的 OpenCode Go 手绘 go 入口" width="240">
+  <img src="assets/readme/dsh-sidebar-entry.png" alt="DSH 侧边栏中的 OpenCode Go 手绘 go 入口" width="240">
 </p>
 
-![OpenCode Go 侧边栏控制台概览页（示例数据）](docs/assets/console-overview.png)
+![OpenCode Go 侧边栏控制台概览页（示例数据）](assets/readme/console-overview.png)
 
 | 子页面 | 核心能力 |
 | :--- | :--- |
@@ -109,7 +106,7 @@
 | **模型** | Go / Free 双渠道切换、搜索筛选、一键「全部开启 / 全部关闭」、满额预估请求数、网关价格明细及上下文/最大输出/思考预算覆盖 |
 | **外观** | **DSH Native / OpenCode Go Classic** 实时预览切换、额度显示模式、独立实景预览条与 5 种输入栏胶囊形态 + 边框开关、侧边栏额度开关 |
 | **高级** | Go / Free 网关地址、HTTP(S)/SOCKS5 代理、目录刷新与三类超时控制、单次请求图片预算（整页唯一需要「保存/放弃」的分区） |
-| **关于** | 版本号、包名、最低宿主版本、侧边栏槽位状态、实时诊断状态（服务/Free/历史/账号数/最近刷新）与文档外链 |
+| **关于** | 版本号、包名、最低宿主版本、侧边栏槽位状态、实时诊断状态（服务/Free/历史/账号数/最近刷新）与 README、版本发布页链接 |
 
 - **优雅兼容旧宿主**：未开启入口或宿主未声明 `sidebar.panellist` 槽位时，不注册侧边栏条目；设置页保留完整能力，输入栏胶囊点击「用量历史」时自动回退至内置用量历史弹窗。开启后关闭开关会先安全退出页面再注销槽位。
 
@@ -124,10 +121,10 @@
 3. **输入栏弹层实时计算「当前还可调用约 X 次」**：展开用量胶囊弹层时，结合**当前对话选中的 Go 模型**、三窗口中余量最紧的**瓶颈窗口**及**当前 UTC 时段倍率**（高峰显示 `峰`、低谷显示 `谷`，悬停可见具体倍率说明），实时给出剩余可用次数（耗尽时显示 `0 次（已达上限）`）。
 
 <p align="center">
-  <img src="docs/assets/usage-pill-popover.png" alt="输入栏用量胶囊展开弹层：三档额度与当前模型实时剩余调用次数估算" width="480">
+  <img src="assets/readme/usage-pill-popover.png" alt="输入栏用量胶囊展开弹层：三档额度与当前模型实时剩余调用次数估算" width="480">
 </p>
 
-![模型页：Go/Free 双渠道、批量开关、满额预估请求数与价格明细](docs/assets/model-settings.png)
+![模型页：Go/Free 双渠道、批量开关、满额预估请求数与价格明细](assets/readme/model-settings.png)
 
 > 实际可调用次数会随每轮对话的上下文长度与 Prompt 缓存命中率浮动，估算值用于日常选型与配额规划参考。
 
@@ -137,7 +134,7 @@
 
 进入 **外观** 页签（控制台或设置页均可，全部即时生效）：
 
-![外观设置：Native/Classic 双主题预览、5 种输入栏胶囊形态与边框开关](docs/assets/appearance-settings.png)
+![外观设置：Native/Classic 双主题预览、5 种输入栏胶囊形态与边框开关](assets/readme/appearance-settings.png)
 
 - **5 种输入栏额度样式 + 独立边框开关**：支持 **徽章（默认）**、**同心嵌套双环**、**水位填充胶囊**、**双行微进度条**、**极简双环** 5 种形态实时预览；独立的 **显示边框** 开关可自由搭配任意形态（开启带外框线与底色，关闭呈极简无边框透明风格）。
 - **额度显示模式与节能轮询**：**自动**（默认）仅在选择 DSH OpenCode Go 模型时展示；**常驻**在切到其他厂商模型时也持续展示；**关闭**则隐藏并停轮询。可见时每分钟静默刷新，后台自动休眠，多账号时点击弹层顶部账号徽标即可一键切号。
@@ -150,7 +147,7 @@
 
 在 Web 的 **设置 → OpenCode Go → 概览 → 账号**，或侧栏控制台的 **账号** 页签中，可管理最多 20 个 OpenCode Go 账号。
 
-![账号管理：拖拽排序、订阅套餐、Bento 三档额度展开与自动容灾](docs/assets/accounts.png)
+![账号管理：拖拽排序、订阅套餐、Bento 三档额度展开与自动容灾](assets/readme/accounts.png)
 
 - **为新子智能体分配账号**。配置至少两个使用不同 API Key 的账号，在 **子智能体分配** 卡片内选择参与账号（开启时若尚未勾选将自动勾选全部可用账号，也支持一键勾选可用账号），即可启用默认关闭的 **自动为子智能体分配账号**。新启动且尚未绑定的本地子智能体首次调用 Go 时，按拖拽后的列表顺序轮流使用可用的参与账号。勾选 **默认号不参与子智能体分配** 可把默认号留给父会话，同时保留该账号原来的参与选择。同一把 Key 只算一份容量。
 - **保留会话主号**。父会话继续使用默认号或手动选择的账号，已有绑定优先。跨进程恢复的会话沿用普通路由。参与条件暂时失效时，新分配会暂停，开关偏好保留。首版在 Web 设置中配置这项功能。
@@ -163,10 +160,10 @@
 
 从侧边栏控制台的 **用量** 页签打开整页视图（开启侧边栏入口时，从侧栏额度卡或输入栏胶囊点击「用量历史」也会直达该页并保留当前选中账号；未开启入口或旧宿主时自动回退至内置弹窗）：
 
-![整页官方历史用量看板：KPI 汇总、每日堆叠柱图与模型分布明细（示例数据）](docs/assets/console-usage.png)
+![整页官方历史用量看板：KPI 汇总、每日堆叠柱图与模型分布明细（示例数据）](assets/readme/console-usage.png)
 
 - **官方 CSV 单一数据源**：请求数、输入/输出/缓存读写 Token、官方用量金额（按 `cost_micro_cents` 精确汇总，`1 USD = 1 亿` 单位，不等同于 Go 额外扣款）、每日活动柱图与模型明细全部来自官方 Console 每日 CSV，统一使用 UTC 日历日，支持 **今天 / 7 天 / 30 天 / 90 天** 及一键 **导出 CSV**。
-- **独立查看账号与隐私边界**：默认展示当前主账号所属工作区（含该工作区其他客户端调用），切换查看账号不影响正在进行的对话账号；仅在打开、切换或手动刷新时按需请求（Host 端 30 秒短缓存，不后台轮询）。API Key 始终留在 Host 侧，常规视图仅向浏览器返回聚合统计值。详细口径见[用量统计说明](docs/usage-analytics.md)。
+- **独立查看账号与隐私边界**：默认展示当前主账号所属工作区（含该工作区其他客户端调用），切换查看账号不影响正在进行的对话账号；仅在打开、切换或手动刷新时按需请求（Host 端 30 秒短缓存，不后台轮询）。API Key 始终留在 Host 侧，常规视图仅向浏览器返回聚合统计值。
 
 ---
 
@@ -198,7 +195,7 @@
 
 进入 **高级** 页签调整底层网络、超时与图片处理参数（修改后点击底部「保存」生效）：
 
-![高级设置：连接与代理、缓存与超时、图片处理及恢复默认](docs/assets/advanced-settings.png)
+![高级设置：连接与代理、缓存与超时、图片处理及恢复默认](assets/readme/advanced-settings.png)
 
 - **连接与代理**：独立配置 Go / Free 网关地址，并支持 **HTTP / HTTPS / SOCKS5** 代理（如 `socks5://127.0.0.1:7890`），保存后即时作用于对话、额度查询、历史统计与模型发现。
 - **缓存与超时**：精细调整目录刷新间隔、流空闲超时（`streamIdleTimeoutMs`）、请求准备超时（`requestPreparationTimeoutMs`）与整轮请求总超时（`requestTimeoutMs`）。
@@ -214,31 +211,27 @@
   <img src="./assets/readme/architecture.svg" width="100%" alt="dsh-opencode-go 架构与出词前无感容灾流程图">
 </p>
 
-源码按领域清晰分层，宿主与浏览器通过 DSH Typert RPC 通讯：
+宿主和浏览器通过 DSH Typert RPC 通信，共用 `src/shared/` 中的接口定义。
 
 ```text
 src/
-├── index.ts + config.ts            插件挂载、configure 设置与热更新
-├── contracts.ts                    宿主与浏览器共享的配置、模型、套餐与 RPC 契约
-├── adapter.ts                      请求执行、x-opencode-session 路由头、容灾与冷却
-├── catalog.ts + pricing.ts         双路由动态模型发现、价格/阶梯/倍率解析与缓存
-├── quota-estimate.ts               三窗口配额占比、典型请求画像与模型调用次数估算
-├── conversion.ts                   上下文、单次请求图片预算、回放与流协议转换
-├── google.ts + sdk-types.ts        Google SDK 接入与公开类型定义
-├── accounts.ts                     串行账号命令队列、凭据托管与官方实时配额
-├── analytics.ts                    官方每日 CSV 拉取、UTC 聚合与 30 秒短缓存
-├── transport.ts                    HTTP/HTTPS/SOCKS5 代理传输、超时与脱敏错误
-├── free-*.ts                       opt-in 免费通道、独立 Bun HTTP worker、SOCKS 中继与退避策略
+├── index.ts              宿主插件入口，注册服务并响应配置变化
+├── host/
+│   ├── accounts/         账号、凭据、实时配额、账号冷却和子智能体分配
+│   ├── llm/              模型目录、请求调度、消息与流式响应转换
+│   ├── free/             免费通道、退避策略、Bun HTTP Worker 和 SOCKS 中继
+│   ├── dsh-go/           DSH Go 手机端控制台和用量面板
+│   ├── config.ts         宿主设置与校验
+│   ├── analytics.ts      历史用量读取、聚合和导出
+│   └── transport.ts      网络请求、代理和错误处理
+├── shared/               两端共用的数据结构、RPC 接口、价格和额度计算
 └── client/
-    ├── index.ts + controller.ts    configForms 接入、单一保存手势与实时状态控制器
-    ├── host-slots.ts               sidebar.panellist / main 槽位契约与导航
-    ├── GoMark.tsx + build-info.ts  手绘 go 棋石导航标 / 品牌标与构建元数据
-    ├── settings-nav-icon.tsx       设置导航行图标（宿主 icon seat + 旧宿主 DOM 兜底）
-    ├── pages/                      控制台页壳与 7 个子页（概览/用量/账号/模型/外观/高级/关于）
-    ├── Section.tsx                 设置页及可复用账号/模型/外观/高级卡片
-    ├── UsagePill.tsx               5 形态输入栏胶囊、剩余调用估算弹层与侧栏额度卡
-    ├── AnalyticsDialog.tsx         官方历史用量看板（整页 / 弹窗双形态复用）
-    └── presentation.ts             中英双语字典、Native/Classic 主题 token 与格式化
+    ├── index.ts          浏览器入口，注册设置页与宿主界面组件
+    ├── pages/            控制台和七个子页面
+    ├── settings/         设置组件、状态控制器和导航
+    ├── models/           模型目录缓存、名称和倍率标签
+    ├── usage/            用量胶囊、侧边栏额度卡和历史看板
+    └── presentation.ts   中英文文案、主题和格式化
 ```
 
 ### 为什么需要 `x-opencode-session`？
@@ -252,7 +245,7 @@ OpenCode Go 网关支持基于会话粘性的 Prompt Cache 复用。插件会将
 <details>
 <summary><strong>Q: 为什么按包名安装后版本仍是旧版（如 0.4.0），或在 DS Bot 中设置面板高度塌陷？</strong></summary>
 
-若 npm 仓库暂未同步最新源码，直接按包名 `dsh-opencode-go` 安装可能拿到旧版。请使用上文 **方式 A** 下载仓库根目录的 [`dsh-opencode-go-0.6.2.tgz`](dsh-opencode-go-0.6.2.tgz)，在插件列表移除旧版（不会清空已保存 Key 与设置）后通过本地 `.tgz` 路径重新安装启用，并**彻底退出重启客户端 / `dsh web`**。详见[手动安装与离线升级说明](docs/advanced.md#手动安装与离线升级tgz)。
+若 npm 仓库暂未同步最新源码，直接按包名 `dsh-opencode-go` 安装可能拿到旧版。请使用上文 **方式 A** 下载仓库根目录的 [`dsh-opencode-go-0.6.2.tgz`](dsh-opencode-go-0.6.2.tgz)，在插件列表移除旧版（不会清空已保存 Key 与设置）后通过本地 `.tgz` 路径重新安装启用，并**彻底退出重启客户端 / `dsh web`**。
 </details>
 
 <details>
@@ -315,11 +308,11 @@ dsh plugin --profile web add /path/to/dsh-opencode-go-0.6.2.tgz
 
 ### 通过 npm 在线更新与卸载
 
+以下命令分别用于更新和卸载。Headless 用户将 `web` 换成 `headless`。
+
 ```sh
-# 在线更新（Headless 用户将 web 替换为 headless）
 dsh plugin --profile web update dsh-opencode-go --latest
 
-# 卸载插件
 dsh plugin --profile web remove dsh-opencode-go
 ```
 
@@ -333,25 +326,24 @@ dsh plugin --profile web remove dsh-opencode-go
 npm ci
 npm test
 npm run typecheck
+npm run compile
 npm run check:dist
 npm run pack:release
 npm run check:pack
 npm run verify
 ```
 
-仓库遵循**单包追踪规则**：每次改动会被打入 npm 包的文件后，运行 `npm run compile`（源码变动时）与 `npm run pack:release` 同步更新根目录唯一的 `dsh-opencode-go-<version>.tgz`；`check:pack` 在 CI 中校验包内清单及逐字节一致性。更多独立安装与 Headless 验证见[开发说明](docs/development.md)。
+修改源码后，先运行 `npm run compile` 更新 `lib/`。修改任何打包文件后，运行 `npm run pack:release` 更新根目录的离线安装包。`npm run check:pack` 会逐个比对安装包与工作区中的文件内容。
 
 ---
 
-## 📚 更多文档与链接
+## 📚 项目链接
 
-- 📖 [高级使用指南（Headless 部署、代理策略、离线安装与错误排查）](docs/advanced.md)
-- 📊 [用量看板统计说明（官方来源、口径与隐私）](docs/usage-analytics.md)
-- 🛠️ [开发与贡献指南](docs/development.md)
-- 🧪 [验收范围与验证记录](docs/verification.md)
-- 📋 [更新日志 (CHANGELOG)](CHANGELOG.md)
+- 📦 [版本发布](https://github.com/Duskriver/dsh-opencode-go/releases)
 - 🐛 [提交 Issue 与建议](https://github.com/Duskriver/dsh-opencode-go/issues)
 - 📄 [MIT 开源许可证](LICENSE)
+
+适配器、设置界面和消息转换代码源自 DeepSeek Harness。GitHub 图标来自 Simple Icons（CC0 1.0）。打包依赖的授权与署名见 [第三方许可证](lib/vendor-licenses.txt)。
 
 ---
 

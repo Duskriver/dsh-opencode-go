@@ -1,4 +1,3 @@
-/** Build Node ESM and the DSH browser module factory using installed dependencies. */
 import { build } from 'esbuild'
 import { googleFetchEsbuildPlugin } from './google-fetch-bridge.mjs'
 import { transform } from 'lightningcss'
@@ -8,7 +7,6 @@ import ts from 'typescript'
 import { readFile, mkdir, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
-import { execFileSync } from 'node:child_process'
 import { findPackageJSON } from 'node:module'
 import { pathToFileURL } from 'node:url'
 
@@ -34,22 +32,12 @@ if (args[0] === '--check') {
   await compile('lib')
 }
 
-async function readArtifacts(directory, prefix = '') {
+async function readArtifacts(directory) {
   const files = new Map()
-  let entries
-  try { entries = await readdir(directory, { withFileTypes: true }) }
-  catch (error) {
-    if (error.code === 'ENOENT' && !prefix) return files
-    throw error
-  }
-  for (const entry of entries) {
-    const path = join(directory, entry.name)
-    const name = `${prefix}${entry.name}`
-    if (entry.isDirectory()) {
-      for (const [key, value] of await readArtifacts(path, `${name}/`)) files.set(key, value)
-    } else {
-      files.set(name, await readFile(path))
-    }
+  for (const entry of await readdir(directory, { recursive: true, withFileTypes: true })) {
+    if (!entry.isFile()) continue
+    const path = join(entry.parentPath, entry.name)
+    files.set(relative(directory, path), await readFile(path))
   }
   return files
 }
@@ -58,51 +46,33 @@ async function compile(output) {
   const pkg = JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8'))
   await rm(output, { recursive: true, force: true })
   await mkdir(output, { recursive: true })
-  for (const face of ['host', 'client']) {
-    execFileSync(process.execPath, ['node_modules/typescript/bin/tsc', '-p', `tsconfig.${face}.json`, '--outDir', join(output, 'types')], { stdio: 'inherit' })
-  }
-  // Keep host service identities and the OpenAI/Anthropic SDKs external. Bundle our
-  // private pi-ai implementation without its unrelated providers/dependencies.
   const hostExternals = ['@deepseek-ai/*', 'undici', 'openai', '@anthropic-ai/sdk']
+  const bundleOptions = { bundle: true, minify: true, legalComments: 'none' }
   const host = await build({
-    entryPoints: ['src/index.ts'], outdir: output, splitting: true, chunkNames: 'chunk-[hash]', bundle: true,
+    ...bundleOptions, keepNames: true, supported: { 'template-literal': false },
+    entryPoints: ['src/index.ts'], outdir: output, splitting: true, chunkNames: 'chunk-[hash]',
     external: hostExternals, format: 'esm', platform: 'node', target: 'node22', metafile: true,
     plugins: [googleFetchEsbuildPlugin()],
     banner: { js: "import { createRequire as __createRequire } from 'node:module'; var require = __createRequire(import.meta.url);" },
   })
-  // esbuild retains generated Google JSDoc with indented blank lines. Normalize
-  // only parsed documentation comments, preserving all runtime strings verbatim.
-  for (const hostPath of Object.keys(host.metafile.outputs).filter(path => path.endsWith('.js'))) {
-    let code = await readFile(hostPath, 'utf8')
-    const parsed = ts.createSourceFile(hostPath, code, ts.ScriptTarget.Latest, false, ts.ScriptKind.JS)
-    const comments = new Map()
-    function visit(node) {
-      for (const comment of node.jsDoc ?? []) comments.set(comment.pos, comment.end)
-      ts.forEachChild(node, visit)
-    }
-    visit(parsed)
-    for (const [start, end] of [...comments].sort(([a], [b]) => b - a)) {
-      code = code.slice(0, start) + code.slice(start, end).replace(/[ \t]+$/gm, '') + code.slice(end)
-    }
-    await writeFile(hostPath, code)
-  }
-  // Standalone Bun executes only this HTTP worker, never the host/agent bundle.
   await build({
-    entryPoints: ['src/free-http-worker.ts'], outfile: join(output, 'free-http-worker.js'),
-    bundle: true, format: 'esm', platform: 'node', target: 'es2022',
+    ...bundleOptions,
+    entryPoints: ['src/host/free/free-http-worker.ts'], outfile: join(output, 'free-http-worker.js'),
+    format: 'esm', platform: 'node', target: 'es2022',
   })
-  // Consumers must also resolve exported types without installing pi-ai.
   const bundledTypes = ['opencode-go-pi-ai', '@earendil-works/pi-telemetry', '@earendil-works/pi-schema']
   const sdkDirectory = resolve('node_modules/opencode-go-pi-ai')
   const sdk = JSON.parse(await readFile(join(sdkDirectory, 'package.json'), 'utf8'))
   const declarations = await rollup({
-    input: join(output, 'types/sdk-types.d.ts'),
+    input: {
+      index: 'src/index.ts',
+      'client/index': 'src/client/index.ts',
+      'shared/contracts': 'src/shared/contracts.ts',
+    },
     external: id => !id.startsWith('.') && !isAbsolute(id)
       && !bundledTypes.some(name => id === name || id.startsWith(`${name}/`)),
     plugins: [{
       name: 'private-sdk-types',
-      // check:dist emits declarations outside the checkout. Resolve this
-      // build-time alias from our dependencies, not the temporary directory.
       resolveId: id => id === 'opencode-go-pi-ai' ? join(sdkDirectory, sdk.types) : undefined,
     }, dts({ respectExternal: true })],
     onwarn(warning, warn) {
@@ -111,11 +81,22 @@ async function compile(output) {
     },
   })
   try {
-    await declarations.write({ file: join(output, 'types/sdk-types.d.ts'), format: 'es' })
+    const printer = ts.createPrinter({ removeComments: true, newLine: ts.NewLineKind.LineFeed })
+    await declarations.write({
+      dir: join(output, 'types'),
+      format: 'es',
+      entryFileNames: '[name].d.ts',
+      chunkFileNames: '[name].d.ts',
+      plugins: [{
+        name: 'strip-declaration-comments',
+        renderChunk(code, chunk) {
+          return printer.printFile(ts.createSourceFile(chunk.fileName, code, ts.ScriptTarget.Latest))
+        },
+      }],
+    })
   } finally {
     await declarations.close()
   }
-  // Include the original licenses for every package retained in the host bundle.
   const sdkEntry = pathToFileURL(resolve('node_modules/opencode-go-pi-ai/dist/index.js'))
   const bundledPackages = new Set(bundledTypes.map(name => dirname(findPackageJSON(name, sdkEntry))))
   for (const artifact of Object.values(host.metafile.outputs)) {
@@ -129,15 +110,20 @@ async function compile(output) {
   for (const directory of [...bundledPackages].sort()) {
     const manifest = JSON.parse(await readFile(join(directory, 'package.json'), 'utf8'))
     const filename = (await readdir(directory)).find(name => /^licen[sc]e(?:\.(?:txt|md))?$/i.test(name))
-    // The pi monorepo omits its root license from the published SDK packages.
     const licensePath = filename ? join(directory, filename)
       : ['@earendil-works/pi-ai', '@earendil-works/pi-telemetry', '@earendil-works/pi-schema'].includes(manifest.name)
         ? new URL(`./licenses/pi-${manifest.version}-LICENSE`, import.meta.url) : undefined
-    // data-uri-to-buffer 4.0.1 publishes its complete license only in README.md.
     const embedded = !licensePath && manifest.name === 'data-uri-to-buffer' && manifest.version === '4.0.1'
       ? (await readFile(join(directory, 'README.md'), 'utf8')).match(/License\n-+\n\n([\s\S]*?)\n\n\[rfc\]:/)?.[1] : undefined
     if (!licensePath && !embedded) throw new Error(`Missing license for bundled package ${manifest.name}`)
     let license = licensePath ? await readFile(licensePath, 'utf8') : embedded
+    if (manifest.name === '@google/genai') {
+      license = 'Copyright 2025 Google LLC\nCopyright 2026 Google LLC\n'
+        + 'Modified by dsh-opencode-go to use request-scoped fetch.\n\n' + license
+    }
+    if (manifest.name === 'web-streams-polyfill') {
+      license = 'Copyright 2024 Mattias Buelens, Diwank Singh Tomer and other contributors.\n\n' + license
+    }
     if (manifest.name === '@earendil-works/pi-schema') {
       license += '\n\nIncludes code adapted from TypeBox 1.3.27 (MIT):\n\n'
         + await readFile(join(directory, 'LICENSES/typebox-LICENSE'), 'utf8')
@@ -147,7 +133,6 @@ async function compile(output) {
   }
   await writeFile(join(output, 'vendor-licenses.txt'), licenses.join('\n---\n\n'))
 
-  // These identities are supplied by the DSH Web module table.
   const external = ['react', 'react/jsx-runtime', 'react-dom', '@deepseek-ai/cordis', '@deepseek-ai/dsh-client-store', '@deepseek-ai/dsh-client-ui-slots', '@deepseek-ai/dsh-client-ui-primitives']
   const cssPlugin = {
     name: 'plugin-css-modules',
@@ -169,8 +154,9 @@ async function compile(output) {
     },
   }
   const result = await build({
-    entryPoints: ['src/client/index.ts'], outfile: join(output, 'client.js'), bundle: true, format: 'cjs', platform: 'browser', target: 'es2022', jsx: 'automatic', external,
-    define: { 'process.env.NODE_ENV': '"production"' }, plugins: [cssPlugin], metafile: true, minify: true,
+    ...bundleOptions,
+    entryPoints: ['src/client/index.ts'], outfile: join(output, 'client.js'), format: 'cjs', platform: 'browser', target: 'es2022', jsx: 'automatic', external,
+    define: { 'process.env.NODE_ENV': '"production"' }, plugins: [cssPlugin], metafile: true,
     banner: { js: `window.__ModuleLoader__.load({ id: ${JSON.stringify(pkg.name)}, factory: (require) => { var module = { exports: {} }; var exports = module.exports;` },
     footer: { js: 'return module.exports; } });' },
   })
@@ -179,9 +165,6 @@ async function compile(output) {
       if (item.external && !external.includes(item.path)) throw new Error(`Unsupported DSH client external: ${item.path}`)
     }
   }
-  // Record the package version, not a git revision: check:dist rebuilds before
-  // the release commit and again from the committed tree, so a HEAD hash would
-  // make the committed artifact differ from every later rebuild.
   await writeFile(join(output, 'build-info.json'), JSON.stringify({
     version: pkg.version,
     clientExternals: external,

@@ -2,12 +2,10 @@ import { createServer as httpServer } from 'node:http'
 import { connect, createServer as tcpServer, isIP } from 'node:net'
 import type { Socket } from 'node:net'
 
-/** Real loopback proxies; a mapped target lets tests use an otherwise unreachable hostname. */
 export async function mockProxy(protocol: 'http' | 'socks5', options: {
   target?: string
   username?: string
   password?: string
-  /** Interface to bind; an IPv6 literal is advertised in brackets, as in a saved proxy URL. */
   host?: string
 } = {}) {
   const destinations: string[] = []

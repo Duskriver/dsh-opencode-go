@@ -1,29 +1,15 @@
-/**
- * Lightweight repository hygiene gate instead of introducing a full linter:
- * tracked `src/`, `scripts/` and `tests/` sources must be UTF-8 without a BOM,
- * use LF line endings, carry no trailing whitespace and end with exactly one
- * newline. Tabs are rejected in `src/` and `scripts/`; `tests/` is exempt
- * because fixtures may embed literal tab characters. Client CSS also rejects
- * important declarations, direct Host color aliases, and global selectors that
- * reach Host hash classes or parent structures. Run as `npm run check:hygiene`,
- * part of `npm run verify`.
- */
-import { execFileSync } from 'node:child_process'
-import { readFileSync } from 'node:fs'
+import { readdirSync, readFileSync } from 'node:fs'
+import { sep } from 'node:path'
 
 const SOURCE_EXTENSIONS = /\.(?:ts|tsx|mjs|js|css|json)$/
 const TAB_FREE_PREFIXES = ['src/', 'scripts/']
 
-let files
-try {
-  files = execFileSync('git', ['ls-files', '-z', '--', 'src', 'scripts', 'tests'], {
-    encoding: 'utf8',
-    maxBuffer: 64 * 1024 * 1024,
-  }).split('\0').filter(path => SOURCE_EXTENSIONS.test(path))
-} catch {
-  console.error('check-source: git ls-files failed; run this check from a git checkout')
-  process.exit(2)
-}
+const files = ['src', 'scripts', 'tests'].flatMap(root =>
+  readdirSync(root, { recursive: true })
+    .filter(path => SOURCE_EXTENSIONS.test(path))
+    .map(path => `${root}/${path.split(sep).join('/')}`),
+)
+files.push('vitest.config.ts')
 
 const problems = []
 for (const path of files) {
@@ -57,7 +43,7 @@ for (const path of files) {
 
 if (problems.length > 0) {
   for (const problem of problems) console.error(problem)
-  console.error(`FAIL: ${problems.length} hygiene problem(s) in ${files.length} tracked source files`)
+  console.error(`FAIL: ${problems.length} hygiene problem(s) in ${files.length} source files`)
   process.exit(1)
 }
-console.log(`PASS: ${files.length} tracked source files are clean (UTF-8, LF, no trailing whitespace, single final newline)`)
+console.log(`PASS: ${files.length} source files are clean (UTF-8, LF, no trailing whitespace, single final newline)`)

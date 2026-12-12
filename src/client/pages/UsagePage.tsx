@@ -1,21 +1,14 @@
-/** Sidebar page tab: the full usage dashboard extracted from AnalyticsDialog. */
-import type { GoAccount } from '../../contracts.ts'
+import type { GoAccount } from '../../shared/contracts.ts'
 import { useEffect } from 'react'
-import { AnalyticsDashboard, useAnalyticsReady } from '../AnalyticsDialog.tsx'
+import { AnalyticsDashboard, useAnalyticsReady } from '../usage/AnalyticsDialog.tsx'
 import { consumeUsageAccount, useUsageNavigation } from './nav.ts'
 import type { PageViewProps } from './types.ts'
 import css from './UsagePage.module.css'
 
-/**
- * The dashboard only reads stable account metadata. Quota and status fields
- * belong to the accounts page, so passing them through would only add
- * re-renders for data this surface never displays.
- */
 function toAccounts(entries: PageViewProps['state']['accounts']['entries']): GoAccount[] {
   return entries.map(({ id, name, apiKeyEnv }) => ({ id, name, apiKeyEnv }))
 }
 
-/** Page tab "Usage": the reusable dashboard, mounted without the dialog chrome. */
 export function UsagePage(props: PageViewProps) {
   const { state, actions } = props
   const { analyticsReady, readAnalytics, exportAnalytics, readAccountUsage } = actions.readers ?? {}
@@ -24,8 +17,6 @@ export function UsagePage(props: PageViewProps) {
   useEffect(() => {
     if (ready && readAnalytics) consumeUsageAccount(request)
   }, [ready, readAnalytics, request])
-  // A host without the analytics remote still lists the tab; say so in place
-  // instead of mounting a dashboard that can never load data.
   if (!ready || readAnalytics === undefined) {
     return (
       <div className={css.page}>

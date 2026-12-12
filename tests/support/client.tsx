@@ -4,8 +4,8 @@ import { useSyncExternalStore } from 'react'
 import type { HostObservable, SnapshotSelectorHook } from '@deepseek-ai/dsh-client-ui-slots'
 import type { ConfigForm, ConfigFormSnapshot } from '@deepseek-ai/dsh-client-ui-settings/client'
 import type { SettingsPathOpView } from '@deepseek-ai/dsh-api-remotes/client'
-import type { OpencodeGoSettings } from '../../src/contracts.ts'
-import type { OpencodeGoSectionController } from '../../src/client/controller.ts'
+import type { OpencodeGoSettings } from '../../src/shared/contracts.ts'
+import type { OpencodeGoSectionController } from '../../src/client/settings/controller.ts'
 import { en, zh } from '../../src/client/presentation.ts'
 export { RemoteError } from '@deepseek-ai/dsh-typert-protocol'
 
@@ -29,15 +29,8 @@ export function bindSnapshotSelector<T>(source: HostObservable<T>): SnapshotSele
   }
 }
 
-/**
- * Client fixture baseline: Free access is opt-in, so fixtures start with it
- * disabled. Most fixtures exercise the console page and the sidebar surfaces,
- * which only exist while the opt-in sidebar entry is on; a test that reads the
- * off posture spreads `sidebarEntry: false` over this baseline.
- */
 export const defaultClientSettings: OpencodeGoSettings = { freeEnabled: false, sidebarEntry: true }
 
-/** The current ConfigForm contract: writes acknowledge acceptance with a boolean. */
 class TestForm<T> implements ConfigForm<T> {
   private snapshot: ConfigFormSnapshot<T> = {
     status: 'loading', value: undefined, base: undefined, user: undefined,

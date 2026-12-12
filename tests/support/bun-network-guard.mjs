@@ -1,4 +1,3 @@
-/** Preserve the suite's network isolation inside the real Bun HTTP worker. */
 const fetchNetwork = globalThis.fetch
 const local = host => ['127.0.0.1', 'localhost', '[::1]'].includes(host)
 globalThis.fetch = (input, init) => {

@@ -1,4 +1,3 @@
-/** Host plugin composition, route lifecycle and remote registration. */
 import type {} from '@deepseek-ai/dsh-fs'
 import type {} from '@deepseek-ai/dsh-settings'
 import type {} from '@deepseek-ai/dsh-typert-registry'
@@ -12,7 +11,7 @@ import {
   type DirectoryRegistrationHandle,
   type LlmModelDiscoveryRequest,
 } from '@deepseek-ai/dsh-llm'
-import { OpencodeGoAdapter } from './adapter.ts'
+import { OpencodeGoAdapter } from './host/llm/adapter.ts'
 import {
   DEFAULT_BASE_URL,
   DISPLAY_NAME,
@@ -22,7 +21,7 @@ import {
   discoverCatalogModels,
   GoModelsService,
   GoCatalogManager,
-} from './catalog.ts'
+} from './host/llm/catalog.ts'
 import {
   Config,
   readConfig,
@@ -30,34 +29,29 @@ import {
   type OpencodeGoConfig,
   installHostSettings,
   validateGoConfig,
-} from './config.ts'
-import { GoUsageService, GoAccountManager, GoAccountsService } from './accounts.ts'
-import { GoAccountHealth } from './go-account-health.ts'
-import { routeSubagentSteps } from './subagent-routing.ts'
-import { GoAnalyticsService } from './analytics.ts'
-import { installDshGoConsole } from './dsh-go-quota.ts'
-import { installDshGoUsage } from './dsh-go-usage.ts'
-import { resolveActiveGoPlan } from './model-badge.ts'
-import { accountsOf, accountRefOf, isLegalApiKey, PROFILE_ENTRY_ID, SETTINGS_NAMESPACE, goRemote } from './contracts.ts'
-import { ProxyTransport } from './transport.ts'
+} from './host/config.ts'
+import { GoUsageService, GoAccountManager, GoAccountsService } from './host/accounts/index.ts'
+import { GoAccountHealth } from './host/accounts/health.ts'
+import { routeSubagentSteps } from './host/accounts/subagent-routing.ts'
+import { GoAnalyticsService } from './host/analytics.ts'
+import { installDshGoConsole } from './host/dsh-go/console.ts'
+import { installDshGoUsage } from './host/dsh-go/usage.ts'
+import { resolveActiveGoPlan } from './shared/model-badge.ts'
+import { accountsOf, accountRefOf, isLegalApiKey, PROFILE_ENTRY_ID, SETTINGS_NAMESPACE, goRemote } from './shared/contracts.ts'
+import { ProxyTransport } from './host/transport.ts'
 import type { SessionId } from '@deepseek-ai/dsh-api-remotes/client'
 
 declare module '@deepseek-ai/cordis' {
   interface Events {
     'api-session/removed'(sessionId: SessionId): void
     'loader/volatile-update'(paths: readonly (readonly string[])[]): void
-    /**
-     * DSH 0.2.2+ declares this identically (the declarations merge) and answers it by
-     * reloading the client model catalog. A 0.2.1 Host has no listener: the emit is a
-     * no-op there, where no catalog badge exists to go stale either.
-     */
     'llm/models-updated'(provider: string): void
   }
 }
 
-export { OpencodeGoAdapter } from './adapter.ts'
+export { OpencodeGoAdapter } from './host/llm/adapter.ts'
 
-export type { OpencodeGoAdapterOptions, OpencodeGoImageAccess, GoAccountSettlement } from './adapter.ts'
+export type { OpencodeGoAdapterOptions, OpencodeGoImageAccess, GoAccountSettlement } from './host/llm/adapter.ts'
 
 export {
   DEFAULT_BASE_URL,
@@ -69,25 +63,20 @@ export {
   OpencodeGoCatalog,
   discoverCatalogModels,
   readLiveModelIds,
-} from './catalog.ts'
+} from './host/llm/catalog.ts'
 
-export { Config, PlainConfig, assertBaseURL } from './config.ts'
+export { Config, PlainConfig, assertBaseURL } from './host/config.ts'
 
-export { assertProxyURL } from './contracts.ts'
+export { assertProxyURL } from './shared/contracts.ts'
 
-export type { OpencodeGoConfig } from './config.ts'
+export type { OpencodeGoConfig } from './host/config.ts'
 
 export const name = 'llm-opencode-go'
 
 export const inject = ['llm']
 
-/** Settings namespace this plugin installs and the Web page edits. */
 export const NS = SETTINGS_NAMESPACE
 
-/**
- * Trim and validate a supplied API key locally instead of importing
- * `assertUsableApiKey` from `@deepseek-ai/dsh-llm`, which newer DSH builds remove.
- */
 function assertUsableApiKey(raw: string, pkg: string, ref: string): string {
   const value = raw.trim()
   if (value.length === 0) {
@@ -105,21 +94,13 @@ function assertUsableApiKey(raw: string, pkg: string, ref: string): string {
   return value
 }
 
-/**
- * Register the route, model discovery and settings presentation for one mount.
- * The adapter re-reads live profile fields at every operation.
- */
 export function apply(ctx: Context, raw?: OpencodeGoConfig | LiveConfig): void {
   const config = raw && typeof raw.enabled === 'object' ? raw as LiveConfig : Config(raw)
   const entry = readConfig(config)
-  // Self-contained misconfiguration fails at load; a bad stored value instead
-  // refuses the write through the section's validate hook.
   validateGoConfig(entry)
   const current = (): OpencodeGoConfig => readConfig(config)
 
   const resolveApiKey = async (config: OpencodeGoConfig = current()): Promise<string | undefined> => {
-    // Compare through accountRefOf so a stray empty string keeps the default
-    // reference's semantics instead of matching nothing.
     const ref = accountRefOf(config)
     if (!accountsOf(config).some(account => account.apiKeyEnv === ref)) {
       throw new LlmError('OpenCode Go has no selected account', 'MISSING_CREDENTIAL')
@@ -127,7 +108,6 @@ export function apply(ctx: Context, raw?: OpencodeGoConfig | LiveConfig): void {
     const credentials = ctx.get('credentials')
     const hit = credentials !== undefined
       ? (await credentials.resolve(credentialRef(ref)))?.value
-      // Without the seam the environment is the whole credential plane.
       : launchEnvironmentOf(ctx).get(ref)?.value
     if (hit !== undefined && hit.length > 0) return assertUsableApiKey(hit, name, ref)
     throw new LlmError(
@@ -144,28 +124,27 @@ export function apply(ctx: Context, raw?: OpencodeGoConfig | LiveConfig): void {
   ctx.plugin(GoAccountsService, { manager: accountManager })
   ctx.inject(['settings', 'credentials'], ready => {
     ready.effect(() => accountManager.connect(ready.settings, ready.credentials))
-    // Fence edits made outside the manager so a stale fallback cannot settle after A -> C -> A.
     ready.on('settings/document-updated', ns => { if (ns === PROFILE_ENTRY_ID) accountManager.settingsChanged() })
   })
   const transport = new ProxyTransport()
   ctx.effect(() => () => transport.dispose())
-  ctx.plugin(GoUsageService, {
+  const accountServiceOptions = {
     baseURL: () => current().baseURL,
     proxyURL: () => current().proxyURL,
     transport,
-    resolveApiKey: (ref?: string) => resolveApiKey({ ...current(), apiKeyEnv: ref ?? current().apiKeyEnv }),
-    activeRef: () => accountRefOf(current()),
+    resolveApiKey: (ref?: string) => {
+      const cfg = current()
+      return resolveApiKey(ref === undefined ? cfg : { ...cfg, apiKeyEnv: ref })
+    },
     accountRefs: () => accountsOf(current()).map(account => account.apiKeyEnv),
+  }
+  ctx.plugin(GoUsageService, {
+    ...accountServiceOptions,
+    activeRef: () => accountRefOf(current()),
     lastSwitch: () => accountManager.lastSwitch(),
   })
   installDshGoConsole(ctx, { current, accountManager })
   installDshGoUsage(ctx, { current, accountManager })
-  // The official Models settings page (DSH 0.2.2+) lists configurable providers
-  // from this directory. Declaring the route keeps it visible there, where the
-  // client card opens this plugin's own settings page (#124, #133).
-  // `settingsPath: []` keeps the generic host editor read-only: the profile is
-  // this plugin's whole settings document, and accounts/keys are edited by the
-  // plugin, never by a provider form.
   let providerDirectory: DirectoryRegistrationHandle | undefined
   try {
     providerDirectory = ctx.llm.registerConfigurableProviders([{
@@ -177,8 +156,6 @@ export function apply(ctx: Context, raw?: OpencodeGoConfig | LiveConfig): void {
       defaultBaseURL: DEFAULT_BASE_URL,
     }])
   } catch (error) {
-    // A duplicate mount may already hold the declaration; the surviving one
-    // keeps serving the Models row and everything else keeps working.
     ctx.logger.error(`llm-opencode-go: not declaring the Models provider entry (${String(error)})`)
   }
   ctx.effect(() => () => { providerDirectory?.(); providerDirectory = undefined })
@@ -192,14 +169,12 @@ export function apply(ctx: Context, raw?: OpencodeGoConfig | LiveConfig): void {
   }
   let registration: AdapterRegistrationHandle | undefined
   let freeRegistration: AdapterRegistrationHandle | undefined
-  /** Bounded, per-(model, reason) de-duplication for dropped-setting warnings. */
   const warnedModelSettings = new Set<string>()
   const refreshPickers = (): void => {
     registration?.replace([PROVIDER_ID])
     freeRegistration?.replace([FREE_PROVIDER_ID])
   }
   let callSequence = 0
-  /** Free endpoint origins already reported as not reuse-bound for saved keys. */
   const withheldFreeEndpoints = new Set<string>()
   const catalogs = new GoCatalogManager({
     transport, onFallback: logger.fallback, onOmitted: logger.omitted,
@@ -208,7 +183,7 @@ export function apply(ctx: Context, raw?: OpencodeGoConfig | LiveConfig): void {
   })
   const adapterOptions = {
     transport,
-    config: () => current(),
+    config: current,
     resolveApiKey,
     accountGeneration: () => accountManager.capture(),
     sessionAccount: (sessionId: string, config: OpencodeGoConfig, options: import('@deepseek-ai/dsh-llm').GenerateOptions) => {
@@ -222,7 +197,7 @@ export function apply(ctx: Context, raw?: OpencodeGoConfig | LiveConfig): void {
       || subagents.isModelStep(options) && accountManager.isSessionBound(sessionId),
     isSessionCurrent: (sessionId: string, revision: number) => accountManager.isSessionCurrent(sessionId, revision),
     nextCallSequence: () => ++callSequence,
-    onAccountSettled: (event: import('./adapter.ts').GoAccountSettlement) => { accountManager.settle(event) },
+    onAccountSettled: (event: import('./host/llm/adapter.ts').GoAccountSettlement) => { accountManager.settle(event) },
     imageAccess: {
       resolveAttachments: () => ctx.get('attachments'),
       resolveImageAccess: (attachments: import('@deepseek-ai/dsh-attachment').AttachmentStore, ref: import('@deepseek-ai/dsh-attachment').ImageAttachmentRef) => resolveImageAttachmentAccess(
@@ -231,10 +206,6 @@ export function apply(ctx: Context, raw?: OpencodeGoConfig | LiveConfig): void {
         ref,
       ),
     },
-    // One notice per withheld Free endpoint and mount: the Free route never
-    // reuses saved credentials for an endpoint the accounts are not bound to,
-    // and a request storm must not repeat the explanation. The value is the
-    // endpoint origin only, never a key.
     onFreeCredentialWithheld: (detail: { reason: 'unbound-free-endpoint'; freeBaseURL: string }) => {
       if (withheldFreeEndpoints.has(detail.freeBaseURL)) return
       if (withheldFreeEndpoints.size >= 8) withheldFreeEndpoints.clear()
@@ -244,12 +215,7 @@ export function apply(ctx: Context, raw?: OpencodeGoConfig | LiveConfig): void {
     onReplayDegrade: (reason: string) => {
       ctx.logger.warn(`llm-opencode-go: unusable replay state on assistant history; sending provider-neutral content (${reason})`)
     },
-    // The Go rows' catalog badge follows the clock: once a tariff window flips, ask
-    // every open picker to reread the catalog it was published on.
     onBadgeStale: () => { ctx.emit('llm/models-updated', PROVIDER_ID) },
-    // Configured thinking budgets are filtered/clamped instead of failing the
-    // model; surface each distinct dropped setting once so a stale profile can
-    // be fixed without per-request log spam.
     onModelWarning: (detail: { model: string; reason: string }) => {
       const key = detail.model + '\u0000' + detail.reason
       if (warnedModelSettings.has(key)) return
@@ -262,8 +228,6 @@ export function apply(ctx: Context, raw?: OpencodeGoConfig | LiveConfig): void {
   const freeAdapter = new OpencodeGoAdapter({ ...adapterOptions, onAccountSettled: undefined, source: 'free', catalog: config => catalogs.forConfig(config, 'free') })
   ctx.plugin(GoModelsService, {
     catalog: () => catalogs.forConfig(current()),
-    // Free is an explicit opt-in: while it is off, its catalog is neither
-    // fetched nor included in the settings model directory.
     freeCatalog: () => {
       const config = current()
       return config.freeEnabled ? catalogs.forConfig(config, 'free') : undefined
@@ -272,67 +236,39 @@ export function apply(ctx: Context, raw?: OpencodeGoConfig | LiveConfig): void {
     transport,
     onRefresh: refreshPickers,
   })
-  ctx.plugin(GoAnalyticsService, {
-    baseURL: () => current().baseURL,
-    proxyURL: () => current().proxyURL,
-    transport,
-    resolveApiKey: (ref: string) => resolveApiKey({ ...current(), apiKeyEnv: ref }),
-    accountRefs: () => accountsOf(current()).map(account => account.apiKeyEnv),
-  })
-  // Besides the models a picker may show, the Go rows' catalog badge is computed
-  // here: the reader's multiplier switch and the active plan the badge is stated
-  // for belong to what open pickers must reread as well.
-  const pickerVisibilityOf = (): string => JSON.stringify([current().modelVisibility ?? {}, current().modelLimits ?? {},
-    current().baseURL, current().freeBaseURL, current().proxyURL, current().showModelMultiplier !== false, resolveActiveGoPlan(current())])
-  let pickerVisibility = pickerVisibilityOf()
-  const retryPolicyOf = (): string => JSON.stringify(current().retryPolicy ?? null)
-  let retryPolicyKey = retryPolicyOf()
-  /**
-   * Serve the Go route only when a usable key exists; serve Free only when the
-   * user opted in with {@link OpencodeGoConfig.freeEnabled}. `enabled` remains
-   * the master switch for both.
-   */
-  const applyRoute = (configured: boolean): void => {
-    for (const source of ['go', 'free'] as const) {
-      const id = source === 'go' ? PROVIDER_ID : FREE_PROVIDER_ID
-      const handle = source === 'go' ? registration : freeRegistration
-      const active = current().enabled && (source === 'free' ? current().freeEnabled : configured)
-      if (active && !handle) {
-        try {
-          const next = ctx.llm.registerAdapter([id], source === 'go' ? adapter : freeAdapter)
-          if (source === 'go') registration = next
-          else freeRegistration = next
-          ctx.logger.info(`llm-opencode-go: route "${id}" registered as ${source === 'go' ? DISPLAY_NAME : FREE_DISPLAY_NAME}`)
-        } catch (error) { ctx.logger.error(`llm-opencode-go: not registering the "${id}" route (${String(error)})`) }
-      } else if (!active && handle) {
-        handle()
-        if (source === 'go') registration = undefined
-        else freeRegistration = undefined
+  ctx.plugin(GoAnalyticsService, accountServiceOptions)
+  const pickerVisibilityOf = (cfg: OpencodeGoConfig): string => JSON.stringify([
+    cfg.modelVisibility ?? {}, cfg.modelLimits ?? {}, cfg.baseURL, cfg.freeBaseURL, cfg.proxyURL,
+    cfg.showModelMultiplier !== false, resolveActiveGoPlan(cfg),
+  ])
+  let pickerVisibility = pickerVisibilityOf(entry)
+  let retryPolicyKey = JSON.stringify(entry.retryPolicy ?? null)
+  const syncAdapter = (source: 'go' | 'free', active: boolean): void => {
+    const id = source === 'go' ? PROVIDER_ID : FREE_PROVIDER_ID
+    const handle = source === 'go' ? registration : freeRegistration
+    if (active && !handle) {
+      try {
+        const next = ctx.llm.registerAdapter([id], source === 'go' ? adapter : freeAdapter)
+        if (source === 'go') registration = next
+        else freeRegistration = next
+        ctx.logger.info(`llm-opencode-go: route "${id}" registered as ${source === 'go' ? DISPLAY_NAME : FREE_DISPLAY_NAME}`)
+      } catch (error) { ctx.logger.error(`llm-opencode-go: not registering the "${id}" route (${String(error)})`) }
+    } else if (!active && handle) {
+      handle()
+      if (source === 'go') registration = undefined
+      else {
+        freeRegistration = undefined
+        ctx.logger.info(`llm-opencode-go: route "${id}" withdrawn (Free channel disabled)`)
       }
     }
   }
-  /**
-   * Register or withdraw only the Free route. It must not touch the Go route:
-   * Go's presence waits for asynchronous credential checks and re-running the
-   * whole route decision here would make pickers flap on every sync.
-   */
-  const syncFreeRoute = (): void => {
-    const active = current().enabled && current().freeEnabled
-    if (active && !freeRegistration) {
-      try {
-        freeRegistration = ctx.llm.registerAdapter([FREE_PROVIDER_ID], freeAdapter)
-        ctx.logger.info(`llm-opencode-go: route "${FREE_PROVIDER_ID}" registered as ${FREE_DISPLAY_NAME}`)
-      } catch (error) { ctx.logger.error(`llm-opencode-go: not registering the "${FREE_PROVIDER_ID}" route (${String(error)})`) }
-    } else if (!active && freeRegistration) {
-      // Withdrawing the route only removes the provider; a request already
-      // streaming through it keeps its iterator and is allowed to finish.
-      freeRegistration()
-      freeRegistration = undefined
-      ctx.logger.info(`llm-opencode-go: route "${FREE_PROVIDER_ID}" withdrawn (Free channel disabled)`)
-    }
+  const applyRoute = (configured: boolean): void => {
+    const cfg = current()
+    syncAdapter('go', cfg.enabled && configured)
+    syncAdapter('free', cfg.enabled && cfg.freeEnabled)
   }
   let routeCheck = 0
-  let selectedRef = accountRefOf(current())
+  let selectedRef = accountRefOf(entry)
   let credentialProvider = ctx.get('credentials')
   const routeRefs = new Set<string>()
   const invalidatedRefs = new Set<string>()
@@ -341,23 +277,19 @@ export function apply(ctx: Context, raw?: OpencodeGoConfig | LiveConfig): void {
     const config = current()
     accountManager.capture()
     goAccountHealth.reconcile(config)
-    const visibility = pickerVisibilityOf()
-    const nextRetryPolicy = retryPolicyOf()
+    const visibility = pickerVisibilityOf(config)
+    const nextRetryPolicy = JSON.stringify(config.retryPolicy ?? null)
     const visibilityChanged = pickerVisibility !== visibility
     const retryPolicyChanged = retryPolicyKey !== nextRetryPolicy
     if (visibilityChanged) {
       pickerVisibility = visibility
-      // Replacing the owned route notifies every session picker without a restart.
       refreshPickers()
     } else if (retryPolicyChanged) {
-      // Re-capture providerRetryPolicy on live Go routes after settings updates.
       registration?.replace([PROVIDER_ID])
     }
     retryPolicyKey = nextRetryPolicy
     const credentials = ctx.get('credentials')
     const selected = accountRefOf(config)
-    // A stored selection outranks the gateway's last rejection of it: choosing an
-    // account back must try it again rather than skip it for the whole window.
     if (selected !== selectedRef) {
       selectedRef = selected
       adapter.forgetRejectedKey(selected, false)
@@ -374,13 +306,8 @@ export function apply(ctx: Context, raw?: OpencodeGoConfig | LiveConfig): void {
       }
       routeRefs.clear()
     }
-    if (!config.enabled) applyRoute(false)
-    // Free is an explicit opt-in and needs no credential check, so register or
-    // withdraw it immediately: a settings toggle takes effect on the next sync
-    // (loader/volatile-update) without waiting for account resolution.
-    syncFreeRoute()
-    // Volatile UI edits must not re-read every stored key. A ref is checked
-    // when it is new, explicitly invalidated, or still has no verified state.
+    if (!config.enabled) syncAdapter('go', false)
+    syncAdapter('free', config.enabled && config.freeEnabled)
     const needsCheck = (ref: string): boolean => invalidatedRefs.has(ref)
       || !routeRefs.has(ref) || goAccountHealth.credentialState(ref) === 'unknown'
     if (credentials === undefined) {
@@ -413,27 +340,18 @@ export function apply(ctx: Context, raw?: OpencodeGoConfig | LiveConfig): void {
         throw error
       }
     }
-    // One pending/unreadable account must not prevent another usable key from
-    // activating Go. Only a completed, successful check of every account can
-    // establish that no key is configured.
     let remaining = 0, usable = false, failed = false
     for (const ref of refs) {
       if (!needsCheck(ref)) { usable ||= goAccountHealth.credentialState(ref) === 'configured'; continue }
       remaining++
       const version = goAccountHealth.version(ref)
       void checkCredential(ref).then(result => {
-        // State publication is fenced by the ref's own version, not by which
-        // syncRoute invocation happens to be newest: a concurrent volatile
-        // update must not drop a still-current credential result.
         const current = goAccountHealth.isCurrent(ref, version)
         if (current) {
           goAccountHealth.publish(ref, version, result)
           routeRefs.add(ref)
           invalidatedRefs.delete(ref)
         }
-        // Usability always reflects the latest published state, even when a
-        // newer version (for example a just-replaced key) already superseded
-        // this check. Only an unverified unknown state blocks withdraw.
         const state = goAccountHealth.credentialState(ref)
         if (state === 'configured') usable = true
         else if (!current && state === 'unknown') failed = true
@@ -441,9 +359,6 @@ export function apply(ctx: Context, raw?: OpencodeGoConfig | LiveConfig): void {
         if (config.enabled && usable) applyRoute(true)
       }).catch(() => {
         failed = true
-        // A transient read failure keeps the last verified state; an absent
-        // state is already reported as `unknown`, never a downgrade. Keeping
-        // the ref invalidated makes the next sync retry it.
         if (goAccountHealth.credentialState(ref) === 'configured') usable = true
         ctx.logger.error('llm-opencode-go: credential check failed; keeping the previous route state')
       }).finally(() => {
@@ -471,23 +386,14 @@ export function apply(ctx: Context, raw?: OpencodeGoConfig | LiveConfig): void {
         && request.baseURL !== undefined && !new URL(request.baseURL).pathname.includes('/go/') ? 'free' : 'go'
       const config = current()
       if (source === 'free' && !config.freeEnabled) {
-        // Free is an explicit opt-in: refuse its discovery instead of fetching
-        // (or advertising) a catalog for a channel the user has not enabled.
         throw new LlmError(
           'llm-opencode-go: the Free channel is disabled; enable it in Settings → Advanced settings',
           'DISCOVERY_UNSUPPORTED',
         )
       }
-      // `LlmModelDiscoveryRequest` carries no signal; the registration callback's
-      // second argument is the caller's cancellation and is forwarded into the
-      // shared snapshot waiter. Aborting cancels only this discovery caller —
-      // the refresh itself continues for other readers and the next discovery.
       return discoverCatalogModels(catalogs.forConfig(config, source), signal)
     })
   } catch (error: unknown) {
-    // A duplicate mount may already own our discovery registration — the same
-    // refusal the route registration above absorbs. The surviving mount keeps
-    // serving discovery, and everything else this mount does keeps working.
     ctx.logger.error(`llm-opencode-go: not registering model discovery for "${name}" (${String(error)})`)
   }
   ctx.effect(() => () => {
@@ -497,20 +403,12 @@ export function apply(ctx: Context, raw?: OpencodeGoConfig | LiveConfig): void {
     freeRegistration?.()
     freeRegistration = undefined
     undiscover()
-    // Adapters own their per-route Free transports (Bun workers and SOCKS
-    // tunnels); each dispose releases those. The shared ProxyTransport belongs
-    // to the Host effect registered above, and the adapters know not to
-    // dispose an injected transport.
     return Promise.all([adapter.dispose(), freeAdapter.dispose()]).then(() => {})
   })
   installHostSettings(ctx)
   ctx.on('loader/volatile-update', syncRoute)
-  // A key stored or removed anywhere — the settings page's write-only control
-  // included — flips the route's presence; the event names the reference.
   ctx.inject(['credentials'], (credentialsCtx) => {
     credentialsCtx.on('credentials/reference-updated', (ref) => {
-      // A stored change fences the previous read and asks the next sync to
-      // verify this reference; the last verified state is kept until it does.
       freeAdapter.forgetRejectedKey(ref)
       if (accountsOf(current()).some(account => account.apiKeyEnv === ref)) {
         goAccountHealth.invalidate(ref)
@@ -519,16 +417,10 @@ export function apply(ctx: Context, raw?: OpencodeGoConfig | LiveConfig): void {
         syncRoute()
       }
     })
-    // The seam becomes visible only once its provider is active, which can be
-    // after this plugin applied: the boot-time call above then found no seam
-    // and fell back to the environment. Sync again here so a credential
-    // already stored in the seam registers the route at boot instead of
-    // waiting for its next write.
     syncRoute()
   })
 }
 
-/** Register once per plugin mount, after either registry activation order. */
 export function registerGoRemotes(ctx: Context): void {
   ctx.inject(['typert'], scope => {
     scope.effect(() => scope.typert.register({ package: goRemote.package, face: 'host', schemas: [],

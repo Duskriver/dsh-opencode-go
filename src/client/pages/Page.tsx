@@ -1,4 +1,3 @@
-/** Sidebar `main` page shell: brand header, tab strip, crash boundary and save bar. */
 import css from './Page.module.css'
 import { Component, useEffect, useRef, type ReactNode } from 'react'
 import { Button } from '@deepseek-ai/dsh-client-ui-primitives'
@@ -22,12 +21,6 @@ import { ModelsPage } from './ModelsPage.tsx'
 import { OverviewPage } from './OverviewPage.tsx'
 import { UsagePage } from './UsagePage.tsx'
 
-/**
- * The injected face once every business seat is present. The host delivers the
- * `hooks.opencodeGo` compartment as the bound `useOpencodeGo` selector hook, so
- * the shell reads the snapshot through that and rebuilds the plain face that the
- * sub-pages take.
- */
 type PageSeats = PageShellProps & Required<Pick<PageShellProps,
   | 'useOpencodeGo' | 't'
   | 'edit' | 'editModelLimits' | 'resetField' | 'save' | 'discard'
@@ -35,12 +28,6 @@ type PageSeats = PageShellProps & Required<Pick<PageShellProps,
   | 'loadAccounts' | 'addAccount' | 'renameAccount' | 'removeAccount'
   | 'selectAccount' | 'setAutoSwitch' | 'replaceAccountKey' | 'moveAccount'>>
 
-/**
- * A registration missing one seat would render controls that cannot act, so the
- * page declines to render at all instead of showing dead buttons.
- * @param props - the flat inject face delivered by the host outlet.
- * @returns whether every business seat is bound.
- */
 function hasEverySeat(props: PageShellProps): props is PageSeats {
   return props.useOpencodeGo !== undefined && props.t !== undefined
     && props.edit !== undefined && props.editModelLimits !== undefined && props.resetField !== undefined
@@ -52,26 +39,17 @@ function hasEverySeat(props: PageShellProps): props is PageSeats {
     && props.replaceAccountKey !== undefined && props.moveAccount !== undefined
 }
 
-/**
- * Render the OpenCode Go console page.
- * @param props - the flat inject face plus the host's selector hook.
- * @returns the page, or null while the registration is incomplete.
- */
 export function GoPage(props: PageShellProps): ReactNode {
   if (!hasEverySeat(props)) return null
   return <Loaded seats={props} />
 }
 
-/** The page once every injected seat is present. */
 function Loaded({ seats }: { seats: PageSeats }): ReactNode {
   const state = seats.useOpencodeGo(snapshot => snapshot)
   const tab = usePageTab()
   const tokens = useGoThemeTokens(state.appliedAppearanceTheme)
   const scroller = useRef<HTMLDivElement | null>(null)
   const tabsRef = useRef<HTMLDivElement | null>(null)
-  // The tab store outlives the host panel, so a re-entry can restore a tab the
-  // reader left halfway down: every tab starts at its own top instead, and a
-  // narrow horizontal tab strip keeps the newly selected tab in view.
   useEffect(() => {
     scroller.current?.scrollTo?.({ top: 0 })
     tabsRef.current?.querySelector<HTMLElement>('[aria-selected="true"]')?.scrollIntoView?.({
@@ -107,8 +85,6 @@ function Loaded({ seats }: { seats: PageSeats }): ReactNode {
     getLocale: seats.getLocale,
     readers: seats.readers,
     probeConnection: seats.probeConnection,
-    // The host panel is already open when a sub-page calls this, so switching the
-    // tab is the whole navigation; the sidebar row keeps owning the open axis.
     openPage: next => { setPageTab(next ?? 'overview') },
   }
   const view: PageViewProps = { state, actions, locale, go: setPageTab }
@@ -160,8 +136,6 @@ function Loaded({ seats }: { seats: PageSeats }): ReactNode {
             <PageBody tab={tab} view={view} />
           </PageBoundary>
         </div> : null}
-        {/* Only Advanced settings stage a draft, so this bar is the console page's
-            single save gesture: every other tab writes as the change is made. */}
         {state.dirty || state.failed ? <div className={css.saveBar}>
           <div className={css.saveNote}>
             {state.failed ? <p className={css.saveFailed} role="alert">{seats.t('savedFailed')}</p> : null}
@@ -182,7 +156,6 @@ function Loaded({ seats }: { seats: PageSeats }): ReactNode {
   </div>
 }
 
-/** Every tab mounts the same way: one PageViewProps, one sibling component. */
 function PageBody({ tab, view }: { tab: PageTab; view: PageViewProps }): ReactNode {
   switch (tab) {
     case 'overview': return <OverviewPage {...view} />
@@ -198,11 +171,6 @@ function PageBody({ tab, view }: { tab: PageTab; view: PageViewProps }): ReactNo
 const tabId = (tab: PageTab): string => `opencode-go-page-tab-${tab}`
 const panelId = (tab: PageTab): string => `opencode-go-page-panel-${tab}`
 
-/**
- * One crashed tab must not take the whole panel down with it: the header, the tab
- * strip and the save bar stay usable, and Try again returns to Overview because
- * the tab that threw is the one just left behind.
- */
 class PageBoundary extends Component<{ t: PageTranslate; onRetry: () => void; children?: ReactNode }, { failed: boolean }> {
   constructor(props: { t: PageTranslate; onRetry: () => void; children?: ReactNode }) {
     super(props)

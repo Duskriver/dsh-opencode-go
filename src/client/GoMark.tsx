@@ -1,12 +1,5 @@
-/** Sidebar row icon and page brand mark for OpenCode Go. */
 import type { CSSProperties, ReactElement } from 'react'
 
-/**
- * The hand-drawn `go` mark: a curly `g` outline (with its descender) around a
- * filled stone, plus the hollow stone that reads as the `o`. Kept as data so the
- * React row icon, the settings-navigation CSS mask and the package icon
- * (`assets/icon.svg`, pinned by `tests/icon.client.spec.tsx`) cannot drift apart.
- */
 export const GO_ROW_GEOMETRY = {
   viewBox: 24,
   strokeWidth: 2.05,
@@ -15,12 +8,6 @@ export const GO_ROW_GEOMETRY = {
   outline: { cx: 17.85, cy: 12.05, r: 3.73, strokeWidth: 1.95 },
 } as const
 
-/**
- * The row mark as one standalone black SVG, for a CSS `mask-image`.
- * A mask reads alpha only, so every paint is pure black; the visible colour
- * comes from the masked element's `background-color: currentColor`.
- * @returns the self-contained SVG source (needs `xmlns` as a data URI document).
- */
 export function goRowMaskSvg(): string {
   const glyph = GO_ROW_GEOMETRY
   return '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ' + glyph.viewBox + ' ' + glyph.viewBox + '" fill="none" '
@@ -32,7 +19,6 @@ export function goRowMaskSvg(): string {
     + '</svg>'
 }
 
-/** Monochrome wave mark inside the colored page logo. */
 export function GoMark(props: { size?: number; className?: string }): ReactElement {
   const size = props.size ?? 16
   return (
@@ -62,7 +48,6 @@ export function GoMark(props: { size?: number; className?: string }): ReactEleme
   )
 }
 
-/** Colored square mark used by the page header and the About page. */
 export function GoLogo(props: { size?: number; className?: string }): ReactElement {
   const size = props.size ?? 32
   const style: CSSProperties = {
@@ -84,12 +69,6 @@ export function GoLogo(props: { size?: number; className?: string }): ReactEleme
   )
 }
 
-/**
- * Sidebar row occupant: the host supplies the square edge and the active flag;
- * the icon inherits currentColor so the host's selected colour applies.
- * @param owner - slot owner props (the settings nav icon seat passes `size` too).
- * @returns the monochrome mark.
- */
 export function GoRowIcon(owner: { size?: number; active?: boolean }): ReactElement {
   const size = owner.size ?? 16
   const glyph = GO_ROW_GEOMETRY

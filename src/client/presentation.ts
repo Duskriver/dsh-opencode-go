@@ -1,8 +1,5 @@
-/** English and Chinese copy and the shared Native/Classic presentation tokens. */
 import { useSyncExternalStore, type CSSProperties } from 'react'
-import { DEFAULT_OPENCODE_GO_THEME, type OpencodeGoTheme } from '../contracts.ts'
-
-/** Copy dictionaries for the OpenCode Go settings page. English is the key-set source of truth. */
+import { DEFAULT_OPENCODE_GO_THEME, type OpencodeGoTheme } from '../shared/contracts.ts'
 
 export const en = {
   accountsTitle: 'Accounts',
@@ -530,7 +527,7 @@ export const en = {
   aboutExportHint: 'Contains version, configuration flags, account counts and errors — never API keys.',
   aboutRepo: 'Repository',
   aboutDocs: 'Documentation',
-  aboutChangelog: 'Changelog',
+  aboutReleases: 'Releases',
   aboutOk: 'Available',
   aboutOff: 'Unavailable',
   aboutNa: 'Not reported',
@@ -540,7 +537,6 @@ export const en = {
   aboutEntryHidden: 'off · enable it in settings',
 }
 
-/** Chinese copy; the key set mirrors {@link en}. */
 export const zh: typeof en = {
   accountsTitle: '账号',
   accountsRefresh: '刷新额度',
@@ -1067,7 +1063,7 @@ export const zh: typeof en = {
   aboutExportHint: '仅包含版本、功能开关、账号数量与错误摘要，绝不包含任何 API Key。',
   aboutRepo: '仓库',
   aboutDocs: '文档',
-  aboutChangelog: '更新日志',
+  aboutReleases: '版本发布',
   aboutOk: '可用',
   aboutOff: '不可用',
   aboutNa: '未上报',
@@ -1077,29 +1073,22 @@ export const zh: typeof en = {
   aboutEntryHidden: '已关闭 · 可在设置中开启',
 }
 
-/** Every copy key this page's dictionaries must supply. */
 export type OpencodeGoKey = keyof typeof en
 
-/** All visual values shared by the settings, quota and history surfaces. */
 export interface GoThemeTokens {
   readonly bg: string
   readonly surface: string
   readonly surface2: string
   readonly border: string
-  /** Control boundary; a checked local value so WCAG 1.4.11 3:1 never depends on Host tokens. */
   readonly borderStrong: string
   readonly text: string
   readonly muted: string
   readonly accent: string
-  /** Output-token chart series; a checked local value, not the Host status-dot color. */
   readonly accent2: string
   readonly accentSoft: string
   readonly onAccent: string
-  /** Cache-read chart series; a checked local value, not the Host status-dot color. */
   readonly cacheRead: string
-  /** Cache-write chart series; a checked local value, not the Host status-dot color. */
   readonly cacheWrite: string
-  /** A complete box-shadow declaration, not merely a shadow color. */
   readonly shadow: string
   readonly success: string
   readonly warning: string
@@ -1119,7 +1108,6 @@ export interface GoThemeTokens {
   readonly displayTracking: string
 }
 
-/** Host color scheme followed by both visual themes. */
 export type GoThemeScheme = 'dark' | 'light'
 
 const CLASSIC_FONT = '"Anthropic Sans Web", "Anthropic Sans", "Styrene B", -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif'
@@ -1128,24 +1116,10 @@ const CLASSIC_NUMBER_FONT = '"Anthropic Mono Web", "Anthropic Mono", "SFMono-Reg
 const NATIVE_FONT = '-apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif'
 const NATIVE_NUMBER_FONT = '"SFMono-Regular", Consolas, "Liberation Mono", monospace'
 
-/**
- * Opacity of an unselected chart bar. CSS paints the `--go-chart-*` series as
- * a translucent layer over the page surface, so contrast checks must composite
- * the rendered color with this value instead of measuring the raw token.
- */
 export const CHART_BAR_OPACITY = 0.88
 
-/**
- * Share of the theme's text colour mixed into a quota bar's track. Native light
- * can paint the layer a card sits on with the card's own colour, so a track
- * made of that surface token disappears against it; mixing text into the
- * backdrop keeps the bar legible on every Host surface the pale layer cannot
- * guarantee (about 1.4:1 against light surfaces, 1.7:1 in dark). Exported so
- * the contrast tests composite exactly the percentage the stylesheet paints.
- */
 export const QUOTA_TRACK_PERCENT = 18
 
-/** Classic is deliberately independent from Host and third-party theme overrides. */
 export const GO_THEME_FALLBACKS: Record<GoThemeScheme, GoThemeTokens> = {
   dark: {
     bg: '#242422', surface: '#2d2c29', surface2: '#353430', border: '#49473f', borderStrong: '#8a877d',
@@ -1167,11 +1141,6 @@ export const GO_THEME_FALLBACKS: Record<GoThemeScheme, GoThemeTokens> = {
   },
 }
 
-/**
- * Neutral values used when Native cannot resolve a Host token, and the resolved
- * value of every contrast-checked token: those must keep WCAG 1.4.11 3:1
- * whatever palette Host or a third-party theme supplies.
- */
 export const NATIVE_THEME_FALLBACKS: Record<GoThemeScheme, GoThemeTokens> = {
   dark: {
     bg: '#0f0f0f', surface: '#212123', surface2: '#292929', border: '#3c3c3d', borderStrong: '#808288',
@@ -1193,11 +1162,6 @@ export const NATIVE_THEME_FALLBACKS: Record<GoThemeScheme, GoThemeTokens> = {
   },
 }
 
-/**
- * Native follows Host semantics for surfaces, text, accent and status colors.
- * The contrast-checked control boundary and state chart series keep their
- * local value; see the comment on the returned object.
- */
 function nativeTheme(scheme: GoThemeScheme): GoThemeTokens {
   const fallback = NATIVE_THEME_FALLBACKS[scheme]
   return {
@@ -1205,11 +1169,6 @@ function nativeTheme(scheme: GoThemeScheme): GoThemeTokens {
     surface: `var(--dsw-alias-bg-layer-1, ${fallback.surface})`,
     surface2: `var(--dsw-alias-bg-layer-2, ${fallback.surface2})`,
     border: `var(--dsw-alias-border-l1, ${fallback.border})`,
-    // Contrast-checked tokens stay Host-independent on purpose: Host's
-    // border-l2 is a hairline divider and its state-* colors are status dots,
-    // not data-viz series, so following them drops text inputs and chart bars
-    // below the WCAG 1.4.11 3:1 contract this file and docs/development.md
-    // promise. They are the only color tokens Native does not take from Host.
     borderStrong: fallback.borderStrong,
     text: `var(--dsw-alias-label-primary, ${fallback.text})`,
     muted: `var(--dsw-alias-label-secondary, ${fallback.muted})`,
@@ -1239,7 +1198,6 @@ function nativeTheme(scheme: GoThemeScheme): GoThemeTokens {
   }
 }
 
-/** Theme first, color scheme second: Native follows the Host, Classic stays branded. */
 export const GO_THEME_TOKENS: Record<OpencodeGoTheme, Record<GoThemeScheme, GoThemeTokens>> = {
   native: { dark: nativeTheme('dark'), light: nativeTheme('light') },
   classic: { dark: GO_THEME_FALLBACKS.dark, light: GO_THEME_FALLBACKS.light },
@@ -1279,12 +1237,10 @@ function subscribeHostScheme(listener: () => void): () => void {
   }
 }
 
-/** Follow the Host's body color-scheme marker via one shared MutationObserver. */
 export function useHostScheme(): GoThemeScheme {
   return useSyncExternalStore(subscribeHostScheme, readHostScheme, () => 'dark')
 }
 
-/** Resolve one visual theme in the Host's current color scheme. */
 export function useGoThemeTokens(theme: OpencodeGoTheme = DEFAULT_OPENCODE_GO_THEME): GoThemeTokens {
   return GO_THEME_TOKENS[theme][useHostScheme()]
 }
@@ -1293,7 +1249,6 @@ const dateTimeFormatters = new Map<string, Intl.DateTimeFormat>()
 const priceFormatters = new Map<string, Intl.NumberFormat>()
 const tokenFormatters = new Map<string, Intl.NumberFormat>()
 
-/** A published rate in USD per million tokens, with only the digits the rate needs. */
 export function formatTokenPrice(rate: number, locale?: string): string {
   let formatter = priceFormatters.get(locale ?? '')
   if (!formatter) {
@@ -1304,7 +1259,6 @@ export function formatTokenPrice(rate: number, locale?: string): string {
   return formatter.format(rate)
 }
 
-/** Group a token count, as used by context-tier thresholds. */
 export function formatTokenCount(value: number, locale?: string): string {
   let formatter = tokenFormatters.get(locale ?? '')
   if (!formatter) {
@@ -1319,7 +1273,6 @@ const DEFAULT_DATE_TIME_OPTIONS: Intl.DateTimeFormatOptions = {
   hour: 'numeric', minute: 'numeric', second: 'numeric',
 }
 
-/** Format a date/time stamp using a module-level cached Intl.DateTimeFormat instance. */
 export function formatDateTime(
   value: number | string | Date,
   locale?: string,
@@ -1347,7 +1300,6 @@ const tokenSchemes = new WeakMap<GoThemeTokens, GoThemeScheme>([
 
 const themeStyleCache = new WeakMap<GoThemeTokens, CSSProperties>()
 
-/** Internal derived custom properties; third-party themes customize the Host tokens instead. */
 export function themeStyle(tokens: GoThemeTokens): CSSProperties {
   let style = themeStyleCache.get(tokens)
   if (style) return style
@@ -1366,10 +1318,6 @@ export function themeStyle(tokens: GoThemeTokens): CSSProperties {
     '--go-surface-drawer': dark
       ? `color-mix(in srgb, ${tokens.surface} 80%, ${tokens.bg})`
       : tokens.surface2,
-    // Light mode cannot go brighter than a white card, so "elevated" resolves to
-    // pure white (with the tile shadow) while "surface-3" steps one shade down
-    // for pressed/selected chips. Collapsing both to tokens.surface erased the
-    // whole surface ladder on light Hosts.
     '--go-surface-elevated': dark
       ? `color-mix(in srgb, ${tokens.surface} 45%, ${tokens.surface2})`
       : `color-mix(in srgb, ${tokens.surface} 40%, #ffffff)`,
@@ -1406,8 +1354,6 @@ export function themeStyle(tokens: GoThemeTokens): CSSProperties {
     '--go-font': tokens.font,
     '--go-display-font': tokens.displayFont,
     '--go-number-font': tokens.numberFont,
-    // One integer type ramp for every surface: no half-pixel steps and nothing
-    // below 11px, so CJK strokes stay crisp on 1x and 125% displays.
     '--go-fs-2xs': '11px',
     '--go-fs-xs': '12px',
     '--go-fs-sm': '13px',

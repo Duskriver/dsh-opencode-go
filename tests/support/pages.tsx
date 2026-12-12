@@ -1,13 +1,3 @@
-/**
- * Fixtures for the OpenCode Go console page: one settled settings snapshot, one
- * complete injected business face, and a PageViewProps builder every sub-page
- * test can start from. Mirrors the settings section fixtures in
- * tests/settings.client.spec.tsx without importing that spec's internals.
- *
- * Also builds the flat inject face that GoPage receives from the host outlet,
- * which is the same business face with the hooks.opencodeGo compartment bound
- * into a useOpencodeGo selector hook (see InjectFace in the slot package).
- */
 import { vi } from 'vitest'
 import type { SnapshotSelectorHook } from '@deepseek-ai/dsh-client-ui-slots'
 import { createSnapshotStore, type SnapshotStore } from '@deepseek-ai/dsh-client-store'
@@ -15,11 +5,11 @@ import type {
   GoAccountsState,
   OpencodeGoModels,
   OpencodeGoSectionState,
-} from '../../src/client/controller.ts'
-import type { GoAccountView, GoModel } from '../../src/contracts.ts'
+} from '../../src/client/settings/controller.ts'
+import type { GoAccountView, GoModel } from '../../src/shared/contracts.ts'
 import type { PageActions, PageReaders, PageShellProps, PageViewProps } from '../../src/client/pages/types.ts'
 import { en } from '../../src/client/presentation.ts'
-import type { AnalyticsQuery, AnalyticsReport } from '../../src/contracts.ts'
+import type { AnalyticsQuery, AnalyticsReport } from '../../src/shared/contracts.ts'
 import { createAnalyticsReport } from './analytics.ts'
 import { bindSnapshotSelector } from './client.tsx'
 
@@ -27,7 +17,6 @@ export function field(text: string, overrides: Partial<OpencodeGoSectionState['b
   return { text, overridden: false, invalid: false, ...overrides }
 }
 
-/** A ready, writable settings snapshot with the defaults the Host would settle to. */
 export function pageStateOf(overrides: Partial<OpencodeGoSectionState> = {}): OpencodeGoSectionState {
   return {
     status: 'ready',
@@ -75,7 +64,6 @@ export function pageStateOf(overrides: Partial<OpencodeGoSectionState> = {}): Op
   }
 }
 
-/** One account set with the first entry as the current account. */
 export function accountsStateOf(
   entries: readonly GoAccountView[],
   overrides: Partial<GoAccountsState> = {},
@@ -93,7 +81,6 @@ export function accountsStateOf(
   }
 }
 
-/** A settled gateway model listing for the Models tab. */
 export function modelsOf(entries: readonly GoModel[]): OpencodeGoModels {
   return {
     status: 'ready',
@@ -103,7 +90,6 @@ export function modelsOf(entries: readonly GoModel[]): OpencodeGoModels {
   }
 }
 
-/** Every action the page shell must supply, spied but inert by default. */
 export function pageActionsOf(overrides: Partial<PageActions> = {}): PageActions {
   return {
     edit: vi.fn(),
@@ -129,7 +115,6 @@ export function pageActionsOf(overrides: Partial<PageActions> = {}): PageActions
   }
 }
 
-/** Interpolate named parameters the way the host translator does. */
 export function translate(
   dictionary: Record<string, string>,
   key: string,
@@ -139,7 +124,6 @@ export function translate(
   return Object.entries(params).reduce((text, [name, value]) => text.replaceAll('{' + name + '}', String(value)), template)
 }
 
-/** The official history fixture with a passing reader. */
 export function readersOf(overrides: Partial<PageReaders> = {}): PageReaders {
   return {
     readUsage: vi.fn(async () => ({
@@ -158,7 +142,6 @@ export function readersOf(overrides: Partial<PageReaders> = {}): PageReaders {
   }
 }
 
-/** Complete props for one sub-page render. */
 export function pagePropsOf(overrides: {
   state?: Partial<OpencodeGoSectionState>
   actions?: Partial<PageActions>
@@ -175,17 +158,11 @@ export function pagePropsOf(overrides: {
   }
 }
 
-/** The flat inject face GoPage takes once the host binds the selector hook. */
 export type PageShellFixture = PageShellProps & {
   useOpencodeGo: SnapshotSelectorHook<OpencodeGoSectionState>
-  /** The live snapshot store behind the selector, for post-mount state changes. */
   store: SnapshotStore<OpencodeGoSectionState>
 }
 
-/**
- * Build the complete GoPage inject face: the same business face a sub-page test
- * uses, plus the hooks.opencodeGo selector hook the host synthesizes.
- */
 export function pageShellOf(overrides: {
   state?: Partial<OpencodeGoSectionState>
   actions?: Partial<PageActions>
