@@ -1,3 +1,0 @@
-.page { display: flex; flex-direction: column; min-width: 0; width: 100%; container-type: inline-size; }
-.unavailable { margin: 0; padding: 18px 20px; border: 1px solid var(--go-border); border-radius: var(--go-radius-card); background: var(--go-surface); color: var(--go-muted); font-family: var(--go-font); font-size: var(--go-fs-sm); line-height: 1.6; }
-.unavailable p { margin: 0; }

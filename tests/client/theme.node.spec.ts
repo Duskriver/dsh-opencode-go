@@ -300,7 +300,6 @@ describe('settings page host-height contract', () => {
 
 describe('model split-pane scroll contract', () => {
   const sectionCss = readFileSync(new URL('../../src/client/settings/Section.module.css', import.meta.url), 'utf8')
-  const settingsPagesCss = readFileSync(new URL('../../src/client/pages/SettingsPages.module.css', import.meta.url), 'utf8')
   const pageCss = readFileSync(new URL('../../src/client/pages/Page.module.css', import.meta.url), 'utf8')
   const analyticsCss = readFileSync(new URL('../../src/client/usage/AnalyticsDialog.module.css', import.meta.url), 'utf8')
   const pillCss = readFileSync(new URL('../../src/client/usage/UsagePill.module.css', import.meta.url), 'utf8')
@@ -352,6 +351,7 @@ describe('model split-pane scroll contract', () => {
   })
 
   it('enables inline container queries on console settings pages without constraining height', () => {
+    const settingsPagesCss = allRuleBodies(pageCss, '.settingsPage')
     expect(settingsPagesCss).toMatch(/container-type:\s*inline-size/)
     expect(settingsPagesCss).not.toContain('container-type: size')
   })

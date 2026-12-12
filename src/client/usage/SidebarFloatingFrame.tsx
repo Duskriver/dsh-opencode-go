@@ -10,7 +10,7 @@ import type {
 } from 'react'
 import type { OpencodeGoTheme } from '../../shared/contracts.ts'
 import { themeStyle, useGoThemeTokens } from '../presentation.ts'
-import { CollapseIcon, DockIcon, ExpandIcon, FloatIcon } from './usage-shared.tsx'
+import { ChevronDown, CollapseIcon, DockIcon, FloatIcon } from './usage-shared.tsx'
 import {
   clampSidebarQuotaPosition,
   clampSidebarQuotaWidth,
@@ -69,7 +69,7 @@ export function SidebarCollapseToggle({ chrome, t }: {
   return <button ref={chrome.collapseRef} type="button" className={css.sidebarFloat}
     aria-label={label} title={label} aria-expanded={!chrome.collapsed}
     onClick={chrome.toggleCollapsed}>
-    {chrome.collapsed ? <ExpandIcon /> : <CollapseIcon />}
+    {chrome.collapsed ? <ChevronDown /> : <CollapseIcon />}
   </button>
 }
 

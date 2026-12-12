@@ -1,7 +1,11 @@
 import { apply, accountCommands, inject as clientInject } from '../../src/client/index.ts'
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi, beforeEach } from 'vitest'
-import { bindSnapshotSelector, createConfigForm, acceptFormWrites, defaultClientSettings, translator } from '../support/client.tsx'
+import {
+  createAnalyticsReport,
+  acceptFormWrites, bindSnapshotSelector, createConfigForm, defaultClientSettings, field, modelsOf as listing,
+  openBatchMenu, openFilterSortMenu, sectionActions as actions, sectionStateOf as stateOf, translator,
+} from '../support/client.ts'
 import * as store from '@deepseek-ai/dsh-client-store'
 import { createSnapshotStore } from '@deepseek-ai/dsh-client-store'
 import { OpencodeGoSection, type OpencodeGoSectionProps, type OpencodeGoSectionState } from '../../src/client/settings/Section.tsx'
@@ -18,7 +22,6 @@ import {
 } from '../../src/client/settings/controller.ts'
 import { en, zh, type OpencodeGoKey } from '../../src/client/presentation.ts'
 import { DEFAULT_BASE_URL, DEFAULT_FREE_BASE_URL, MAX_THINKING_BUDGET_TOKENS, type AnalyticsQuery } from '../../src/shared/contracts.ts'
-import { createAnalyticsReport } from '../support/analytics.ts'
 import { readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { resolve } from 'node:path'
@@ -29,110 +32,12 @@ import { Context } from '@deepseek-ai/cordis'
 import * as primitives from '@deepseek-ai/dsh-client-ui-primitives'
 import type { LocaleRuntime as HostLocaleRuntime, LocaleSettings } from '@deepseek-ai/dsh-client-locale/client'
 import type { ModelDirectoryState } from '@deepseek-ai/dsh-client-ui-model-selection/client'
-import { UsagePill, SidebarQuota, SidebarQuotaOverlay, type UsagePillProps, type SidebarQuotaProps } from '../../src/client/usage/UsagePill.tsx'
+import { UsagePill, type UsagePillProps } from '../../src/client/usage/UsagePill.tsx'
+import { SidebarQuota, SidebarQuotaOverlay, type SidebarQuotaProps } from '../../src/client/usage/SidebarQuota.tsx'
 
 describe("settings page and typed capacity editing", () => {
 
-  const t = (key: keyof typeof en, params?: Record<string, unknown>): string =>
-    Object.entries(params ?? {}).reduce(
-      (text, [name, value]) => text.replaceAll(`{${name}}`, String(value)),
-      en[key],
-    )
-
-  function field(text: string, rest: Partial<OpencodeGoSectionState['baseURL']> = {}): OpencodeGoSectionState['baseURL'] {
-    return { text, overridden: false, invalid: false, ...rest }
-  }
-
-  type SectionField = 'baseURL' | 'freeBaseURL' | 'proxyURL' | 'refreshMinutes' | 'streamIdleTimeoutMs'
-    | 'requestPreparationTimeoutMs' | 'requestTimeoutMs'
-    | 'retryMode' | 'retryMaxRetries' | 'retryMaxDelayMs'
-    | 'usageDisplay' | 'usagePillStyle' | 'usagePillBorder' | 'appearanceTheme' | 'goPlan' | 'showSidebarQuota' | 'showModelMultiplier' | 'freeEnabled'
-    | 'maxImages'
-    | 'maxRequestImageBytes' | 'requestImagePixelBudget' | 'requestImageMaxBytes' | 'models'
-    | 'modelLimits' | 'modelLimitDraft'
-
-  const settled: Omit<OpencodeGoSectionState, SectionField> = {
-    status: 'ready',
-    writable: true,
-    dirty: false,
-    invalid: false,
-    saving: false,
-    failed: false,
-    enabled: true,
-    sidebarEntry: true,
-    sidebarEntryFailed: false,
-    appliedAppearanceTheme: 'native',
-    modelVisibility: {},
-    pickerSaving: false,
-    pickerFailed: false,
-    enabledFailed: false,
-    accounts: { entries: [], activeRef: 'OPENCODE_API_KEY', autoSwitch: false, busy: false, blocked: false, refreshing: false },
-  }
-
-  type ModelEntry = import('../../src/shared/contracts.ts').GoModel
-
-  function listing(entries: readonly ModelEntry[]) {
-    return {
-      status: 'ready' as const,
-      count: entries.length,
-      preview: entries.map(entry => entry.name ?? entry.id),
-      entries,
-    }
-  }
-
-  function stateOf(overrides: Partial<OpencodeGoSectionState> = {}): OpencodeGoSectionState {
-    return {
-      ...settled,
-      usageDisplay: field('auto'),
-      usagePillStyle: field('badge'),
-      usagePillBorder: field('true'),
-      appearanceTheme: field('native'),
-      goPlan: field('go'),
-      showSidebarQuota: field('true'),
-      showModelMultiplier: field('true'),
-      freeEnabled: field('false'),
-      freeBaseURL: field('https://opencode.ai/inference/v1'),
-      baseURL: field('https://opencode.ai/zen/go/v1'),
-      proxyURL: field(''),
-      refreshMinutes: field('60'),
-      streamIdleTimeoutMs: field('300000'),
-      requestPreparationTimeoutMs: field('60000'),
-      requestTimeoutMs: field('1800000'),
-      retryMode: field('normal'),
-      retryMaxRetries: field('5'),
-      retryMaxDelayMs: field('30000'),
-      maxImages: field(''),
-      maxRequestImageBytes: field('20971520'),
-      requestImagePixelBudget: field('4194304'),
-      requestImageMaxBytes: field('1048576'),
-      modelLimits: { overridden: false, invalid: false },
-      modelLimitDraft: {},
-      models: { status: 'idle' },
-      ...overrides,
-    }
-  }
-
-  function actions() {
-    return {
-      edit: vi.fn(),
-      editModelLimits: vi.fn(),
-      loadAccounts: vi.fn(),
-      addAccount: vi.fn(async () => true),
-      renameAccount: vi.fn(async () => true),
-      removeAccount: vi.fn(async () => true),
-      selectAccount: vi.fn(async () => true),
-      setAutoSwitch: vi.fn(async () => true),
-      replaceAccountKey: vi.fn(async () => true),
-      moveAccount: vi.fn(async () => true),
-      resetField: vi.fn(),
-      save: vi.fn(),
-      discard: vi.fn(),
-      loadModels: vi.fn(),
-      setEnabled: vi.fn(),
-      setSidebarEntry: vi.fn(),
-      setModelEnabled: vi.fn(),
-    }
-  }
+  const t = translator()
 
   function renderSection(
     state: OpencodeGoSectionState,
@@ -166,16 +71,6 @@ describe("settings page and typed capacity editing", () => {
   function openModelLimits(): void {
     const trigger = document.getElementById('opencode-go-tab-models')
     if (trigger !== null) fireEvent.click(trigger)
-  }
-
-  function openBatchMenu(): void {
-    const trigger = screen.getByRole('button', { name: en.modelsBatchMenuLabel })
-    if (trigger.getAttribute('aria-expanded') !== 'true') fireEvent.click(trigger)
-  }
-
-  function openFilterSortMenu(): void {
-    const trigger = screen.getByRole('button', { name: en.modelsFilterSortLabel })
-    if (trigger.getAttribute('aria-expanded') !== 'true') fireEvent.click(trigger)
   }
 
   describe('OpencodeGoSection', () => {

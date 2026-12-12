@@ -3,19 +3,15 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { UsagePage } from '../../src/client/pages/UsagePage.tsx'
-import { GoPage } from '../../src/client/pages/Page.tsx'
+import { GoPage, SettingsPage } from '../../src/client/pages/Page.tsx'
 import { OverviewPage } from '../../src/client/pages/OverviewPage.tsx'
-import { AccountsPage } from '../../src/client/pages/AccountsPage.tsx'
-import { ModelsPage } from '../../src/client/pages/ModelsPage.tsx'
-import { AppearancePage } from '../../src/client/pages/AppearancePage.tsx'
-import { AdvancedPage } from '../../src/client/pages/AdvancedPage.tsx'
 import { AboutPage } from '../../src/client/pages/AboutPage.tsx'
 import { pageTabStore, resetPageTab, setPageTab } from '../../src/client/pages/nav.ts'
 import { PAGE_TABS, TAB_COPY } from '../../src/client/pages/types.ts'
 import { CLIENT_BUILD_INFO } from '../../src/client/build-info.ts'
 import { en, GO_THEME_TOKENS } from '../../src/client/presentation.ts'
-import { createAnalyticsReport } from '../support/analytics.ts'
 import {
+  createAnalyticsReport,
   accountsStateOf,
   field,
   modelsOf,
@@ -23,8 +19,7 @@ import {
   pageShellOf,
   pageStateOf,
   readersOf,
-} from '../support/pages.tsx'
-import '../support/client.tsx'
+} from '../support/client.ts'
 
 const ACCOUNT = { id: 'primary', name: 'Primary', apiKeyEnv: 'OPENCODE_API_KEY' } as const
 const RESEARCH = { id: 'research', name: 'Research', apiKeyEnv: 'RESEARCH_KEY' } as const
@@ -481,7 +476,7 @@ describe('console sub-pages', () => {
     const props = pagePropsOf({
       state: { usageDisplay: field('off'), usagePillStyle: field('concentric') },
     })
-    const { container } = render(<AppearancePage {...props} />)
+    const { container } = render(<SettingsPage tab="appearance" {...props} />)
     expect(screen.getByText(en.appearanceGroupTheme)).toBeTruthy()
     expect(screen.getByText(en.appearanceGroupComposer)).toBeTruthy()
     expect(screen.getByText(en.appearanceGroupWorkspace)).toBeTruthy()
@@ -515,7 +510,7 @@ describe('console sub-pages', () => {
     const props = pagePropsOf({
       state: { accounts: accountsStateOf([{ ...ACCOUNT, configured: true }, { ...RESEARCH, configured: false }]) },
     })
-    render(<AccountsPage {...props} />)
+    render(<SettingsPage tab="accounts" {...props} />)
     expect(screen.getByText(en.accountsTitle)).toBeTruthy()
     expect(screen.queryByRole('button', { name: new RegExp('^' + en.accountsTitle) })).toBeNull()
     expect(screen.getByText('Primary')).toBeTruthy()
@@ -528,7 +523,7 @@ describe('console sub-pages', () => {
 
   it('opens the card editor from the page add action and submits it', async () => {
     const props = pagePropsOf({ state: { accounts: accountsStateOf([ACCOUNT]) } })
-    render(<AccountsPage {...props} />)
+    render(<SettingsPage tab="accounts" {...props} />)
     fireEvent.click(screen.getByRole('button', { name: en.accountAdd }))
     expect(screen.getByLabelText(en.accountName)).toBeTruthy()
     fireEvent.change(screen.getByLabelText(en.accountName), { target: { value: 'Backup' } })
@@ -540,7 +535,7 @@ describe('console sub-pages', () => {
 
   it('renders the models card and its visibility switch without a trailing catalog note', () => {
     const props = pagePropsOf({ state: { models: modelsOf([GO_MODEL]) } })
-    render(<ModelsPage {...props} />)
+    render(<SettingsPage tab="models" {...props} />)
     expect(screen.getByRole('tablist', { name: en.modelSourcesLabel })).toBeTruthy()
     expect(screen.getAllByText(GO_MODEL.name)).toHaveLength(2)
     expect(screen.getByText('0 customized')).toBeTruthy()
@@ -564,7 +559,7 @@ describe('console sub-pages', () => {
       maxTokens: 16_384,
     }))
     const props = pagePropsOf({ state: { models: modelsOf(catalog) } })
-    render(<ModelsPage {...props} />)
+    render(<SettingsPage tab="models" {...props} />)
     const list = screen.getByRole('group', { name: en.modelsLabel })
     expect(within(list).getAllByRole('switch')).toHaveLength(35)
     const details = screen.getByRole('region', { name: en.modelDetails })
@@ -586,7 +581,7 @@ describe('console sub-pages', () => {
         appearanceTheme: field('native', { overridden: true }),
       },
     })
-    render(<AppearancePage {...props} />)
+    render(<SettingsPage tab="appearance" {...props} />)
     expect(screen.getByText(en.appearanceThemeLabel)).toBeTruthy()
     expect(screen.getByText(en.appearanceTheme_native)).toBeTruthy()
     expect(screen.getByText(en.showSidebarQuotaLabel)).toBeTruthy()
@@ -621,7 +616,7 @@ describe('console sub-pages', () => {
         baseURL: field('https://opencode.ai/zen/go/v1', { overridden: true }),
       },
     })
-    render(<AdvancedPage {...props} />)
+    render(<SettingsPage tab="advanced" {...props} />)
     expect(screen.getByText(en.advancedSaveHint)).toBeTruthy()
     expect(screen.getByText(en.groupConnection)).toBeTruthy()
     expect(screen.getByText(en.groupCacheTimeouts)).toBeTruthy()
@@ -635,8 +630,8 @@ describe('console sub-pages', () => {
 
   it('locks the appearance and advanced page fields when the settings document is read-only', () => {
     render(<>
-      <AppearancePage {...pagePropsOf({ state: { writable: false } })} />
-      <AdvancedPage {...pagePropsOf({ state: { writable: false } })} />
+      <SettingsPage tab="appearance" {...pagePropsOf({ state: { writable: false } })} />
+      <SettingsPage tab="advanced" {...pagePropsOf({ state: { writable: false } })} />
     </>)
     expect((screen.getByRole('radio', { name: en.appearanceTheme_native }) as HTMLInputElement).disabled).toBe(true)
     expect((screen.getByRole('switch', { name: en.usagePillBorderLabel }) as HTMLButtonElement).disabled).toBe(true)
@@ -685,9 +680,9 @@ describe('console sub-pages', () => {
     expect(screen.queryByText(en.pageStatusOn)).toBeNull()
   })
 
-  it('auto-loads the model catalog when ModelsPage opens while models are idle', () => {
+  it('auto-loads the model catalog when the models page opens while models are idle', () => {
     const props = pagePropsOf({ state: { models: { status: 'idle' } } })
-    render(<ModelsPage {...props} />)
+    render(<SettingsPage tab="models" {...props} />)
     expect(props.actions.loadModels).toHaveBeenCalledTimes(1)
   })
 

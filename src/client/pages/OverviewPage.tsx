@@ -1,42 +1,13 @@
 import css from './OverviewPage.module.css'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { Button, Switch } from '@deepseek-ai/dsh-client-ui-primitives'
-import { isModelEnabled, type AnalyticsReport, type GoUsage } from '../../shared/contracts.ts'
-import { historyMoney, historyNumber } from '../usage/AnalyticsDialog.tsx'
-import { formatDateTime, type en } from '../presentation.ts'
-import { HintMark } from '../settings/Section.tsx'
+import { isModelEnabled, USAGE_WINDOWS, type AnalyticsReport, type GoUsage } from '../../shared/contracts.ts'
+import { quotaLevel, resetCountdown } from '../usage/usage-shared.tsx'
+import { cacheHitRateOf, dayText, historyMoney, historyNumber, percentOf } from '../usage/AnalyticsDialog.tsx'
+import { formatDateTime } from '../presentation.ts'
+import { HintMark } from '../settings/Fields.tsx'
 import { subagentPoolBlocker, subagentPoolCooling, subagentPoolProblem } from '../settings/controller.ts'
-import type { PageTranslate, PageViewProps } from './types.ts'
-
-const WINDOWS = ['rolling', 'weekly', 'monthly'] as const
-
-const WINDOW_COPY = {
-  rolling: 'usage_rolling', weekly: 'usage_weekly', monthly: 'usage_monthly',
-} as const satisfies Record<typeof WINDOWS[number], keyof typeof en>
-
-function percentOf(part: bigint, total: bigint): number {
-  return total === 0n ? 0 : Number(part * 100_000n / total) / 1000
-}
-
-function quotaLevel(window: GoUsage['rolling']): 'ok' | 'high' | 'limited' {
-  if (window.status === 'rate-limited' || window.percent >= 100) return 'limited'
-  return window.percent >= 80 ? 'high' : 'ok'
-}
-
-function resetText(resetsAt: string, t: PageTranslate): string {
-  const remaining = Date.parse(resetsAt) - Date.now()
-  if (!Number.isFinite(remaining)) return t('usageResetUnknown')
-  if (remaining <= 0) return t('usageResetDue')
-  const minutes = Math.max(1, Math.round(remaining / 60_000))
-  if (minutes < 60) return t('usageResetMinutes', { minutes })
-  const hours = Math.round(minutes / 60)
-  if (hours < 24) return t('usageResetHours', { hours })
-  return t('usageResetDays', { days: Math.round(hours / 24) })
-}
-
-function dayText(day: string, locale?: string): string {
-  return formatDateTime(day + 'T00:00:00Z', locale, { month: 'short', day: 'numeric', timeZone: 'UTC' })
-}
+import type { PageViewProps } from './types.ts'
 
 function Kpi({ label, value, foot, title }: {
   label: string
@@ -146,10 +117,7 @@ export function OverviewPage({ state, actions, locale, go }: PageViewProps): Rea
   const today = report === null ? undefined
     : (utcToday === undefined ? undefined : report.byDay.find(row => row.day === utcToday)) ?? report.byDay.at(-1)
   const dayCount = report === null ? 1 : Math.max(1, report.byDay.length)
-  const cacheRead = today === undefined ? 0n : BigInt(today.cacheReadTokens)
-  const cacheTotal = today === undefined ? 0n
-    : cacheRead + BigInt(today.inputTokens) + BigInt(today.cacheWriteTokens)
-  const cacheRate = percentOf(cacheRead, cacheTotal)
+  const cacheRate = today === undefined ? 0 : cacheHitRateOf(today)
   const recent = report === null ? [] : report.byDay.slice(-7)
   const maximum = recent.reduce((max, day) => { const tokens = BigInt(day.tokens); return tokens > max ? tokens : max }, 0n)
   const activeDayKey = hoveredDay ?? pinnedDay
@@ -227,19 +195,19 @@ export function OverviewPage({ state, actions, locale, go }: PageViewProps): Rea
             </div>
           </div>
           {usage === null ? <p className={css.note}>{usageNote}</p> : <div className={css.quotas}>
-            {WINDOWS.map(window => {
+            {USAGE_WINDOWS.map(window => {
               const item = usage[window]
               const level = quotaLevel(item)
               const percent = Math.min(100, item.percent)
               return <div key={window} className={css.quota}>
                 <div className={css.quotaMeta}>
-                  <span className={css.quotaName}>{t(WINDOW_COPY[window])}</span>
-                  <span className={css.quotaReset}>{resetText(item.resetsAt, t)}</span>
+                  <span className={css.quotaName}>{t(`usage_${window}`)}</span>
+                  <span className={css.quotaReset}>{resetCountdown(item.resetsAt, t)}</span>
                   <span className={css.quotaPct}>{item.percent}%</span>
                 </div>
                 <div className={css.bar} data-level={level} role="progressbar"
                   aria-valuemin={0} aria-valuemax={100} aria-valuenow={percent}
-                  aria-label={t(WINDOW_COPY[window]) + ' ' + item.percent + '%'}>
+                  aria-label={t(`usage_${window}`) + ' ' + item.percent + '%'}>
                   <span className={css.barFill} style={{ width: percent + '%' }} />
                 </div>
               </div>

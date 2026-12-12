@@ -78,8 +78,6 @@
   line-height: 1;
   white-space: nowrap;
 }
-.accountState { min-width: 0; overflow: hidden; display: inline-flex; align-items: center; gap: 5px; font-size: var(--go-fs-xs); color: var(--go-muted); white-space: nowrap; }
-.accountStateText { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .accountDot { flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--go-success); }
 .accountDot[data-off='true'] { background: var(--go-warning); }
 .accountMissing { display: inline-flex; align-items: center; gap: 5px; font-size: var(--go-fs-2xs); line-height: 1.4; color: var(--go-warning); white-space: nowrap; }
@@ -295,30 +293,10 @@
   }
 }
 
-.field {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  padding: 12px 0;
-}
-
-.field + .field {
-  border-top: 1px solid var(--go-border);
-}
-
 .head {
   display: flex;
   align-items: center;
   gap: 8px;
-}
-
-.label {
-  flex: 1;
-  min-width: 0;
-  font-size: var(--go-fs-sm);
-  font-weight: 500;
-  line-height: 1.5;
-  color: var(--go-text);
 }
 
 .trailing {
@@ -385,13 +363,6 @@
 .inputInvalid {
   composes: input;
   border-color: var(--go-danger);
-}
-
-.invalid {
-  margin: 0;
-  font-size: var(--go-fs-xs);
-  line-height: 1.5;
-  color: var(--go-danger);
 }
 
 .hint {
@@ -510,7 +481,7 @@
 .info:hover, .info:focus-visible { color: var(--go-text); }
 .info:focus-visible { outline: var(--go-focus-width) solid var(--go-accent); outline-offset: 2px; border-radius: var(--go-radius-small); }
 .info svg { width: 13px; height: 13px; }
-.label .info, .cardTitle .info { margin-left: 6px; vertical-align: middle; }
+.cardTitle .info { margin-left: 6px; vertical-align: middle; }
 
 .seg { position: relative; display: flex; flex: 1; min-width: 0; box-sizing: border-box; padding: 3px; border: 1px solid var(--go-border); border-radius: var(--go-radius-control); background: var(--go-surface-sunken); }
 .segThumb { position: absolute; top: 3px; bottom: 3px; left: 3px; box-sizing: border-box; width: calc((100% - 6px) / 2); border: 1px solid var(--go-border-elevated); border-radius: var(--go-radius-option); background: var(--go-surface-3); box-shadow: var(--go-tile-shadow); transition: transform 160ms cubic-bezier(.2, 0, 0, 1); }
@@ -1018,21 +989,6 @@
   font-size: var(--go-fs-xs);
   line-height: 1.5;
   color: var(--go-danger);
-}
-
-.slot {
-  flex: none;
-  width: 16px;
-  height: 16px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  color: var(--go-muted);
-}
-
-.slot svg {
-  width: 15px;
-  height: 15px;
 }
 
 .chevron,

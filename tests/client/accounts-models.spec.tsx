@@ -1,10 +1,11 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { accountsOf, type GoModel, type GoModelCatalog, type GoUsage, type SubagentPoolStatus } from '../../src/shared/contracts.ts'
-import { OpencodeGoSection, AccountsCard } from '../../src/client/settings/Section.tsx'
+import { OpencodeGoSection } from '../../src/client/settings/Section.tsx'
+import { AccountsCard } from '../../src/client/settings/Accounts.tsx'
 import { en } from '../../src/client/presentation.ts'
 import { OpencodeGoSectionController, type OpencodeGoSettings } from '../../src/client/settings/controller.ts'
-import { bindSnapshotSelector, createConfigForm, defaultClientSettings, translator } from '../support/client.tsx'
+import { bindSnapshotSelector, createConfigForm, defaultClientSettings, openBatchMenu, openFilterSortMenu, translator } from '../support/client.ts'
 import { accountHarness } from '../support/host.ts'
 
 describe("model availability and picker visibility", () => {
@@ -16,8 +17,7 @@ describe("model availability and picker visibility", () => {
     for (const controller of controllers.splice(0)) controller.dispose()
   })
 
-  const t = (key: keyof typeof en, params?: Record<string, unknown>): string =>
-    Object.entries(params ?? {}).reduce((text, [name, value]) => text.replaceAll(`{${name}}`, String(value)), en[key])
+  const t = translator()
 
   const models: readonly GoModel[] = [
     { id: 'alpha', name: 'Alpha' },
@@ -70,16 +70,6 @@ describe("model availability and picker visibility", () => {
   async function flip(name: string) { await act(async () => { fireEvent.click(toggle(name)) }) }
 
   async function refresh() { await act(async () => { fireEvent.click(screen.getByRole('button', { name: en.modelsRefresh })) }) }
-
-  function openBatchMenu(): void {
-    const trigger = screen.getByRole('button', { name: en.modelsBatchMenuLabel })
-    if (trigger.getAttribute('aria-expanded') !== 'true') fireEvent.click(trigger)
-  }
-
-  function openFilterSortMenu(): void {
-    const trigger = screen.getByRole('button', { name: en.modelsFilterSortLabel })
-    if (trigger.getAttribute('aria-expanded') !== 'true') fireEvent.click(trigger)
-  }
 
   describe('per-model switches through the settings controller and component', () => {
     it('keeps invalid declarations disabled while a source refresh fails, then enables repaired models', async () => {

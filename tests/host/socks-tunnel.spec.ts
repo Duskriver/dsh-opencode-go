@@ -3,7 +3,7 @@ import { createServer } from 'node:http'
 import { connect, type Socket } from 'node:net'
 import { setTimeout as delay } from 'node:timers/promises'
 import { MAX_TIMER_DELAY_MS } from '@deepseek-ai/dsh-timeout'
-import { DEFAULT_STREAM_IDLE_TIMEOUT_MS } from '../../src/host/config.ts'
+import { DEFAULT_STREAM_IDLE_TIMEOUT_MS } from '../../src/shared/contracts.ts'
 import { TUNNEL_IDLE_MARGIN_MS, openSocksTunnel, tunnelIdleTimeoutMs, type SocksTunnelOptions } from '../../src/host/free/socks-tunnel.ts'
 import { mockProxy } from '../support/proxy.ts'
 

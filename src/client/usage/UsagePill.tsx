@@ -9,7 +9,8 @@ import {
   DEFAULT_GO_PLAN,
   DEFAULT_OPENCODE_GO_THEME,
   DEFAULT_USAGE_DISPLAY,
-  GO_PLANS,
+  resolveGoPlan,
+  USAGE_WINDOWS,
   PROVIDER_ID,
   resolveUsagePillAppearance,
   type GoAccount,
@@ -21,6 +22,7 @@ import {
   type UsagePillStyle,
   type UsageWindow,
 } from '../../shared/contracts.ts'
+import { endpointKeyOf } from '../models/model-catalog-store.ts'
 import { AnalyticsDialog } from './AnalyticsDialog.tsx'
 import { formatDateTime, formatTokenCount, themeStyle, useGoThemeTokens } from '../presentation.ts'
 import { estimateModelQuota } from '../../shared/quota-estimate.ts'
@@ -42,14 +44,6 @@ import {
   worstTone,
   type QuotaSurfaceSharedProps,
 } from './usage-shared.tsx'
-
-export type { SidebarCredentialReader } from './usage-shared.tsx'
-export {
-  SidebarQuota,
-  SidebarQuotaOverlay,
-  type SidebarQuotaOverlayProps,
-  type SidebarQuotaProps,
-} from './SidebarQuota.tsx'
 
 export interface UsagePillProps extends QuotaSurfaceSharedProps {
   directory: SnapshotStore<ModelDirectoryState>
@@ -300,11 +294,9 @@ export function UsagePill({
     config.value?.usagePillBorder,
     hasExplicitBorder,
   )
-  const configPlan: GoPlan = (GO_PLANS as readonly string[]).includes(config.value?.goPlan ?? '')
-    ? (config.value!.goPlan as GoPlan) : DEFAULT_GO_PLAN
   const goPlan = accountPlanOf(accounts.find(account => account.apiKeyEnv === callingRef),
-    callingRef === defaultRef ? configPlan : DEFAULT_GO_PLAN)
-  const endpointKey = JSON.stringify([config.value?.baseURL ?? '', config.value?.freeBaseURL ?? '', config.value?.proxyURL ?? ''])
+    callingRef === defaultRef ? resolveGoPlan(config.value?.goPlan) : DEFAULT_GO_PLAN)
+  const endpointKey = endpointKeyOf(config.value)
 
   if (!visible) return null
   return <>
@@ -563,12 +555,7 @@ function ComposerUsagePill({
             {accounts.map((account, index) => {
               const preview = accountQuotas[account.apiKeyEnv]
               const rowUsage = preview && preview !== 'failed' ? preview : undefined
-              const rowTone = rowUsage
-                ? (windowTone(rowUsage.rolling) === 'limited' || windowTone(rowUsage.weekly) === 'limited' || windowTone(rowUsage.monthly) === 'limited'
-                  ? 'limited'
-                  : windowTone(rowUsage.rolling) === 'high' || windowTone(rowUsage.weekly) === 'high' || windowTone(rowUsage.monthly) === 'high'
-                    ? 'high' : 'normal')
-                : undefined
+              const rowTone = rowUsage ? worstTone(rowUsage.rolling, rowUsage.weekly, rowUsage.monthly) : undefined
               return <Fragment key={account.id}>
                 {index ? <div className={css.divider} /> : null}
                 <button type="button" role="option" aria-selected={account.apiKeyEnv === activeRef}
@@ -622,7 +609,7 @@ function ComposerUsagePill({
           {failure ? <button type="button" className={css.retry} disabled={refreshing}
             onClick={refresh}>{t(refreshing ? 'usageRefreshing' : 'usageRetry')}</button> : null}
           {usage ? <div className={css.windows}>
-            {(['rolling', 'weekly', 'monthly'] as const).map(key => <div className={css.win} key={key}>
+            {USAGE_WINDOWS.map(key => <div className={css.win} key={key}>
               <div className={css.meta}>
                 <span className={css.winLabel}>{t(`usage_${key}`)}</span>
                 <span className={css.winReset} title={`${t('usageResets')} ${panelDateTime(usage[key].resetsAt, getLocale?.())}`}>{resetCountdown(usage[key].resetsAt, t)}</span>

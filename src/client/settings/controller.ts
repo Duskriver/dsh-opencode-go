@@ -20,8 +20,8 @@ import {
   DEFAULT_OPENCODE_GO_THEME,
   OPENCODE_GO_THEMES,
   type OpencodeGoTheme,
-  DEFAULT_GO_PLAN,
-  GO_PLANS,
+  isGoPlan,
+  resolveGoPlan,
   type GoPlan,
   SETTINGS_NAMESPACE,
   RETRY_MODES,
@@ -129,7 +129,7 @@ function formatField(field: TextField, value: unknown): string {
   if (field === 'usagePillBorder') return String(typeof value === 'boolean' ? value : DEFAULT_USAGE_PILL_BORDER)
   if (field === 'showModelMultiplier') return String(typeof value === 'boolean' ? value : DEFAULT_SHOW_MODEL_MULTIPLIER)
   if (field === 'appearanceTheme') return typeof value === 'string' ? value : DEFAULT_OPENCODE_GO_THEME
-  if (field === 'goPlan') return typeof value === 'string' && (GO_PLANS as readonly string[]).includes(value) ? value : DEFAULT_GO_PLAN
+  if (field === 'goPlan') return resolveGoPlan(value)
   if (field === 'showSidebarQuota') return String(typeof value === 'boolean' ? value : DEFAULT_SHOW_SIDEBAR_QUOTA)
   if (field === 'freeEnabled') return String(value === true)
   return typeof value === 'string' || typeof value === 'number' ? String(value) : ''
@@ -140,7 +140,7 @@ function parseField(field: TextField, text: string, retryInitialDelayMs = DEFAUL
   if (field === 'usagePillStyle') return USAGE_PILL_STYLES.some(style => style === text) ? { kind: 'set', value: text as UsagePillStyle } : undefined
   if (field === 'usagePillBorder') return text === 'true' || text === 'false' ? { kind: 'set', value: text === 'true' } : undefined
   if (field === 'appearanceTheme') return OPENCODE_GO_THEMES.some(theme => theme === text) ? { kind: 'set', value: text as OpencodeGoTheme } : undefined
-  if (field === 'goPlan') return GO_PLANS.some(plan => plan === text) ? { kind: 'set', value: text as GoPlan } : undefined
+  if (field === 'goPlan') return isGoPlan(text) ? { kind: 'set', value: text } : undefined
   if (field === 'showSidebarQuota' || field === 'showModelMultiplier' || field === 'freeEnabled') return text === 'true' || text === 'false' ? { kind: 'set', value: text === 'true' } : undefined
   if (field === 'retryMode') return RETRY_MODES.some(mode => mode === text) ? { kind: 'set', value: text as RetryMode } : undefined
   const trimmed = text.trim()

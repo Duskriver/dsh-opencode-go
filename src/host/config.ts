@@ -8,6 +8,10 @@ import {
   DEFAULT_REQUEST_IMAGE_PIXEL_BUDGET,
   DEFAULT_BASE_URL,
   DEFAULT_FREE_BASE_URL,
+  DEFAULT_REFRESH_MINUTES,
+  DEFAULT_STREAM_IDLE_TIMEOUT_MS,
+  DEFAULT_REQUEST_PREPARATION_TIMEOUT_MS,
+  DEFAULT_REQUEST_TIMEOUT_MS,
   migrateGatewayBaseURL,
   DEFAULT_USAGE_DISPLAY,
   USAGE_DISPLAY_MODES,
@@ -35,17 +39,7 @@ import {
 } from '../shared/contracts.ts'
 import type { Context } from '@deepseek-ai/cordis'
 
-export type { OpencodeGoConfig, OpencodeGoModelLimit, OpencodeGoModelLimits } from '../shared/contracts.ts'
-
-export const DEFAULT_API_KEY_ENV = DEFAULT_ACCOUNT_REF
-
-export const DEFAULT_REFRESH_MINUTES = 60
-
-export const DEFAULT_STREAM_IDLE_TIMEOUT_MS = 300_000
-
-export const DEFAULT_REQUEST_PREPARATION_TIMEOUT_MS = 60_000
-
-export const DEFAULT_REQUEST_TIMEOUT_MS = 30 * 60_000
+export type { OpencodeGoConfig } from '../shared/contracts.ts'
 
 const fields = {
   enabled: z.boolean().default(true),
@@ -62,7 +56,7 @@ const fields = {
   appearanceTheme: z.union(OPENCODE_GO_THEMES.map(theme => z.const(theme))).default(DEFAULT_OPENCODE_GO_THEME),
   goPlan: z.union(GO_PLANS.map(plan => z.const(plan))).default(DEFAULT_GO_PLAN),
   modelVisibility: z.dict(z.boolean().required()).default({}),
-  apiKeyEnv: z.string().role('credential-ref').pattern(ACCOUNT_REF_PATTERN).default(DEFAULT_API_KEY_ENV),
+  apiKeyEnv: z.string().role('credential-ref').pattern(ACCOUNT_REF_PATTERN).default(DEFAULT_ACCOUNT_REF),
   accounts: z.union([z.const(null), z.array(z.object({
     id: z.string().required(), name: z.string().required(),
     apiKeyEnv: z.string().role('credential-ref').pattern(ACCOUNT_REF_PATTERN).required(),

@@ -221,25 +221,29 @@ The host and browser communicate through DSH Typert RPC using the interfaces in 
 | `src/host/config.ts`, `analytics.ts`, `transport.ts` | Settings, historical usage and network transport |
 | `src/shared/` | RPC contracts, shared types, pricing, quota estimates and model badges |
 | `src/client/index.ts`, `presentation.ts` | Browser registration, localized copy, themes and formatting |
-| `src/client/pages/`, `settings/` | Console pages, settings components, state and navigation |
+| `src/client/pages/` | Console navigation, overview, usage and about pages |
+| `src/client/settings/` | Account, model, appearance and advanced settings shared by the console and settings UI |
 | `src/client/models/`, `usage/` | Model catalog and labels, quota pill, sidebar and dashboard |
 
 The `x-opencode-session` header carries a stable form of the conversation ID for gateway prompt-cache affinity (printable ASCII IDs pass through verbatim; non-printable or reserved-prefix IDs are hashed with `sha256 + base64url`, containing no message content).
 
-Development requires Node.js `^22.19.0 || >=24.0.0`, pinning DSH `0.2.1-rc.5` and Cordis `4.0.5` (runtime Cordis `^4.0.5`):
+Development requires Node.js `^22.19.0 || >=24.0.0`. The development environment pins DSH `0.2.1-rc.5` and Cordis `4.0.5` (runtime Cordis `^4.0.5`).
 
 ```sh
-npm ci
-npm test
-npm run typecheck
-npm run compile
-npm run check:dist
-npm run pack:release
-npm run check:pack
+npm ci --strict-peer-deps
 npm run verify
 ```
 
-Run `npm run compile` after changing the source to refresh `lib/`. Run `npm run pack:release` after changing any packaged file to update the tracked tarball. The `check:pack` command compares the archive with the workspace byte for byte.
+`npm ci` generates `lib/` automatically. Git ignores this directory. Run `npm run compile` to rebuild it manually. The `verify` command checks types and source formatting, rebuilds the plugin, runs the full test suite and loads the plugin in a smoke test.
+
+The repository root tracks one offline installer for the current version. After changing source code or other packaged files, run both commands below and commit the updated `.tgz` alongside your changes.
+
+```sh
+npm run pack:release
+npm run check:pack
+```
+
+`check:pack` rebuilds the plugin, checks the archive's file list and compares each file byte for byte.
 
 ---
 
@@ -318,7 +322,7 @@ dsh plugin --profile web remove dsh-opencode-go
 - 🐛 [Issues and suggestions](https://github.com/Duskriver/dsh-opencode-go/issues)
 - 📄 [MIT license](LICENSE)
 
-The adapter, settings UI and message conversion code derive from DeepSeek Harness. The GitHub icon comes from Simple Icons (CC0 1.0). See the [third-party licenses](lib/vendor-licenses.txt) for bundled dependencies and attribution.
+The adapter, settings UI and message conversion code derive from DeepSeek Harness. The GitHub icon comes from Simple Icons (CC0 1.0). The package includes third-party licenses and attribution in `lib/vendor-licenses.txt`.
 
 ---
 

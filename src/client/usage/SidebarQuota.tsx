@@ -8,6 +8,7 @@ import {
   accountRefOf,
   DEFAULT_OPENCODE_GO_THEME,
   DEFAULT_SHOW_SIDEBAR_QUOTA,
+  USAGE_WINDOWS,
   type GoAccount,
   type GoSessionAccount,
   type GoUsage,
@@ -460,7 +461,7 @@ function SidebarQuotaCard({
           </span>
         </span>
         <span className={css.sidebarCardBody}>
-          {(['rolling', 'weekly', 'monthly'] as const).map(key => <span className={css.sidebarWindow} key={key}>
+          {USAGE_WINDOWS.map(key => <span className={css.sidebarWindow} key={key}>
             <span>{t(`usage_${key}`)}</span>
             <progress aria-label={t(`usage_${key}`)} max={100} value={usage ? Math.min(100, Math.max(0, usage[key].percent)) : 0}
               className={[key === 'rolling' ? css.progressRolling : key === 'weekly' ? css.progressWeekly : css.progressMonthly, usage ? usageLevel(usage[key]) : undefined].filter(Boolean).join(' ')} />

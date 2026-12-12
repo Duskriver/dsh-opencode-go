@@ -5,8 +5,7 @@ import type { AnalyticsQuery, AnalyticsReport, GoUsage } from '../../src/shared/
 import { AnalyticsDialog, historyMoney, historyNumber, type AnalyticsDialogProps } from '../../src/client/usage/AnalyticsDialog.tsx'
 import { en, GO_THEME_TOKENS, zh } from '../../src/client/presentation.ts'
 import css from '../../src/client/usage/AnalyticsDialog.module.css'
-import { analyticsCounts, createAnalyticsReport } from '../support/analytics.ts'
-import '../support/client.tsx'
+import { analyticsCounts, createAnalyticsReport } from '../support/client.ts'
 
 afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.useRealTimers() })
 const accounts = [{ id: 'a', name: 'Primary', apiKeyEnv: 'ACCOUNT_A' }, { id: 'b', name: 'Research', apiKeyEnv: 'ACCOUNT_B' }]

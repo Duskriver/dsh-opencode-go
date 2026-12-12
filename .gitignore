@@ -1,4 +1,5 @@
 node_modules/
+/lib/
 *.tgz
 !/dsh-opencode-go-*.tgz
 coverage/
@@ -18,4 +19,3 @@ opencode-protocol-benchmark-*/
 Thumbs.db
 ehthumbs.db
 Desktop.ini
-.tmp-dist-check/

@@ -53,6 +53,32 @@
   container-type: inline-size;
 }
 
+.settingsPage, .usagePage {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  container-type: inline-size;
+}
+
+.settingsPage { gap: 12px; }
+.usagePage { width: 100%; }
+
+.footnote { margin: 0; font-size: var(--go-fs-xs); line-height: 1.6; color: var(--go-muted); }
+
+.usageUnavailable {
+  margin: 0;
+  padding: 18px 20px;
+  border: 1px solid var(--go-border);
+  border-radius: var(--go-radius-card);
+  background: var(--go-surface);
+  color: var(--go-muted);
+  font-family: var(--go-font);
+  font-size: var(--go-fs-sm);
+  line-height: 1.6;
+}
+
+.usageUnavailable p { margin: 0; }
+
 .head {
   display: flex;
   align-items: flex-start;

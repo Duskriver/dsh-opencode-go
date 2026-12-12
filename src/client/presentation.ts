@@ -1074,6 +1074,7 @@ export const zh: typeof en = {
 }
 
 export type OpencodeGoKey = keyof typeof en
+export type Translate = (key: OpencodeGoKey, params?: Record<string, unknown>) => string
 
 export interface GoThemeTokens {
   readonly bg: string

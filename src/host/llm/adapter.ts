@@ -1,5 +1,8 @@
 import {
+  type OpencodeGoConfig,
   type OpencodeGoModelLimits,
+  DEFAULT_REQUEST_PREPARATION_TIMEOUT_MS,
+  DEFAULT_REQUEST_TIMEOUT_MS,
   isModelEnabled,
   accountsOf,
   accountRefOf,
@@ -32,11 +35,6 @@ import {
 import type { AttachmentStore, ImageAttachmentRef } from '@deepseek-ai/dsh-attachment'
 import { deadline, idleWatchdog, timeoutOf } from '@deepseek-ai/dsh-timeout'
 import type { Api, Model, Provider } from '../../shared/sdk-types.ts'
-import {
-  type OpencodeGoConfig,
-  DEFAULT_REQUEST_PREPARATION_TIMEOUT_MS,
-  DEFAULT_REQUEST_TIMEOUT_MS,
-} from '../config.ts'
 import {
   toPiContext,
   toStreamChunks,

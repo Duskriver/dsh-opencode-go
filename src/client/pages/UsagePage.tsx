@@ -3,7 +3,7 @@ import { useEffect } from 'react'
 import { AnalyticsDashboard, useAnalyticsReady } from '../usage/AnalyticsDialog.tsx'
 import { consumeUsageAccount, useUsageNavigation } from './nav.ts'
 import type { PageViewProps } from './types.ts'
-import css from './UsagePage.module.css'
+import css from './Page.module.css'
 
 function toAccounts(entries: PageViewProps['state']['accounts']['entries']): GoAccount[] {
   return entries.map(({ id, name, apiKeyEnv }) => ({ id, name, apiKeyEnv }))
@@ -19,15 +19,15 @@ export function UsagePage(props: PageViewProps) {
   }, [ready, readAnalytics, request])
   if (!ready || readAnalytics === undefined) {
     return (
-      <div className={css.page}>
-        <section className={css.unavailable} role="status">
+      <div className={css.usagePage}>
+        <section className={css.usageUnavailable} role="status">
           <p>{actions.t('analyticsUnavailable')}</p>
         </section>
       </div>
     )
   }
   return (
-    <div className={css.page}>
+    <div className={css.usagePage}>
       <AnalyticsDashboard
         key={request.revision}
         variant="page"

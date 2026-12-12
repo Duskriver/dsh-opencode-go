@@ -1,6 +1,5 @@
 import {
-  DEFAULT_GO_PLAN,
-  GO_PLANS,
+  resolveGoPlan,
   accountPlanOf,
   accountsOf,
   type GoModel,
@@ -19,10 +18,7 @@ export interface CatalogBadge {
 export const FREE_BADGE_TEXT: { readonly en: string; readonly zh: string } = { en: 'Free', zh: '免费' }
 
 export function resolveActiveGoPlan(settings?: Partial<OpencodeGoConfig>): GoPlan {
-  const fallback: GoPlan = settings?.goPlan && (GO_PLANS as readonly string[]).includes(settings.goPlan)
-    ? settings.goPlan : DEFAULT_GO_PLAN
-  const active = accountsOf(settings ?? {})[0]
-  return accountPlanOf(active, fallback)
+  return accountPlanOf(accountsOf(settings ?? {})[0], resolveGoPlan(settings?.goPlan))
 }
 
 export function resolveModelCatalogBadge(input: {

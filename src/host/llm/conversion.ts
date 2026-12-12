@@ -847,9 +847,3 @@ export async function* toStreamChunks(
   }
   throw new LlmError('pi-ai event stream ended without done/error', 'STREAM_CLOSED')
 }
-
-export {
-  DEFAULT_MAX_REQUEST_IMAGE_BYTES,
-  DEFAULT_REQUEST_IMAGE_MAX_BYTES,
-  DEFAULT_REQUEST_IMAGE_PIXEL_BUDGET,
-} from '../../shared/contracts.ts'

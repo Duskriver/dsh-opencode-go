@@ -31,7 +31,7 @@ import { installSettingsNavIcon } from './settings/NavIcon.tsx'
 import { openOpencodeGoSettings } from './settings/navigation.ts'
 import { installSettingsModelsEntry } from './settings/ModelsEntry.tsx'
 import { ModelLabel } from './models/ModelLabel.tsx'
-import { createSharedModelCatalog, type SharedModelCatalog } from './models/model-catalog-store.ts'
+import { createSharedModelCatalog, endpointKeyOf, type SharedModelCatalog } from './models/model-catalog-store.ts'
 import { createSharedUsageStore, type SharedUsageStore } from './usage/usage-store.ts'
 import { createSidebarQuotaPlacement } from './usage/sidebar-quota-placement.ts'
 import {
@@ -89,10 +89,7 @@ function mountSettings(ctx: ClientContext, scope: ConfigForm<OpencodeGoSettings>
     readSubagentPool = read
     if (read) onPoolReaderReady?.()
   })
-  const endpointKey = (): string => {
-    const value = scope.getSnapshot().value
-    return JSON.stringify([value?.baseURL ?? '', value?.freeBaseURL ?? '', value?.proxyURL ?? ''])
-  }
+  const endpointKey = () => endpointKeyOf(scope.getSnapshot().value)
   const { readers, usageStore } = createPageReaders(ctx, endpointKey)
   let layout: GoLayoutService | undefined
   ctx.inject(['layout'], child => { layout = (child as unknown as { layout: GoLayoutService }).layout })

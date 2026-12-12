@@ -15,7 +15,7 @@ import {
 } from '../../shared/contracts.ts'
 import type { OpencodeGoSettings } from '../settings/controller.ts'
 import type { SharedModelCatalog } from '../models/model-catalog-store.ts'
-import { formatDateTime } from '../presentation.ts'
+import { formatDateTime, type Translate } from '../presentation.ts'
 import type { SidebarQuotaPlacement } from './sidebar-quota-placement.ts'
 
 export type SidebarCredentialReader = (
@@ -187,15 +187,15 @@ export function panelClock(value: string | number, locale?: string): string {
   return formatDateTime(value, locale, { hour: '2-digit', minute: '2-digit' })
 }
 
-export function resetCountdown(resetsAt: string, t: (key: string, params?: Record<string, unknown>) => string): string {
+export function resetCountdown(resetsAt: string, t: Translate, compact = false): string {
   const remaining = Date.parse(resetsAt) - Date.now()
-  if (!Number.isFinite(remaining)) return t('usageResetUnknown')
-  if (remaining <= 0) return t('usageResetDue')
+  if (!Number.isFinite(remaining)) return t(compact ? 'usageResetCompactUnknown' : 'usageResetUnknown')
+  if (remaining <= 0) return t(compact ? 'usageResetCompactDue' : 'usageResetDue')
   const minutes = Math.max(1, Math.round(remaining / 60_000))
-  if (minutes < 60) return t('usageResetMinutes', { minutes })
+  if (minutes < 60) return t(compact ? 'usageResetCompactMinutes' : 'usageResetMinutes', { minutes })
   const hours = Math.round(minutes / 60)
-  if (hours < 24) return t('usageResetHours', { hours })
-  return t('usageResetDays', { days: Math.round(hours / 24) })
+  if (hours < 24) return t(compact ? 'usageResetCompactHours' : 'usageResetHours', { hours })
+  return t(compact ? 'usageResetCompactDays' : 'usageResetDays', { days: Math.round(hours / 24) })
 }
 
 export function clampPercent(value: number): number {
@@ -205,6 +205,11 @@ export function clampPercent(value: number): number {
 export function windowTone(window: UsageWindow): 'normal' | 'high' | 'limited' {
   if (window.status === 'rate-limited' || window.percent >= 100) return 'limited'
   return window.percent >= 80 ? 'high' : 'normal'
+}
+
+export function quotaLevel(window: UsageWindow): 'ok' | 'high' | 'limited' {
+  const tone = windowTone(window)
+  return tone === 'normal' ? 'ok' : tone
 }
 
 export function worstTone(...windows: (UsageWindow | undefined)[]): 'normal' | 'high' | 'limited' {
@@ -273,8 +278,4 @@ export function DockIcon() {
 
 export function CollapseIcon() {
   return <svg className={css.icon} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M4 10 8 6l4 4" /></svg>
-}
-
-export function ExpandIcon() {
-  return <svg className={css.icon} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M4 6l4 4 4-4" /></svg>
 }

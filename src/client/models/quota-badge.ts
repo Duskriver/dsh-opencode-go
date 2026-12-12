@@ -6,9 +6,7 @@ import {
 } from '../../shared/contracts.ts'
 import { nextCatalogMultiplierTransitionMs } from '../../shared/pricing.ts'
 import { estimateModelQuota, formatQuotaMultiplier } from '../../shared/quota-estimate.ts'
-import { formatTokenCount, type en } from '../presentation.ts'
-
-export type MultiplierTranslate = (key: keyof typeof en, params?: Record<string, unknown>) => string
+import { formatTokenCount, type Translate } from '../presentation.ts'
 
 export { resolveActiveGoPlan } from '../../shared/model-badge.ts'
 
@@ -26,7 +24,7 @@ export type ModelMultiplierBadge =
 export function resolveModelMultiplierBadge(input: {
   model: GoModel
   plan: GoPlan
-  t: MultiplierTranslate
+  t: Translate
   locale?: string
   nowMs?: number
 }): ModelMultiplierBadge | undefined {

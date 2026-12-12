@@ -5,7 +5,8 @@ import { flushSync } from 'react-dom'
 import { createSnapshotStore } from '@deepseek-ai/dsh-client-store'
 import type { ModelDirectoryState } from '@deepseek-ai/dsh-client-ui-model-selection/client'
 import type { GoUsage, AnalyticsQuery, GoSessionAccount, OpencodeGoTheme } from '../../src/shared/contracts.ts'
-import { UsagePill, SidebarQuota, SidebarQuotaOverlay } from '../../src/client/usage/UsagePill.tsx'
+import { UsagePill } from '../../src/client/usage/UsagePill.tsx'
+import { SidebarQuota, SidebarQuotaOverlay } from '../../src/client/usage/SidebarQuota.tsx'
 import { createSidebarQuotaPlacement } from '../../src/client/usage/sidebar-quota-placement.ts'
 import {
   en,
@@ -13,10 +14,9 @@ import {
   themeStyle,
   useGoThemeTokens,
 } from '../../src/client/presentation.ts'
-import { createConfigForm, defaultClientSettings } from '../support/client.tsx'
+import { createAnalyticsReport, createConfigForm, defaultClientSettings } from '../support/client.ts'
 import type { OpencodeGoSettings } from '../../src/client/settings/controller.ts'
 import type { ConfigForm } from '@deepseek-ai/dsh-client-ui-settings/client'
-import { createAnalyticsReport } from '../support/analytics.ts'
 
 describe("conversation usage", () => {
   const usageSettings = (value: OpencodeGoSettings = {}) => {

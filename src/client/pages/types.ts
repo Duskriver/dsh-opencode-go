@@ -3,11 +3,9 @@ import type {
   AnalyticsExport,
   AnalyticsQuery,
   AnalyticsReport,
-  ConnectionProbeInput,
-  ConnectionProbeResult,
   GoUsage,
 } from '../../shared/contracts.ts'
-import type { OpencodeGoSectionFace, OpencodeGoSectionState } from '../settings/controller.ts'
+import type { OpencodeGoSectionState } from '../settings/controller.ts'
 import type { en } from '../presentation.ts'
 import type { OpencodeGoSectionInjected } from '../settings/Section.tsx'
 
@@ -39,14 +37,8 @@ export interface PageInjected extends OpencodeGoSectionInjected {
 
 export type PageShellProps = Partial<InjectFace<PageInjected>>
 
-export type PageTranslate = (key: keyof typeof en, params?: Record<string, unknown>) => string
-
-export interface PageActions extends Omit<OpencodeGoSectionFace, 'hooks'> {
-  t: PageTranslate
-  getLocale?: () => string
+export interface PageActions extends Omit<OpencodeGoSectionInjected, 'hooks' | 'openPage'> {
   readers?: PageReaders
-  openPage?: (tab?: PageTab) => void
-  probeConnection?: (input: ConnectionProbeInput) => Promise<ConnectionProbeResult>
 }
 
 export interface PageViewProps {

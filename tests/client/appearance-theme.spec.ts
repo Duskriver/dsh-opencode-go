@@ -4,7 +4,7 @@ import {
   editableKeys,
   type OpencodeGoSettings,
 } from '../../src/client/settings/controller.ts'
-import { acceptFormWrites, createConfigForm } from '../support/client.tsx'
+import { acceptFormWrites, createConfigForm } from '../support/client.ts'
 
 const controllers: OpencodeGoSectionController[] = []
 afterEach(() => { for (const controller of controllers.splice(0)) controller.dispose() })

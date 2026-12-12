@@ -29,9 +29,17 @@ export const DEFAULT_BASE_URL = 'https://opencode.ai/inference/go/v1'
 
 export const DEFAULT_FREE_BASE_URL = 'https://opencode.ai/inference/v1'
 
+export const DEFAULT_REFRESH_MINUTES = 60
+
+export const DEFAULT_STREAM_IDLE_TIMEOUT_MS = 300_000
+
+export const DEFAULT_REQUEST_PREPARATION_TIMEOUT_MS = 60_000
+
+export const DEFAULT_REQUEST_TIMEOUT_MS = 30 * 60_000
+
 export function migrateGatewayBaseURL(baseURL: string): string {
   return baseURL.replace(/\/+$/, '') === 'https://opencode.ai/zen/go/v1'
-    ? 'https://opencode.ai/inference/go/v1' : baseURL
+    ? DEFAULT_BASE_URL : baseURL
 }
 
 export function assertProxyURL(raw: string | undefined): string {
@@ -103,6 +111,14 @@ export type GoPlan = typeof GO_PLANS[number]
 
 export const DEFAULT_GO_PLAN: GoPlan = 'go'
 
+export function isGoPlan(value: unknown): value is GoPlan {
+  return GO_PLANS.some(plan => plan === value)
+}
+
+export function resolveGoPlan(value: unknown, fallback: GoPlan = DEFAULT_GO_PLAN): GoPlan {
+  return isGoPlan(value) ? value : fallback
+}
+
 export type GoMonthlyUsage = Record<GoPlan, number>
 
 export type GoAccount = {
@@ -114,7 +130,7 @@ export type GoAccount = {
 }
 
 export function accountPlanOf(account: Pick<GoAccount, 'plan'> | undefined, fallback: GoPlan = DEFAULT_GO_PLAN): GoPlan {
-  return account?.plan && GO_PLANS.includes(account.plan) ? account.plan : fallback
+  return resolveGoPlan(account?.plan, fallback)
 }
 
 export const MAX_ACCOUNTS = 20
@@ -167,7 +183,7 @@ export function assertAccounts(accounts: readonly GoAccount[] | null | undefined
       || account.id.startsWith('legacy:') && account.id !== `legacy:${account.apiKeyEnv}`
       || typeof account.name !== 'string' || (!account.name.trim() && account.id !== `legacy:${account.apiKeyEnv}`) || account.name.length > 80
       || typeof account.apiKeyEnv !== 'string' || !ACCOUNT_REF_PATTERN.test(account.apiKeyEnv)
-      || (account.plan !== undefined && !GO_PLANS.includes(account.plan))
+      || (account.plan !== undefined && !isGoPlan(account.plan))
       || (account.participateInSubagentPool !== undefined && typeof account.participateInSubagentPool !== 'boolean')
       || ids.has(account.id) || refs.has(account.apiKeyEnv)) throw new Error('Invalid or duplicate OpenCode Go account')
     ids.add(account.id)
@@ -629,6 +645,8 @@ export const modelsRemote: TypertRemoteContribution = {
     parameters: [{ name: 'input', wire: 'input', source: 'json', codec: probeInputCodec }], result: probeResultCodec }],
 }
 
+export const USAGE_WINDOWS = ['rolling', 'weekly', 'monthly'] as const
+
 export interface UsageWindow {
   status: 'ok' | 'rate-limited'
   percent: number
@@ -666,7 +684,7 @@ export function parseGoUsage(value: unknown): GoUsage {
   if (source.lastSwitch !== undefined) {
     result.lastSwitch = parseAccountSwitch(source.lastSwitch)
   }
-  for (const key of ['rolling', 'weekly', 'monthly'] as const) {
+  for (const key of USAGE_WINDOWS) {
     const row = source[key] as Partial<UsageWindow> | undefined
     if (!row || (row.status !== 'ok' && row.status !== 'rate-limited')
       || typeof row.percent !== 'number' || !Number.isFinite(row.percent) || row.percent < 0 || row.percent > 100
@@ -759,10 +777,10 @@ export function parseAccountCommand(value: unknown): AccountCommand {
   if ('name' in row && (typeof row.name !== 'string' || !row.name.trim() || row.name.trim().length > 80)) throw new Error('Invalid account name')
   if ('key' in row && (typeof row.key !== 'string' || !row.key.trim())) throw new Error('Missing account credential')
   if (row.kind === 'add' && (typeof row.id !== 'string' || !/^[a-f0-9]{32}$/.test(row.id))) throw new Error('Invalid account operation ID')
-  if (row.kind === 'add' && row.plan !== undefined && (typeof row.plan !== 'string' || !GO_PLANS.includes(row.plan as GoPlan))) throw new Error('Invalid account plan')
+  if (row.kind === 'add' && row.plan !== undefined && !isGoPlan(row.plan)) throw new Error('Invalid account plan')
   if (row.kind === 'move' && (!Number.isInteger(row.toIndex) || (row.toIndex as number) < 0)) throw new Error('Invalid account position')
   if (fields[row.kind]!.includes('value') && typeof row.value !== 'boolean') throw new Error('Invalid account switch')
-  if (row.kind === 'set-plan' && (typeof row.plan !== 'string' || !GO_PLANS.includes(row.plan as GoPlan))) throw new Error('Invalid account plan')
+  if (row.kind === 'set-plan' && !isGoPlan(row.plan)) throw new Error('Invalid account plan')
   return { ...row } as AccountCommand
 }
 

@@ -10,29 +10,22 @@ import {
   PROVIDER_ID,
 } from '../../shared/contracts.ts'
 import type { OpencodeGoSettings } from '../settings/controller.ts'
-import type { SharedModelCatalog } from './model-catalog-store.ts'
-import { themeStyle, useGoThemeTokens } from '../presentation.ts'
+import { DEFAULT_CACHE_TTL_MS, endpointKeyOf, type SharedModelCatalog } from './model-catalog-store.ts'
+import { themeStyle, useGoThemeTokens, type Translate } from '../presentation.ts'
 import {
   resolveActiveGoPlan,
   resolveModelMultiplierBadge,
   useScheduledTransitionClock,
-  type MultiplierTranslate,
 } from './quota-badge.ts'
 
 export interface ModelLabelInjected {
   settings: ConfigForm<OpencodeGoSettings>
   catalog: SharedModelCatalog
-  t: MultiplierTranslate
+  t: Translate
   getLocale?: () => string
 }
 
 export type ModelLabelProps = PropsRuntime<'conversation.input.model.label'> & Partial<ModelLabelInjected>
-
-const DEFAULT_CACHE_TTL_MS = 5 * 60_000
-
-function endpointKeyOf(value: OpencodeGoSettings | undefined): string {
-  return JSON.stringify([value?.baseURL ?? '', value?.freeBaseURL ?? '', value?.proxyURL ?? ''])
-}
 
 const CATALOG_BADGE_TONES = ['neutral', 'info', 'success', 'warning'] as const
 

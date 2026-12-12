@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent } from 'react'
 import type { SnapshotStore } from '@deepseek-ai/dsh-client-store'
 import { Modal } from '@deepseek-ai/dsh-client-ui-primitives'
-import { DEFAULT_OPENCODE_GO_THEME, type AnalyticsDayRow, type AnalyticsExport, type AnalyticsModelRow, type AnalyticsQuery, type AnalyticsRange, type AnalyticsReport, type AnalyticsTotals, type GoAccount, type GoUsage, type OpencodeGoTheme } from '../../shared/contracts.ts'
-import { themeStyle, useGoThemeTokens, type en } from '../presentation.ts'
+import { DEFAULT_OPENCODE_GO_THEME, USAGE_WINDOWS, type AnalyticsDayRow, type AnalyticsExport, type AnalyticsModelRow, type AnalyticsQuery, type AnalyticsRange, type AnalyticsReport, type AnalyticsTotals, type GoAccount, type GoUsage, type OpencodeGoTheme } from '../../shared/contracts.ts'
+import { quotaLevel } from './usage-shared.tsx'
+import { formatDateTime, themeStyle, useGoThemeTokens, type en } from '../presentation.ts'
 import css from './AnalyticsDialog.module.css'
 
 type Metric = 'tokens' | 'requests' | 'costMicroCents'
@@ -16,10 +17,8 @@ const LABELS = {
   inputTokens: 'analyticsInput', outputTokens: 'analyticsOutput',
   cacheReadTokens: 'analyticsCacheRead', cacheWriteTokens: 'analyticsCacheWrite',
 } as const satisfies Record<TokenPart, keyof typeof en>
-const WINDOW_LABELS = { rolling: 'usage_rolling', weekly: 'usage_weekly', monthly: 'usage_monthly' } as const satisfies Record<'rolling' | 'weekly' | 'monthly', keyof typeof en>
 
 const numberFormatters = new Map<string, Intl.NumberFormat>()
-const dateTimeFormatters = new Map<string, Intl.DateTimeFormat>()
 
 function getNumberFormat(locale?: string, compact = false): Intl.NumberFormat {
   const key = `${locale ?? ''}:${compact ? 'compact' : 'standard'}`
@@ -41,16 +40,6 @@ function getMoneyFormat(locale?: string, digits = 2): Intl.NumberFormat {
   return fmt
 }
 
-function getDateTimeFormat(locale: string | undefined, variant: string, options: Intl.DateTimeFormatOptions): Intl.DateTimeFormat {
-  const key = `${locale ?? ''}:${variant}`
-  let fmt = dateTimeFormatters.get(key)
-  if (!fmt) {
-    fmt = new Intl.DateTimeFormat(locale, options)
-    dateTimeFormatters.set(key, fmt)
-  }
-  return fmt
-}
-
 export function historyNumber(value: string, locale?: string, compact = false): string {
   return getNumberFormat(locale, compact).format(BigInt(value))
 }
@@ -64,16 +53,22 @@ export function historyMoney(value: string, locale?: string): string {
     .formatToParts(rounded / base).map(part => part.type === 'fraction' ? fraction : part.value).join('')
 }
 
-function percent(part: string, total: string): number { return BigInt(total) === 0n ? 0 : Number(BigInt(part) * 100_000n / BigInt(total)) / 1000 }
-function cacheHitRateOf(row: AnalyticsTotals): number {
+export function percentOf(part: bigint | string, total: bigint | string): number {
+  const denominator = BigInt(total)
+  return denominator === 0n ? 0 : Number(BigInt(part) * 100_000n / denominator) / 1000
+}
+
+export function cacheHitRateOf(row: AnalyticsTotals): number {
   const input = BigInt(row.inputTokens) + BigInt(row.cacheReadTokens) + BigInt(row.cacheWriteTokens)
-  return input === 0n ? 0 : Number(BigInt(row.cacheReadTokens) * 100_000n / input) / 1000
+  return percentOf(row.cacheReadTokens, input)
 }
+
 function metricText(row: AnalyticsTotals, metric: Metric, locale?: string): string { return metric === 'costMicroCents' ? historyMoney(row[metric], locale) : historyNumber(row[metric], locale, true) }
-function dayText(day: string, locale?: string): string {
-  return getDateTimeFormat(locale, 'dayText', { month: 'short', day: 'numeric', timeZone: 'UTC' })
-    .format(new Date(day + 'T00:00:00Z'))
+
+export function dayText(day: string, locale?: string): string {
+  return formatDateTime(day + 'T00:00:00Z', locale, { month: 'short', day: 'numeric', timeZone: 'UTC' })
 }
+
 function errorDetails(error: unknown): Record<string, unknown> {
   return error && typeof error === 'object' && 'code' in error && error.code === 'opencode-go/analytics-unavailable' && 'details' in error && error.details && typeof error.details === 'object' ? error.details as Record<string, unknown> : {}
 }
@@ -195,7 +190,7 @@ export function AnalyticsDashboard(props: AnalyticsDashboardProps) {
       <div className={css.rangeGroup} role="group" aria-label={t('analyticsRange')}>{RANGES.map(value => <button type="button" key={value} aria-pressed={value === range} onClick={() => { setRange(value) }}>{t(RANGE_LABELS[value])}</button>)}</div><span className={css.utc}>UTC</span>
       <div className={css.toolbarActions}><button type="button" className={css.iconButton} onClick={refresh} disabled={!ready || loading || !accountRef} aria-label={t('analyticsRefresh')} title={t('analyticsRefresh')}><Icon name="refresh" /></button>{exportAnalytics ? <button type="button" className={css.exportButton} data-exported={exported ? 'true' : undefined} onClick={() => { void download() }} disabled={!ready || exporting || !report} title={t('analyticsExportHint')}><Icon name="download" />{exporting ? t('analyticsExporting') : exported ? t('analyticsExported') : t('analyticsExport')}</button> : null}</div>
     </div>
-    <div className={css.statusRow} aria-live="polite"><span>{report ? `${t('analyticsRefreshed')} ${getDateTimeFormat(locale, 'utcTime', { timeZone: 'UTC', hour: '2-digit', minute: '2-digit' }).format(new Date(report.generatedAt))} UTC` : ''}</span>{loading && report ? <span>{t('analyticsRefreshing')}</span> : null}</div>
+    <div className={css.statusRow} aria-live="polite"><span>{report ? `${t('analyticsRefreshed')} ${formatDateTime(report.generatedAt, locale, { timeZone: 'UTC', hour: '2-digit', minute: '2-digit' })} UTC` : ''}</span>{loading && report ? <span>{t('analyticsRefreshing')}</span> : null}</div>
     {exportFailed ? <p className={css.notice} role="alert">{t('analyticsExportFailed')}</p> : null}
     {!accountRef ? <div className={css.state}><Icon name="chart" /><p>{t('analyticsNoAccounts')}</p></div> : null}
     {accountRef && !ready ? <div className={css.state} role="status"><p>{t('analyticsUnavailable')}</p></div> : null}
@@ -221,15 +216,19 @@ function Kpis({ report, t, locale }: { report: AnalyticsReport; t: AnalyticsTran
 }
 function QuotaStrip({ quota, t, locale }: { quota: GoUsage; t: AnalyticsTranslate; locale?: string }) {
   const dateTimeOpts: Intl.DateTimeFormatOptions = { year: 'numeric', month: 'numeric', day: 'numeric', hour: 'numeric', minute: 'numeric', second: 'numeric' }
-  return <section className={css.quotaStrip} aria-label={t('analyticsQuota')}><span className={css.quotaTitle}>{t('analyticsQuota')}</span>{(['rolling', 'weekly', 'monthly'] as const).map(key => {
+  return <section className={css.quotaStrip} aria-label={t('analyticsQuota')}><span className={css.quotaTitle}>{t('analyticsQuota')}</span>{USAGE_WINDOWS.map(key => {
     const item = quota[key]
     const date = new Date(item.resetsAt)
-    const localTime = getDateTimeFormat(locale, 'localDateTime', dateTimeOpts).format(date)
-    const utcTime = getDateTimeFormat(locale, 'utcDateTime', { ...dateTimeOpts, timeZone: 'UTC' }).format(date)
+    const localTime = formatDateTime(date, locale, dateTimeOpts)
+    const utcTime = formatDateTime(date, locale, { ...dateTimeOpts, timeZone: 'UTC' })
     const tooltip = localTime === utcTime
       ? `${t('usageResets')} ${utcTime} UTC`
       : `${t('usageResets')} ${localTime} (${utcTime} UTC)`
-    return <div key={key} className={css.quotaWindow} data-level={item.status === 'rate-limited' || item.percent >= 100 ? 'limited' : item.percent >= 80 ? 'high' : 'ok'} title={tooltip}><span>{t(WINDOW_LABELS[key])}<b>{item.percent}%</b></span><progress max={100} value={item.percent} aria-label={t(WINDOW_LABELS[key])} /></div>
+    const label = t(`usage_${key}`)
+    return <div key={key} className={css.quotaWindow} data-level={quotaLevel(item)} title={tooltip}>
+      <span>{label}<b>{item.percent}%</b></span>
+      <progress max={100} value={item.percent} aria-label={label} />
+    </div>
   })}</section>
 }
 function Trend({ days, t, locale }: { days: AnalyticsDayRow[]; t: AnalyticsTranslate; locale?: string }) {
@@ -286,10 +285,10 @@ function Trend({ days, t, locale }: { days: AnalyticsDayRow[]; t: AnalyticsTrans
           const valueStr = String(value)
           return <button type="button" key={day.day} ref={node => { buttons.current[index] = node }} className={css.dayBar} data-day={day.day} data-selected={selected?.day === day.day || undefined} aria-pressed={pinned === index} tabIndex={index === (active ?? pinned ?? days.length - 1) ? 0 : -1}
             aria-label={dayLabels[index]} onPointerEnter={() => { setActive(index) }} onFocus={() => { setActive(index) }} onBlur={() => { setActive(pinned) }} onKeyDown={event => { keyboard(event, index) }} onClick={() => { setPinned(pinned === index ? null : index); setActive(index) }}>
-            <span className={css.barStack} style={{ height: `${Math.max(value === 0n ? 0 : 0.6, percent(valueStr, String(maximum)))}%` }}>
+            <span className={css.barStack} style={{ height: `${Math.max(value === 0n ? 0 : 0.6, percentOf(valueStr, maximum))}%` }}>
               {mode === 'requests' ? <i data-part="requests" style={{ flex: 1 }} />
                 : mode === 'costMicroCents' ? <i data-part="costMicroCents" style={{ flex: 1 }} />
-                  : visibleParts.map(part => <i key={part} data-part={part} style={{ flex: percent(day[part], valueStr) }} />)}
+                  : visibleParts.map(part => <i key={part} data-part={part} style={{ flex: percentOf(day[part], valueStr) }} />)}
             </span><span className={css.zeroDot} />
           </button>
         })}
@@ -360,9 +359,9 @@ function Models({ rows, totals, t, locale }: { rows: AnalyticsModelRow[]; totals
         onClick={() => { selectRankModel(rowKey) }}>
         <span className={css.rankIndex}>{String(index + 1).padStart(2, '0')}</span>
         <span className={css.rankIdentity}><span>{row.model}</span><small>{row.provider}</small></span>
-        <span className={css.rankTrack}><i style={{ width: `${percent(row[metric], ranked[0]?.[metric] ?? '0')}%` }} /></span>
+        <span className={css.rankTrack}><i style={{ width: `${percentOf(row[metric], ranked[0]?.[metric] ?? '0')}%` }} /></span>
         <b>{metricText(row, metric, locale)}</b>
-        <small>{percent(row[metric], totals[metric]).toFixed(1)}%</small>
+        <small>{percentOf(row[metric], totals[metric]).toFixed(1)}%</small>
       </button>
     })}</div>
     {rows.length > 6 ? <button type="button" className={css.expandButton} onClick={() => { setExpanded(value => !value) }}>{expanded ? t('analyticsFewerModels') : `${t('analyticsAllModels')} (${rows.length})`}</button> : null}
@@ -388,7 +387,7 @@ function Models({ rows, totals, t, locale }: { rows: AnalyticsModelRow[]; totals
                 }
                 return <td key={field} title={field === 'costMicroCents' ? undefined : historyNumber(row[field], locale)}>{field === 'costMicroCents' ? historyMoney(row[field], locale) : historyNumber(row[field], locale, true)}</td>
               })}
-              <td>{percent(row.tokens, totals.tokens).toFixed(1)}%</td>
+              <td>{percentOf(row.tokens, totals.tokens).toFixed(1)}%</td>
             </tr>
           })}
         </tbody></table>

@@ -22,9 +22,9 @@ if (args[0] === '--check') {
     const different = [...new Set([...shipped.keys(), ...rebuilt.keys()])].sort()
       .filter(path => !shipped.has(path) || !rebuilt.has(path) || !shipped.get(path).equals(rebuilt.get(path)))
     if (different.length) {
-      throw new Error(`Committed build differs from source: ${different.join(', ')}. Run npm run compile and commit lib/ with the source changes.`)
+      throw new Error(`Local build differs from source: ${different.join(', ')}. Run npm run compile to refresh lib/.`)
     }
-    console.log(`PASS: all ${shipped.size} shipped build files match the source`)
+    console.log(`PASS: all ${shipped.size} local build files match the source`)
   } finally {
     await rm(scratch, { recursive: true, force: true })
   }

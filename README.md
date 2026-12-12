@@ -227,8 +227,8 @@ src/
 ├── shared/               两端共用的数据结构、RPC 接口、价格和额度计算
 └── client/
     ├── index.ts          浏览器入口，注册设置页与宿主界面组件
-    ├── pages/            控制台和七个子页面
-    ├── settings/         设置组件、状态控制器和导航
+    ├── pages/            控制台导航、概览、用量和关于页面
+    ├── settings/         控制台和设置页共用的账号、模型、外观及高级设置
     ├── models/           模型目录缓存、名称和倍率标签
     ├── usage/            用量胶囊、侧边栏额度卡和历史看板
     └── presentation.ts   中英文文案、主题和格式化
@@ -323,17 +323,20 @@ dsh plugin --profile web remove dsh-opencode-go
 需要 Node.js `^22.19.0 || >=24.0.0`，开发依赖锁定 DSH `0.2.1-rc.5`、Cordis `4.0.5`（宿主 Cordis 要求 `^4.0.5`）。
 
 ```sh
-npm ci
-npm test
-npm run typecheck
-npm run compile
-npm run check:dist
-npm run pack:release
-npm run check:pack
+npm ci --strict-peer-deps
 npm run verify
 ```
 
-修改源码后，先运行 `npm run compile` 更新 `lib/`。修改任何打包文件后，运行 `npm run pack:release` 更新根目录的离线安装包。`npm run check:pack` 会逐个比对安装包与工作区中的文件内容。
+`npm ci` 会自动生成 `lib/`，Git 忽略这个目录。单独构建可运行 `npm run compile`。`npm run verify` 包含类型检查、源码格式检查、重新构建、全量测试和插件加载验证。
+
+根目录只保留当前版本的离线安装包。修改源码或其他随包发布的文件后，运行以下命令，连同源码一起提交更新的 `.tgz`。
+
+```sh
+npm run pack:release
+npm run check:pack
+```
+
+`check:pack` 会重新构建，核对安装包内的文件清单，并逐个比对文件内容。
 
 ---
 
@@ -343,7 +346,7 @@ npm run verify
 - 🐛 [提交 Issue 与建议](https://github.com/Duskriver/dsh-opencode-go/issues)
 - 📄 [MIT 开源许可证](LICENSE)
 
-适配器、设置界面和消息转换代码源自 DeepSeek Harness。GitHub 图标来自 Simple Icons（CC0 1.0）。打包依赖的授权与署名见 [第三方许可证](lib/vendor-licenses.txt)。
+适配器、设置界面和消息转换代码源自 DeepSeek Harness。GitHub 图标来自 Simple Icons（CC0 1.0）。第三方依赖的许可证与署名随安装包发布，位于 `lib/vendor-licenses.txt`。
 
 ---
 

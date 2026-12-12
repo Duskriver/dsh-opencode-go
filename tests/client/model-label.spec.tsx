@@ -7,7 +7,7 @@ import { createSharedModelCatalog } from '../../src/client/models/model-catalog-
 import { resolveModelMultiplierBadge } from '../../src/client/models/quota-badge.ts'
 import { resolveModelCatalogBadge } from '../../src/shared/model-badge.ts'
 import { en as enCopy, zh as zhCopy } from '../../src/client/presentation.ts'
-import { createConfigForm, translator } from '../support/client.tsx'
+import { createConfigForm, translator } from '../support/client.ts'
 import { FREE_PROVIDER_ID, PROVIDER_ID, type GoModel, type GoModelCatalog } from '../../src/shared/contracts.ts'
 import type { OpencodeGoSettings } from '../../src/client/settings/controller.ts'
 

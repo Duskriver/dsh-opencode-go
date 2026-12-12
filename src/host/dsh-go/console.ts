@@ -10,7 +10,9 @@ import {
   accountPlanOf,
   accountRefOf,
   accountsOf,
+  DEFAULT_GO_PLAN,
   GO_PLANS,
+  isGoPlan,
   isModelEnabled,
   modelSettingsKey,
   PROFILE_ENTRY_ID,
@@ -64,7 +66,6 @@ const QUOTA_REFRESH_MS = 60_000
 const MODEL_TTL_MS = 5 * 60_000
 const MODEL_ROWS = 50
 const MODEL_PAGE_SIZE = 8
-const FORM_PLAN_DEFAULT: GoPlan = 'go'
 const V2_COMPONENTS = [
   'tabs', 'keyValue', 'progress', 'text', 'actions', 'select', 'toggle',
   'collapsible', 'form', 'textField', 'options', 'confirm', 'chips', 'callout',
@@ -94,7 +95,7 @@ const freshState = (): ConsoleState => ({
   modelQuery: '',
   modelPage: 0,
   modelSource: 'all',
-  form: { add: { name: '', key: '', plan: FORM_PLAN_DEFAULT, participate: false }, rename: '', key: '' },
+  form: { add: { name: '', key: '', plan: DEFAULT_GO_PLAN, participate: false }, rename: '', key: '' },
 })
 
 interface QuotaCache {
@@ -1125,8 +1126,8 @@ export function installDshGoConsole(ctx: Context, options: DshGoConsoleOptions):
       'set-plan': async (scope, event) => {
         const state = stateFor(scope)
         const t = COPY[language(event.locale)]
-        const plan = eventString(event, 'value') as GoPlan
-        if (!GO_PLANS.includes(plan)) return patchNotice(scope, 'accounts', t.planFailed, 'bad')
+        const plan = eventString(event, 'value')
+        if (!isGoPlan(plan)) return patchNotice(scope, 'accounts', t.planFailed, 'bad')
         const focused = accountForId(state.accountId ?? '')
         const ref = focused?.apiKeyEnv ?? activeRef(scope)
         const status = await options.accountManager.execute({ kind: 'set-plan', ref, plan })
@@ -1135,9 +1136,9 @@ export function installDshGoConsole(ctx: Context, options: DshGoConsoleOptions):
       'set-account-plan': async (scope, event) => {
         const state = stateFor(scope)
         const t = COPY[language(event.locale)]
-        const plan = eventString(event, 'value') as GoPlan
+        const plan = eventString(event, 'value')
         const account = accountForId(state.accountId ?? '')
-        if (!account || !GO_PLANS.includes(plan)) return { toast: t.planFailed }
+        if (!account || !isGoPlan(plan)) return { toast: t.planFailed }
         const status = await options.accountManager.execute({ kind: 'set-plan', ref: account.apiKeyEnv, plan })
         setNotice(scope, 'accounts', status === 'applied' ? t.planChanged : t.planFailed, status === 'applied' ? 'good' : 'bad')
         notify()
@@ -1283,14 +1284,14 @@ export function installDshGoConsole(ctx: Context, options: DshGoConsoleOptions):
         const before = accountsOf(config()).length
         const name = formValue(values, 'add.name')
         const key = formValue(values, 'add.key')
-        const plan = formValue(values, 'add.plan') ?? FORM_PLAN_DEFAULT
+        const plan = formValue(values, 'add.plan') ?? DEFAULT_GO_PLAN
         const participate = formValue(values, 'add.participate') === true
         return {
           pending: { label: locale === 'zh' ? '正在添加账号…' : 'Adding account…', timeoutMs: 20_000 },
           result: async () => {
             if (typeof name !== 'string' || name.trim().length === 0 || name.trim().length > 80
               || typeof key !== 'string' || key.trim().length === 0 || key.length > 400
-              || typeof plan !== 'string' || !GO_PLANS.includes(plan as GoPlan)) {
+              || !isGoPlan(plan)) {
               setNotice(scope, 'accounts', t.addFailed, 'bad')
               notify()
               return {
@@ -1303,7 +1304,7 @@ export function installDshGoConsole(ctx: Context, options: DshGoConsoleOptions):
               }
             }
             const id = randomUUID().replaceAll('-', '')
-            const status = await options.accountManager.execute({ kind: 'add', id, name: name.trim(), key: key.trim(), plan: plan as GoPlan })
+            const status = await options.accountManager.execute({ kind: 'add', id, name: name.trim(), key: key.trim(), plan })
             if (status === 'applied') {
               if (participate) {
                 await options.accountManager.execute({
@@ -1312,7 +1313,7 @@ export function installDshGoConsole(ctx: Context, options: DshGoConsoleOptions):
                   value: true,
                 }).catch(() => 'unknown')
               }
-              state.form.add = { name: '', key: '', plan: FORM_PLAN_DEFAULT, participate: false }
+              state.form.add = { name: '', key: '', plan: DEFAULT_GO_PLAN, participate: false }
               const message = before === 0 ? t.addedRefresh : before === 1 ? t.addedRefreshMulti : t.addedSelect
               setNotice(scope, 'accounts', message, 'good')
               notify()
@@ -1323,7 +1324,7 @@ export function installDshGoConsole(ctx: Context, options: DshGoConsoleOptions):
                 {
                   type: 'patch',
                   data: {
-                    form: { add: { name: '', key: '', plan: FORM_PLAN_DEFAULT, participate: false } },
+                    form: { add: { name: '', key: '', plan: DEFAULT_GO_PLAN, participate: false } },
                     accountsNotice: message,
                     accountsNoticeColor: 'green',
                     accountsNoticeStyle: noticeStyle('green'),

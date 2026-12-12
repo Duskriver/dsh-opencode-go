@@ -2,7 +2,7 @@ import { createServer, Agent, request as httpRequest, type IncomingMessage, type
 import { connect, isIP, type Socket } from 'node:net'
 import { randomBytes } from 'node:crypto'
 import { MAX_TIMER_DELAY_MS } from '@deepseek-ai/dsh-timeout'
-import { DEFAULT_STREAM_IDLE_TIMEOUT_MS } from '../config.ts'
+import { DEFAULT_STREAM_IDLE_TIMEOUT_MS } from '../../shared/contracts.ts'
 
 function hostname(url: URL): string { return url.hostname.replace(/^\[|\]$/g, '') }
 
