@@ -167,10 +167,7 @@ export function reasoningRequest(model: Model, intent: ReasoningIntent, api: Api
   switch (api) {
     case 'openai-completions': {
       const format = model.compat?.thinkingFormat
-      // DeepSeek Flash uses its native thinking switch for Off.
-      if (effort && (enabled || model.id !== 'deepseek-v4.1-flash' || format !== 'deepseek')) {
-        body.reasoning_effort = effort
-      }
+      if (effort) body.reasoning_effort = effort
       if (format === 'qwen') body.enable_thinking = enabled
       if (format === 'qwen-chat-template') body.chat_template_kwargs = { enable_thinking: enabled, preserve_thinking: true }
       if (format === 'zai' || format === 'deepseek') body.thinking = { type: enabled ? 'enabled' : 'disabled' }
@@ -182,9 +179,11 @@ export function reasoningRequest(model: Model, intent: ReasoningIntent, api: Api
         ...(budget && { budget_tokens: budget }) }
       break
     case 'anthropic-messages':
-      body.thinking = !enabled ? { type: 'disabled' } : effort ? { type: 'adaptive' }
+      // The SDK applies binding defaults before merging HTTP body overrides.
+      if (!enabled) return { body, maxTokens, native: { thinking: { type: 'disabled' as const } } }
+      body.thinking = effort ? { type: 'adaptive' }
         : { type: 'enabled', budget_tokens: budget ?? Math.min(16384, (maxTokens ?? model.maxTokens) - 1024) }
-      if (enabled && effort) body.output_config = { effort }
+      if (effort) body.output_config = { effort }
       break
     case 'google-generative-ai':
       body.generationConfig = { thinkingConfig: enabled ? { includeThoughts: true,
@@ -347,7 +346,7 @@ export function readModelDirectory(body: unknown, baseURL: string, source: Model
       // The official Go gateway accepts disabled thinking for Flash even when its catalog omits the toggle.
       if (source === 'go' && baseURL === DEFAULT_BASE_URL && id === 'deepseek-v4.1-flash' && api === 'openai-completions'
         && controls.reasoning && controls.thinkingLevelMap?.off === null) {
-        controls.thinkingLevelMap.off = 'none'
+        delete controls.thinkingLevelMap.off
       }
       if (controls.reasoningBudget && controls.reasoningBudget.max < controls.reasoningBudget.min) throw new Error('invalid reasoning budget range')
       models.set(id, {

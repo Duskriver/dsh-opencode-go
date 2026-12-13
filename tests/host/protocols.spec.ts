@@ -156,6 +156,24 @@ describe('reasoning through Harness and SDK', () => {
       .rejects.toMatchObject({ code: 'INVALID_REQUEST' })
     expect(gateway.bodies).toHaveLength(0)
   })
+  it.each(['claude-haiku-5-5', 'future-messages'])('keeps Messages Off free of SDK binding defaults for %s', async id => {
+    const gateway = await mockGateway({ status: 200, body: modelsDocument({ [id]: modelEntry({
+      api: protocolEntry('messages'), capabilities: { reasoning: { supported: true, toggle: true, effort: ['high'] } },
+    }) }) })
+    const config = configOf(gateway.url)
+    const adapter = new OpencodeGoAdapter({ config: () => config, resolveApiKey: async () => 'key' })
+    for (const effort of ['off', 'high', 'off']) {
+      gateway.pushCompletions({ events: anthropicEvents(id), namedEvents: true })
+      await drain(adapter.stream(requestOf({ model: id, reasoningEffort: ReasoningEffortId(effort) })))
+      const body = gateway.bodies.at(-1)
+      if (effort === 'off') {
+        expect(body?.thinking).toEqual({ type: 'disabled' })
+        expect(body).not.toHaveProperty('output_config')
+      } else {
+        expect(body).toMatchObject({ thinking: { type: 'adaptive' }, output_config: { effort } })
+      }
+    }
+  })
   it.each([false, true])('serializes adaptive thinking for any Anthropic effort model with cached outage=%s', async outage => {
     const id = 'future-anthropic'
     const gateway = await mockGateway({ status: 200, body: modelsDocument({ [id]: modelEntry({ api: protocolEntry('messages'),

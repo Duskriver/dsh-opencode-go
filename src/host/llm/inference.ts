@@ -225,10 +225,10 @@ export class Inference {
   private run(req: Request, key?: string) {
     const api = key ? 'openai-responses' : req.model.api
     const room = Math.max(1, req.model.contextWindow - 4096 - req.contextTokens)
-    const { body, maxTokens } = reasoningRequest(req.model, req.intent, api, req.maxTokens, room)
+    const { body, maxTokens, native } = reasoningRequest(req.model, req.intent, api, req.maxTokens, room)
     if (api === 'openai-responses') body.prompt_cache_key = req.sessionId
     return this.client.stream({
-      ...req.context, model: route(api, req), maxTokens, includeRaw: api === 'google-generative-ai',
+      ...req.context, model: route(api, req), maxTokens, native, includeRaw: api === 'google-generative-ai',
       temperature: req.model.compat?.supportsTemperature === false ? undefined : req.temperature,
       http: { fetch: req.fetch, timeout: false, body },
     }, { signal: req.signal, webSocket: key ? { session: key, idleTimeout: false } : undefined })
