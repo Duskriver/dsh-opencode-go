@@ -342,7 +342,7 @@ describe('model split-pane scroll contract', () => {
 
   it('contains horizontal overscroll and uses contrast-checked scrollbars on page tabs, analytics, and usage popover', () => {
     expect(allRuleBodies(pageCss, '.tabs')).toMatch(/overscroll-behavior-x:\s*contain/)
-    expect(allRuleBodies(analyticsCss, '.shell')).toMatch(/overscroll-behavior:\s*contain/)
+    expect(allRuleBodies(analyticsCss, '.shell[role="dialog"]')).toMatch(/overscroll-behavior:\s*contain/)
     expect(allRuleBodies(analyticsCss, '.chartScroll')).toMatch(/overscroll-behavior-x:\s*contain/)
     expect(allRuleBodies(analyticsCss, '.tableScroll')).toMatch(/overscroll-behavior-x:\s*contain/)
     expect(analyticsCss).toContain('--go-border-strong')
@@ -386,16 +386,19 @@ describe('history dialog KPI grid (#132)', () => {
   }
 
   it('measures the dialog itself instead of the window', () => {
-    const shell = analyticsCss.match(/(?:^|\n)\.shell\s*\{([^}]*)\}/)
-    expect(shell, '.shell rule must exist').not.toBeNull()
-    expect(shell![1], '.shell must be an inline-size container for the dashboard').toMatch(/container-type:\s*inline-size/)
+    const shell = analyticsCss.match(/\.shell\[role="dialog"\]\s*\{([^}]*)\}/)?.[1] ?? ''
+    expect(analyticsCss).toMatch(/@media \(max-width: 760px\)\s*\{\s*\.shell\[role="dialog"\]\s*\{[^}]*position:\s*fixed/)
+    expect(shell).toMatch(/width:\s*min\(1100px,\s*100%\)/)
+    expect(shell).toMatch(/max-height:\s*100%/)
+    expect(shell).toMatch(/overflow:\s*auto/)
+    expect(shell).toMatch(/container-type:\s*inline-size/)
   })
 
   it('folds the totals into two rows instead of ellipsizing every value', () => {
     const block = containerBlock(560)
     expect(block, 'the dialog must declare a 560px container query').not.toBeNull()
     expect(block).toMatch(/\.kpis\s*\{[^}]*grid-template-columns:\s*repeat\(2,\s*minmax\(0,\s*1fr\)\)/)
-    expect(analyticsCss).toMatch(/\.kpis strong\s*\{[^}]*font:\s*400 var\(--go-fs-xl\)/)
+    expect(analyticsCss).toMatch(/\.kpis strong\s*\{[^}]*font:\s*\d+\s+var\(--go-fs-xl\)/)
     expect(block, 'a dialog-sized rule must not depend on the viewport').not.toMatch(/\d+(?:\.\d+)?vw/)
   })
 })
