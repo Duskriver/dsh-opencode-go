@@ -136,6 +136,28 @@ describe('reasoning through Harness and SDK', () => {
       expect(clamped.max_tokens - clamped.thinking.budget_tokens).toBeGreaterThanOrEqual(1024)
     } finally { await ctx.fiber.dispose() }
   })
+  it('keeps Anthropic thinking inside the host title budget', async () => {
+    const model = 'anthropic-title'
+    const gateway = await mockGateway({ status: 200, body: modelsDocument({ [model]: modelEntry({
+      api: protocolEntry('messages'),
+      capabilities: { reasoning: { supported: true, budget: { min: 1024, max: 8192 } } },
+    }) }) })
+    gateway.pushCompletions({ events: anthropicEvents(model), namedEvents: true })
+    const adapter = new OpencodeGoAdapter({ config: () => configOf(gateway.url), resolveApiKey: async () => 'key' })
+    const chunks = await drain(adapter.stream(requestOf({ model, purpose: 'session-title', maxTokens: 2500 })))
+    expect(chunks.at(-1)).toMatchObject({ type: 'finish', reason: { kind: 'stop' } })
+    expect(gateway.bodies[0]).toMatchObject({ max_tokens: 2500, thinking: { type: 'enabled', budget_tokens: 1024 } })
+  })
+  it('rejects a title cap below the Responses protocol minimum before generation', async () => {
+    const model = 'responses-title'
+    const gateway = await mockGateway({ status: 200, body: modelsDocument({ [model]: modelEntry({
+      api: protocolEntry('responses'),
+    }) }) })
+    const adapter = new OpencodeGoAdapter({ config: () => configOf(gateway.url), resolveApiKey: async () => 'key' })
+    await expect(drain(adapter.stream(requestOf({ model, purpose: 'session-title', maxTokens: 8 }))))
+      .rejects.toMatchObject({ code: 'INVALID_REQUEST' })
+    expect(gateway.bodies).toHaveLength(0)
+  })
   it.each([false, true])('serializes adaptive thinking for any Anthropic effort model with cached outage=%s', async outage => {
     const id = 'future-anthropic'
     const gateway = await mockGateway({ status: 200, body: modelsDocument({ [id]: modelEntry({ api: protocolEntry('messages'),

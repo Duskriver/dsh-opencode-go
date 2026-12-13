@@ -75,7 +75,20 @@ export const DEFAULT_USAGE_PILL_BORDER = true
 
 export const DEFAULT_SHOW_MODEL_MULTIPLIER = true
 
-export const DEFAULT_SHOW_SIDEBAR_QUOTA = true
+export const DEFAULT_SHOW_SIDEBAR_QUOTA = false
+
+export const DEFAULT_SHOW_COMPOSER_USAGE = true
+
+export const SIDEBAR_QUOTA_STYLES = ['segmented', 'gauge', 'compact'] as const
+
+export type SidebarQuotaStyle = typeof SIDEBAR_QUOTA_STYLES[number]
+
+export const DEFAULT_SIDEBAR_QUOTA_STYLE: SidebarQuotaStyle = 'segmented'
+
+export function resolveSidebarQuotaStyle(value: unknown): SidebarQuotaStyle {
+  return (SIDEBAR_QUOTA_STYLES as readonly string[]).includes(String(value))
+    ? value as SidebarQuotaStyle : DEFAULT_SIDEBAR_QUOTA_STYLE
+}
 
 export const LEGACY_USAGE_PILL_STYLE = 'plain' as const
 
@@ -311,6 +324,8 @@ export interface OpencodeGoConfig {
   usageDisplay: UsageDisplayMode
   showSidebarQuota: boolean
   showComposerQuota: boolean
+  showComposerUsage: boolean
+  sidebarQuotaStyle: SidebarQuotaStyle
   showModelMultiplier: boolean
   usagePillStyle: UsagePillStyle
   usagePillBorder: boolean
@@ -742,6 +757,149 @@ export const usageRemote: TypertRemoteContribution = {
   }],
 }
 
+export interface SessionUsageTotals {
+  requests: number
+  inputTokens: number
+  outputTokens: number
+  cacheReadTokens: number
+  cacheWriteTokens: number
+  reasoningTokens: number
+  tokens: number
+}
+
+export interface SessionUsageModelRow extends SessionUsageTotals {
+  provider: string
+  model: string
+  costMicroCents?: number
+}
+
+export interface SessionUsageTurnRow {
+  turn: number
+  requests: number
+  tokens: number
+}
+
+export interface SessionUsageReport {
+  sessionId: string
+  generatedAt: number
+  startedAt?: number
+  requests: number
+  turns: number
+  totals: SessionUsageTotals
+  byModel: SessionUsageModelRow[]
+  byTurn: SessionUsageTurnRow[]
+  costMicroCents?: number
+  costComplete: boolean
+}
+
+function sessionUsageInteger(value: unknown, field: string, max = 8_640_000_000_000_000): number {
+  if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 0 || value > max) {
+    throw new Error('Invalid session usage ' + field)
+  }
+  return value
+}
+
+function sessionUsageText(value: unknown, field: string, max: number): string {
+  if (typeof value !== 'string' || value.length === 0 || value.length > max || /[\u0000-\u001f\u007f]/.test(value)) {
+    throw new Error('Invalid session usage ' + field)
+  }
+  return value
+}
+
+function parseSessionUsageTotals(value: unknown): SessionUsageTotals {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('Invalid session usage totals')
+  const row = value as Record<string, unknown>
+  return {
+    requests: sessionUsageInteger(row.requests, 'requests'),
+    inputTokens: sessionUsageInteger(row.inputTokens, 'inputTokens'),
+    outputTokens: sessionUsageInteger(row.outputTokens, 'outputTokens'),
+    cacheReadTokens: sessionUsageInteger(row.cacheReadTokens, 'cacheReadTokens'),
+    cacheWriteTokens: sessionUsageInteger(row.cacheWriteTokens, 'cacheWriteTokens'),
+    reasoningTokens: sessionUsageInteger(row.reasoningTokens, 'reasoningTokens'),
+    tokens: sessionUsageInteger(row.tokens, 'tokens'),
+  }
+}
+
+export function parseSessionUsageReport(value: unknown): SessionUsageReport {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('Invalid session usage report')
+  const row = value as Record<string, unknown>
+  if (!Array.isArray(row.byModel) || row.byModel.length > 64
+    || !Array.isArray(row.byTurn) || row.byTurn.length > 100
+    || typeof row.costComplete !== 'boolean') throw new Error('Invalid session usage report')
+  const byModel = row.byModel.map(entry => {
+    if (!entry || typeof entry !== 'object' || Array.isArray(entry)) throw new Error('Invalid session usage model')
+    const model = entry as Record<string, unknown>
+    const cost = model.costMicroCents === undefined ? undefined : sessionUsageInteger(model.costMicroCents, 'modelCost')
+    return {
+      provider: sessionUsageText(model.provider, 'provider', 128),
+      model: sessionUsageText(model.model, 'model', 512),
+      ...parseSessionUsageTotals(model),
+      ...(cost === undefined ? {} : { costMicroCents: cost }),
+    }
+  })
+  const byTurn = row.byTurn.map(entry => {
+    if (!entry || typeof entry !== 'object' || Array.isArray(entry)) throw new Error('Invalid session usage turn')
+    const turn = entry as Record<string, unknown>
+    return {
+      turn: sessionUsageInteger(turn.turn, 'turn', Number.MAX_SAFE_INTEGER),
+      requests: sessionUsageInteger(turn.requests, 'turnRequests'),
+      tokens: sessionUsageInteger(turn.tokens, 'turnTokens'),
+    }
+  })
+  const cost = row.costMicroCents === undefined ? undefined : sessionUsageInteger(row.costMicroCents, 'cost')
+  const startedAt = row.startedAt === undefined ? undefined : sessionUsageInteger(row.startedAt, 'startedAt')
+  if (startedAt !== undefined && startedAt > 8_640_000_000_000_000) throw new Error('Invalid session usage startedAt')
+  return {
+    sessionId: sessionUsageText(row.sessionId, 'sessionId', 512),
+    generatedAt: sessionUsageInteger(row.generatedAt, 'generatedAt'),
+    ...(startedAt === undefined ? {} : { startedAt }),
+    requests: sessionUsageInteger(row.requests, 'requests'),
+    turns: sessionUsageInteger(row.turns, 'turns', Number.MAX_SAFE_INTEGER),
+    totals: parseSessionUsageTotals(row.totals),
+    byModel,
+    byTurn,
+    ...(cost === undefined ? {} : { costMicroCents: cost }),
+    costComplete: row.costComplete,
+  }
+}
+
+declare module '@deepseek-ai/dsh-typert-protocol' {
+  interface TypertRemoteNamespaceMap {
+    opencodeGoSessionUsage: {
+      read(sessionId: string): Promise<RemoteResult<SessionUsageReport>>
+    }
+  }
+}
+
+const sessionUsageReportCodec = {
+  mode: 'strict' as const,
+  typeSymbol: 'dsh-opencode-go#SessionUsageReport',
+  schema: { parse: parseSessionUsageReport },
+  create: () => ({ parse: parseSessionUsageReport }),
+}
+
+const parseSessionUsageId = (value: unknown): string => sessionUsageText(value, 'sessionId', 512)
+
+const sessionUsageIdCodec = {
+  mode: 'strict' as const,
+  typeSymbol: 'dsh-opencode-go#SessionUsageId',
+  schema: { parse: parseSessionUsageId },
+  create: () => ({ parse: parseSessionUsageId }),
+}
+
+export const sessionUsageRemote: TypertRemoteContribution = {
+  package: 'dsh-opencode-go',
+  descriptors: [{
+    id: 'dsh-opencode-go#opencodeGoSessionUsage/read',
+    service: 'opencodeGoSessionUsage',
+    namespace: 'opencodeGoSessionUsage',
+    method: 'read',
+    invocation: { kind: 'direct' },
+    parameters: [{ name: 'sessionId', wire: 'sessionId', source: 'json', codec: sessionUsageIdCodec }],
+    result: sessionUsageReportCodec,
+  }],
+}
+
 export type AccountCommand =
   | { kind: 'add'; id: string; name: string; key: string; plan?: GoPlan }
   | { kind: 'remove'; ref: string }
@@ -1060,7 +1218,8 @@ export const analyticsRemote: TypertRemoteContribution = {
 
 export const goRemote: TypertRemoteContribution = {
   package: 'dsh-opencode-go',
-  descriptors: [...usageRemote.descriptors, ...modelsRemote.descriptors, ...accountsRemote.descriptors, ...analyticsRemote.descriptors],
+  descriptors: [...usageRemote.descriptors, ...modelsRemote.descriptors, ...accountsRemote.descriptors,
+    ...analyticsRemote.descriptors, ...sessionUsageRemote.descriptors],
 }
 
 export const DEFAULT_MAX_REQUEST_IMAGE_BYTES = 20 * 1024 * 1024

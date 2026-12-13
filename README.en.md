@@ -37,17 +37,17 @@ Requires DSH `0.2.1-rc.5` or later.
 
 ### 1. Install the plugin
 
-> 💡 **Release note**: The repository carries the **`0.6.2` patch release**: it fixes the docked sidebar quota card shifting the whole column sideways when the account switcher opens, and the truncated "Auto (default)" label in narrow windows. The account menu now portals to the viewport, and the label is shortened to "Auto". The native console, usage panel and multi-account features remain unchanged. The package is the tracked [`dsh-opencode-go-0.6.2.tgz`](dsh-opencode-go-0.6.2.tgz) at the repository root.
+> 💡 **Release note**: The repository carries **`0.6.3`**: it adds configurable sidebar quota layouts (Segmented board / Cycle gauge / Compact list) with 7- and 30-day account trends and monthly forecasts, plus a session and UTC-today usage summary below the composer; unifies three-tier quota bar styling and surface stratification across Native and Classic themes; and fixes client CSS failing to load on install/re-enable without restarting DSH. The package is the tracked [`dsh-opencode-go-0.6.3.tgz`](dsh-opencode-go-0.6.3.tgz) at the repository root.
 
 #### Option A: Manual install from the tracked `.tgz` tarball (recommended for latest release / DS Bot & Desktop)
 
-1. **Download the `.tgz` package**: Download [`dsh-opencode-go-0.6.2.tgz`](dsh-opencode-go-0.6.2.tgz) ([direct raw link](https://github.com/Duskriver/dsh-opencode-go/raw/main/dsh-opencode-go-0.6.2.tgz)) to a space-free local folder (e.g. `~/Downloads/dsh-opencode-go-0.6.2.tgz`). If you cloned this repo, the tarball is already in the root directory.
+1. **Download the `.tgz` package**: Download [`dsh-opencode-go-0.6.3.tgz`](dsh-opencode-go-0.6.3.tgz) ([direct raw link](https://github.com/Duskriver/dsh-opencode-go/raw/main/dsh-opencode-go-0.6.3.tgz)) to a space-free local folder (e.g. `~/Downloads/dsh-opencode-go-0.6.3.tgz`). If you cloned this repo, the tarball is already in the root directory.
 2. **Install via DSH / DS Bot UI**: Go to **Plugins → Add plugin** (remove any older `dsh-opencode-go` entry first — your saved keys and settings are preserved), paste the full local path to the `.tgz` file, click **Install → Enable now**, and **fully restart** the desktop app or `dsh web`.
 3. To **install via CLI**, run the command for your Web or Headless profile with the local tarball path.
    ```sh
-   dsh plugin --profile web add ./dsh-opencode-go-0.6.2.tgz
+   dsh plugin --profile web add ./dsh-opencode-go-0.6.3.tgz
 
-   dsh plugin --profile headless add ./dsh-opencode-go-0.6.2.tgz
+   dsh plugin --profile headless add ./dsh-opencode-go-0.6.3.tgz
    ```
 
 #### Option B: Install from npm (when npm has synced the latest release)
@@ -59,12 +59,12 @@ Requires DSH `0.2.1-rc.5` or later.
 
 ### 2. First-time setup
 
-1. After restarting, open **Settings → OpenCode Go** and verify the version reads `0.6.2`.
+1. After restarting, open **Settings → OpenCode Go** and verify the version reads `0.6.3`.
 2. Under **Accounts**, click **Add account**, enter a name and your OpenCode Go API key, and select your **Subscription plan** (for display-only request-count estimates).
 3. *(Optional)* Under **Overview**, enable **Sidebar entry** to add the hand-drawn `go` row to DSH's sidebar and unlock the full 7-tab console.
 4. Select any model under **DSH OpenCode Go** in a conversation and check live usage right beside the composer.
 
-## 📱 DSH Go app (0.6.2)
+## 📱 DSH Go app (0.6.3)
 
 In the DSH Go **native** UI:
 
@@ -80,7 +80,7 @@ In the DSH Go **native** UI:
 - The native settings page still hides Web-only appearance/style fields and the account/pool/model-visibility fields now managed by the console, while connection, proxy, timeout and image limits remain editable.
 - The API-key field is **plain text** (DSH Go views have no password input). The key is written to the host credential service on submit and immediately cleared; it is never echoed back or logged. The full DSH Go **Web mode** keeps the complete desktop-like UI. Requires the local engine + dsh-go bridge; SSH/relay hosts fall back to the Web entry.
 
-Install 0.6.2: download [`dsh-opencode-go-0.6.2.tgz`](dsh-opencode-go-0.6.2.tgz) and use **Plugins → Add plugin → local path** in DSH Go.
+Install 0.6.3: download [`dsh-opencode-go-0.6.3.tgz`](dsh-opencode-go-0.6.3.tgz) and use **Plugins → Add plugin → local path** in DSH Go.
 
 > **Single Save gesture**: Only **Advanced settings** (gateway URLs, proxy, timeouts, and image budgets) require clicking **Save**; every other toggle and option applies immediately.
 
@@ -136,7 +136,8 @@ Open **Appearance** (in the console or Settings — all changes apply immediatel
 
 - **5 input quota styles + independent border toggle**: Choose from **Badge (default)**, **Concentric rings**, **Level fill**, **Dual mini-bars**, and **Minimal rings** with live previews, and combine any style with **Show border** (framed pill fill vs. borderless transparent look).
 - **Display modes & smart polling**: **Auto** (default) shows the pill only for **DSH OpenCode Go** models; **Always** keeps it visible with other providers; **Off** hides it and stops polling. Polls quietly every minute while visible, pauses when hidden, and refreshes immediately on return. Click the account chip in the popover to switch accounts in place.
-- **Independent sidebar quota card (docked by default)**: The bottom-left corner shows the three-window card when expanded, or a compact icon when collapsed. Without a configured key, both the card and the icon offer **Configure account** and open **Settings → OpenCode Go** on Overview instead of drawing empty progress bars; the normal readings return automatically after a key is configured. The float button detaches the board inside the DSH window: drag directly by its header (arrow keys supported), resize horizontally from its left or right edge (260–480 px while height stays natural to content), or collapse it via the header button or double-click into a compact single-row floating pill. Press dock to return it to the sidebar; position, width, and collapsed state are remembered locally across reloads. The board docks automatically if the window cannot fit its chrome, and hosts without `shell.overlay` keep it docked and hide the float action. To turn it off: **Settings → OpenCode Go → Appearance → Show quota in the sidebar**.
+- **Independent sidebar quota card (docked by default)**: The board is off by default. Pick a segmented, gauge or compact layout and switch between quota and 7- or 30-day trends. The monthly forecast requires an observed renewal boundary. The bottom-left corner shows the three-window card when expanded, or a compact icon when collapsed. Without a configured key, both the card and the icon offer **Configure account** and open **Settings → OpenCode Go** on Overview instead of drawing empty progress bars; the normal readings return automatically after a key is configured. The float button detaches the board inside the DSH window: drag directly by its header (arrow keys supported), resize horizontally from its left or right edge (260–480 px while height stays natural to content), or collapse it via the header button or double-click into a compact single-row floating pill. Press dock to return it to the sidebar; position, width, and collapsed state are remembered locally across reloads. The board docks automatically if the window cannot fit its chrome, and hosts without `shell.overlay` keep it docked and hide the float action. Toggle it in **Settings → OpenCode Go → Appearance → Show quota in the sidebar**.
+- **Go usage below the composer** is on by default. Hover to preview or click to pin it. This session estimates each Go reply at current rates. An asterisk marks partial estimates. Today uses official account totals across sessions and devices, with days starting at midnight UTC. These figures overlap.
 - **Two cohesive themes (`appearanceTheme`)**: **DSH Native (default)** follows DSH and third-party themes via public Host semantic tokens while keeping strong control borders and chart series on WCAG 1.4.11 (≥ 3:1) contrast values; **OpenCode Go Classic** keeps warm paper / charcoal surfaces and terracotta accents while following the Host's light/dark scheme.
 
 ---
@@ -227,6 +228,10 @@ The host and browser communicate through DSH Typert RPC using the interfaces in 
 
 The `x-opencode-session` header carries a stable form of the conversation ID for gateway prompt-cache affinity (printable ASCII IDs pass through verbatim; non-printable or reserved-prefix IDs are hashed with `sha256 + base64url`, containing no message content).
 
+### Session title output budget
+
+DSH dispatches auxiliary calls such as session titles and compaction through the same route. A rolling title gets a 64-token allowance and length-truncated responses are discarded, while thinking spends from that same allowance. The adapter therefore treats `purpose: 'session-title'` specially: an unspecified effort selects the lowest supported level (Off when available); without an output budget it defaults to 1024 tokens, reserves at least 1024 tokens beside a numeric thinking budget, and stays within both the model and the configured output caps. The official Go gateway accepts disabled thinking for DeepSeek V4.1 Flash even when the catalog omits the toggle, so the plugin adds Off on the official endpoint and lets titles use DSH's 64-token default. After changing a protocol or its reasoning controls, inspect the payloads for chat, compaction and titles, and verify the initial title, an unchanged title on a follow-up, and a new title after a clear topic change. [Issue #151](https://github.com/Duskriver/dsh-opencode-go/issues/151)
+
 Development requires Node.js `^22.19.0 || >=24.0.0`. The development environment pins DSH `0.2.1-rc.5` and Cordis `4.0.5` (runtime Cordis `^4.0.5`).
 
 ```sh
@@ -252,7 +257,7 @@ npm run check:pack
 <details>
 <summary><strong>Q: Why does installing by package name still give an older version (e.g. 0.4.0) or a collapsed settings panel in DS Bot?</strong></summary>
 
-The npm registry may lag behind the repository. Download [`dsh-opencode-go-0.6.2.tgz`](dsh-opencode-go-0.6.2.tgz) locally, remove the older `dsh-opencode-go` entry (saved keys and settings remain intact), install from the local `.tgz` path, and fully restart DS Bot / DSH.
+The npm registry may lag behind the repository. Download [`dsh-opencode-go-0.6.3.tgz`](dsh-opencode-go-0.6.3.tgz) locally, remove the older `dsh-opencode-go` entry (saved keys and settings remain intact), install from the local `.tgz` path, and fully restart DS Bot / DSH.
 </details>
 
 <details>
@@ -299,7 +304,7 @@ Running many subagents on one account can trigger upstream rate limits. In the w
 
 ```sh
 dsh plugin --profile web remove dsh-opencode-go
-dsh plugin --profile web add /path/to/dsh-opencode-go-0.6.2.tgz
+dsh plugin --profile web add /path/to/dsh-opencode-go-0.6.3.tgz
 ```
 
 *In DS Bot / DSH Desktop UI, remove the old plugin entry, add the local `.tgz` path, enable it, and fully quit and reopen the app.*

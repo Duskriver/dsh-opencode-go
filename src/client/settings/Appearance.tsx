@@ -1,20 +1,25 @@
 import css from './Section.module.css'
 import usageCss from '../usage/UsagePill.module.css'
 import { UsageTriggerPreview } from '../usage/UsagePill.tsx'
+import { GoRowIcon } from '../GoMark.tsx'
 import { Switch } from '@deepseek-ai/dsh-client-ui-primitives'
-import { type Translate, GO_THEME_TOKENS, useHostScheme, themeStyle } from '../presentation.ts'
+import { type Translate, type GoThemeTokens, GO_THEME_TOKENS, useHostScheme, themeStyle } from '../presentation.ts'
 import type { TextField, EditableField, OpencodeGoSectionState } from './controller.ts'
 import {
   USAGE_DISPLAY_MODES,
   USAGE_PILL_STYLES,
   DEFAULT_USAGE_PILL_STYLE,
   DEFAULT_SHOW_MODEL_MULTIPLIER,
+  SIDEBAR_QUOTA_STYLES,
+  DEFAULT_SIDEBAR_QUOTA_STYLE,
+  type SidebarQuotaStyle,
   type UsagePillStyle,
   OPENCODE_GO_THEMES,
 } from '../../shared/contracts.ts'
 import { HintMark, ValueField } from './Fields.tsx'
 
-const APPEARANCE_TAB_FIELDS = ['appearanceTheme', 'showSidebarQuota', 'showModelMultiplier', 'usagePillStyle', 'usagePillBorder', 'usageDisplay'] as const
+const APPEARANCE_TAB_FIELDS = ['appearanceTheme', 'showSidebarQuota', 'showComposerUsage', 'sidebarQuotaStyle',
+  'showModelMultiplier', 'usagePillStyle', 'usagePillBorder', 'usageDisplay'] as const
 
 const SANDBOX_ALERT_WINDOWS = {
   rolling: { status: 'ok' as const, percent: 86, resetsAt: '2026-11-17T00:00:00Z' },
@@ -43,7 +48,13 @@ export function AppearanceSettings({ state, t, disabled, saving, onEdit, resetFi
     ? (state.usagePillStyle.text as UsagePillStyle)
     : DEFAULT_USAGE_PILL_STYLE
   const borderEnabled = state.usagePillBorder?.text !== 'false'
+  const selectedQuotaStyle = (SIDEBAR_QUOTA_STYLES as readonly string[]).includes(state.sidebarQuotaStyle?.text ?? '')
+    ? state.sidebarQuotaStyle.text as SidebarQuotaStyle
+    : DEFAULT_SIDEBAR_QUOTA_STYLE
+  const quotaStyleId = 'opencode-go-sidebar-quota-style'
   const composerOff = state.usageDisplay?.text === 'off'
+  const composerUsageEnabled = state.showComposerUsage?.text !== 'false'
+  const sidebarOff = state.showSidebarQuota.text !== 'true'
   const canReset = APPEARANCE_TAB_FIELDS.some(field => state[field]?.overridden || state[field]?.invalid)
   const writeFailed = state.writeFailed !== undefined
     && (APPEARANCE_TAB_FIELDS as readonly string[]).includes(state.writeFailed)
@@ -108,6 +119,28 @@ export function AppearanceSettings({ state, t, disabled, saving, onEdit, resetFi
           onEdit={text => { onEdit('usageDisplay', text) }}
         />
         {composerOff ? <p className={css.causalNotice} role="status">{t('usageDisplayOffNote')}</p> : null}
+        <div className={css.appearanceToggle}>
+          <div className={css.settingCopy}>
+            <div className={css.rowLabel}>
+              <span className={css.rowTitle}>{t('showComposerUsageLabel')}</span>
+              <HintMark hint={t('showComposerUsageHint')} />
+            </div>
+            <p className={css.settingDesc}>{t('showComposerUsageSummary')}</p>
+          </div>
+          <Switch checked={composerUsageEnabled} label={t('showComposerUsageLabel')}
+            disabled={locked}
+            onChange={next => { onEdit('showComposerUsage', String(next)) }} />
+        </div>
+        <div className={css.composerMicroPreview} style={themeStyle(tokens)}
+          data-inactive={!composerUsageEnabled ? 'true' : undefined} aria-hidden="true">
+          <span className={css.composerMicroHint}>{t('composerUsagePreviewHint')}</span>
+          <span className={css.composerMicroPill}>
+            <GoRowIcon size={14} className={css.composerMicroLogo} />
+            <span>{t('composerUsageLabel')}</span>
+            <strong>6.8M</strong>
+            <span className={css.composerMicroCost}>· ≈$1.24</span>
+          </span>
+        </div>
         <div className={css.composerStyleZone} data-inactive={composerOff ? 'true' : undefined}>
           <fieldset className={css.appearanceStyles} role="radiogroup" aria-labelledby={`${styleId}-label`}
             aria-describedby={styleDescribedBy} aria-invalid={state.usagePillStyle.invalid || undefined}>
@@ -186,9 +219,35 @@ export function AppearanceSettings({ state, t, disabled, saving, onEdit, resetFi
             </div>
             <p className={css.settingDesc}>{t('showSidebarQuotaSummary')}</p>
           </div>
-          <Switch checked={state.showSidebarQuota.text === 'true'} label={t('showSidebarQuotaLabel')}
+          <Switch checked={!sidebarOff} label={t('showSidebarQuotaLabel')}
             disabled={locked}
             onChange={next => { onEdit('showSidebarQuota', String(next)) }} />
+        </div>
+        {sidebarOff ? <p className={css.causalNotice} role="status">{t('showSidebarQuotaOffNote')}</p> : null}
+        <div className={css.composerStyleZone} data-inactive={sidebarOff ? 'true' : undefined}>
+          <fieldset className={css.appearanceStyles} role="radiogroup" aria-labelledby={`${quotaStyleId}-label`}
+            aria-describedby={`${quotaStyleId}-hint`} aria-invalid={state.sidebarQuotaStyle?.invalid || undefined}>
+            <legend className={css.appearanceLegend}>
+              <span id={`${quotaStyleId}-label`} className={css.rowTitle}>{t('sidebarQuotaStyleLabel')}</span>
+            </legend>
+            <p id={`${quotaStyleId}-hint`} className={css.appearanceHint}>{t('sidebarQuotaStyleHint')}</p>
+            <div className={css.quotaStyleGrid}>
+              {SIDEBAR_QUOTA_STYLES.map(style => <label key={style} className={css.appearanceChoice}
+                data-selected={selectedQuotaStyle === style} data-disabled={locked}>
+                <span className={css.appearanceChoiceHead}>
+                  <span>{t(`sidebarQuotaStyle_${style}`)}</span>
+                  <input type="radio" name={quotaStyleId} value={style} className={css.appearanceRadio}
+                    aria-label={t(`sidebarQuotaStyle_${style}`)}
+                    checked={selectedQuotaStyle === style} disabled={locked}
+                    onChange={() => { onEdit('sidebarQuotaStyle', style) }} />
+                </span>
+                <QuotaStylePreview style={style} tokens={tokens} t={t} />
+                <span className={css.quotaStyleTag}>{t(`sidebarQuotaStyleTag_${style}`)}</span>
+              </label>)}
+            </div>
+            {state.sidebarQuotaStyle?.invalid
+              ? <p className={css.rowInvalid} role="alert">{t('invalidValue')}</p> : null}
+          </fieldset>
         </div>
         <div className={css.appearanceToggle}>
           <div className={css.settingCopy}>
@@ -218,4 +277,71 @@ export function AppearanceSettings({ state, t, disabled, saving, onEdit, resetFi
       </div>
     </div>
   </section>
+}
+
+function QuotaStylePreview({ style, tokens, t }: {
+  style: SidebarQuotaStyle
+  tokens: GoThemeTokens
+  t: Translate
+}) {
+  const rows = [
+    { percent: 62, tier: 'rolling' as const, short: '5h' },
+    { percent: 41, tier: 'weekly' as const, short: 'W' },
+    { percent: 38, tier: 'monthly' as const, short: 'M' },
+  ]
+  const forecastStrip = <span className={css.quotaStyleForecast}>
+    <span className={css.quotaStyleForecastLine} />
+    <svg viewBox="0 0 26 10" fill="none" aria-hidden="true">
+      <path d="M1 8 L11 5" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" />
+      <path d="M11 5 L25 2" stroke="currentColor" strokeWidth="1.2" strokeDasharray="2 2" strokeLinecap="round" opacity=".7" />
+    </svg>
+  </span>
+  return <span className={css.quotaStylePreview} style={themeStyle(tokens)} data-style={style} aria-hidden="true">
+    <span className={css.quotaStylePreviewHead}>
+      <span className={css.quotaStyleBrand}>
+        <GoRowIcon size={12} className={css.quotaStyleLogo} />
+        <span>OpenCode Go</span>
+      </span>
+      {style === 'compact'
+        ? <span className={css.quotaStyleQuickNav}><span data-active="true" /><span /></span>
+        : null}
+    </span>
+    {style === 'segmented' ? <>
+      <span className={css.quotaStyleTabs}>
+        <span data-active="true">{t('sidebarQuotaStylePreviewQuota')}</span>
+        <span>{t('sidebarQuotaStylePreviewTrend')}</span>
+      </span>
+      <span className={css.quotaStyleLines}>
+        {rows.map(row => <span key={row.tier} className={css.quotaStyleLine}>
+          <span><i data-tier={row.tier} style={{ width: `${row.percent}%` }} /></span><b>{row.percent}%</b>
+        </span>)}
+      </span>
+      {forecastStrip}
+    </> : style === 'gauge' ? <>
+      <span className={css.quotaStyleGauge}>
+        <span className={css.quotaStyleRing}>
+          <svg viewBox="0 0 36 36" aria-hidden="true">
+            <circle cx="18" cy="18" r="14" className={css.quotaStyleRingTrack} />
+            <circle cx="18" cy="18" r="14" className={css.quotaStyleRingArc}
+              strokeDasharray="87.96" strokeDashoffset={(87.96 * (1 - rows[2]!.percent / 100)).toFixed(2)} />
+          </svg>
+          <span>{rows[2]!.percent}%</span>
+        </span>
+        <span className={css.quotaStyleLines}>
+          {rows.slice(0, 2).map(row => <span key={row.tier} className={css.quotaStyleLine}>
+            <span><i data-tier={row.tier} style={{ width: `${row.percent}%` }} /></span><b>{row.percent}%</b>
+          </span>)}
+        </span>
+      </span>
+      <span className={css.quotaStyleBottomNav}><span data-active="true" /><span /></span>
+    </> : <>
+      <span className={css.quotaStyleCompactRows}>
+        {rows.map(row => <span key={row.tier}>
+          <small>{row.short}</small>
+          <span><i data-tier={row.tier} style={{ width: `${row.percent}%` }} /></span><b>{row.percent}%</b>
+        </span>)}
+      </span>
+      {forecastStrip}
+    </>}
+  </span>
 }

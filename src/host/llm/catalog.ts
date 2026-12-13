@@ -52,6 +52,9 @@ export const NATIVE_THINKING_FLAGS: ReadonlySet<string> = new Set(['deepseek', '
 
 const BUDGET_PRESETS = { minimal: 1024, low: 2048, medium: 8192, high: 16384 } as const
 
+/** Output tokens kept free beside a numeric thinking budget on the same request. */
+export const THINKING_BUDGET_OUTPUT_RESERVE = 1024
+
 export function supportsThinkingBudget(api: Api, compat: Model<Api>['compat']): boolean {
   const options = compat as { forceAdaptiveThinking?: boolean; thinkingTokenBudgetField?: string; supportsThinkingTokenBudget?: boolean } | undefined
   return api === 'google-generative-ai' || (api === 'anthropic-messages' ? options?.forceAdaptiveThinking !== true
@@ -61,7 +64,7 @@ export function supportsThinkingBudget(api: Api, compat: Model<Api>['compat']): 
 
 export function reasoningBudgetRange(model: Model<Api>): ThinkingBudgetRange | undefined {
   if (!model.reasoning || !model.reasoningBudget) return undefined
-  const max = Math.min(model.reasoningBudget.max, model.maxTokens - 1024)
+  const max = Math.min(model.reasoningBudget.max, model.maxTokens - THINKING_BUDGET_OUTPUT_RESERVE)
   return max >= model.reasoningBudget.min ? { min: model.reasoningBudget.min, max } : undefined
 }
 
@@ -180,7 +183,7 @@ export function reasoningRequest(intent: ReasoningIntent): {
         const actual = thinking?.budget_tokens ?? body.thinking_token_budget ?? body.thinking_budget ?? body.thinking_budget_tokens ?? googleThinking?.thinkingBudget
         const ceiling = body.max_tokens ?? body.max_completion_tokens ?? config?.maxOutputTokens
         if (typeof actual !== 'number' || actual < intent.min
-          || typeof ceiling === 'number' && actual > ceiling - 1024) {
+          || typeof ceiling === 'number' && actual > ceiling - THINKING_BUDGET_OUTPUT_RESERVE) {
           throw new LlmError(`opencode-go thinking budget requires at least ${intent.min} tokens of available thinking space`, 'INVALID_REQUEST')
         }
       }
@@ -352,6 +355,11 @@ export function readModelDirectory(body: unknown, baseURL: string, source: Model
       const merged = { ...data, capabilities }, compat = compatibility(api, merged, endpoint)
       if (!input?.includes('text')) throw new Error('missing text input modality')
       const controls = reasoningControls(api, merged, compat)
+      // The official Go gateway accepts disabled thinking for Flash even when its catalog omits the toggle.
+      if (source === 'go' && baseURL === DEFAULT_BASE_URL && id === 'deepseek-v4.1-flash' && api === 'openai-completions'
+        && controls.reasoning && controls.thinkingLevelMap?.off === null) {
+        controls.thinkingLevelMap.off = 'none'
+      }
       if (controls.reasoningBudget && controls.reasoningBudget.max < controls.reasoningBudget.min) throw new Error('invalid reasoning budget range')
       models.set(id, {
         id, source, name: typeof data.name === 'string' && data.name.length > 0 ? data.name : id,
@@ -474,6 +482,11 @@ export class OpencodeGoCatalog {
     this.baseURL = assertBaseURL(baseURL, source === 'go' ? 'baseURL' : 'freeBaseURL')
     this.url = `${this.baseURL}/models`
     this.cachePath = catalogCachePath(source)
+  }
+
+  /** Last successfully served snapshot, without waiting for a refresh. */
+  peek(): CatalogSnapshot | undefined {
+    return this.served
   }
 
   async snapshot(force = false, signal?: AbortSignal): Promise<CatalogSnapshot> {

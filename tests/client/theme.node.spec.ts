@@ -38,7 +38,7 @@ function blend(foreground: string, background: string, alpha: number): string {
 
 const SCHEMES: readonly GoThemeScheme[] = ['light', 'dark']
 const SURFACES: readonly (keyof GoThemeTokens)[] = ['bg', 'surface', 'surface2']
-const CHART_COLORS = ['accent', 'accent2', 'cacheRead', 'cacheWrite'] as const
+const CHART_COLORS = ['accent', 'accent2', 'quotaMonthly', 'cacheRead', 'cacheWrite'] as const
 
 for (const [theme, fallbacks] of [['native', NATIVE_THEME_FALLBACKS], ['classic', GO_THEME_FALLBACKS]] as const) {
   describe(`${theme} local fallbacks`, () => {
@@ -82,7 +82,7 @@ const HOST_SURFACE_ANCHORS: Record<GoThemeScheme, readonly string[]> = {
   dark: ['#151517', '#232324', '#2c2c2e'],
 }
 
-const HOST_INDEPENDENT_TOKENS = ['borderStrong', 'accent2', 'cacheRead', 'cacheWrite'] as const
+const HOST_INDEPENDENT_TOKENS = ['borderStrong', 'accent2', 'quotaMonthly', 'cacheRead', 'cacheWrite'] as const
 
 const HOST_STATE_CHART_SERIES = ['accent2', 'cacheRead', 'cacheWrite'] as const
 
@@ -195,7 +195,7 @@ describe('themeStyle', () => {
     const style = themeStyle(GO_THEME_TOKENS.native.light) as Record<string, string>
     const expected = [
       '--go-bg', '--go-surface', '--go-surface-2', '--go-border', '--go-border-strong',
-      '--go-text', '--go-muted', '--go-accent', '--go-accent-2', '--go-accent-soft', '--go-on-accent',
+      '--go-text', '--go-muted', '--go-accent', '--go-accent-2', '--go-accent-soft', '--go-quota-monthly', '--go-on-accent',
       '--go-cache-read', '--go-cache-write', '--go-shadow', '--go-success', '--go-warning', '--go-danger',
       '--go-font', '--go-display-font', '--go-number-font', '--go-radius-small', '--go-radius-control',
       '--go-radius-pill', '--go-radius-option', '--go-radius-card', '--go-radius-popover', '--go-radius-modal', '--go-focus-width',
@@ -236,12 +236,12 @@ describe('quota bar tracks', () => {
   const tracks: ReadonlyArray<readonly [string, readonly string[]]> = [
     ['settings/Section.module.css', ['.accountBar', '.accountUsage progress']],
     ['usage/AnalyticsDialog.module.css', ['.quotaWindow progress', '.rankTrack']],
-    ['usage/UsagePill.module.css', ['.win progress', '.sidebarWindow progress', '.miniProgress']],
+    ['usage/UsagePill.module.css', ['.win progress', '.sidebarWindow progress', '.miniProgress', '.sidebarQuotaLine progress', '.sidebarCompactRow progress']],
   ]
   const clearedPseudoBars: ReadonlyArray<readonly [string, readonly string[]]> = [
     ['settings/Section.module.css', ['.accountUsage progress::-webkit-progress-bar']],
     ['usage/AnalyticsDialog.module.css', ['.quotaWindow progress::-webkit-progress-bar']],
-    ['usage/UsagePill.module.css', ['.win progress::-webkit-progress-bar', '.sidebarWindow progress::-webkit-progress-bar', '.miniProgress::-webkit-progress-bar']],
+    ['usage/UsagePill.module.css', ['.win progress::-webkit-progress-bar', '.sidebarWindow progress::-webkit-progress-bar', '.miniProgress::-webkit-progress-bar', '.sidebarQuotaLine progress::-webkit-progress-bar', '.sidebarCompactRow progress::-webkit-progress-bar']],
   ]
 
   function ruleBody(css: string, selector: string): string | null {
@@ -350,10 +350,20 @@ describe('model split-pane scroll contract', () => {
     expect(allRuleBodies(pillCss, '.body')).toContain('--go-border-strong')
   })
 
-  it('enables inline container queries on console settings pages without constraining height', () => {
+  it('enables inline container queries on console settings pages and sidebar quota card without constraining height', () => {
     const settingsPagesCss = allRuleBodies(pageCss, '.settingsPage')
     expect(settingsPagesCss).toMatch(/container-type:\s*inline-size/)
     expect(settingsPagesCss).not.toContain('container-type: size')
+    const sidebarCardCss = allRuleBodies(pillCss, '.sidebarCard')
+    expect(sidebarCardCss).toMatch(/container-type:\s*inline-size/)
+    expect(sidebarCardCss).not.toContain('container-type: size')
+  })
+
+  it('keeps ComposerUsage portal font inheritance and contrast-checked bar opacity', () => {
+    const composerCss = readFileSync(new URL('../../src/client/usage/ComposerUsage.module.css', import.meta.url), 'utf8')
+    expect(allRuleBodies(composerCss, '.panel')).toMatch(/font-family:\s*var\(--go-font\)/)
+    expect(allRuleBodies(composerCss, '.barButton i')).toContain('var(--go-chart-bar-opacity, .88)')
+    expect(allRuleBodies(pillCss, '.sidebarTrendBar i')).toContain('var(--go-chart-bar-opacity, .88)')
   })
 })
 
