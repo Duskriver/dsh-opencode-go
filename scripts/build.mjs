@@ -134,6 +134,7 @@ async function compile(output) {
   await writeFile(join(output, 'vendor-licenses.txt'), licenses.join('\n---\n\n'))
 
   const external = ['react', 'react/jsx-runtime', 'react-dom', '@deepseek-ai/cordis', '@deepseek-ai/dsh-client-store', '@deepseek-ai/dsh-client-ui-slots', '@deepseek-ai/dsh-client-ui-primitives']
+  const seenCssIds = new Map()
   const cssPlugin = {
     name: 'plugin-css-modules',
     setup(build) {
@@ -149,7 +150,17 @@ async function compile(output) {
             return item.name
           })].join(' '),
         ]))
-        return { loader: 'js', contents: `const id = ${JSON.stringify(pkg.name + '/' + basename(args.path))}; if (!document.querySelector('style[data-plugin-css=' + JSON.stringify(id) + ']')) { const style = document.createElement('style'); style.dataset.plugin = ${JSON.stringify(pkg.name)}; style.dataset.pluginCss = id; style.textContent = ${JSON.stringify(result.code.toString())}; document.head.appendChild(style); } export default ${JSON.stringify(classes)};` }
+        const id = pkg.name + '/' + basename(args.path)
+        const existingPath = seenCssIds.get(id)
+        if (existingPath !== undefined && existingPath !== args.path) {
+          throw new Error(`Duplicate CSS module style id "${id}": ${existingPath} and ${args.path}`)
+        }
+        seenCssIds.set(id, args.path)
+        return {
+          loader: 'js',
+          resolveDir: resolve('src/client'),
+          contents: `import { registerPluginStyle } from './plugin-styles.ts'; registerPluginStyle(${JSON.stringify(id)}, ${JSON.stringify(result.code.toString())}); export default ${JSON.stringify(classes)};`,
+        }
       })
     },
   }

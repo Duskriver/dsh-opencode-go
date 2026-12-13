@@ -45,6 +45,7 @@ import { UsagePill, type UsagePillProps } from './usage/UsagePill.tsx'
 import { forgetQuotaPeriod, SidebarQuota, SidebarQuotaOverlay, type SidebarQuotaProps } from './usage/SidebarQuota.tsx'
 import { ComposerUsage } from './usage/ComposerUsage.tsx'
 import type { SidebarCredentialReader } from './usage/usage-shared.tsx'
+import { mountPluginStyles } from './plugin-styles.ts'
 import { createSnapshotStore } from '@deepseek-ai/dsh-client-store'
 
 declare module '@deepseek-ai/dsh-client-ui-slots' {
@@ -76,6 +77,7 @@ export { setPageTab } from './pages/nav.ts'
 export const inject = ['slots', 'locale', 'remote', 'remote.credentials']
 
 export function apply(ctx: ClientContext): void {
+  ctx.effect(() => mountPluginStyles(), 'llm-opencode-go: plugin styles')
   ctx.effect(() => ctx.locale.register(NS, { zh, en }), 'llm-opencode-go: copy dictionaries')
   const modelsReady = ctx.remote.$mount(goRemote)
   ctx.effect(async () => await modelsReady)

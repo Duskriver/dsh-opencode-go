@@ -31,13 +31,16 @@ function cssString(value: string): string {
 export function installSettingsModelsEntryStyles(): () => void {
   if (typeof document === 'undefined' || document.head === null) return () => {}
   const selector = `style[data-plugin-css="${CARD_STYLE_ID}"]`
+  const cssText = settingsModelsEntryCss()
   let style = document.head.querySelector<HTMLStyleElement>(selector)
   if (style === null) {
     style = document.createElement('style')
     style.dataset.plugin = 'dsh-opencode-go'
     style.dataset.pluginCss = CARD_STYLE_ID
-    style.textContent = settingsModelsEntryCss()
+    style.textContent = cssText
     document.head.appendChild(style)
+  } else if (style.textContent !== cssText) {
+    style.textContent = cssText
   }
   style.dataset.users = String(Number(style.dataset.users ?? '0') + 1)
   let released = false

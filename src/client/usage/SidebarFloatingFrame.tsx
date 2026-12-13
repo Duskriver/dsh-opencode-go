@@ -9,6 +9,7 @@ import type {
   RefObject,
 } from 'react'
 import type { OpencodeGoTheme } from '../../shared/contracts.ts'
+import { GoRowIcon } from '../GoMark.tsx'
 import { themeStyle, useGoThemeTokens } from '../presentation.ts'
 import { ChevronDown, CollapseIcon, DockIcon, FloatIcon } from './usage-shared.tsx'
 import {
@@ -57,7 +58,10 @@ function isInteractiveTarget(target: EventTarget | null): boolean {
 }
 
 export function SidebarPlacementTitle() {
-  return <strong className={css.sidebarTitle}>OpenCode Go</strong>
+  return <span className={css.sidebarBrand}>
+    <GoRowIcon size={15} className={css.sidebarLogo} />
+    <strong className={css.sidebarTitle}>OpenCode Go</strong>
+  </span>
 }
 
 export function SidebarCollapseToggle({ chrome, t }: {

@@ -11,7 +11,7 @@ import {
   type GoSessionAccount,
   type SessionUsageReport,
 } from '../../shared/contracts.ts'
-import { GoMark } from '../GoMark.tsx'
+import { GoRowIcon } from '../GoMark.tsx'
 import { formatDateTime, themeStyle, useGoThemeTokens } from '../presentation.ts'
 import { useAccountHistory, utcToday } from './use-account-history.ts'
 import { AnalyticsDialog, cacheHitRateOf, dayText, historyMoney, historyNumber, useAnalyticsReady } from './AnalyticsDialog.tsx'
@@ -19,6 +19,7 @@ import {
   ChartIcon,
   ChevronDown,
   ChevronRight,
+  formatTranslated,
   RefreshIcon,
   useCredentialRevision,
   useSettingsSnapshot,
@@ -48,42 +49,66 @@ function compactNumber(value: string | number, locale?: string): string {
   } catch { return String(number) }
 }
 
-function BarSpark({ values, label }: { values: readonly number[]; label: string }) {
-  const max = values.reduce((top, value) => value > top ? value : top, 0)
+function BarSpark({ turns, label, t, locale, activeIndex, onActiveIndex }: {
+  turns: readonly { turn: number; tokens: number }[]
+  label: string
+  t: ComposerUsageProps['t']
+  locale?: string
+  activeIndex: number | null
+  onActiveIndex: (index: number | null) => void
+}) {
+  const max = turns.reduce((top, row) => row.tokens > top ? row.tokens : top, 0)
   if (max <= 0) return null
-  return <span className={css.spark} role="img" aria-label={label}>
-    {values.map((value, index) => <span key={index} title={String(value)}>
-      <i style={{ height: `${Math.max(value === 0 ? 0 : 4, value / max * 100)}%` }} />
-    </span>)}
-  </span>
+  return <div className={css.spark} role="img" aria-label={label} onPointerLeave={() => { onActiveIndex(null) }}>
+    {turns.map((row, index) => {
+      const text = `${formatTranslated(t, 'composerUsageTurnLabel', { turn: row.turn })} · ${compactNumber(row.tokens, locale)}`
+      return <button key={row.turn} type="button" className={css.barButton} title={text} aria-label={text}
+        data-latest={index === turns.length - 1 ? '' : undefined}
+        data-active={activeIndex === index ? '' : undefined}
+        onPointerEnter={() => { onActiveIndex(index) }}
+        onFocus={() => { onActiveIndex(index) }}
+        onBlur={() => { onActiveIndex(null) }}>
+        {row.tokens === 0
+          ? <em className={css.zeroDot} aria-hidden="true" />
+          : <i style={{ height: `${Math.max(4, row.tokens / max * 100)}%` }} />}
+      </button>
+    })}
+  </div>
 }
 
-function CostLine({ microCents, complete, t, locale }: {
+function CostHero({ microCents, complete, t, locale }: {
   microCents?: number
   complete: boolean
   t: ComposerUsageProps['t']
   locale?: string
 }) {
-  if (microCents === undefined) return <small>{t('composerUsageNoCost')}</small>
-  return <span className={css.costLine}>
-    <strong>{historyMoney(String(microCents), locale)}</strong>
-    <small>{complete ? t('composerUsageEstimateHint') : t('composerUsagePartialCost')}</small>
+  if (microCents === undefined) {
+    return <span className={css.heroRight}><small className={css.costSub}>{t('composerUsageNoCost')}</small></span>
+  }
+  return <span className={css.heroRight}>
+    <strong className={css.costPill}>≈ {historyMoney(String(microCents), locale)}{complete ? '' : '*'}</strong>
+    <small className={css.costSub}>{complete ? t('composerUsageEstimateHint') : t('composerUsagePartialCost')}</small>
   </span>
 }
 
 function SessionPanel({ report, t, locale }: { report: SessionUsageReport; t: ComposerUsageProps['t']; locale?: string }) {
+  const [activeTurn, setActiveTurn] = useState<number | null>(null)
+  useEffect(() => { setActiveTurn(null) }, [report.sessionId, report.byTurn.length])
   const totals = report.totals
   const cacheBase = totals.inputTokens + totals.cacheReadTokens + totals.cacheWriteTokens
   const cacheHit = cacheBase === 0 ? undefined : totals.cacheReadTokens / cacheBase * 100
-  const turnValues = report.byTurn.map(row => row.tokens)
   if (report.requests === 0) {
-    return <div className={css.empty}><ChartIcon /><p>{t('composerUsageNoGo')}</p><small>{t('composerUsageSessionSource')}</small></div>
+    return <div className={css.empty}><ChartIcon className={css.emptyIcon} /><p>{t('composerUsageNoGo')}</p><small>{t('composerUsageSessionSource')}</small></div>
   }
+  const turns = report.byTurn
+  const inspected = activeTurn !== null ? turns[activeTurn] : turns.at(-1)
   return <>
-    <div className={css.hero}>
-      <span className={css.heroLabel}>{t('composerUsageTotal')}</span>
-      <strong>{compactNumber(totals.tokens, locale)}<small>tok</small></strong>
-      <CostLine microCents={report.costMicroCents} complete={report.costComplete} t={t} locale={locale} />
+    <div className={css.heroCard}>
+      <span className={css.heroLeft}>
+        <span className={css.heroLabel}><span className={css.scopeDot} aria-hidden="true" />{t('composerUsageTotal')}</span>
+        <strong className={css.heroValue}>{compactNumber(totals.tokens, locale)}<small>tok</small></strong>
+      </span>
+      <CostHero microCents={report.costMicroCents} complete={report.costComplete} t={t} locale={locale} />
     </div>
     <div className={css.metricGrid}>
       <span><small>{t('composerUsageRequests')}</small><strong>{historyNumber(String(report.requests), locale)}</strong></span>
@@ -98,9 +123,20 @@ function SessionPanel({ report, t, locale }: { report: SessionUsageReport; t: Co
       {totals.reasoningTokens > 0 ? <span><small>{t('composerUsageReasoning')}</small><strong>{historyNumber(String(totals.reasoningTokens), locale, true)}</strong></span> : null}
       {report.startedAt !== undefined ? <span><small>{t('composerUsageSessionStart')}</small><strong>{formatDateTime(report.startedAt, locale, { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })}</strong></span> : null}
     </div>
-    {turnValues.length > 1 ? <div className={css.turnBlock}>
-      <span className={css.turnHead}><span>{t('composerUsagePerTurn')}</span><small>{report.byTurn[0]!.turn}–{report.byTurn.at(-1)!.turn}</small></span>
-      <BarSpark values={turnValues} label={t('composerUsagePerTurn')} />
+    {turns.length > 1 ? <div className={css.turnBlock}>
+      <span className={css.turnHead}>
+        <span>{t('composerUsagePerTurn')}</span>
+        {inspected ? <small className={css.turnReadout}>
+          {formatTranslated(t, 'composerUsageTurnLabel', { turn: inspected.turn })} · {compactNumber(inspected.tokens, locale)}
+        </small> : null}
+      </span>
+      <BarSpark turns={turns} label={t('composerUsagePerTurn')} t={t} locale={locale}
+        activeIndex={activeTurn} onActiveIndex={setActiveTurn} />
+      <span className={css.chartAxis}>
+        <span>{formatTranslated(t, 'composerUsageTurnLabel', { turn: turns[0]!.turn })}</span>
+        {turns.length > 2 ? <span>{formatTranslated(t, 'composerUsageTurnLabel', { turn: turns[Math.floor(turns.length / 2)]!.turn })}</span> : <span />}
+        <span>{formatTranslated(t, 'composerUsageTurnLabel', { turn: turns.at(-1)!.turn })}</span>
+      </span>
     </div> : null}
     <p className={css.note}>{t('composerUsageNotAdditive')}</p>
   </>
@@ -114,6 +150,8 @@ function TodayPanel({ report, loading, failure, onRetry, t, locale }: {
   t: ComposerUsageProps['t']
   locale?: string
 }) {
+  const [activeDay, setActiveDay] = useState<number | null>(null)
+  useEffect(() => { setActiveDay(null) }, [report])
   if (failure) {
     return <div className={css.error} role="alert">
       <span>{t('composerUsageUnavailable')}</span>
@@ -121,18 +159,21 @@ function TodayPanel({ report, loading, failure, onRetry, t, locale }: {
     </div>
   }
   if (loading && report === null) return <div className={css.empty} role="status"><span className={css.spinner} /><p>{t('composerUsageLoading')}</p></div>
-  if (report === null) return <div className={css.empty}><ChartIcon /><p>{t('composerUsageUnavailable')}</p></div>
+  if (report === null) return <div className={css.empty}><ChartIcon className={css.emptyIcon} /><p>{t('composerUsageUnavailable')}</p></div>
   const today = report.byDay.find(row => row.day === utcToday())
-  if (today === undefined) return <div className={css.empty}><ChartIcon /><p>{t('composerUsageTodayEmpty')}</p></div>
+  if (today === undefined) return <div className={css.empty}><ChartIcon className={css.emptyIcon} /><p>{t('composerUsageTodayEmpty')}</p></div>
   const maximum = Math.max(1, ...report.byDay.map(row => Number(row.tokens)))
   const hasInput = BigInt(today.inputTokens) + BigInt(today.cacheReadTokens) + BigInt(today.cacheWriteTokens) > 0n
+  const inspected = activeDay !== null ? report.byDay[activeDay] : report.byDay.at(-1)
   return <>
-    <div className={css.hero}>
-      <span className={css.heroLabel}>{t('composerUsageTodayTab')} · <small>UTC</small></span>
-      <strong>{compactNumber(today.tokens, locale)}<small>tok</small></strong>
-      <span className={css.costLine}>
-        <strong>{historyMoney(today.costMicroCents, locale)}</strong>
-        <small>{t('composerUsageOfficialCost')}</small>
+    <div className={css.heroCard}>
+      <span className={css.heroLeft}>
+        <span className={css.heroLabel}><span className={`${css.scopeDot} ${css.scopeToday}`} aria-hidden="true" />{t('composerUsageTodayTab')} · <small>UTC</small></span>
+        <strong className={css.heroValue}>{compactNumber(today.tokens, locale)}<small>tok</small></strong>
+      </span>
+      <span className={css.heroRight}>
+        <strong className={css.costPill}>{historyMoney(today.costMicroCents, locale)}</strong>
+        <small className={css.costSub}>{t('composerUsageOfficialCost')}</small>
       </span>
     </div>
     <div className={css.metricGrid}>
@@ -141,13 +182,33 @@ function TodayPanel({ report, loading, failure, onRetry, t, locale }: {
       <span><small>{t('composerUsageLast7')}</small><strong>{historyNumber(String(report.totals.tokens), locale, true)}</strong></span>
     </div>
     <div className={css.turnBlock}>
-      <span className={css.turnHead}><span>{t('composerUsageLast7')}</span><small>UTC</small></span>
-      <div className={css.todayBars}>
-        {report.byDay.map(row => <span key={row.day} title={`${dayText(row.day, locale)} · ${historyNumber(row.tokens, locale)}`}>
-          <i style={{ height: `${Math.max(Number(row.tokens) === 0 ? 0 : 4, Number(row.tokens) / maximum * 100)}%` }} />
-          <small>{dayText(row.day, locale)}</small>
-        </span>)}
+      <span className={css.turnHead}>
+        <span>{t('composerUsageLast7')}</span>
+        {inspected ? <small className={css.turnReadout}>
+          {dayText(inspected.day, locale)} · {compactNumber(inspected.tokens, locale)}
+        </small> : <small>UTC</small>}
+      </span>
+      <div className={css.todayBars} onPointerLeave={() => { setActiveDay(null) }}>
+        {report.byDay.map((row, index) => {
+          const tokens = Number(row.tokens)
+          const label = `${dayText(row.day, locale)} · ${historyNumber(row.tokens, locale)}`
+          return <button key={row.day} type="button" className={css.barButton} title={label} aria-label={label}
+            data-latest={index === report.byDay.length - 1 ? '' : undefined}
+            data-active={activeDay === index ? '' : undefined}
+            onPointerEnter={() => { setActiveDay(index) }}
+            onFocus={() => { setActiveDay(index) }}
+            onBlur={() => { setActiveDay(null) }}>
+            {tokens === 0
+              ? <em className={css.zeroDot} aria-hidden="true" />
+              : <i style={{ height: `${Math.max(4, tokens / maximum * 100)}%` }} />}
+          </button>
+        })}
       </div>
+      <span className={css.chartAxis}>
+        <span>{dayText(report.byDay[0]!.day, locale)}</span>
+        {report.byDay.length > 2 ? <span>{dayText(report.byDay[Math.floor(report.byDay.length / 2)]!.day, locale)}</span> : <span />}
+        <span>{dayText(report.byDay.at(-1)!.day, locale)}</span>
+      </span>
     </div>
     <p className={css.note}>{t('composerUsageTodayHint')}</p>
   </>
@@ -323,7 +384,7 @@ export function ComposerUsage({
           if (credentialState.status === 'failed') setCredentialRetry(value => value + 1)
           else void props.openSettings?.()
         }}>
-        <GoMark size={14} className={css.logo} />
+        <GoRowIcon size={15} className={css.logo} />
         <span className={css.label}>{credentialState.status === 'unconfigured'
           ? props.t('composerUsageUnconfigured') : label}</span>
       </button>
@@ -341,7 +402,7 @@ export function ComposerUsage({
       onPointerDown={() => { cancelHover(); setPinned(true) }} id={panelId} className={css.panel} role="dialog" aria-label={props.t('composerUsageTitle')}
       tabIndex={-1} style={{ ...themeStyle(tokens), ...position }}>
       <div className={css.panelHead}>
-        <span className={css.panelBrand}><GoMark size={16} className={css.logo} /><strong>{props.t('composerUsageTitle')}</strong></span>
+        <span className={css.panelBrand}><GoRowIcon size={17} className={css.logo} /><strong>{props.t('composerUsageTitle')}</strong></span>
         <span className={css.panelHeadRight}>
           <span className={css.accountChip} title={accountName}>{accountName}</span>
           <button type="button" className={css.iconButton}
@@ -349,7 +410,7 @@ export function ComposerUsage({
             title={props.t(refreshing ? 'usageRefreshing' : 'composerUsageRefresh')}
             disabled={refreshing}
             onClick={() => { if (tab === 'today') refreshToday(); else setSessionRevision(value => value + 1) }}>
-            <RefreshIcon />
+            <RefreshIcon className={css.refreshIcon} />
           </button>
         </span>
       </div>
@@ -389,7 +450,7 @@ export function ComposerUsage({
       </div>
       <div className={css.panelFoot}>
         {props.openUsagePage || readAnalytics ? <button type="button" className={css.details} onClick={openDetails}>
-          <ChartIcon /><span>{props.t('composerUsageOpenDetails')}</span><ChevronRight />
+          <ChartIcon className={css.detailsIcon} /><span>{props.t('composerUsageOpenDetails')}</span><ChevronRight className={css.detailsChevron} />
         </button> : <span />}
         {tab === 'session' ? <small>{props.t('composerUsageSessionSource')}</small> : null}
       </div>
@@ -417,16 +478,16 @@ export function ComposerUsage({
         }
       }}
       onClick={() => { cancelHover(); if (pinned) close(true); else setPinned(true) }}>
-      <GoMark size={14} className={css.logo} />
+      <GoRowIcon size={15} className={css.logo} />
       <span className={css.label}>{props.t('composerUsageLabel')}</span>
       {currentReport
-        ? <><strong className={css.value}>{compactNumber(currentReport.totals.tokens, locale)}</strong><span className={css.unit}>tok</span></>
+        ? <strong className={css.value}>{compactNumber(currentReport.totals.tokens, locale)}</strong>
         : <span className={css.value}>{currentFailure ? props.t('composerUsageUnavailable') : '…'}</span>}
       {currentReport?.costMicroCents !== undefined
         ? <span className={css.cost} title={props.t(currentReport.costComplete ? 'composerUsageEstimateHint' : 'composerUsagePartialCost')}>
-          · ≈ {historyMoney(String(currentReport.costMicroCents), locale)}{currentReport.costComplete ? '' : '*'}
+          · ≈{historyMoney(String(currentReport.costMicroCents), locale)}{currentReport.costComplete ? '' : '*'}
         </span> : null}
-      <ChevronDown />
+      <ChevronDown className={css.chevronIcon} />
     </button>
     {panel}
     {details && readAnalytics ? <AnalyticsDialog open onClose={() => { setDetails(false); focusTrigger() }}

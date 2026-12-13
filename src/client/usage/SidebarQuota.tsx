@@ -39,6 +39,7 @@ import {
   ChartIcon,
   ChevronDown,
   ChevronRight,
+  clampPercent,
   formatTranslated,
   RefreshIcon,
   resetCountdown,
@@ -211,9 +212,32 @@ function TrendIcon() {
     strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M2.5 12.5 6 8l3 2.5L13.5 4" /><path d="M10.5 4h3v3" /></svg>
 }
 
-function ForecastIcon() {
-  return <svg className={css.icon} viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.6"
-    strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M3 15.5 7.5 12l3 2 6-7" /><circle cx="7.5" cy="12" r="1.4" fill="currentColor" stroke="none" /></svg>
+function ForecastSpark({ state, percent, projected }: {
+  state: 'ok' | 'risk' | 'limited' | 'pending'
+  percent: number
+  projected?: number
+}) {
+  const clampedNow = clampPercent(percent)
+  const capY = state === 'risk' || state === 'limited' ? 9 : 6
+  const baseY = 25
+  const spanY = baseY - capY
+  const midX = 32
+  const currentY = Math.max(3, baseY - (clampedNow / 100) * spanY)
+  const midY = (baseY + currentY) / 2
+  const endY = projected === undefined
+    ? Math.max(capY + 4, currentY - 3)
+    : Math.max(2, Math.min(baseY - 1, baseY - (Math.min(135, Math.max(0, projected)) / 100) * spanY))
+  const toneClass = state === 'limited' ? css.sidebarForecastSparkLimited
+    : state === 'risk' ? css.sidebarForecastSparkRisk
+      : state === 'pending' ? css.sidebarForecastSparkPending : css.sidebarForecastSparkOk
+  return <svg className={`${css.sidebarForecastSpark} ${toneClass}`} viewBox="0 0 64 28" fill="none" aria-hidden="true">
+    <line className={css.sidebarForecastCap} x1="0" y1={capY} x2="64" y2={capY} strokeDasharray="2 2" strokeWidth="1" />
+    <path className={css.sidebarForecastActual} d={`M2 ${baseY} L17 ${midY.toFixed(1)} L${midX} ${currentY.toFixed(1)}`}
+      strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" />
+    <path className={css.sidebarForecastProjected} d={`M${midX} ${currentY.toFixed(1)} L61 ${endY.toFixed(1)}`}
+      strokeWidth="1.4" strokeDasharray="2.5 2.5" strokeLinecap="round" />
+    <circle className={css.sidebarForecastDot} cx={midX} cy={currentY.toFixed(1)} r="2.3" />
+  </svg>
 }
 
 function moveSidebarTab(event: KeyboardEvent<HTMLSpanElement>): void {
@@ -271,27 +295,27 @@ function ForecastPanel({ forecast, t, compact = false }: {
   const reset = resetCountdown(forecast.resetsAt, t, true)
   const reached = forecast.percent >= 100
   const risk = reached || forecast.daysToLimit !== undefined
+  const state: 'ok' | 'risk' | 'limited' | 'pending' = reached ? 'limited'
+    : risk ? 'risk' : forecast.projected === undefined ? 'pending' : 'ok'
   return <span className={[css.sidebarForecast, compact ? css.sidebarForecastCompact : undefined].filter(Boolean).join(' ')}
-    data-risk={risk ? '' : undefined}>
-    <span className={css.sidebarForecastIcon}><ForecastIcon /></span>
+    data-state={state} data-risk={risk ? '' : undefined}>
     <span className={css.sidebarForecastCopy}>
-      <span className={css.sidebarForecastTitle}>{t('sidebarQuotaForecastTitle')}</span>
-      {reached ? <><strong>{t('usageLimited')}</strong><small>{reset}</small></> : forecast.projected === undefined
-        ? <>
-          <strong>{t('sidebarQuotaForecastPending')}</strong>
-          <small>{formatTranslated(t, 'sidebarQuotaForecastPendingHint', {
-            percent: forecast.percent, reset,
-          })}</small>
-        </>
-        : <>
-          <strong>{Math.round(forecast.projected)}%</strong>
-          <small>{risk
+      <span className={css.sidebarForecastTop}>
+        <span className={css.sidebarForecastTitle}>{t('sidebarQuotaForecastTitle')}</span>
+        {reached ? <strong>{t('usageLimited')}</strong>
+          : forecast.projected === undefined ? <strong>{t('sidebarQuotaForecastPending')}</strong>
+            : <strong>{Math.round(forecast.projected)}%</strong>}
+      </span>
+      <small>{reached ? reset
+        : forecast.projected === undefined
+          ? formatTranslated(t, 'sidebarQuotaForecastPendingHint', { percent: forecast.percent, reset })
+          : risk
             ? formatTranslated(t, 'sidebarQuotaForecastHit', { days: Math.max(1, Math.ceil(forecast.daysToLimit!)) })
             : formatTranslated(t, 'sidebarQuotaForecastWithin', {
               pace: (forecast.pace ?? 0).toFixed(1), total: Math.round(forecast.projected),
             })}</small>
-        </>}
     </span>
+    <ForecastSpark state={state} percent={forecast.percent} projected={forecast.projected} />
   </span>
 }
 
@@ -309,34 +333,73 @@ function trendText(value: bigint, metric: TrendMetric, locale?: string): string 
   return metric === 'costMicroCents' ? historyMoney(String(value), locale) : historyNumber(String(value), locale, true)
 }
 
-function SidebarTrendChart({ report, metric, style, locale }: {
+function SidebarTrendChart({ report, metric, style, locale, activeIndex, onActiveIndex }: {
   report: AnalyticsReport
   metric: TrendMetric
   style: SidebarQuotaStyle
   locale?: string
+  activeIndex: number | null
+  onActiveIndex: (index: number | null) => void
 }) {
+  const gradId = useId()
   const values = sidebarTrendValues(report, metric)
   const maximum = values.reduce((max, value) => value > max ? value : max, 0n)
   if (style === 'segmented') {
-    return <span className={css.sidebarTrendBars} role="img" aria-label={trendText(values.at(-1) ?? 0n, metric, locale)}>
-      {values.map((value, index) => <span key={index} title={`${dayText(report.byDay[index]!.day, locale)} · ${trendText(value, metric, locale)}`}>
-        <i style={{ height: `${Math.max(value === 0n ? 0 : 2, trendRatio(value, maximum))}%` }} />
-      </span>)}
+    return <span className={css.sidebarTrendBars} role="img" aria-label={trendText(values.at(-1) ?? 0n, metric, locale)}
+      onPointerLeave={() => { onActiveIndex(null) }}>
+      {values.map((value, index) => {
+        const label = `${dayText(report.byDay[index]!.day, locale)} · ${trendText(value, metric, locale)}`
+        return <button key={report.byDay[index]!.day} type="button" className={css.sidebarTrendBar}
+          title={label} aria-label={label}
+          data-latest={index === values.length - 1 ? '' : undefined}
+          data-active={activeIndex === index ? '' : undefined}
+          onPointerEnter={() => { onActiveIndex(index) }}
+          onFocus={() => { onActiveIndex(index) }}
+          onBlur={() => { onActiveIndex(null) }}>
+          {value === 0n
+            ? <em className={css.sidebarTrendZero} aria-hidden="true" />
+            : <i style={{ height: `${Math.max(4, trendRatio(value, maximum))}%` }} />}
+        </button>
+      })}
     </span>
   }
   const points = values.map((value, index) => {
-    const x = values.length <= 1 ? 50 : 2 + index * 96 / (values.length - 1)
-    const y = 38 - trendRatio(value, maximum) * 34 / 100
+    const x = values.length <= 1 ? 50 : 3 + index * 94 / (values.length - 1)
+    const y = 36 - trendRatio(value, maximum) * 30 / 100
     return [x, y] as const
   })
   const line = points.map(([x, y], index) => `${index === 0 ? 'M' : 'L'}${x.toFixed(2)} ${y.toFixed(2)}`).join(' ')
-  return <span className={css.sidebarTrendPlot} role="img" aria-label={trendText(values.at(-1) ?? 0n, metric, locale)}>
+  const focusedPoint = points.length > 0
+    ? points[activeIndex !== null && activeIndex < points.length ? activeIndex : points.length - 1]!
+    : undefined
+  return <span className={css.sidebarTrendPlot} role="img" aria-label={trendText(values.at(-1) ?? 0n, metric, locale)}
+    onPointerLeave={() => { onActiveIndex(null) }}>
     <svg viewBox="0 0 100 40" preserveAspectRatio="none" aria-hidden="true">
-      <path className={css.sidebarTrendGrid} d="M0 38.5H100" />
-      {style === 'gauge' ? <path className={css.sidebarTrendArea} d={`${line} L98 38 L2 38 Z`} /> : null}
+      {style === 'gauge' ? <>
+        <defs>
+          <linearGradient id={gradId} x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stopColor="var(--go-accent)" stopOpacity="0.24" />
+            <stop offset="100%" stopColor="var(--go-accent)" stopOpacity="0.01" />
+          </linearGradient>
+        </defs>
+        <path className={css.sidebarTrendArea} d={`${line} L97 38 L3 38 Z`} fill={`url(#${gradId})`} />
+      </> : null}
       <path className={css.sidebarTrendLine} d={line} />
-      {points.length > 0 ? <circle className={css.sidebarTrendDot} cx={points.at(-1)![0]} cy={points.at(-1)![1]} r="1.7" /> : null}
     </svg>
+    {focusedPoint !== undefined
+      ? <span className={css.sidebarTrendDot}
+        style={{ left: `${focusedPoint[0].toFixed(2)}%`, top: `${(focusedPoint[1] / 40 * 100).toFixed(2)}%` }}
+        aria-hidden="true" />
+      : null}
+    <span className={css.sidebarTrendHits}>
+      {values.map((value, index) => {
+        const label = `${dayText(report.byDay[index]!.day, locale)} · ${trendText(value, metric, locale)}`
+        return <button key={report.byDay[index]!.day} type="button" title={label} aria-label={label}
+          onPointerEnter={() => { onActiveIndex(index) }}
+          onFocus={() => { onActiveIndex(index) }}
+          onBlur={() => { onActiveIndex(null) }} />
+      })}
+    </span>
   </span>
 }
 
@@ -353,10 +416,15 @@ function SidebarTrend({ report, failure, loading, range, metric, onRange, onMetr
   t: QuotaSurfaceSharedProps['t']
   locale?: string
 }) {
+  const [activeIndex, setActiveIndex] = useState<number | null>(null)
+  useEffect(() => { setActiveIndex(null) }, [report, range, metric])
   const values = report ? sidebarTrendValues(report, metric) : []
   const today = report?.byDay.find(row => row.day === utcToday())
   const last = today ? BigInt(today[metric]) : undefined
   const average = values.length === 0 ? 0n : values.reduce((sum, value) => sum + value, 0n) / BigInt(values.length)
+  const inspected = activeIndex !== null && report && report.byDay[activeIndex] !== undefined
+    ? { day: dayText(report.byDay[activeIndex]!.day, locale), value: trendText(values[activeIndex]!, metric, locale) }
+    : undefined
   return <span className={css.sidebarTrend}>
     <span className={css.sidebarTrendHead}>
       <strong>{t('sidebarQuotaTabTrend')} <small>{t('sidebarQuotaTrendUtc')}</small></strong>
@@ -380,15 +448,18 @@ function SidebarTrend({ report, failure, loading, range, metric, onRange, onMetr
       : report && values.every(value => value === 0n)
         ? <span className={css.sidebarTrendState}>{t('sidebarQuotaTrendEmpty')}</span>
         : report ? <>
-          <SidebarTrendChart report={report} metric={metric} style={style} locale={locale} />
+          <span className={css.sidebarTrendFoot}>
+            <span>{inspected
+              ? <>{inspected.day} · <strong>{inspected.value}</strong></>
+              : <>{t('sidebarQuotaTrendToday')} <strong>{last === undefined ? '—' : trendText(last, metric, locale)}</strong></>}</span>
+            <span>{t('sidebarQuotaTrendAverage')} {trendText(average, metric, locale)}</span>
+          </span>
+          <SidebarTrendChart report={report} metric={metric} style={style} locale={locale}
+            activeIndex={activeIndex} onActiveIndex={setActiveIndex} />
           <span className={css.sidebarTrendAxis}>
             <span>{dayText(report.byDay[0]!.day, locale)}</span>
             <span>{report.byDay.length > 2 ? dayText(report.byDay[Math.floor(report.byDay.length / 2)]!.day, locale) : ''}</span>
             <span>{dayText(report.byDay.at(-1)!.day, locale)}</span>
-          </span>
-          <span className={css.sidebarTrendFoot}>
-            <span>{t('sidebarQuotaTrendToday')} {last === undefined ? '—' : trendText(last, metric, locale)}</span>
-            <span>{t('sidebarQuotaTrendAverage')} {trendText(average, metric, locale)}</span>
           </span>
         </> : <span className={css.sidebarTrendState}>{t('sidebarQuotaTrendUnavailable')}</span>}
   </span>
@@ -676,19 +747,21 @@ function SidebarQuotaCard({
     <span className={css.sidebarQuotaLineHead}>
       <span className={css.sidebarWindowLabel}>{t(`usage_${key}`)}</span>
       {!compact && usage ? <small className={css.sidebarResetText}>{resetCountdown(usage[key].resetsAt, t, true)}</small> : null}
-      <strong className={css.sidebarQuotaPercent}>{usage ? `${usage[key].percent}%` : failure ? '—' : '…'}</strong>
+      <strong className={css.sidebarQuotaPercent} data-level={usage ? windowTone(usage[key]) : undefined}>
+        {usage ? `${usage[key].percent}%` : failure ? '—' : '…'}
+      </strong>
     </span>
-    <progress aria-label={t(`usage_${key}`)} max={100} value={usage ? Math.min(100, Math.max(0, usage[key].percent)) : 0}
+    <progress aria-label={t(`usage_${key}`)} max={100} value={usage ? clampPercent(usage[key].percent) : 0}
       className={[key === 'rolling' ? css.progressRolling : key === 'weekly' ? css.progressWeekly : css.progressMonthly,
         usage ? usageLevel(usage[key]) : undefined].filter(Boolean).join(' ')} />
   </span>
 
   const compactRow = (key: typeof USAGE_WINDOWS[number]) => <span className={css.sidebarCompactRow} key={key}>
     <span className={css.sidebarWindowLabel}>{t(`usage_${key}`)}</span>
-    <progress aria-label={t(`usage_${key}`)} max={100} value={usage ? Math.min(100, Math.max(0, usage[key].percent)) : 0}
+    <progress aria-label={t(`usage_${key}`)} max={100} value={usage ? clampPercent(usage[key].percent) : 0}
       className={[key === 'rolling' ? css.progressRolling : key === 'weekly' ? css.progressWeekly : css.progressMonthly,
         usage ? usageLevel(usage[key]) : undefined].filter(Boolean).join(' ')} />
-    <b>{usage ? `${usage[key].percent}%` : failure ? '—' : '…'}</b>
+    <b data-level={usage ? windowTone(usage[key]) : undefined}>{usage ? `${usage[key].percent}%` : failure ? '—' : '…'}</b>
     <small>{usage ? resetCountdown(usage[key].resetsAt, t, true) : ''}</small>
   </span>
 
@@ -775,13 +848,26 @@ function SidebarQuotaCard({
           </> : quotaStyle === 'gauge' ? <>
             {page === 'quota' ? <>
               <span className={css.sidebarGaugeArea}>
-                <span className={css.sidebarGaugeRing} data-level={usage ? windowTone(usage.monthly) : undefined}
-                  style={usage ? { background: `conic-gradient(${usage.monthly.percent >= 80 ? 'var(--go-warning)' : 'var(--go-accent)'} ${usage.monthly.percent * 3.6}deg, var(--go-track) 0)` } : undefined}>
-                  <span className={css.sidebarGaugeCenter}>
-                    <small>{t('sidebarQuotaMonthlyPlan')}</small>
-                    <strong>{usage ? `${usage.monthly.percent}%` : failure ? '—' : '…'}</strong>
+                {(() => {
+                  const monthlyPercent = usage ? clampPercent(usage.monthly.percent) : 0
+                  const monthlyTone = usage ? windowTone(usage.monthly) : 'normal'
+                  const circumference = 2 * Math.PI * 38
+                  const dash = usage && (monthlyPercent > 0 || usage.monthly.status === 'rate-limited')
+                    ? Math.max(circumference * 0.04, (monthlyPercent / 100) * circumference) : 0
+                  return <span className={css.sidebarGaugeRing} data-level={monthlyTone}>
+                    <svg className={css.sidebarGaugeSvg} viewBox="0 0 92 92" aria-hidden="true">
+                      <circle cx="46" cy="46" r="38" className={css.sidebarGaugeTrack} />
+                      {dash > 0 ? <circle cx="46" cy="46" r="38" className={css.sidebarGaugeArc}
+                        data-level={monthlyTone}
+                        strokeDasharray={circumference.toFixed(2)}
+                        strokeDashoffset={(circumference - dash).toFixed(2)} /> : null}
+                    </svg>
+                    <span className={css.sidebarGaugeCenter}>
+                      <small>{t('sidebarQuotaMonthlyPlan')}</small>
+                      <strong data-level={monthlyTone}>{usage ? `${usage.monthly.percent}%` : failure ? '—' : '…'}</strong>
+                    </span>
                   </span>
-                </span>
+                })()}
                 <span className={css.sidebarGaugeRows}>
                   {USAGE_WINDOWS.slice(0, 2).map(key => quotaLine(key, true))}
                   <small className={css.sidebarCycleText}>{usage

@@ -69,7 +69,7 @@ export function GoLogo(props: { size?: number; className?: string }): ReactEleme
   )
 }
 
-export function GoRowIcon(owner: { size?: number; active?: boolean }): ReactElement {
+export function GoRowIcon(owner: { size?: number; active?: boolean; className?: string }): ReactElement {
   const size = owner.size ?? 16
   const glyph = GO_ROW_GEOMETRY
   return (
@@ -79,6 +79,7 @@ export function GoRowIcon(owner: { size?: number; active?: boolean }): ReactElem
       height={size}
       fill="none"
       aria-hidden="true"
+      className={owner.className}
       style={{ display: 'block' }}
     >
       <path
