@@ -56,13 +56,12 @@ try {
   await ctx.loader.create({ name: '@deepseek-ai/dsh-llm' })
   const adapterId = await ctx.loader.create({
     name: 'dsh-opencode-go',
-    config: { apiKeyEnv: 'OPENCODE_GO_INSTALL_TEST_KEY', baseURL: `http://127.0.0.1:${server.address().port}`, freeBaseURL: `http://127.0.0.1:${server.address().port}/free`, freeEnabled: true, streamIdleTimeoutMs: 5000 },
+    config: { apiKeyEnv: 'OPENCODE_GO_INSTALL_TEST_KEY', baseURL: `http://127.0.0.1:${server.address().port}`, streamIdleTimeoutMs: 5000 },
   })
   await ctx.loader.await()
   const adapterEntry = ctx.loader.resolve(adapterId)
   assert.ok(adapterEntry.fiber, 'the installed adapter must mount')
-  assert.deepEqual(ctx.llm.listProviders().map(provider => provider.id).sort(), ['dsh-opencode-free', 'dsh-opencode-go'])
-  assert.ok((await ctx.llm.listModels('dsh-opencode-free')).some(model => model.id === 'deepseek-v4.1-flash'))
+  assert.deepEqual(ctx.llm.listProviders().map(provider => provider.id).sort(), ['dsh-opencode-go'])
   const models = await ctx.llm.listModels('dsh-opencode-go')
   assert.ok(models.some(model => model.id === 'deepseek-v4.1-flash'))
   for (const sessionId of ['standalone-session-a', 'standalone-session-a', 'standalone-session-b']) {
@@ -70,21 +69,13 @@ try {
     for await (const chunk of ctx.llm.stream({ provider: 'dsh-opencode-go', model: 'deepseek-v4.1-flash', messages: [createUserMessage({ content: [{ type: 'text', text: 'hello' }], source: { kind: 'plugin', plugin: 'installed-smoke' } })], sessionId })) chunks.push(chunk)
     assert.ok(chunks.some(chunk => chunk.type === 'text-delta' && chunk.text === 'standalone-ok'), JSON.stringify(chunks))
   }
-  const freeChunks = []
-  for await (const chunk of ctx.llm.stream({ provider: 'dsh-opencode-free', model: 'deepseek-v4.1-flash', messages: [], sessionId: 'free-session' })) freeChunks.push(chunk)
-  assert.ok(freeChunks.some(chunk => chunk.type === 'text-delta' && chunk.text === 'standalone-ok'))
-  assert.ok(requests.some(request => request.path === '/free/chat/completions' && request.headers.authorization === 'Bearer fixture-key'))
-  const freeRequest = requests.find(request => request.path === '/free/chat/completions')
-  assert.equal(freeRequest.headers['user-agent'], 'opencode/latest/2.2.5/cli')
-  assert.equal(freeRequest.headers['x-opencode-session'], 'free-session')
-  assert.equal(freeRequest.body.tools, undefined)
   const completions = requests.filter(request => request.path === '/chat/completions')
   assert.deepEqual(completions.map(request => request.headers['x-opencode-session']), ['standalone-session-a', 'standalone-session-a', 'standalone-session-b'])
   assert.ok(completions.every(request => request.headers['user-agent'].startsWith('deepseek-harness/')))
   assert.ok(completions.every(request => request.headers.authorization === 'Bearer fixture-key'))
   await adapterEntry.fiber.dispose()
   assert.deepEqual(ctx.llm.listProviders(), [])
-  console.log('PASS: installed package resolution, dual catalogs/routes, streamed text, session headers, attribution, authorization, unload')
+  console.log('PASS: installed package resolution, Go-only catalog and route, streamed text, session headers, attribution, authorization, unload')
 } finally {
   await ctx.fiber.dispose()
   globalThis.fetch = previous.fetch

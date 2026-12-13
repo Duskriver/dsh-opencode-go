@@ -53,7 +53,6 @@ import {
   type Event,
   type ListRow,
   type Locale,
-  type ModelSourceFilter,
   type PoolRow,
   type PoolView,
   type Scope,
@@ -80,7 +79,6 @@ interface ConsoleState {
   notices: Record<NoticeDomain, { text: string; tone: NoticeTone }>
   modelQuery: string
   modelPage: number
-  modelSource: ModelSourceFilter
   accountId?: string
   previewId?: string
   form: AccountFormState
@@ -94,7 +92,6 @@ const freshState = (): ConsoleState => ({
   },
   modelQuery: '',
   modelPage: 0,
-  modelSource: 'all',
   form: { add: { name: '', key: '', plan: DEFAULT_GO_PLAN, participate: false }, rename: '', key: '' },
 })
 
@@ -125,20 +122,12 @@ function modelName(model: GoModel): string {
 function filteredModels(
   catalog: GoModelCatalog | undefined,
   query: string,
-  source: ModelSourceFilter,
 ): GoModel[] {
   const all = (catalog?.models ?? []).filter(model => !model.configurationMissing)
-  const bySource = source === 'all' ? all : all.filter(model => (model.source ?? 'go') === source)
   const needle = query.trim().toLowerCase()
   return needle
-    ? bySource.filter(model => model.id.toLowerCase().includes(needle) || modelName(model).toLowerCase().includes(needle))
-    : bySource
-}
-
-function sourceLabel(model: GoModel, t: Copy): string {
-  if (model.source === 'free') return t.modelFree
-  if (model.source === 'go') return t.modelSourceGo
-  return ''
+    ? all.filter(model => model.id.toLowerCase().includes(needle) || modelName(model).toLowerCase().includes(needle))
+    : all
 }
 
 export function installDshGoConsole(ctx: Context, options: DshGoConsoleOptions): void {
@@ -400,7 +389,7 @@ export function installDshGoConsole(ctx: Context, options: DshGoConsoleOptions):
     }
 
     const modelPage = (state: ConsoleState, offset = 0) => {
-      const filtered = filteredModels(modelCache.catalog, state.modelQuery, state.modelSource)
+      const filtered = filteredModels(modelCache.catalog, state.modelQuery)
       const pageCount = Math.max(1, Math.ceil(filtered.length / MODEL_PAGE_SIZE))
       const page = Math.min(Math.max(0, state.modelPage + offset), pageCount - 1)
       const pageModels = filtered.slice(page * MODEL_PAGE_SIZE, (page + 1) * MODEL_PAGE_SIZE)
@@ -420,7 +409,7 @@ export function installDshGoConsole(ctx: Context, options: DshGoConsoleOptions):
           value: modelSettingsKey(model),
           description: [
             model.id,
-            sourceLabel(model, t),
+            'Go',
             model.deprecated ? t.modelDeprecated : '',
             multiplier,
           ].filter(Boolean).join(' · '),
@@ -431,7 +420,7 @@ export function installDshGoConsole(ctx: Context, options: DshGoConsoleOptions):
         .map(model => modelSettingsKey(model))
       const legacyModels: ListRow[] = filtered.slice(0, MODEL_ROWS).map(model => ({
         title: modelName(model),
-        subtitle: [model.name?.trim() ? model.id : '', sourceLabel(model, t)].filter(Boolean).join(' · ') || undefined,
+        subtitle: [model.name?.trim() ? model.id : '', 'Go'].filter(Boolean).join(' · ') || undefined,
         trailing: isModelEnabled(model, cfg.modelVisibility) ? (locale === 'zh' ? '开' : 'On') : (locale === 'zh' ? '关' : 'Off'),
       }))
       const modelsNote = !modelCache.catalog
@@ -439,18 +428,11 @@ export function installDshGoConsole(ctx: Context, options: DshGoConsoleOptions):
         : filtered.length === 0
           ? t.noModels
           : t.modelCount(filtered.length)
-      const modelSourceOptions: SelectOption[] = [
-        { label: t.modelSourceAll, value: 'all' },
-        { label: t.modelSourceGo, value: 'go' },
-        { label: t.modelSourceFree, value: 'free' },
-      ]
       return {
         modelOptions,
         modelSelected,
         modelPageLabel: filtered.length === 0 ? '—' : t.pageLabel(page + 1, pageCount),
         modelQuery: state.modelQuery,
-        modelSource: state.modelSource,
-        modelSourceOptions,
         models: legacyModels,
         modelsNote,
       }
@@ -814,14 +796,9 @@ export function installDshGoConsole(ctx: Context, options: DshGoConsoleOptions):
       ])],
     })
 
-    const modelsTab = (t: Copy, caps: Caps | undefined): object => ({
+    const modelsTab = (t: Copy): object => ({
       label: t.modelsTab,
       children: [tabBody([
-        {
-          type: has(caps, 'segmented') ? 'segmented' : 'chips',
-          label: t.modelSource, bind: 'data.modelSource',
-          options: { $: 'data.modelSourceOptions' }, onChange: 'model-source',
-        },
         card([
           { type: 'textField', label: t.searchModels, bind: 'data.modelQuery', onChange: 'model-search', placeholder: t.searchPlaceholder },
           { type: 'options', id: 'models-toggle', multi: true, options: { $: 'data.modelOptions' }, selected: { $: 'data.modelSelected' } },
@@ -844,7 +821,7 @@ export function installDshGoConsole(ctx: Context, options: DshGoConsoleOptions):
       const t = COPY[language(caps?.locale)]
       return {
         v: 2, type: 'tabs', accent: 'app',
-        items: [quotaTab(t, caps, session, count), accountsTab(t, caps, session, count), poolTab(t), modelsTab(t, caps)],
+        items: [quotaTab(t, caps, session, count), accountsTab(t, caps, session, count), poolTab(t), modelsTab(t)],
       }
     }
 
@@ -1211,16 +1188,6 @@ export function installDshGoConsole(ctx: Context, options: DshGoConsoleOptions):
         state.modelQuery = eventString(event, 'value')
         state.modelPage = 0
         notify(scope)
-        return undefined
-      },
-      'model-source': (scope, event) => {
-        const state = stateFor(scope)
-        const value = eventString(event, 'value')
-        if (value === 'all' || value === 'go' || value === 'free') {
-          state.modelSource = value
-          state.modelPage = 0
-          notify(scope)
-        }
         return undefined
       },
       'models-prev': scope => turnModelPage(scope, -1),

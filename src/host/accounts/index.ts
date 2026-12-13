@@ -109,7 +109,7 @@ interface SessionSelection extends GoSessionRoute {
 
 function accountIdentity(config: OpencodeGoConfig): string {
   return JSON.stringify([config.enabled, accountRefOf(config), config.accounts, config.autoSwitch,
-    config.autoAssignSubagents, config.excludeDefaultFromSubagentPool, config.baseURL, config.proxyURL, config.freeBaseURL])
+    config.autoAssignSubagents, config.excludeDefaultFromSubagentPool, config.baseURL, config.proxyURL, config.transport])
 }
 
 function syncedPlanPatch(accounts: readonly GoAccount[], previousPlan: GoPlan | undefined): { goPlan: GoPlan } | Record<string, never> {
@@ -138,6 +138,7 @@ export class GoAccountManager {
     private readonly config: () => OpencodeGoConfig,
     private readonly logger: { warn(message: string): void },
     private readonly health = new GoAccountHealth(),
+    private readonly onSessionSwitch?: (sessionId: string) => void,
   ) {}
 
   connect(settings: AccountSettingsWriter, credentials: AccountCredentials): () => void {
@@ -442,6 +443,7 @@ export class GoAccountManager {
       throw new RemoteError('gateway/bad-request', 'Unknown OpenCode Go account', {})
     }
     this.capture()
+    this.onSessionSwitch?.(sessionId)
     this.sessions.set(sessionId, { ref, accountId: account.id, source: 'manual', revision: ++this.sessionRevision, seq: -1 })
     return { ref }
   }

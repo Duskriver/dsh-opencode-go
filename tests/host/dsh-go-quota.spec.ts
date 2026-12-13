@@ -22,7 +22,7 @@ const catalog: GoModelCatalog = {
   stale: false,
   models: [
     { id: 'claude-sonnet-4-5', name: 'Claude Sonnet 4.5' },
-    { id: 'free-a', name: 'Free A', source: 'free' },
+    { id: 'go-a', name: 'Go A', source: 'go' },
     { id: 'gpt-5-codex', deprecated: true },
   ],
 }
@@ -175,7 +175,7 @@ describe('DSH Go native console', () => {
     expect(v1.type).toBe('stack')
   })
 
-  it('publishes quota, account rows, pool state and prefixed free-model keys', async () => {
+  it('publishes quota, account rows, pool state and Go model keys', async () => {
     const { consolePanel, readAccount, readModels } = await fixture({ autoAssignSubagents: true })
     const { emit, close } = await consoleData(consolePanel, { sessionId: 's1' })
     await vi.waitFor(() => expect(readAccount).toHaveBeenCalled())
@@ -194,8 +194,8 @@ describe('DSH Go native console', () => {
     expect(data.previewPlanLabel).toBe('Go ($10)')
     expect(data.pool.selected).toEqual([ID_A])
     expect(data.pool.status).toBe('已开启 · 2 个账号参与轮换')
-    expect(data.modelOptions.map((option: any) => option.value)).toContain('dsh-opencode-free/free-a')
-    expect(data.modelSelected).toContain('dsh-opencode-free/free-a')
+    expect(data.modelOptions.map((option: any) => option.value)).toContain('go-a')
+    expect(data.modelSelected).toContain('go-a')
     expect(JSON.stringify(data)).not.toMatch(/DSH_OPENCODE_GO_ACCOUNT|source-1|API Key/)
     expect(data.form.add).toEqual({ name: '', key: '', plan: 'go', participate: false })
     close()
@@ -229,9 +229,9 @@ describe('DSH Go native console', () => {
     expect(auto).toMatchObject({ patch: { accountsNoticeColor: 'green' } })
     expect(execute).toHaveBeenCalledWith({ kind: 'auto-switch', value: true })
 
-    await consolePanel.actions['models-toggle']({}, { value: { values: ['dsh-opencode-free/free-a'] }, locale: 'zh-CN' })
+    await consolePanel.actions['models-toggle']({}, { value: { values: ['go-a'] }, locale: 'zh-CN' })
     expect(updateProfile).toHaveBeenCalledWith({
-      modelVisibility: expect.objectContaining({ 'dsh-opencode-free/free-a': true, 'claude-sonnet-4-5': false }),
+      modelVisibility: expect.objectContaining({ 'go-a': true, 'claude-sonnet-4-5': false }),
     })
     close()
   })

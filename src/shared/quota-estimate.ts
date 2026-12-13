@@ -145,7 +145,7 @@ export function estimateModelQuota(input: {
   profile?: QuotaWorkloadProfile
 }): ModelQuotaEstimate | undefined {
   const { model, plan, usage, nowMs = Date.now(), profile = 'coding' } = input
-  if (isFreePrice(model.price) || model.source === 'free') return { kind: 'free' }
+  if (isFreePrice(model.price)) return { kind: 'free' }
   const monthlyUsd = model.goMonthlyUsage?.[plan]
   if (monthlyUsd === undefined || !Number.isFinite(monthlyUsd) || monthlyUsd <= 0) return undefined
   const requestUsd = estimateRequestCostUsd(model.price, profile)

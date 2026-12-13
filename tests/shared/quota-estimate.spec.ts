@@ -105,9 +105,9 @@ describe('estimateModelQuota', () => {
     expect(est.remainingRequests).toBe(0)
   })
 
-  it('returns free for zero-cost or free-channel models', () => {
+  it('returns free for zero-cost Go models', () => {
     expect(estimateModelQuota({
-      model: { id: 'hy4-flash-free', source: 'free', price: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 } },
+      model: { id: 'hy4-flash-free', source: 'go', price: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 } },
       plan: 'go',
     })).toEqual({ kind: 'free' })
   })

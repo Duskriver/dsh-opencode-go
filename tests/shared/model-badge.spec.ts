@@ -25,10 +25,9 @@ describe('resolveModelCatalogBadge', () => {
     expect(resolveModelCatalogBadge({ model: priced, plan: 'go-plus', nowMs: SUNDAY })).toEqual({ text: '2.10×', tone: 'neutral' })
   })
 
-  it('carries no badge for unpriced models, models without a Go allowance and Free-channel rows', () => {
+  it('carries no badge for unpriced models, models without a Go allowance', () => {
     expect(resolveModelCatalogBadge({ model: { ...priced, goMonthlyUsage: undefined }, plan: 'go' })).toBeUndefined()
     expect(resolveModelCatalogBadge({ model: { id: 'bare', source: 'go' }, plan: 'go' })).toBeUndefined()
-    expect(resolveModelCatalogBadge({ model: { ...free, source: 'free' }, plan: 'go' })).toBeUndefined()
   })
 })
 

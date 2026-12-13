@@ -30,7 +30,7 @@ export function bindSnapshotSelector<T>(source: HostObservable<T>): SnapshotSele
   }
 }
 
-export const defaultClientSettings: OpencodeGoSettings = { freeEnabled: false, sidebarEntry: true }
+export const defaultClientSettings: OpencodeGoSettings = { sidebarEntry: true }
 
 class TestForm<T> implements ConfigForm<T> {
   private snapshot: ConfigFormSnapshot<T> = {
@@ -114,8 +114,7 @@ export function sectionStateOf(overrides: Partial<OpencodeGoSectionState> = {}):
     showComposerUsage: field('true'),
     sidebarQuotaStyle: field('segmented'),
     showModelMultiplier: field('true'),
-    freeEnabled: field('false'),
-    freeBaseURL: field('https://opencode.ai/inference/v1'),
+    transport: field('http'),
     baseURL: field('https://opencode.ai/zen/go/v1'),
     proxyURL: field(''),
     refreshMinutes: field('60'),

@@ -12,119 +12,47 @@ import {
   createToolResultMessage,
   ToolCallId,
   type ContentBlock,
-  BlockAssembler,
-  type StreamChunk,
 } from '@deepseek-ai/dsh-llm'
-import {
-  toPiContext,
-  toPiAssistant,
-  toPiReplayState,
-  piContextUsageKey,
-  type PiImageRequestContext,
-  toStreamChunks,
-} from '../../src/host/llm/conversion.ts'
+import { Message, type StreamEvent, type Usage } from '@opencode/ai'
+import { mapUsage, toContext, toStreamChunks, type ImageRequestContext } from '../../src/host/llm/conversion.ts'
+import { contextBudget } from '../../src/host/llm/replay.ts'
 import { requestOf } from '../support/host.ts'
-import type { AssistantMessage, AssistantMessageEvent } from '../../src/shared/sdk-types.ts'
-import { estimateContextTokens } from 'opencode-go-pi-ai/utils/estimate'
 
-describe("stream outcomes", () => {
-  function message(overrides: Partial<AssistantMessage> = {}): AssistantMessage {
-    return {
-      role: 'assistant', api: 'openai-completions', provider: 'opencode-go', model: 'deepseek-v4.1-flash',
-      content: [], timestamp: 0, stopReason: 'error', errorMessage: '400 status code (no body)',
-      usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0,
-        cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
-      ...overrides,
-    }
+const convert = (options: ReturnType<typeof requestOf>, access?: ImageRequestContext) =>
+  toContext(options, 'openai-completions', access)
+
+describe('OpenCode stream outcomes', () => {
+  async function chunks(...events: unknown[]) {
+    async function* stream() { yield* events as StreamEvent[] }
+    return Array.fromAsync(toStreamChunks(stream(), 'openai-completions', 'test', 'dsh-opencode-go'))
   }
 
-  async function collect(event: AssistantMessageEvent, contextWindow?: number, reservedMaxTokens?: number): Promise<StreamChunk[]> {
-    async function* events() { yield event }
-    const chunks: StreamChunk[] = []
-    for await (const chunk of toStreamChunks(events(), contextWindow, undefined, undefined, undefined, reservedMaxTokens)) chunks.push(chunk)
-    return chunks
-  }
-
-  it.each(['error', 'aborted'] as const)('omits unmeasured usage on %s so the host has no zero pressure sample', async reason => {
-    const chunks = await collect({ type: 'error', reason, error: message({ stopReason: reason }) })
-    expect(chunks).toHaveLength(1)
-    expect(chunks[0]).toMatchObject({ type: 'finish', reason: { kind: reason } })
-    const assembler = new BlockAssembler()
-    for (const chunk of chunks) assembler.push(chunk)
-    expect(assembler.usage).toBeUndefined()
+  it('reports non-overlapping token components and preserves thinking tokens', () => {
+    expect(mapUsage({ inputTokens: 11, outputTokens: 5, reasoningTokens: 3, cacheReadInputTokens: 4, cacheWriteInputTokens: 1 } as Usage))
+      .toEqual({ inputTokens: 6, outputTokens: 5, totalTokens: 16, cacheReadTokens: 4, cacheWriteTokens: 1, reasoningTokens: 3 })
   })
 
-  it.each(['input', 'output', 'cacheRead', 'cacheWrite', 'totalTokens'] as const)('keeps measured %s on a failed attempt', async field => {
-    const failed = message()
-    failed.usage[field] = 17
-    const chunks = await collect({ type: 'error', reason: 'error', error: failed })
-    expect(chunks[0]).toMatchObject({ type: 'usage' })
-    expect(chunks.at(-1)).toMatchObject({ type: 'finish', reason: { kind: 'error' } })
+  it.each([['stop', 'EMPTY_RESPONSE'], ['length', 'INVALID_REQUEST']])('does not report empty %s as success', async (reason, code) => {
+    expect(await chunks({ type: 'finish', reason, usage: { totalTokens: 0 }, message: Message.assistant([]) }))
+      .toEqual([{ type: 'finish', reason: { kind: 'error', failure: { code, message: expect.any(String) } }, replayState: expect.any(Object) }])
   })
 
-  it('omits zero usage when a nominal success becomes an empty-response error', async () => {
-    const chunks = await collect({ type: 'done', reason: 'stop', message: message({ stopReason: 'stop' }) })
-    expect(chunks).toHaveLength(1)
-    expect(chunks[0]).toMatchObject({ type: 'finish', reason: { kind: 'error', failure: { code: 'EMPTY_RESPONSE' } } })
+  it('maps an unterminated stream to a failure', async () => {
+    expect((await chunks()).at(-1)).toMatchObject({ reason: { kind: 'error', failure: { code: 'STREAM_CLOSED' } } })
   })
 
-  it.each([
-    { allowance: 512, output: 0 },
-    { allowance: 4_096, output: 4_096 },
-  ])('explains empty length responses limited by a $allowance-token allowance', async ({ allowance, output }) => {
-    const empty = message({ stopReason: 'length' })
-    empty.usage.output = output
-    empty.usage.totalTokens = output
-    const chunks = await collect({ type: 'done', reason: 'length', message: empty }, 262_144, allowance)
-    expect(chunks.at(-1)).toMatchObject({ type: 'finish', reason: { kind: 'error', failure: {
-      code: 'INVALID_REQUEST', message: expect.stringContaining(`its ${allowance}-token output allowance`),
-    } } })
-    expect(chunks.at(-1)).toMatchObject({ reason: { failure: {
-      message: expect.stringContaining('Increase this model\'s "max output"'),
-    } } })
-    if (output > 0) expect(chunks[0]).toMatchObject({ type: 'usage', usage: { outputTokens: output, totalTokens: output } })
-    else expect(chunks).toHaveLength(1)
-  })
-
-  it.each([
-    { contextWindow: 262_144, allowance: 65_536 },
-    { contextWindow: undefined, allowance: undefined },
-  ])('explains empty length responses without assuming a small output allowance: %j', async ({ contextWindow, allowance }) => {
-    const chunks = await collect({ type: 'done', reason: 'length', message: message({ stopReason: 'length' }) }, contextWindow, allowance)
-    expect(chunks).toHaveLength(1)
-    expect(chunks[0]).toMatchObject({ type: 'finish', reason: { kind: 'error', failure: {
-      code: 'INVALID_REQUEST', message: expect.stringContaining('Compact the context (/compact)'),
-    } } })
-    expect(chunks[0]).toMatchObject({ reason: { failure: {
-      message: expect.stringContaining('or lower this model\'s "max output"'),
-    } } })
-    const assembler = new BlockAssembler()
-    for (const chunk of chunks) assembler.push(chunk)
-    expect(assembler.usage).toBeUndefined()
-  })
-
-  it('keeps confirmed context overflow ahead of the empty length fallback', async () => {
-    const empty = message({ stopReason: 'length' })
-    empty.usage.input = 262_144
-    empty.usage.totalTokens = 262_144
-    const chunks = await collect({ type: 'done', reason: 'length', message: empty }, 262_144, 512)
-    expect(chunks.at(-1)).toMatchObject({ type: 'finish', reason: {
-      kind: 'error', failure: { code: 'CONTEXT_WINDOW_EXCEEDED' },
-    } })
-  })
-
-  it.each([
-    { content: [{ type: 'text', text: 'partial answer' }] },
-    { content: [{ type: 'thinking', thinking: 'partial reasoning' }] },
-  ] satisfies { content: AssistantMessage['content'] }[])('keeps nonempty length responses as max-tokens: %j', async ({ content }) => {
-    const chunks = await collect({ type: 'done', reason: 'length', message: message({ stopReason: 'length', content }) }, 262_144, 512)
-    expect(chunks.at(-1)).toMatchObject({ type: 'finish', reason: { kind: 'max-tokens' } })
-  })
-
-  it('rejects a future SDK event instead of silently omitting it', async () => {
-    async function* futureEvents() { yield { type: 'future-content' } as unknown as AssistantMessageEvent }
-    const iterator = toStreamChunks(futureEvents())[Symbol.asyncIterator]()
-    await expect(iterator.next()).rejects.toMatchObject({ code: 'UNSUPPORTED_CONTENT' })
+  it('keeps simultaneous text, reasoning and tool indices separate and uses authoritative end values', async () => {
+    const result = await chunks({ type: 'text-start', id: 'a' }, { type: 'reasoning-start', id: 'a' },
+      { type: 'text-delta', id: 'a', text: 'draft' }, { type: 'reasoning-delta', id: 'a', text: 'reason' },
+      { type: 'reasoning-end', id: 'a' }, { type: 'text-end', id: 'a', text: 'answer' },
+      { type: 'tool-call', id: 'a', name: 'probe', input: { x: 1 } },
+      { type: 'finish', reason: 'tool-calls', message: Message.assistant('answer') })
+    expect(result.filter(c => c.type === 'block-end')).toMatchObject([
+      { index: 1, block: { type: 'reasoning', text: 'reason' } },
+      { index: 0, block: { type: 'text', text: 'answer' } },
+      { index: 2, block: { type: 'tool-call', arguments: '{"x":1}' } },
+    ])
+    expect(result.at(-1)).toMatchObject({ reason: { kind: 'tool-calls' } })
   })
 })
 
@@ -135,155 +63,56 @@ describe('current history roles and durable replay', () => {
     content: [{ type: 'reasoning', text: 'think' }, { type: 'text', text: 'checking' }, { type: 'tool-call', id: callId, name: 'lookup', arguments: '{"path":"a.txt"}' }],
     source: { provider: 'dsh-opencode-go', model: 'deepseek-v4.1-flash' },
   })
-  const images = (): PiImageRequestContext => ({ attachments: { readImageRequest: vi.fn() } as unknown as AttachmentStore, resolveImageAccess: () => undefined })
+  const images = (): ImageRequestContext => ({ attachments: { readImageRequest: vi.fn() } as unknown as AttachmentStore, resolveImageAccess: () => undefined })
 
-  it.each(['text', 'images'] as const)('preserves standalone tool identity, result text and errors through the %s path', async mode => {
-    const options = requestOf({ messages: [
-      createSystemMessage('system instructions'), user([{ type: 'text', text: 'hello' }]), assistant(),
-      createToolResultMessage({ callId, content: [{ type: 'text', text: 'read ' }, { type: 'text', text: 'failed' }], isError: true }),
-      user([]),
-    ], tools: [{ name: 'lookup', description: 'Read a file', parameters: { type: 'object' } }] })
-    const context = mode === 'text' ? toPiContext(options) : await toPiContext(options, images())
-    expect(context.systemPrompt).toBe('system instructions')
-    expect(context.tools).toEqual([{ name: 'lookup', description: 'Read a file', parameters: { type: 'object' } }])
-    expect(context.messages).toHaveLength(4)
-    expect(context.messages[1]).toMatchObject({ role: 'assistant', content: [{ type: 'thinking', thinking: 'think' }, { type: 'text', text: 'checking' }, { type: 'toolCall', id: callId, name: 'lookup', arguments: { path: 'a.txt' } }] })
-    expect(context.messages[2]).toEqual({ role: 'toolResult', toolCallId: callId, toolName: 'lookup', content: [{ type: 'text', text: 'read failed' }], isError: true, timestamp: 0 })
-    expect(context.messages[3]).toEqual({ role: 'user', content: '', timestamp: 0 })
+  it.each(['text', 'images'] as const)('keeps tool identity, errors and ordering through the %s path', async mode => {
+    const context = await convert(requestOf({ system: 'explicit', messages: [createSystemMessage('leading'), assistant(),
+      createToolResultMessage({ callId, content: [{ type: 'text', text: 'read failed' }], isError: true }), createSystemMessage('later')],
+      tools: [{ name: 'lookup', description: 'Read a file', parameters: { type: 'object' } }],
+    }), mode === 'text' ? undefined : images())
+    expect(context.system).toBe('explicit')
+    expect(context.tools).toHaveLength(1)
+    expect(context.messages).toMatchObject([
+      { role: 'user', content: [{ text: 'leading' }] },
+      { role: 'assistant', content: [{ type: 'reasoning', text: 'think' }, { type: 'text', text: 'checking' },
+        { type: 'tool-call', id: callId, name: 'lookup', input: { path: 'a.txt' } }] },
+      { role: 'tool', content: [{ type: 'tool-result', id: callId, name: 'lookup', result: { type: 'error', value: 'read failed' } }] },
+      { role: 'user', content: [{ text: 'later' }] },
+    ])
   })
 
-  it.each(['text', 'images'] as const)('keeps explicit system precedence and later system ordering on the %s path', async mode => {
-    const options = requestOf({ system: 'explicit', messages: [createSystemMessage('leading'), user([{ type: 'text', text: 'middle' }]), createSystemMessage('later')] })
-    const context = mode === 'text' ? toPiContext(options) : await toPiContext(options, images())
-    expect(context.systemPrompt).toBe('explicit')
-    expect(context.messages.map(message => message.content)).toEqual(['leading', 'middle', 'later'])
-    const absent = mode === 'text' ? toPiContext(requestOf({ messages: [createSystemMessage('')] })) : await toPiContext(requestOf({ messages: [createSystemMessage('')] }), images())
-    expect(absent).not.toHaveProperty('systemPrompt')
-    expect(absent).not.toHaveProperty('tools')
+  it('preserves system precedence and a tool with no output', async () => {
+    const c = await convert(requestOf({ messages: [createSystemMessage('first'), createToolResultMessage({ callId, content: [], isError: false })] }))
+    expect(c.system).toBe('first')
+    expect(c.messages[0]).toMatchObject({ content: [{ name: 'unknown', result: { value: '(no output)' } }] })
   })
 
-  it('uses a useful placeholder for an empty tool result whose call name is unknown', () => {
-    const context = toPiContext(requestOf({ messages: [createToolResultMessage({ callId, content: [], isError: false })] }))
-    expect(context.messages[0]).toMatchObject({ role: 'toolResult', toolName: 'unknown', content: [{ type: 'text', text: '(no output)' }], isError: false })
+  it.each(['not-json', '[]', 'null', '123'])('handles invalid historical arguments %s', async args => {
+    const previous = structuredClone(assistant())
+    Object.assign(previous.content[2]!, { arguments: args })
+    const result = await convert(requestOf({ messages: [previous] }))
+    expect(result.messages[0]?.content[2]).toMatchObject({ input: {} })
   })
 
-  it.each(['not-json', '[]', 'null', '123'])('keeps an invalid tool argument object harmless: %s', argumentsText => {
-    const message = createAssistantMessage({ content: [{ type: 'tool-call', id: callId, name: 'lookup', arguments: argumentsText }], source: { provider: 'other', model: 'other' } })
-    expect(toPiAssistant(message).content[0]).toMatchObject({ type: 'toolCall', arguments: {} })
-  })
-
-  const piMessage = (): AssistantMessage => ({
-    role: 'assistant', api: 'google-generative-ai', provider: 'opencode-go', model: 'returned-alias', responseId: 'response-1', providerThinkingLevel: 'low',
-    content: [{ type: 'thinking', thinking: 'reasoning', thinkingSignature: 'signed-thinking', redacted: true }, { type: 'text', text: 'answer', textSignature: 'signed-text' }, { type: 'toolCall', id: callId, name: 'lookup', arguments: { path: 'a.txt' }, thoughtSignature: 'signed-call' }],
-    usage: { input: 3, output: 1, cacheRead: 2, cacheWrite: 0, totalTokens: 6, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
-    stopReason: 'toolUse', timestamp: 0,
-  })
-  const durable = (replayState: unknown) => createAssistantMessage({
-    content: [{ type: 'reasoning', text: 'reasoning' }, { type: 'text', text: 'answer' }, { type: 'tool-call', id: callId, name: 'lookup', arguments: '{"path":"a.txt"}' }],
-    source: { provider: 'dsh-opencode-go', model: 'requested-model', replayState: replayState as never },
-  })
-
-  it('preserves signatures and native provider identity through a JSON-restored tool turn', () => {
-    const replay = toPiReplayState(piMessage(), 'requested-model', 'dsh-opencode-go')
-    const stored = JSON.parse(JSON.stringify(durable(replay)))
-    const converted = toPiAssistant(stored)
-    expect(converted).toMatchObject({ api: 'google-generative-ai', provider: 'opencode-go', model: 'requested-model', responseId: 'response-1', providerThinkingLevel: 'low', stopReason: 'toolUse', content: piMessage().content, usage: piMessage().usage })
-    const context = toPiContext(requestOf({ messages: [stored, createToolResultMessage({ callId, content: [{ type: 'text', text: 'file contents' }], isError: false })] }))
-    expect(context.messages[1]).toMatchObject({ role: 'toolResult', toolName: 'lookup', toolCallId: callId })
-  })
-
-  it.each(['input', 'output', 'cacheRead', 'cacheWrite', 'totalTokens'] as const)('preserves nonzero %s through durable replay without persisting cost', field => {
-    const message = piMessage()
-    const tokens = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, [field]: 17 }
-    message.usage = { ...tokens, cost: { input: 1, output: 2, cacheRead: 3, cacheWrite: 4, total: 10 } }
-    const replay = toPiReplayState(message, 'requested-model', 'dsh-opencode-go')
-    expect(replay.response).toHaveProperty('usage', tokens)
-    expect((replay.response as { usage: unknown }).usage).not.toHaveProperty('cost')
-    const restored = toPiAssistant(JSON.parse(JSON.stringify(durable(replay))))
-    expect(restored.usage).toEqual({ ...tokens, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } })
-    expect(estimateContextTokens([restored])).toMatchObject({ tokens: 17, usageTokens: 17, lastUsageIndex: 0 })
-  })
-
-  it.each(['text', 'images'] as const)('validates measured usage against the full prefix without losing signed replay on the %s path', async mode => {
-    const degraded = vi.fn()
-    const first = requestOf({ model: 'requested-model', system: 'System instructions',
-      messages: [user([{ type: 'text', text: 'hello' }])],
-      tools: [{ name: 'lookup', description: 'Read a path', parameters: {
-        type: 'object', properties: { path: { type: 'string' } }, required: ['path'],
-      } }],
+  it.each(['anthropic-messages', 'google-generative-ai'] as const)('recovers portable %s signatures from legacy v2 history', async api => {
+    const { model, provider } = requestOf()
+    const previous = createAssistantMessage({
+      content: [{ type: 'reasoning', text: 'think' }, { type: 'text', text: 'hi' }],
+      source: { model, provider, replayState: { response: { kind: 'pi-ai', version: 2, model, provider, api, stopReason: 'stop' },
+        blocks: [{ type: 'reasoning', thinkingSignature: 'signed' }, { type: 'text' }] } },
     })
-    const convert = (options: typeof first) => mode === 'text'
-      ? Promise.resolve(toPiContext(options, undefined, degraded)) : toPiContext(options, images(), degraded)
-    const context = await convert(first)
-    const replay = toPiReplayState(piMessage(), first.model, first.provider, piContextUsageKey(context, first.provider, first.model))
-    const stored = JSON.parse(JSON.stringify(durable(replay)))
-    const next = user([{ type: 'text', text: 'continue' }])
-    const continued = { ...first, messages: [...first.messages, stored, next],
-      tools: [{ ...first.tools![0], parameters: { required: ['path'], properties: { path: { type: 'string' } }, type: 'object' } }],
-    }
-    expect(estimateContextTokens(await convert(continued))).toMatchObject({ usageTokens: 6, lastUsageIndex: 1 })
-
-    const compacted = { ...continued, messages: [user([{ type: 'text', text: 'Compacted summary' }]), stored, next] }
-    const compactedContext = await convert(compacted)
-    expect(estimateContextTokens(compactedContext).lastUsageIndex).toBeNull()
-    expect(compactedContext.messages[1]).toMatchObject({
-      api: 'google-generative-ai', provider: 'opencode-go', model: 'requested-model',
-      content: toPiAssistant(stored).content, usage: { totalTokens: 0 },
-    })
-    expect(stored.source.replayState.response.usage.totalTokens).toBe(6)
-
-    const fresh = durable(toPiReplayState(piMessage(), first.model, first.provider,
-      piContextUsageKey(compactedContext, first.provider, first.model)))
-    const resumed = await convert({ ...compacted, messages: [...compacted.messages, fresh, next] })
-    expect(estimateContextTokens(resumed)).toMatchObject({ usageTokens: 6, lastUsageIndex: 3 })
-
-    const legacy = structuredClone(stored)
-    delete legacy.source.replayState.response.usageContext
-    const legacyContext = await convert({ ...continued, messages: [...first.messages, legacy, next] })
-    expect(estimateContextTokens(legacyContext).lastUsageIndex).toBeNull()
-    expect(legacyContext.messages[1]).toMatchObject({ api: 'google-generative-ai', content: toPiAssistant(stored).content })
-    expect(degraded).not.toHaveBeenCalled()
+    const options = requestOf({ messages: [previous] })
+    expect(JSON.stringify((await toContext(options, api)).messages)).toContain('signed')
+    expect(JSON.stringify((await toContext({ ...options, model: 'another' }, api)).messages)).not.toContain('signed')
   })
 
-  it('omits unmeasured usage and reads older replay envelopes without usage', () => {
-    const message = piMessage()
-    const usage = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0,
-      cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } }
-    message.usage = usage
-    expect(toPiReplayState(message).response).not.toHaveProperty('usage')
-    const replay = toPiReplayState(piMessage(), 'requested-model', 'dsh-opencode-go')
-    delete (replay.response as { usage?: unknown }).usage
-    const degraded = vi.fn()
-    expect(toPiAssistant(durable(replay), degraded)).toMatchObject({ api: 'google-generative-ai', usage })
-    expect(degraded).not.toHaveBeenCalled()
-  })
-
-  it.each([
-    (state: any) => { state.response.version = 99 },
-    (state: any) => { state.response.kind = 'other' },
-    (state: any) => { state.response.provider = 'other' },
-    (state: any) => { state.response.model = 'other' },
-    (state: any) => { state.blocks.pop() },
-    (state: any) => { state.blocks[0].type = 'text' },
-    (state: any) => { state.blocks[0].thinkingSignature = false },
-    (state: any) => { state.response.usageContext = null },
-    (state: any) => { state.response.usageContext = 'invalid' },
-    (state: any) => { state.response.usage = null },
-    (state: any) => { state.response.usage = [] },
-    (state: any) => { state.response.usage.input = -1 },
-    (state: any) => { state.response.usage.output = '1' },
-    (state: any) => { state.response.usage.cacheRead = Infinity },
-    (state: any) => { state.response.usage.cacheWrite = NaN },
-    (state: any) => { delete state.response.usage.totalTokens },
-  ])('degrades malformed replay to neutral content while reporting its reason', mutate => {
-    const replay = structuredClone(toPiReplayState(piMessage(), 'requested-model', 'dsh-opencode-go'))
-    mutate(replay)
-    const degraded = vi.fn()
-    const result = toPiAssistant(durable(replay), degraded)
-    expect(result.api).toBe('dsh-foreign')
-    expect(result.content).toEqual([{ type: 'thinking', thinking: 'reasoning' }, { type: 'text', text: 'answer' }, { type: 'toolCall', id: callId, name: 'lookup', arguments: { path: 'a.txt' } }])
-    expect(degraded).toHaveBeenCalledOnce()
-    expect(degraded).toHaveBeenCalledWith(expect.stringContaining('invalid pi-ai replay state'))
+  it.each([null, {}, { response: { kind: 'pi-ai', version: 99 } }, { response: {}, blocks: [] }])('degrades malformed replay %j', async replayState => {
+    const previous = structuredClone(assistant())
+    Object.assign(previous.source, { replayState })
+    const warn = vi.fn()
+    const result = await toContext(requestOf({ messages: [previous] }), 'openai-completions', undefined, warn)
+    expect(warn).toHaveBeenCalledOnce()
+    expect(result.messages[0]?.content[1]).toMatchObject({ text: 'checking' })
   })
 
   it.each(['text', 'images'] as const)('rejects unsupported history and deferred tools before I/O on the %s path', async mode => {
@@ -294,7 +123,7 @@ describe('current history roles and durable replay', () => {
       requestOf({ tools: [{ name: 'lookup', description: '', parameters: {}, deferLoading: true }] }),
     ]) {
       const access = images()
-      await expect(Promise.resolve().then(() => mode === 'text' ? toPiContext(options) : toPiContext(options, access))).rejects.toMatchObject({ code: 'UNSUPPORTED_CONTENT' })
+      await expect(Promise.resolve().then(() => mode === 'text' ? convert(options) : convert(options, access))).rejects.toMatchObject({ code: 'UNSUPPORTED_CONTENT' })
       expect(access.attachments.readImageRequest).not.toHaveBeenCalled()
     }
   })
@@ -308,37 +137,19 @@ describe('request-local image budgets and durable offloading', () => {
       variantId: ImageVariantId('sha256:' + 'b'.repeat(64)), attachment, data: Uint8Array.of(1, 2, 3), bytes: 3,
       mediaType: attachment.mediaType, width: 2048, height: 2048, depth: 'uchar' as const, space: 'srgb' as const, hasAlpha: true,
     }))
-    return { read, access: { attachments: { readImageRequest: read } as unknown as AttachmentStore, resolveImageAccess: () => undefined } satisfies PiImageRequestContext }
+    return { read, access: { attachments: { readImageRequest: read } as unknown as AttachmentStore, resolveImageAccess: () => undefined } satisfies ImageRequestContext }
   }
 
-  it('invalidates measured usage when a retained prefix image is offloaded', async () => {
-    const { read, access } = fixture(), image = ref()
-    const first = requestOf({ messages: [user([{ type: 'image', attachment: image }])] })
-    const context = await toPiContext(first, access)
-    const reply: AssistantMessage = {
-      role: 'assistant', api: 'openai-completions', provider: 'opencode-go', model: first.model,
-      content: [{ type: 'text', text: 'Image answer' }], stopReason: 'stop', timestamp: 0,
-      usage: { input: 50_000, output: 1, cacheRead: 0, cacheWrite: 0, totalTokens: 50_001,
-        cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
-    }
-    const previous = createAssistantMessage({ content: [{ type: 'text', text: 'Image answer' }],
-      source: { provider: first.provider, model: first.model,
-        replayState: toPiReplayState(reply, first.model, first.provider, piContextUsageKey(context, first.provider, first.model)) },
-    })
-    const continued = await toPiContext({ ...first, messages: [...first.messages, previous] }, access)
-    expect(estimateContextTokens(continued).usageTokens).toBe(50_001)
-    const offloaded = await toPiContext({ ...first,
-      messages: [user([{ type: 'image', attachment: image, offloaded: true }]), previous],
-    }, access)
-    expect(estimateContextTokens(offloaded).lastUsageIndex).toBeNull()
-    expect(offloaded.messages[1]).toMatchObject({ api: reply.api, content: reply.content })
-    expect(read).toHaveBeenCalledTimes(2)
+  it('invalidates the context measurement when an image is offloaded', () => {
+    const image = ref()
+    const key = (offloaded: boolean) => contextBudget(requestOf({ messages: [user([{ type: 'image', attachment: image, offloaded }])] })).key
+    expect(key(true)).not.toBe(key(false))
   })
 
   it('prepares a repeated attachment once, preserving every occurrence and the configured normalization target', async () => {
     const { read, access } = fixture(), image = ref()
     const options = requestOf({ messages: [user([{ type: 'text', text: 'images' }, { type: 'image', attachment: image }, { type: 'image', attachment: image }])] })
-    const result = await toPiContext(options, { ...access, requestImagePolicy: { maxPixels: 1024 * 1024, maxBytes: 1024 } })
+    const result = await convert(options, { ...access, requestImagePolicy: { maxPixels: 1024 * 1024, maxBytes: 1024 } })
     expect(read).toHaveBeenCalledExactlyOnceWith(image, {
       width: 1024,
       height: 1024,
@@ -348,21 +159,21 @@ describe('request-local image budgets and durable offloading', () => {
       imageTargetBytes: 1024,
     }, expect.any(AbortSignal))
     const content = result.messages[0]!.content as any[]
-    expect(content.filter(block => block.type === 'image')).toEqual([{ type: 'image', data: 'AQID', mimeType: 'image/png' }, { type: 'image', data: 'AQID', mimeType: 'image/png' }])
+    expect(content.filter(block => block.type === 'media').map(block => block.media.source.data)).toEqual(['AQID', 'AQID'])
     expect(JSON.stringify(content)).toContain(image.attachmentId)
   })
 
   it('converts images in an independent tool result and retains its call identity', async () => {
     const { read, access } = fixture(), image = ref()
-    const context = await toPiContext(requestOf({ messages: [createToolResultMessage({ callId: ToolCallId('image-tool'), content: [{ type: 'image', attachment: image }], isError: false })] }), access)
+    const context = await convert(requestOf({ messages: [createToolResultMessage({ callId: ToolCallId('image-tool'), content: [{ type: 'image', attachment: image }], isError: false })] }), access)
     expect(read).toHaveBeenCalledOnce()
-    expect(context.messages[0]).toMatchObject({ role: 'toolResult', toolCallId: 'image-tool', content: [{ type: 'text', text: expect.any(String) }, { type: 'image', data: 'AQID' }] })
+    expect(context.messages[0]).toMatchObject({ role: 'tool', content: [{ id: 'image-tool', result: { type: 'content', value: [{ type: 'text' }, { type: 'file', uri: 'data:image/png;base64,AQID' }] } }] })
   })
 
   it('requests count offloading before reading attachments and never edits the original history', async () => {
     const { read, access } = fixture(), image = ref()
     const options = requestOf({ messages: [user([{ type: 'image', attachment: image }, { type: 'image', attachment: image }])] })
-    await expect(toPiContext(options, { ...access, maxImages: 1 })).rejects.toMatchObject({ code: 'IMAGE_OFFLOAD_REQUIRED', failure: { offloadImages: 1 } })
+    await expect(convert(options, { ...access, maxImages: 1 })).rejects.toMatchObject({ code: 'IMAGE_OFFLOAD_REQUIRED', failure: { offloadImages: 1 } })
     expect(read).not.toHaveBeenCalled()
     expect(options.messages[0]!.content.every(block => !('offloaded' in block))).toBe(true)
   })
@@ -370,26 +181,26 @@ describe('request-local image budgets and durable offloading', () => {
   it('keeps encoded bytes exactly at the cap and requests the oldest occurrence when the cap is exceeded', async () => {
     const { read, access } = fixture(), image = ref()
     const options = requestOf({ messages: [user([{ type: 'image', attachment: image }, { type: 'image', attachment: image }])] })
-    await expect(toPiContext(options, { ...access, maxRequestImageBytes: 8 })).resolves.toBeDefined()
+    await expect(convert(options, { ...access, maxRequestImageBytes: 8 })).resolves.toBeDefined()
     expect(read).toHaveBeenCalledTimes(1)
-    await expect(toPiContext(options, { ...access, maxRequestImageBytes: 7 })).rejects.toMatchObject({ code: 'IMAGE_OFFLOAD_REQUIRED', failure: { offloadImages: 1 } })
+    await expect(convert(options, { ...access, maxRequestImageBytes: 7 })).rejects.toMatchObject({ code: 'IMAGE_OFFLOAD_REQUIRED', failure: { offloadImages: 1 } })
   })
 
   it('projects durable offloaded occurrences to text and reads only retained attachments', async () => {
     const { read, access } = fixture(), old = ref(), recent = ref(2)
-    const context = await toPiContext(requestOf({ messages: [user([{ type: 'image', attachment: old, offloaded: true }, { type: 'image', attachment: recent }])] }), { ...access, maxImages: 1 })
+    const context = await convert(requestOf({ messages: [user([{ type: 'image', attachment: old, offloaded: true }, { type: 'image', attachment: recent }])] }), { ...access, maxImages: 1 })
     expect(read).toHaveBeenCalledExactlyOnceWith(recent, expect.any(Object), expect.any(AbortSignal))
     expect(JSON.stringify(context.messages)).toContain(old.attachmentId)
-    expect((context.messages[0]!.content as any[]).filter(block => block.type === 'image')).toHaveLength(1)
+    expect((context.messages[0]!.content as any[]).filter(block => block.type === 'media')).toHaveLength(1)
   })
 
   it('does not read offloaded images and rejects retained images without attachment access', async () => {
     const { read, access } = fixture(), image = ref()
     const options = requestOf({ messages: [user([{ type: 'image', attachment: image, offloaded: true }])] })
-    const context = await toPiContext(options, access)
+    const context = await convert(options, access)
     expect(read).not.toHaveBeenCalled()
-    expect(typeof context.messages[0]!.content).toBe('string')
-    expect(() => toPiContext(requestOf({ messages: [user([{ type: 'image', attachment: image }])] }))).toThrow(/attachment service/)
+    expect(context.messages[0]!.content).toMatchObject([{ type: 'text' }])
+    await expect(convert(requestOf({ messages: [user([{ type: 'image', attachment: image }])] }))).rejects.toThrow(/attachment access/)
   })
 
   it('bounds concurrent image preparation inside one request and observes cancellation', async () => {
@@ -398,7 +209,7 @@ describe('request-local image budgets and durable offloading', () => {
     let active = 0, peak = 0
     read.mockImplementation(async image => { active++; peak = Math.max(peak, active); await gate.promise; active--; return normal(image) })
     const options = requestOf({ messages: [user(Array.from({ length: 9 }, (_, index) => ({ type: 'image', attachment: ref(index + 1) })))] })
-    const pending = toPiContext(options, access)
+    const pending = convert(options, access)
     await vi.waitFor(() => { expect(read).toHaveBeenCalledTimes(4) })
     gate.resolve()
     await pending
@@ -406,7 +217,7 @@ describe('request-local image budgets and durable offloading', () => {
     expect(read).toHaveBeenCalledTimes(9)
     const started = Promise.withResolvers<void>(), controller = new AbortController()
     read.mockImplementationOnce(async () => { started.resolve(); return new Promise(() => {}) })
-    const cancelled = toPiContext({ ...requestOf({ messages: [user([{ type: 'image', attachment: ref() }])] }), signal: controller.signal }, access)
+    const cancelled = convert({ ...requestOf({ messages: [user([{ type: 'image', attachment: ref() }])] }), signal: controller.signal }, access)
     const outcome = cancelled.catch(error => error)
     await started.promise
     controller.abort(new Error('cancel image read'))

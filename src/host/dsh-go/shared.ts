@@ -30,7 +30,6 @@ export interface ActionRef { id: string; args: Record<string, unknown> }
 export interface ListRow { title: string; subtitle?: string; trailing?: string; action?: ActionRef }
 export interface SelectOption { label: string; value: string; description?: string }
 
-export type ModelSourceFilter = 'all' | 'go' | 'free'
 
 export interface AccountRow {
   id: string
@@ -127,8 +126,6 @@ export interface ConsoleData {
   modelOptions: SelectOption[]
   modelSelected: string[]
   modelPageLabel: string
-  modelSource: ModelSourceFilter
-  modelSourceOptions: SelectOption[]
   models: ListRow[]
   modelQuery: string
   modelsNote: string
@@ -258,8 +255,7 @@ export const COPY = {
     poolStatusNeedsSelection: '请至少勾选一个参与账号',
     poolStatusPending: '正在等待宿主确认账号凭据',
     fallbackNotice: (from: string, to: string) => `已从「${from}」自动回退到「${to}」`,
-    modelSource: '渠道', modelSourceAll: '全部', modelSourceGo: 'Go', modelSourceFree: 'Free',
-    modelFree: 'Free', modelDeprecated: '已弃用', modelMultiplier: (value: string) => `×${value}`,
+    modelFree: '免费', modelDeprecated: '已弃用', modelMultiplier: (value: string) => `×${value}`,
     modelEstimate: (calls: number) => `约 ${calls} 次/月`,
     modelNoKey: '未配置 Key',
     usageTab: '用量', usageTitle: '用量历史', usageRange: '时间范围',
@@ -389,7 +385,6 @@ export const COPY = {
     poolStatusNeedsSelection: 'Select at least one participating account',
     poolStatusPending: 'Waiting for the host to verify account credentials',
     fallbackNotice: (from: string, to: string) => `Automatically fell back from “${from}” to “${to}”`,
-    modelSource: 'Source', modelSourceAll: 'All', modelSourceGo: 'Go', modelSourceFree: 'Free',
     modelFree: 'Free', modelDeprecated: 'deprecated', modelMultiplier: (value: string) => `×${value}`,
     modelEstimate: (calls: number) => `~${calls} calls/mo`,
     modelNoKey: 'No key',
