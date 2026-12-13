@@ -15,6 +15,10 @@ import {
   DEFAULT_USAGE_PILL_BORDER,
   DEFAULT_SHOW_MODEL_MULTIPLIER,
   DEFAULT_SHOW_SIDEBAR_QUOTA,
+  DEFAULT_SHOW_COMPOSER_USAGE,
+  DEFAULT_SIDEBAR_QUOTA_STYLE,
+  SIDEBAR_QUOTA_STYLES,
+  type SidebarQuotaStyle,
   LEGACY_USAGE_PILL_STYLE,
   type UsagePillStyle,
   DEFAULT_OPENCODE_GO_THEME,
@@ -49,7 +53,8 @@ export type { OpencodeGoSettings, OpencodeGoModelLimit, OpencodeGoModelLimits } 
 
 export const OPENCODE_GO_NS = SETTINGS_NAMESPACE
 
-export const IMMEDIATE_TEXT_FIELDS = ['usageDisplay', 'usagePillStyle', 'usagePillBorder', 'appearanceTheme', 'goPlan', 'showSidebarQuota', 'showModelMultiplier', 'freeEnabled'] as const
+export const IMMEDIATE_TEXT_FIELDS = ['usageDisplay', 'usagePillStyle', 'usagePillBorder', 'appearanceTheme', 'goPlan',
+  'showSidebarQuota', 'showComposerUsage', 'sidebarQuotaStyle', 'showModelMultiplier', 'freeEnabled'] as const
 
 export type ImmediateTextField = typeof IMMEDIATE_TEXT_FIELDS[number]
 
@@ -131,6 +136,11 @@ function formatField(field: TextField, value: unknown): string {
   if (field === 'appearanceTheme') return typeof value === 'string' ? value : DEFAULT_OPENCODE_GO_THEME
   if (field === 'goPlan') return resolveGoPlan(value)
   if (field === 'showSidebarQuota') return String(typeof value === 'boolean' ? value : DEFAULT_SHOW_SIDEBAR_QUOTA)
+  if (field === 'showComposerUsage') return String(typeof value === 'boolean' ? value : DEFAULT_SHOW_COMPOSER_USAGE)
+  if (field === 'sidebarQuotaStyle') {
+    return typeof value === 'string' && (SIDEBAR_QUOTA_STYLES as readonly string[]).includes(value)
+      ? value : DEFAULT_SIDEBAR_QUOTA_STYLE
+  }
   if (field === 'freeEnabled') return String(value === true)
   return typeof value === 'string' || typeof value === 'number' ? String(value) : ''
 }
@@ -141,7 +151,12 @@ function parseField(field: TextField, text: string, retryInitialDelayMs = DEFAUL
   if (field === 'usagePillBorder') return text === 'true' || text === 'false' ? { kind: 'set', value: text === 'true' } : undefined
   if (field === 'appearanceTheme') return OPENCODE_GO_THEMES.some(theme => theme === text) ? { kind: 'set', value: text as OpencodeGoTheme } : undefined
   if (field === 'goPlan') return isGoPlan(text) ? { kind: 'set', value: text } : undefined
-  if (field === 'showSidebarQuota' || field === 'showModelMultiplier' || field === 'freeEnabled') return text === 'true' || text === 'false' ? { kind: 'set', value: text === 'true' } : undefined
+  if (field === 'sidebarQuotaStyle') {
+    return SIDEBAR_QUOTA_STYLES.some(style => style === text) ? { kind: 'set', value: text as SidebarQuotaStyle } : undefined
+  }
+  if (field === 'showSidebarQuota' || field === 'showComposerUsage' || field === 'showModelMultiplier' || field === 'freeEnabled') {
+    return text === 'true' || text === 'false' ? { kind: 'set', value: text === 'true' } : undefined
+  }
   if (field === 'retryMode') return RETRY_MODES.some(mode => mode === text) ? { kind: 'set', value: text as RetryMode } : undefined
   const trimmed = text.trim()
   if (field === 'proxyURL') {
@@ -274,6 +289,8 @@ export interface OpencodeGoSectionState extends FormShell {
   writeFailed?: ImmediateField
   usageDisplay: FieldState
   showSidebarQuota: FieldState
+  showComposerUsage: FieldState
+  sidebarQuotaStyle: FieldState
   showModelMultiplier: FieldState
   freeEnabled: FieldState
   usagePillStyle: FieldState

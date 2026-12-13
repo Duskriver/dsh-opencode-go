@@ -1,4 +1,5 @@
 import type {} from '@deepseek-ai/dsh-fs'
+import type {} from '@deepseek-ai/dsh-session'
 import type {} from '@deepseek-ai/dsh-settings'
 import type {} from '@deepseek-ai/dsh-typert-registry'
 import type { Context } from '@deepseek-ai/cordis'
@@ -19,6 +20,7 @@ import {
   FREE_DISPLAY_NAME,
   FREE_PROVIDER_ID,
   discoverCatalogModels,
+  catalogGoModel,
   GoModelsService,
   GoCatalogManager,
 } from './host/llm/catalog.ts'
@@ -34,6 +36,7 @@ import { GoUsageService, GoAccountManager, GoAccountsService } from './host/acco
 import { GoAccountHealth } from './host/accounts/health.ts'
 import { routeSubagentSteps } from './host/accounts/subagent-routing.ts'
 import { GoAnalyticsService } from './host/analytics.ts'
+import { GoSessionUsageService, type SessionModelPrice } from './host/session-usage.ts'
 import { installDshGoConsole } from './host/dsh-go/console.ts'
 import { installDshGoUsage } from './host/dsh-go/usage.ts'
 import { resolveActiveGoPlan } from './shared/model-badge.ts'
@@ -237,6 +240,20 @@ export function apply(ctx: Context, raw?: OpencodeGoConfig | LiveConfig): void {
     onRefresh: refreshPickers,
   })
   ctx.plugin(GoAnalyticsService, accountServiceOptions)
+  const priceOf = (modelId: string): SessionModelPrice | undefined => {
+    const snapshot = catalogs.forConfig(current()).peek()
+    const model = snapshot?.models.get(modelId)
+    if (snapshot === undefined || model === undefined) return undefined
+    const entry = catalogGoModel(snapshot, model)
+    return entry.price === undefined ? undefined : {
+      price: entry.price,
+      ...(entry.pricingMultipliers === undefined ? {} : { multipliers: entry.pricingMultipliers }),
+    }
+  }
+  ctx.plugin(GoSessionUsageService, {
+    sessions: () => ctx.get('sessions'),
+    priceOf,
+  })
   const pickerVisibilityOf = (cfg: OpencodeGoConfig): string => JSON.stringify([
     cfg.modelVisibility ?? {}, cfg.modelLimits ?? {}, cfg.baseURL, cfg.freeBaseURL, cfg.proxyURL,
     cfg.showModelMultiplier !== false, resolveActiveGoPlan(cfg),

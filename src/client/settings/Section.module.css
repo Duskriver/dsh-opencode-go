@@ -1205,3 +1205,35 @@
 .modelSync[data-state='failed'] { color: var(--go-warning); }
 .modelSync[data-state='loading'] .modelSyncDot { background: var(--go-accent); opacity: 1; }
 .modelTab:focus-visible { outline: var(--go-focus-width) solid var(--go-accent); outline-offset: 2px; }
+
+.quotaStyleGrid { display: grid; grid-template-columns: repeat(auto-fit, minmax(156px, 1fr)); gap: 10px; margin-top: 10px; }
+.quotaStylePreview { display: flex; flex-direction: column; gap: 6px; min-height: 102px; padding: 8px; border: 1px solid var(--go-border-subtle);
+  border-radius: var(--go-radius-small); background: var(--go-surface); font-size: 9px; line-height: 1.3; color: var(--go-text); }
+.quotaStylePreviewHead { display: flex; align-items: center; justify-content: space-between; gap: 6px; font-size: 9px; font-weight: 600; }
+.quotaStylePreviewTag { padding: 1px 4px; border-radius: 3px; background: var(--go-accent-soft); color: var(--go-accent); font-size: 8px; font-weight: 500; }
+.quotaStyleTabs { display: flex; gap: 2px; padding: 2px; border-radius: 4px; background: var(--go-surface-2); }
+.quotaStyleTabs span { flex: 1; padding: 2px 4px; border-radius: 3px; color: var(--go-muted); text-align: center; }
+.quotaStyleTabs span[data-active='true'] { background: var(--go-surface); color: var(--go-text); font-weight: 600; }
+.quotaStyleLines { display: flex; flex-direction: column; gap: 4px; }
+.quotaStyleLine { display: grid; grid-template-columns: minmax(0, 1fr) 24px; align-items: center; gap: 4px; }
+.quotaStyleLine > span { height: 4px; border-radius: 99px; overflow: hidden; background: var(--go-track); }
+.quotaStyleLine i { display: block; height: 100%; border-radius: inherit; background: var(--go-accent); }
+.quotaStyleLine b { text-align: right; font-family: var(--go-number-font); font-size: 8px; font-weight: 500; color: var(--go-muted); }
+.quotaStyleForecast { height: 14px; border-radius: 4px; background: color-mix(in srgb, var(--go-success) 14%, var(--go-surface)); }
+.quotaStyleGauge { display: grid; grid-template-columns: 38% minmax(0, 1fr); align-items: center; gap: 7px; }
+.quotaStyleRing { display: grid; place-items: center; aspect-ratio: 1; border-radius: 50%; color: var(--go-text); }
+.quotaStyleRing > span { display: grid; place-items: center; width: 66%; height: 66%; border-radius: 50%; background: var(--go-surface);
+  font-family: var(--go-number-font); font-size: 9px; font-weight: 600; }
+.quotaStyleBottomNav { display: flex; gap: 3px; padding-top: 4px; border-top: 1px solid var(--go-border-subtle); }
+.quotaStyleBottomNav span { flex: 1; height: 9px; border-radius: 3px; background: var(--go-surface-2); }
+.quotaStyleBottomNav span[data-active='true'] { background: var(--go-accent-soft); }
+.quotaStyleQuickNav { display: flex; gap: 3px; align-self: flex-end; padding: 2px; border-radius: 4px; background: var(--go-surface-2); }
+.quotaStyleQuickNav span { width: 9px; height: 9px; border-radius: 2px; }
+.quotaStyleQuickNav span[data-active='true'] { background: var(--go-accent); }
+.quotaStyleCompactRows { display: flex; flex-direction: column; gap: 4px; }
+.quotaStyleCompactRows > span { display: grid; grid-template-columns: 14px minmax(0, 1fr) 22px; align-items: center; gap: 4px; }
+.quotaStyleCompactRows small { color: var(--go-muted); font-size: 8px; }
+.quotaStyleCompactRows > span > span { height: 4px; border-radius: 99px; overflow: hidden; background: var(--go-track); }
+.quotaStyleCompactRows i { display: block; height: 100%; border-radius: inherit; background: var(--go-accent); }
+.quotaStyleCompactRows b { text-align: right; font-family: var(--go-number-font); font-size: 8px; font-weight: 500; color: var(--go-muted); }
+.quotaStyleTag { color: var(--go-muted); font-size: var(--go-fs-2xs); line-height: 1.4; }

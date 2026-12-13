@@ -1,6 +1,6 @@
 import css from './UsagePill.module.css'
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
-import type { RefObject } from 'react'
+import type { KeyboardEvent, RefObject } from 'react'
 import { createPortal } from 'react-dom'
 import type { SnapshotStore } from '@deepseek-ai/dsh-client-store'
 import {
@@ -8,13 +8,18 @@ import {
   accountRefOf,
   DEFAULT_OPENCODE_GO_THEME,
   DEFAULT_SHOW_SIDEBAR_QUOTA,
+  resolveSidebarQuotaStyle,
   USAGE_WINDOWS,
+  type AnalyticsRange,
+  type AnalyticsReport,
   type GoAccount,
   type GoSessionAccount,
   type GoUsage,
   type OpencodeGoTheme,
+  type SidebarQuotaStyle,
 } from '../../shared/contracts.ts'
-import { AnalyticsDialog } from './AnalyticsDialog.tsx'
+import { useAccountHistory, utcToday } from './use-account-history.ts'
+import { AnalyticsDialog, dayText, historyMoney, historyNumber, useAnalyticsReady } from './AnalyticsDialog.tsx'
 import { formatDateTime, themeStyle, useGoThemeTokens, type GoThemeTokens } from '../presentation.ts'
 import {
   fitsFloatingChrome,
@@ -34,17 +39,19 @@ import {
   ChartIcon,
   ChevronDown,
   ChevronRight,
+  formatTranslated,
   RefreshIcon,
+  resetCountdown,
   ReturnIcon,
   Tick,
   usageLevel,
   useCredentialRevision,
   useQuotaPolling,
   useSettingsSnapshot,
+  useSidebarCredentials,
   windowTone,
   worstTone,
   type QuotaSurfaceSharedProps,
-  type SidebarCredentialReader,
 } from './usage-shared.tsx'
 
 export type SidebarQuotaProps = QuotaSurfaceSharedProps & {
@@ -59,65 +66,6 @@ type SidebarVariant = 'sidebar' | 'sidebar-icon'
 
 const noConversation = () => undefined
 const noSubscription = () => () => {}
-
-type SidebarCredentialState =
-  | { status: 'idle' | 'loading' | 'unconfigured' | 'failed' }
-  | { status: 'ready'; configured: readonly string[] }
-
-const credentialRefreshTimeoutMs = 15_000
-const credentialTimedOut = Symbol('sidebar-credential-timeout')
-
-function candidateRefsOf(accounts: readonly GoAccount[]): string[] {
-  return [...new Set(accounts.map(account => account.apiKeyEnv))]
-}
-
-function useSidebarCredentials(
-  active: boolean,
-  accounts: readonly GoAccount[],
-  credentialRevision: number,
-  describe: SidebarCredentialReader | undefined,
-  retryToken: number,
-): SidebarCredentialState {
-  const refsKey = candidateRefsOf(accounts).sort().join('\n')
-  const [state, setState] = useState<SidebarCredentialState>({ status: 'idle' })
-  const generation = useRef(0)
-  useEffect(() => {
-    const generationId = ++generation.current
-    const refs = refsKey.length === 0 ? [] : refsKey.split('\n')
-    if (!active) {
-      setState({ status: 'idle' })
-      return
-    }
-    if (refs.length === 0) {
-      setState({ status: 'unconfigured' })
-      return
-    }
-    if (describe === undefined) {
-      setState({ status: 'ready', configured: refs })
-      return
-    }
-    setState({ status: 'loading' })
-    let timer: ReturnType<typeof setTimeout> | undefined
-    const timeout = new Promise<never>((_, reject) => {
-      timer = setTimeout(() => { reject(credentialTimedOut) }, credentialRefreshTimeoutMs)
-    })
-    Promise.race([describe(refs), timeout]).then(
-      value => {
-        if (generation.current !== generationId) return
-        const configured = refs.filter(ref => value[ref]?.configured === true)
-        setState(configured.length > 0 ? { status: 'ready', configured } : { status: 'unconfigured' })
-      },
-      () => {
-        if (generation.current === generationId) setState({ status: 'failed' })
-      },
-    ).finally(() => { if (timer !== undefined) clearTimeout(timer) })
-    return () => {
-      if (generation.current === generationId) generation.current++
-      if (timer !== undefined) clearTimeout(timer)
-    }
-  }, [active, refsKey, credentialRevision, describe, retryToken])
-  return state
-}
 
 function usePlacementFocusHandoff(
   focusToken: number,
@@ -147,6 +95,303 @@ function dragSurfaceProps(chrome: SidebarPlacementChrome | undefined, t: QuotaSu
     tabIndex: 0,
     title: t('sidebarQuotaDragHandle'),
   }
+}
+
+type SidebarPage = 'quota' | 'trend'
+type TrendMetric = 'tokens' | 'requests' | 'costMicroCents'
+
+const QUOTA_FORECAST_STORAGE_KEY = 'dsh-opencode-go:quota-period:v2'
+
+interface ForecastBaseline {
+  account: string
+  reset: string
+  start?: string
+}
+
+interface MonthlyForecast {
+  percent: number
+  resetsAt: string
+  projected?: number
+  pace?: number
+  daysToLimit?: number
+}
+
+function readForecastBaselines(): Record<string, ForecastBaseline> {
+  try {
+    if (typeof localStorage === 'undefined') return {}
+    const parsed = JSON.parse(localStorage.getItem(QUOTA_FORECAST_STORAGE_KEY) ?? '{}') as unknown
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {}
+    const result: Record<string, ForecastBaseline> = Object.create(null)
+    for (const [key, value] of Object.entries(parsed as Record<string, unknown>)) {
+      if (!value || typeof value !== 'object' || Array.isArray(value)) continue
+      const row = value as Record<string, unknown>
+      if (typeof row.reset !== 'string' || !Number.isFinite(Date.parse(row.reset))) continue
+      if (row.start !== undefined && (typeof row.start !== 'string' || !Number.isFinite(Date.parse(row.start)))) continue
+      if (typeof row.account !== 'string') continue
+      result[key] = { account: row.account, reset: row.reset, ...(row.start === undefined ? {} : { start: row.start }) }
+    }
+    return result
+  } catch { return {} }
+}
+
+const forecastSources = new Map<string, string>()
+
+export function forgetQuotaPeriod(ref: string): void {
+  const saved = readForecastBaselines()
+  forecastSources.delete(ref)
+  if (!Object.hasOwn(saved, ref)) return
+  delete saved[ref]
+  try { localStorage.setItem(QUOTA_FORECAST_STORAGE_KEY, JSON.stringify(saved)) } catch {}
+}
+
+const dayMs = 86_400_000
+
+export function nextPeriod(previous: ForecastBaseline | undefined, account: string, reset: string, now: number): ForecastBaseline {
+  const end = Date.parse(reset)
+  if (!previous || previous.account !== account) return { account, reset }
+  const start = Date.parse(previous.reset)
+  if (end === start) return previous
+  // A new reset date before the old boundary is a correction, not a renewal.
+  const days = (end - start) / dayMs
+  return start <= now && now < end && days >= 27 && days <= 32
+    ? { account, reset, start: previous.reset } : { account, reset }
+}
+
+function useMonthlyForecast(usage: GoUsage | undefined, ref: string, account: string): MonthlyForecast | undefined {
+  const [baseline, setBaseline] = useState<ForecastBaseline>()
+  const reset = usage?.monthly.resetsAt
+  const source = usage?.source
+  useEffect(() => {
+    if (!reset || !Number.isFinite(Date.parse(reset))) return
+    const saved = readForecastBaselines()
+    // source is an opaque, per-host UUID. Never persist keys or proxy URLs.
+    const known = forecastSources.get(ref)
+    const previous = known && known !== source ? undefined : saved[ref]
+    if (source) forecastSources.set(ref, source)
+    const next = nextPeriod(previous, account, reset, Date.now())
+    setBaseline(next)
+    if (saved[ref] !== next) {
+      saved[ref] = next
+      try { localStorage.setItem(QUOTA_FORECAST_STORAGE_KEY, JSON.stringify(saved)) } catch {}
+    }
+  }, [account, ref, reset, source])
+  if (usage === undefined) return undefined
+  const monthly = usage.monthly
+  const end = Date.parse(monthly.resetsAt)
+  const start = baseline?.account === account && Date.parse(baseline.reset) === end && baseline.start
+    ? Date.parse(baseline.start) : NaN
+  const now = Date.now()
+  const elapsed = now - start
+  const total = end - start
+  if (!Number.isFinite(elapsed) || !Number.isFinite(total) || total < 27 * dayMs || total > 32 * dayMs || elapsed < dayMs
+    || now >= end || monthly.percent <= 0) {
+    return { percent: monthly.percent, resetsAt: monthly.resetsAt }
+  }
+  const elapsedDays = elapsed / dayMs
+  const totalDays = total / dayMs
+  const pace = monthly.percent / elapsedDays
+  const projected = pace * totalDays
+  const daysToLimit = projected > 100 ? Math.max(0, (100 - monthly.percent) / pace) : undefined
+  return {
+    percent: monthly.percent,
+    resetsAt: monthly.resetsAt,
+    projected,
+    pace,
+    ...(daysToLimit === undefined ? {} : { daysToLimit }),
+  }
+}
+
+function QuotaIcon() {
+  return <svg className={css.icon} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5"
+    strokeLinecap="round" aria-hidden="true"><path d="M3 13V8m5 5V3m5 10V6" /></svg>
+}
+
+function TrendIcon() {
+  return <svg className={css.icon} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5"
+    strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M2.5 12.5 6 8l3 2.5L13.5 4" /><path d="M10.5 4h3v3" /></svg>
+}
+
+function ForecastIcon() {
+  return <svg className={css.icon} viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.6"
+    strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M3 15.5 7.5 12l3 2 6-7" /><circle cx="7.5" cy="12" r="1.4" fill="currentColor" stroke="none" /></svg>
+}
+
+function moveSidebarTab(event: KeyboardEvent<HTMLSpanElement>): void {
+  if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return
+  const tabs = event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="tab"]')
+  const index = event.key === 'Home' ? 0 : event.key === 'End' ? 1 : tabs[0]?.getAttribute('aria-selected') === 'true' ? 1 : 0
+  event.preventDefault()
+  event.stopPropagation()
+  tabs[index]?.focus()
+  tabs[index]?.click()
+}
+
+function SidebarPageTabs({ page, onChange, t, bottom = false }: {
+  page: SidebarPage
+  onChange: (page: SidebarPage) => void
+  t: QuotaSurfaceSharedProps['t']
+  bottom?: boolean
+}) {
+  return <span className={bottom ? css.sidebarBottomNav : css.sidebarTabs} role="tablist" onKeyDown={moveSidebarTab}
+    aria-label={t('sidebarQuotaQuickNav')}>
+    <button type="button" role="tab" aria-selected={page === 'quota'} tabIndex={page === 'quota' ? 0 : -1}
+      onClick={() => { onChange('quota') }}>
+      <QuotaIcon /><span>{t('sidebarQuotaTabQuota')}</span>
+    </button>
+    <button type="button" role="tab" aria-selected={page === 'trend'} tabIndex={page === 'trend' ? 0 : -1}
+      onClick={() => { onChange('trend') }}>
+      <TrendIcon /><span>{t('sidebarQuotaTabTrend')}</span>
+    </button>
+  </span>
+}
+
+function SidebarQuickTabs({ page, onChange, t }: {
+  page: SidebarPage
+  onChange: (page: SidebarPage) => void
+  t: QuotaSurfaceSharedProps['t']
+}) {
+  return <span className={css.sidebarQuickTabs} role="tablist" onKeyDown={moveSidebarTab} aria-label={t('sidebarQuotaQuickNav')}>
+    <button type="button" role="tab" aria-selected={page === 'quota'} tabIndex={page === 'quota' ? 0 : -1}
+      aria-label={t('sidebarQuotaTabQuota')} title={t('sidebarQuotaTabQuota')} onClick={() => { onChange('quota') }}>
+      <QuotaIcon />
+    </button>
+    <button type="button" role="tab" aria-selected={page === 'trend'} tabIndex={page === 'trend' ? 0 : -1}
+      aria-label={t('sidebarQuotaTabTrend')} title={t('sidebarQuotaTabTrend')} onClick={() => { onChange('trend') }}>
+      <TrendIcon />
+    </button>
+  </span>
+}
+
+function ForecastPanel({ forecast, t, compact = false }: {
+  forecast: MonthlyForecast | undefined
+  t: QuotaSurfaceSharedProps['t']
+  compact?: boolean
+}) {
+  if (forecast === undefined) return null
+  const reset = resetCountdown(forecast.resetsAt, t, true)
+  const reached = forecast.percent >= 100
+  const risk = reached || forecast.daysToLimit !== undefined
+  return <span className={[css.sidebarForecast, compact ? css.sidebarForecastCompact : undefined].filter(Boolean).join(' ')}
+    data-risk={risk ? '' : undefined}>
+    <span className={css.sidebarForecastIcon}><ForecastIcon /></span>
+    <span className={css.sidebarForecastCopy}>
+      <span className={css.sidebarForecastTitle}>{t('sidebarQuotaForecastTitle')}</span>
+      {reached ? <><strong>{t('usageLimited')}</strong><small>{reset}</small></> : forecast.projected === undefined
+        ? <>
+          <strong>{t('sidebarQuotaForecastPending')}</strong>
+          <small>{formatTranslated(t, 'sidebarQuotaForecastPendingHint', {
+            percent: forecast.percent, reset,
+          })}</small>
+        </>
+        : <>
+          <strong>{Math.round(forecast.projected)}%</strong>
+          <small>{risk
+            ? formatTranslated(t, 'sidebarQuotaForecastHit', { days: Math.max(1, Math.ceil(forecast.daysToLimit!)) })
+            : formatTranslated(t, 'sidebarQuotaForecastWithin', {
+              pace: (forecast.pace ?? 0).toFixed(1), total: Math.round(forecast.projected),
+            })}</small>
+        </>}
+    </span>
+  </span>
+}
+
+function sidebarTrendValues(report: AnalyticsReport, metric: TrendMetric): bigint[] {
+  return report.byDay.map(day => metric === 'costMicroCents' ? BigInt(day.costMicroCents)
+    : metric === 'tokens' ? BigInt(day.tokens) : BigInt(day.requests))
+}
+
+function trendRatio(value: bigint, maximum: bigint): number {
+  if (maximum <= 0n) return 0
+  return Number(value * 10_000n / maximum) / 100
+}
+
+function trendText(value: bigint, metric: TrendMetric, locale?: string): string {
+  return metric === 'costMicroCents' ? historyMoney(String(value), locale) : historyNumber(String(value), locale, true)
+}
+
+function SidebarTrendChart({ report, metric, style, locale }: {
+  report: AnalyticsReport
+  metric: TrendMetric
+  style: SidebarQuotaStyle
+  locale?: string
+}) {
+  const values = sidebarTrendValues(report, metric)
+  const maximum = values.reduce((max, value) => value > max ? value : max, 0n)
+  if (style === 'segmented') {
+    return <span className={css.sidebarTrendBars} role="img" aria-label={trendText(values.at(-1) ?? 0n, metric, locale)}>
+      {values.map((value, index) => <span key={index} title={`${dayText(report.byDay[index]!.day, locale)} · ${trendText(value, metric, locale)}`}>
+        <i style={{ height: `${Math.max(value === 0n ? 0 : 2, trendRatio(value, maximum))}%` }} />
+      </span>)}
+    </span>
+  }
+  const points = values.map((value, index) => {
+    const x = values.length <= 1 ? 50 : 2 + index * 96 / (values.length - 1)
+    const y = 38 - trendRatio(value, maximum) * 34 / 100
+    return [x, y] as const
+  })
+  const line = points.map(([x, y], index) => `${index === 0 ? 'M' : 'L'}${x.toFixed(2)} ${y.toFixed(2)}`).join(' ')
+  return <span className={css.sidebarTrendPlot} role="img" aria-label={trendText(values.at(-1) ?? 0n, metric, locale)}>
+    <svg viewBox="0 0 100 40" preserveAspectRatio="none" aria-hidden="true">
+      <path className={css.sidebarTrendGrid} d="M0 38.5H100" />
+      {style === 'gauge' ? <path className={css.sidebarTrendArea} d={`${line} L98 38 L2 38 Z`} /> : null}
+      <path className={css.sidebarTrendLine} d={line} />
+      {points.length > 0 ? <circle className={css.sidebarTrendDot} cx={points.at(-1)![0]} cy={points.at(-1)![1]} r="1.7" /> : null}
+    </svg>
+  </span>
+}
+
+function SidebarTrend({ report, failure, loading, range, metric, onRange, onMetric, onRetry, style, t, locale }: {
+  report: AnalyticsReport | null
+  failure: unknown
+  loading: boolean
+  range: AnalyticsRange
+  metric: TrendMetric
+  onRange: (range: AnalyticsRange) => void
+  onMetric: (metric: TrendMetric) => void
+  onRetry: () => void
+  style: SidebarQuotaStyle
+  t: QuotaSurfaceSharedProps['t']
+  locale?: string
+}) {
+  const values = report ? sidebarTrendValues(report, metric) : []
+  const today = report?.byDay.find(row => row.day === utcToday())
+  const last = today ? BigInt(today[metric]) : undefined
+  const average = values.length === 0 ? 0n : values.reduce((sum, value) => sum + value, 0n) / BigInt(values.length)
+  return <span className={css.sidebarTrend}>
+    <span className={css.sidebarTrendHead}>
+      <strong>{t('sidebarQuotaTabTrend')} <small>{t('sidebarQuotaTrendUtc')}</small></strong>
+      <span className={css.sidebarTrendRanges} role="group" aria-label={t('sidebarQuotaTabTrend')}>
+        <button type="button" aria-pressed={range === '7d'} onClick={() => { onRange('7d') }}>{t('sidebarQuotaTrendRange7d')}</button>
+        <button type="button" aria-pressed={range === '30d'} onClick={() => { onRange('30d') }}>{t('sidebarQuotaTrendRange30d')}</button>
+      </span>
+    </span>
+    <span className={css.sidebarTrendMetrics} role="group" aria-label={t('sidebarQuotaTabTrend')}>
+      {(['tokens', 'requests', 'costMicroCents'] as const).map(value => <button key={value} type="button"
+        aria-pressed={metric === value} onClick={() => { onMetric(value) }}>
+        <span>{t(value === 'tokens' ? 'sidebarQuotaTrendMetricTokens'
+          : value === 'requests' ? 'sidebarQuotaTrendMetricRequests' : 'sidebarQuotaTrendMetricSpend')}</span>
+        <strong>{today ? trendText(BigInt(today[value]), value, locale) : '—'}</strong>
+      </button>)}
+    </span>
+    {failure ? <span className={css.sidebarTrendState} role="alert">
+      <span>{t('sidebarQuotaTrendUnavailable')}</span>
+      <button type="button" onClick={onRetry}>{t('sidebarQuotaTrendRetry')}</button>
+    </span> : loading && !report ? <span className={css.sidebarTrendState} role="status">{t('sidebarQuotaTrendLoading')}</span>
+      : report && values.every(value => value === 0n)
+        ? <span className={css.sidebarTrendState}>{t('sidebarQuotaTrendEmpty')}</span>
+        : report ? <>
+          <SidebarTrendChart report={report} metric={metric} style={style} locale={locale} />
+          <span className={css.sidebarTrendAxis}>
+            <span>{dayText(report.byDay[0]!.day, locale)}</span>
+            <span>{report.byDay.length > 2 ? dayText(report.byDay[Math.floor(report.byDay.length / 2)]!.day, locale) : ''}</span>
+            <span>{dayText(report.byDay.at(-1)!.day, locale)}</span>
+          </span>
+          <span className={css.sidebarTrendFoot}>
+            <span>{t('sidebarQuotaTrendToday')} {last === undefined ? '—' : trendText(last, metric, locale)}</span>
+            <span>{t('sidebarQuotaTrendAverage')} {trendText(average, metric, locale)}</span>
+          </span>
+        </> : <span className={css.sidebarTrendState}>{t('sidebarQuotaTrendUnavailable')}</span>}
+  </span>
 }
 
 function SidebarSetup({
@@ -368,11 +613,12 @@ function SidebarAccountPicker({ accounts, activeRef, callingRef, accountName, t,
 }
 
 function SidebarQuotaCard({
-  readUsage, readAnalytics, t, getLocale, accounts, activeRef, callingRef, analyticsOpen, onAnalyticsOpenChange,
-  onViewAccount, variant, appearanceTheme, placementChrome, iconRef, rootRef,
+  readUsage, readAnalytics, analyticsReady, t, getLocale, accounts, activeRef, callingRef, analyticsOpen, onAnalyticsOpenChange,
+  onViewAccount, variant, appearanceTheme, quotaStyle, defaultPlan, placementChrome, iconRef, rootRef,
 }: {
   readUsage: (force?: boolean) => Promise<GoUsage>
   readAnalytics?: QuotaSurfaceSharedProps['readAnalytics']
+  analyticsReady?: QuotaSurfaceSharedProps['analyticsReady']
   t: QuotaSurfaceSharedProps['t']
   getLocale?: () => string
   accounts: readonly GoAccount[]
@@ -383,19 +629,68 @@ function SidebarQuotaCard({
   onViewAccount?: (account?: GoAccount) => void
   variant: SidebarVariant
   appearanceTheme: OpencodeGoTheme
+  quotaStyle: SidebarQuotaStyle
+  defaultPlan?: string
   placementChrome?: SidebarPlacementChrome
   iconRef: RefObject<HTMLButtonElement>
   rootRef: RefObject<HTMLSpanElement>
 }) {
   const { current, usage, failure, stale, refreshing, refresh } = useQuotaPolling(readUsage, false)
   const tokens = useGoThemeTokens(appearanceTheme)
+  const locale = getLocale?.()
   const accountName = accounts.find(account => account.apiKeyEnv === activeRef)?.name || t('accountDefault')
   const staleUpdated = stale && !failure && current
-    ? ` · ${t('usageLastUpdated')} ${formatDateTime(current.updatedAt, getLocale?.(), { hour: '2-digit', minute: '2-digit' })}`
+    ? ` · ${t('usageLastUpdated')} ${formatDateTime(current.updatedAt, locale, { hour: '2-digit', minute: '2-digit' })}`
     : ''
   const label = usage
     ? `${t('usageRollingShort')} ${usage.rolling.percent}% · ${t('usageWeekShort')} ${usage.weekly.percent}% · ${t('usage_monthly')} ${usage.monthly.percent}%${failure || stale ? ` · ${t('usageStaleShort')}` : ''}${staleUpdated}${accounts.length > 0 ? ` · ${accountName}` : ''}`
     : `${failure ? t('usageUnavailable') : '…'}${accounts.length > 0 ? ` · ${accountName}` : ''}`
+  const account = accounts.find(item => item.apiKeyEnv === activeRef)
+  const forecast = useMonthlyForecast(stale ? undefined : usage, activeRef,
+    JSON.stringify([activeRef, account?.id, account?.plan ?? defaultPlan]))
+  const [page, setPage] = useState<SidebarPage>('quota')
+  const [range, setRange] = useState<AnalyticsRange>('7d')
+  const [metric, setMetric] = useState<TrendMetric>('tokens')
+  const available = useAnalyticsReady(analyticsReady)
+  const { report, failure: trendError, loading: trendLoading, refresh: refreshTrend } = useAccountHistory(
+    page === 'trend' && variant === 'sidebar' && !placementChrome?.collapsed && available,
+    activeRef, range, readAnalytics,
+  )
+  const refreshAll = (): void => {
+    refresh()
+    if (page === 'trend') refreshTrend()
+  }
+
+  const historyButton = readAnalytics ? <button type="button" className={css.sidebarHistory}
+    aria-label={t('sidebarAnalytics')} aria-haspopup="dialog"
+    onClick={() => { onAnalyticsOpenChange(true) }}>
+    <ChartIcon /><span>{t('analyticsOpen')}</span><ChevronRight />
+  </button> : null
+
+  const status = <>
+    {failure ? <span className={css.sidebarStatus} role="status" title={failure.message}>{t('usageUnavailable')}</span> : null}
+    {!failure && stale && current ? <span className={css.sidebarStatus} data-stale="">{t('usageStaleShort')}</span> : null}
+  </>
+
+  const quotaLine = (key: typeof USAGE_WINDOWS[number], compact = false) => <span className={css.sidebarQuotaLine} key={key}>
+    <span className={css.sidebarQuotaLineHead}>
+      <span className={css.sidebarWindowLabel}>{t(`usage_${key}`)}</span>
+      {!compact && usage ? <small className={css.sidebarResetText}>{resetCountdown(usage[key].resetsAt, t, true)}</small> : null}
+      <strong className={css.sidebarQuotaPercent}>{usage ? `${usage[key].percent}%` : failure ? '—' : '…'}</strong>
+    </span>
+    <progress aria-label={t(`usage_${key}`)} max={100} value={usage ? Math.min(100, Math.max(0, usage[key].percent)) : 0}
+      className={[key === 'rolling' ? css.progressRolling : key === 'weekly' ? css.progressWeekly : css.progressMonthly,
+        usage ? usageLevel(usage[key]) : undefined].filter(Boolean).join(' ')} />
+  </span>
+
+  const compactRow = (key: typeof USAGE_WINDOWS[number]) => <span className={css.sidebarCompactRow} key={key}>
+    <span className={css.sidebarWindowLabel}>{t(`usage_${key}`)}</span>
+    <progress aria-label={t(`usage_${key}`)} max={100} value={usage ? Math.min(100, Math.max(0, usage[key].percent)) : 0}
+      className={[key === 'rolling' ? css.progressRolling : key === 'weekly' ? css.progressWeekly : css.progressMonthly,
+        usage ? usageLevel(usage[key]) : undefined].filter(Boolean).join(' ')} />
+    <b>{usage ? `${usage[key].percent}%` : failure ? '—' : '…'}</b>
+    <small>{usage ? resetCountdown(usage[key].resetsAt, t, true) : ''}</small>
+  </span>
 
   if (variant === 'sidebar' && placementChrome?.floating && placementChrome.collapsed) {
     const monthlyTone = usage ? windowTone(usage.monthly) : 'normal'
@@ -437,6 +732,7 @@ function SidebarQuotaCard({
       ref={iconOpensHistory ? iconRef : undefined}
       className={variant === 'sidebar' ? css.sidebarCard : css.sidebarIcon}
       data-floating={placementChrome?.floating ? '' : undefined}
+      data-quota-style={variant === 'sidebar' ? quotaStyle : undefined}
       aria-expanded={iconOpensHistory ? analyticsOpen : undefined}
       aria-haspopup={iconOpensHistory ? 'dialog' : undefined}
       data-stale={failure || stale ? '' : undefined}
@@ -446,6 +742,7 @@ function SidebarQuotaCard({
         <span className={css.sidebarHead} {...dragSurfaceProps(placementChrome, t)}>
           <SidebarPlacementTitle />
           <span className={css.sidebarHeadRight}>
+            {quotaStyle === 'compact' ? <SidebarQuickTabs page={page} onChange={setPage} t={t} /> : null}
             {onViewAccount ? <SidebarAccountPicker accounts={accounts} activeRef={activeRef} callingRef={callingRef}
               accountName={accountName} fixed={placementChrome?.floating !== true} tokens={tokens}
               onSelect={onViewAccount} onReturnToMain={() => onViewAccount()} t={t} />
@@ -453,26 +750,68 @@ function SidebarQuotaCard({
             <button type="button" className={css.sidebarRefresh} disabled={refreshing}
               aria-label={t(refreshing ? 'usageRefreshing' : 'usageRefresh')}
               title={t(refreshing ? 'usageRefreshing' : 'usageRefresh')}
-              onClick={refresh}>
+              onClick={refreshAll}>
               <RefreshIcon />
             </button>
             <SidebarCollapseToggle chrome={placementChrome} t={t} />
             <SidebarPlacementToggle chrome={placementChrome} t={t} />
           </span>
         </span>
-        <span className={css.sidebarCardBody}>
-          {USAGE_WINDOWS.map(key => <span className={css.sidebarWindow} key={key}>
-            <span>{t(`usage_${key}`)}</span>
-            <progress aria-label={t(`usage_${key}`)} max={100} value={usage ? Math.min(100, Math.max(0, usage[key].percent)) : 0}
-              className={[key === 'rolling' ? css.progressRolling : key === 'weekly' ? css.progressWeekly : css.progressMonthly, usage ? usageLevel(usage[key]) : undefined].filter(Boolean).join(' ')} />
-            <strong>{usage ? `${usage[key].percent}%` : failure ? '—' : '…'}</strong>
-          </span>)}
-          {failure ? <span className={css.sidebarStatus} role="status" title={failure.message}>{t('usageUnavailable')}</span> : null}
-          {!failure && stale && current ? <span className={css.sidebarStatus} data-stale="">{t('usageStaleShort')}</span> : null}
-          {readAnalytics ? <button type="button" className={css.sidebarHistory} aria-label={t('sidebarAnalytics')} aria-haspopup="dialog"
-            onClick={() => { onAnalyticsOpenChange(true) }}>
-            <ChartIcon /><span>{t('analyticsOpen')}</span><ChevronRight />
-          </button> : null}
+        <span className={css.sidebarCardBody} data-quota-body={quotaStyle}>
+          {quotaStyle === 'segmented' ? <>
+            <SidebarPageTabs page={page} onChange={setPage} t={t} />
+            {page === 'quota' ? <span className={css.sidebarQuotaPage}>
+              {USAGE_WINDOWS.map(key => quotaLine(key))}
+              {status}
+              <ForecastPanel forecast={forecast} t={t} />
+              {historyButton}
+            </span> : <span className={css.sidebarTrendPage}>
+              <SidebarTrend report={report} failure={trendError} loading={trendLoading}
+                range={range} metric={metric} onRange={setRange} onMetric={setMetric}
+                onRetry={refreshTrend} style={quotaStyle}
+                t={t} locale={locale} />
+              {historyButton}
+            </span>}
+          </> : quotaStyle === 'gauge' ? <>
+            {page === 'quota' ? <>
+              <span className={css.sidebarGaugeArea}>
+                <span className={css.sidebarGaugeRing} data-level={usage ? windowTone(usage.monthly) : undefined}
+                  style={usage ? { background: `conic-gradient(${usage.monthly.percent >= 80 ? 'var(--go-warning)' : 'var(--go-accent)'} ${usage.monthly.percent * 3.6}deg, var(--go-track) 0)` } : undefined}>
+                  <span className={css.sidebarGaugeCenter}>
+                    <small>{t('sidebarQuotaMonthlyPlan')}</small>
+                    <strong>{usage ? `${usage.monthly.percent}%` : failure ? '—' : '…'}</strong>
+                  </span>
+                </span>
+                <span className={css.sidebarGaugeRows}>
+                  {USAGE_WINDOWS.slice(0, 2).map(key => quotaLine(key, true))}
+                  <small className={css.sidebarCycleText}>{usage
+                    ? formatTranslated(t, 'sidebarQuotaCycleRemaining', { time: resetCountdown(usage.monthly.resetsAt, t, true) })
+                    : ''}</small>
+                </span>
+              </span>
+              {status}
+              <ForecastPanel forecast={forecast} t={t} />
+              <progress className={css.srOnly} aria-label={t('usage_monthly')} max={100}
+                value={usage ? usage.monthly.percent : 0} />
+            </> : <SidebarTrend report={report} failure={trendError} loading={trendLoading}
+              range={range} metric={metric} onRange={setRange} onMetric={setMetric}
+              onRetry={refreshTrend} style={quotaStyle}
+              t={t} locale={locale} />}
+            <SidebarPageTabs page={page} onChange={setPage} t={t} bottom />
+            {historyButton}
+          </> : <>
+            {page === 'quota' ? <>
+              <span className={css.sidebarCompactRows}>
+                {USAGE_WINDOWS.map(key => compactRow(key))}
+              </span>
+              {status}
+              <ForecastPanel forecast={forecast} t={t} compact />
+            </> : <SidebarTrend report={report} failure={trendError} loading={trendLoading}
+              range={range} metric={metric} onRange={setRange} onMetric={setMetric}
+              onRetry={refreshTrend} style={quotaStyle}
+              t={t} locale={locale} />}
+            {historyButton}
+          </>}
         </span>
       </> : <ChartIcon />}
     </Trigger>
@@ -505,6 +844,7 @@ function SidebarQuotaBoard({
   const iconRef = useRef<HTMLButtonElement>(null)
 
   const appearanceTheme = config.value?.appearanceTheme ?? DEFAULT_OPENCODE_GO_THEME
+  const quotaStyle = resolveSidebarQuotaStyle(config.value?.sidebarQuotaStyle)
   const visible = config.status === 'ready' && config.value?.enabled !== false
     && (config.value?.showSidebarQuota ?? DEFAULT_SHOW_SIDEBAR_QUOTA)
   const overlayFloating = placementSnapshot !== undefined && isSidebarQuotaFloating(placementSnapshot)
@@ -617,6 +957,7 @@ function SidebarQuotaBoard({
       key={JSON.stringify([sessionId, config.value?.baseURL, config.value?.proxyURL, credentialRevision, displayAccounts.map(a => [a.id, a.apiKeyEnv])])}
       readUsage={readSurfaceUsage}
       readAnalytics={props.readAnalytics}
+      analyticsReady={props.analyticsReady}
       t={props.t}
       getLocale={props.getLocale}
       accounts={displayAccounts}
@@ -629,6 +970,8 @@ function SidebarQuotaBoard({
         : undefined}
       variant={variant}
       appearanceTheme={appearanceTheme}
+      quotaStyle={quotaStyle}
+      defaultPlan={config.value?.goPlan}
       placementChrome={chrome}
       iconRef={iconRef}
       rootRef={rootRef} />

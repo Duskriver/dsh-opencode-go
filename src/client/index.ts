@@ -16,6 +16,7 @@ import {
   type AnalyticsQuery,
   type AnalyticsReport,
   type AnalyticsExport,
+  type SessionUsageReport,
   goRemote,
   accountsOf,
 } from '../shared/contracts.ts'
@@ -41,7 +42,8 @@ import {
 } from './settings/controller.ts'
 import { en, zh, type OpencodeGoKey } from './presentation.ts'
 import { UsagePill, type UsagePillProps } from './usage/UsagePill.tsx'
-import { SidebarQuota, SidebarQuotaOverlay, type SidebarQuotaProps } from './usage/SidebarQuota.tsx'
+import { forgetQuotaPeriod, SidebarQuota, SidebarQuotaOverlay, type SidebarQuotaProps } from './usage/SidebarQuota.tsx'
+import { ComposerUsage } from './usage/ComposerUsage.tsx'
 import type { SidebarCredentialReader } from './usage/usage-shared.tsx'
 import { createSnapshotStore } from '@deepseek-ai/dsh-client-store'
 
@@ -172,6 +174,7 @@ function mountSettings(ctx: ClientContext, scope: ConfigForm<OpencodeGoSettings>
   ctx.effect(() => {
     const refresh = (ref: string): void => {
       usageStore()?.invalidate(ref)
+      forgetQuotaPeriod(ref)
       controller.refreshCredential(ref)
     }
     const dispose = ctx.remote.$on('credentials/reference-updated', refresh)
@@ -434,16 +437,20 @@ export function registerUsagePill(
     let disposeFooter: (() => void) | undefined
     let disposeOverlay: (() => void) | undefined
     let disposePill: (() => void) | undefined
+    let disposeComposer: (() => void) | undefined
     const dropNativeSlots = (): void => {
       const footer = disposeFooter
       const overlay = disposeOverlay
       const pill = disposePill
+      const composer = disposeComposer
       disposeFooter = undefined
       disposeOverlay = undefined
       disposePill = undefined
+      disposeComposer = undefined
       footer?.()
       overlay?.()
       pill?.()
+      composer?.()
     }
     const stopNativeWatch = watchDshGoIsland(() => { nativeSurface = true; dropNativeSlots() })
     ready.effect(() => () => stopNativeWatch())
@@ -621,6 +628,31 @@ export function registerUsagePill(
         if (nativeSurface) { dispose(); return () => {} }
         disposePill = dispose
         return () => { if (disposePill === dispose) disposePill = undefined; dispose() }
+      })
+    })
+    ready.inject(['remote.opencodeGoSessionUsage'], sessionScope => {
+      const remote = (sessionScope as ClientContext).remote.opencodeGoSessionUsage
+      const readSessionUsage = async (sessionId: string): Promise<SessionUsageReport> => {
+        const result = await remote.read(sessionId)
+        if (!result.ok) throw result.error
+        return result.value
+      }
+      sessionScope.slots.inject('conversation.composer.dock', () => {
+        if (nativeSurface) return () => {}
+        const dispose = sessionScope.slots.register({
+          name: 'conversation.composer.dock', id: 'opencode-go-composer-usage', order: 1000,
+          inject: sessionId => ({
+            ...usageProps(),
+            activeConversation,
+            sessionId: String(sessionId),
+            readSessionUsage,
+            ...(describeCredentials ? { describeCredentials } : {}),
+            ...(openSettings ? { openSettings } : {}),
+          }),
+        }, ComposerUsage)
+        if (nativeSurface) { dispose(); return () => {} }
+        disposeComposer = dispose
+        return () => { if (disposeComposer === dispose) disposeComposer = undefined; dispose() }
       })
     })
   })

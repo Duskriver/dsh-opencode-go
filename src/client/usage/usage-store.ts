@@ -48,7 +48,7 @@ export function createSharedUsageStore(
       if (pending !== undefined) return pending
     }
     const request = loader().then(usage => {
-      if (currentEndpoint === endpoint) {
+      if (currentEndpoint === endpoint && inflight.get(key) === request) {
         cache.set(key, { usage, updatedAt: Date.now() })
       }
       return usage

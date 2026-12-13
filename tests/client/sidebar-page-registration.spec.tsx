@@ -136,6 +136,28 @@ function sectionFace(host: Harness): { openPage?: (tab?: 'overview' | 'models' |
 }
 
 describe('console page slot contract', () => {
+  it('registers the composer when its session usage namespace arrives late', async () => {
+    const host = harness()
+    try {
+      const ctx = host.ctx
+      const original = ctx.inject as (names: string[], mount: (scope: unknown) => void) => void
+      let ready!: () => void
+      ctx.inject = (names: string[], mount: (scope: unknown) => void) => {
+        if (names.includes('remote.opencodeGoSessionUsage')) ready = () => mount(ctx)
+        else original(names, mount)
+      }
+      apply(ctx as never)
+      expect(host.registration('conversation.composer.dock')).toBeUndefined()
+      const read = vi.fn(async () => ({ ok: true, value: { sessionId: 's' } }))
+      Object.assign(ctx.remote as object, { opencodeGoSessionUsage: { read } })
+      ready()
+      const registration = host.registration('conversation.composer.dock')!
+      const props = (registration.options.inject as (id: string) => { readSessionUsage: (id: string) => Promise<unknown> })('s')
+      expect(await props.readSessionUsage('s')).toEqual({ sessionId: 's' })
+      expect(read).toHaveBeenCalledWith('s')
+    } finally { await host.dispose() }
+  })
+
   it('keeps the top-level client inject list unchanged', () => {
     expect(clientInject).toEqual(['slots', 'locale', 'remote', 'remote.credentials'])
   })

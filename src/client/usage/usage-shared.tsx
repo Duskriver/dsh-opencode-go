@@ -11,6 +11,7 @@ import {
   type GoModelCatalog,
   type GoSessionAccount,
   type GoUsage,
+  type SessionUsageReport,
   type UsageWindow,
 } from '../../shared/contracts.ts'
 import type { OpencodeGoSettings } from '../settings/controller.ts'
@@ -37,6 +38,7 @@ export interface QuotaSurfaceSharedProps {
   selectAccount?: (ref: string) => Promise<boolean>
   sessionId?: string
   sessionAccount?: GoSessionAccount
+  readSessionUsage?: (sessionId: string) => Promise<SessionUsageReport>
   openUsagePage?: (accountRef?: string) => boolean
   describeCredentials?: SidebarCredentialReader
   openSettings?: () => boolean | Promise<boolean>
@@ -59,6 +61,68 @@ export function useCredentialRevision(credentialChanges?: SnapshotStore<number>)
     [credentialChanges],
   )
   return useSyncExternalStore(subscribe, read, read)
+}
+
+export type SidebarCredentialState =
+  | { status: 'idle' | 'loading' | 'unconfigured' | 'failed' }
+  | { status: 'ready'; configured: readonly string[] }
+
+const credentialRefreshTimeoutMs = 15_000
+const credentialTimedOut = Symbol('sidebar-credential-timeout')
+
+function candidateRefsOf(accounts: readonly { apiKeyEnv: string }[]): string[] {
+  return [...new Set(accounts.map(account => account.apiKeyEnv))]
+}
+
+export function useSidebarCredentials(
+  active: boolean,
+  accounts: readonly { apiKeyEnv: string }[],
+  credentialRevision: number,
+  describe: SidebarCredentialReader | undefined,
+  retryToken: number,
+): SidebarCredentialState {
+  const refsKey = candidateRefsOf(accounts).sort().join('\n')
+  const key = JSON.stringify([active, refsKey, credentialRevision, retryToken])
+  const [snapshot, setSnapshot] = useState<{ key: string; state: SidebarCredentialState }>()
+  const generation = useRef(0)
+  useEffect(() => {
+    const setState = (state: SidebarCredentialState) => setSnapshot({ key, state })
+    const generationId = ++generation.current
+    const refs = refsKey.length === 0 ? [] : refsKey.split('\n')
+    if (!active) {
+      setState({ status: 'idle' })
+      return
+    }
+    if (refs.length === 0) {
+      setState({ status: 'unconfigured' })
+      return
+    }
+    if (describe === undefined) {
+      setState({ status: 'ready', configured: refs })
+      return
+    }
+    setState({ status: 'loading' })
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const timeout = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => { reject(credentialTimedOut) }, credentialRefreshTimeoutMs)
+    })
+    Promise.race([describe(refs), timeout]).then(
+      value => {
+        if (generation.current !== generationId) return
+        const configured = refs.filter(ref => value[ref]?.configured === true)
+        setState(configured.length > 0 ? { status: 'ready', configured } : { status: 'unconfigured' })
+      },
+      () => {
+        if (generation.current === generationId) setState({ status: 'failed' })
+      },
+    ).finally(() => { if (timer !== undefined) clearTimeout(timer) })
+    return () => {
+      if (generation.current === generationId) generation.current++
+      if (timer !== undefined) clearTimeout(timer)
+    }
+  }, [active, refsKey, key, describe])
+  // Do not let children start requests with a previous credential's ready state.
+  return snapshot?.key === key ? snapshot.state : { status: active ? 'loading' : 'idle' }
 }
 
 export interface UsageFailure {

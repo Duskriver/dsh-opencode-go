@@ -20,6 +20,10 @@ import {
   DEFAULT_USAGE_PILL_BORDER,
   DEFAULT_SHOW_MODEL_MULTIPLIER,
   DEFAULT_SHOW_SIDEBAR_QUOTA,
+  DEFAULT_SHOW_COMPOSER_USAGE,
+  DEFAULT_SIDEBAR_QUOTA_STYLE,
+  SIDEBAR_QUOTA_STYLES,
+  type SidebarQuotaStyle,
   LEGACY_USAGE_PILL_STYLE,
   resolveUsagePillAppearance,
   type UsagePillStyle,
@@ -49,6 +53,9 @@ const fields = {
   showSidebarQuota: z.boolean().default(DEFAULT_SHOW_SIDEBAR_QUOTA),
   showComposerQuota: z.boolean().default(true)
     .description({ zh: '额度在输入框常驻显示', en: 'Keep the Go quota above the composer' } as never),
+  showComposerUsage: z.boolean().default(DEFAULT_SHOW_COMPOSER_USAGE),
+  sidebarQuotaStyle: z.union(SIDEBAR_QUOTA_STYLES.map(style => z.const(style)))
+    .default(DEFAULT_SIDEBAR_QUOTA_STYLE) as unknown as z<SidebarQuotaStyle>,
   showModelMultiplier: z.boolean().default(DEFAULT_SHOW_MODEL_MULTIPLIER),
   usagePillStyle: z.union([...USAGE_PILL_STYLES, LEGACY_USAGE_PILL_STYLE].map(style => z.const(style)))
     .default(DEFAULT_USAGE_PILL_STYLE) as unknown as z<UsagePillStyle>,
@@ -106,7 +113,7 @@ export function normalizeConfig(value: Partial<OpencodeGoConfig> = {}): Opencode
 export type LiveConfig = { [K in keyof OpencodeGoConfig]-?: { get(): OpencodeGoConfig[K] } }
 
 const DSH_GO_HIDDEN_FIELDS = new Set<keyof typeof fields>([
-  'sidebarEntry', 'usageDisplay', 'showSidebarQuota', 'showModelMultiplier',
+  'sidebarEntry', 'usageDisplay', 'showSidebarQuota', 'showComposerUsage', 'sidebarQuotaStyle', 'showModelMultiplier',
   'usagePillStyle', 'usagePillBorder', 'appearanceTheme',
   'accounts', 'autoSwitch', 'autoAssignSubagents', 'excludeDefaultFromSubagentPool', 'modelVisibility',
   'modelLimits', 'retryPolicy',

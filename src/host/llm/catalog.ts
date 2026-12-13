@@ -484,6 +484,11 @@ export class OpencodeGoCatalog {
     this.cachePath = catalogCachePath(source)
   }
 
+  /** Last successfully served snapshot, without waiting for a refresh. */
+  peek(): CatalogSnapshot | undefined {
+    return this.served
+  }
+
   async snapshot(force = false, signal?: AbortSignal): Promise<CatalogSnapshot> {
     if (signal?.aborted) throw new LlmError('opencode-go catalog request aborted by caller', 'ABORTED', { cause: signal.reason })
     await waitForSnapshot((this.initialized ??= this.restore()).then(() => this.served ?? this.empty()), signal)

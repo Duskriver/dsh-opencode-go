@@ -5,8 +5,9 @@ import { flushSync } from 'react-dom'
 import { createSnapshotStore } from '@deepseek-ai/dsh-client-store'
 import type { ModelDirectoryState } from '@deepseek-ai/dsh-client-ui-model-selection/client'
 import type { GoUsage, AnalyticsQuery, GoSessionAccount, OpencodeGoTheme } from '../../src/shared/contracts.ts'
+import { createSharedUsageStore } from '../../src/client/usage/usage-store.ts'
 import { UsagePill } from '../../src/client/usage/UsagePill.tsx'
-import { SidebarQuota, SidebarQuotaOverlay } from '../../src/client/usage/SidebarQuota.tsx'
+import { SidebarQuota, SidebarQuotaOverlay, nextPeriod } from '../../src/client/usage/SidebarQuota.tsx'
 import { createSidebarQuotaPlacement } from '../../src/client/usage/sidebar-quota-placement.ts'
 import {
   en,
@@ -168,10 +169,10 @@ describe("conversation usage", () => {
   })
 
   it.each([
-    { enabled: true, showSidebarQuota: undefined, shown: true },
+    { enabled: true, showSidebarQuota: undefined, shown: false },
     { enabled: true, showSidebarQuota: false, shown: false },
     { enabled: false, showSidebarQuota: true, shown: false },
-  ])('defaults sidebar quota on for an old snapshot and preserves an explicit false: %j', async ({ shown, ...value }) => {
+  ])('shows the sidebar only when configured: %j', async ({ shown, ...value }) => {
     const host = usageSettings({ usageDisplay: 'always', ...value })
     const read = vi.fn().mockResolvedValue(usage)
     await act(async () => { render(<SidebarQuota wide settings={host.form} readUsage={read} t={t} />) })
@@ -944,6 +945,84 @@ describe("conversation usage", () => {
     expect(history.getAttribute('aria-expanded')).toBe('true')
     expect(readAnalytics).toHaveBeenCalledExactlyOnceWith({ accountRef: 'ACCOUNT_A', range: '30d' }, expect.any(AbortSignal))
     expect(selectAccount).not.toHaveBeenCalled()
+  })
+
+  it('loads the sidebar trend only after the trend tab is selected', async () => {
+    const host = usageSettings({ showSidebarQuota: true, sidebarQuotaStyle: 'segmented', accounts: [twoAccounts[0]!], apiKeyEnv: 'ACCOUNT_A' })
+    const readAnalytics = vi.fn(async (query: AnalyticsQuery) => createAnalyticsReport(query))
+    await act(async () => {
+      render(<SidebarQuota wide settings={host.form} readUsage={vi.fn().mockResolvedValue(usage)}
+        readAnalytics={readAnalytics} t={t} getLocale={() => 'en'} />)
+    })
+    expect(readAnalytics).not.toHaveBeenCalled()
+    await act(async () => {
+      fireEvent.click(within(sidebarQuota()).getByRole('tab', { name: en.sidebarQuotaTabTrend }))
+      await vi.advanceTimersByTimeAsync(0)
+    })
+    expect(readAnalytics).toHaveBeenCalledWith({ accountRef: 'ACCOUNT_A', range: '7d' }, expect.any(AbortSignal))
+    expect(within(sidebarQuota()).getByText(en.sidebarQuotaTrendToday, { exact: false })).toBeTruthy()
+  })
+
+  it('keeps all trend totals tied to their own fields and forces manual refresh', async () => {
+    vi.setSystemTime(Date.UTC(2026, 10, 6, 12))
+    const host = usageSettings({ showSidebarQuota: true, accounts: twoAccounts, apiKeyEnv: 'ACCOUNT_A' })
+    const readAnalytics = vi.fn(async (query: AnalyticsQuery) => {
+      const result = createAnalyticsReport(query)
+      result.byDay[1] = { ...result.byDay[1]!, tokens: '5000000', requests: '30', costMicroCents: '250000000' }
+      return result
+    })
+    await act(async () => {
+      render(<SidebarQuota wide settings={host.form} readUsage={vi.fn().mockResolvedValue(usage)}
+        readAnalytics={readAnalytics} t={t} getLocale={() => 'en'} />)
+    })
+    await act(async () => { fireEvent.click(screen.getByRole('tab', { name: en.sidebarQuotaTabTrend })) })
+    const buttons = Array.from(sidebarQuota().querySelectorAll('.' + css.sidebarTrendMetrics + ' button'))
+    expect(buttons).toHaveLength(3)
+    for (const button of buttons) {
+      fireEvent.click(button)
+      expect(buttons.map(button => button.querySelector('strong')?.textContent)).toEqual(['5M', '30', '$2.50'])
+    }
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: en.usageRefresh })) })
+    expect(readAnalytics).toHaveBeenLastCalledWith({ accountRef: 'ACCOUNT_A', range: '7d', refresh: true }, expect.any(AbortSignal))
+  })
+
+  it('never re-caches a response from an invalidated credential', async () => {
+    let resolve!: (value: GoUsage) => void
+    const readAccount = vi.fn(async () => updated).mockImplementationOnce(() => new Promise(done => { resolve = done }))
+    const store = createSharedUsageStore({ readActive: readAccount, readAccount })
+    const old = store.readAccount('ACCOUNT_A')
+    store.invalidate('ACCOUNT_A')
+    await store.readAccount('ACCOUNT_A')
+    resolve(usage)
+    await old
+    expect(await store.readAccount('ACCOUNT_A')).toEqual(updated)
+    expect(readAccount).toHaveBeenCalledTimes(2)
+  })
+
+  it('only uses an observed adjacent reset for the same account and plan', () => {
+    const now = Date.UTC(2026, 11, 13)
+    const old = { account: 'a', reset: '2026-12-01T00:00:00Z' }
+    const next = '2027-01-01T00:00:00Z'
+    expect(nextPeriod(old, 'a', next, now).start).toBe(old.reset)
+    expect(nextPeriod(old, 'a', '2026-12-01T08:00:00+08:00', now)).toBe(old)
+    expect(nextPeriod(old, 'b', next, now).start).toBeUndefined()
+    expect(nextPeriod(old, 'a', next, Date.UTC(2026, 10, 29)).start).toBeUndefined()
+    expect(nextPeriod({ ...old, reset: '2026-10-01' }, 'a', next, now).start).toBeUndefined()
+  })
+
+  it.each(['segmented', 'gauge', 'compact'] as const)('renders the selected sidebar quota layout %s', async sidebarQuotaStyle => {
+    const host = usageSettings({ showSidebarQuota: true, sidebarQuotaStyle, accounts: [twoAccounts[0]!], apiKeyEnv: 'ACCOUNT_A' })
+    await act(async () => {
+      render(<SidebarQuota wide settings={host.form} readUsage={vi.fn().mockResolvedValue(usage)} t={t} />)
+    })
+    expect(sidebarQuota().getAttribute('data-quota-style')).toBe(sidebarQuotaStyle)
+    expect(within(sidebarQuota()).getByRole('progressbar', { name: en.usage_rolling })).toBeTruthy()
+    if (sidebarQuotaStyle === 'gauge') {
+      expect(sidebarQuota().querySelector(`.${css.sidebarGaugeRing}`)).toBeTruthy()
+    }
+    if (sidebarQuotaStyle === 'compact') {
+      expect(within(sidebarQuota()).getAllByRole('tab')).toHaveLength(2)
+    }
   })
 
   it('keeps sidebar quota bars passive and leaves the collapsed icon passive when no history reader is available', async () => {
