@@ -61,6 +61,7 @@ export interface OpencodeGoSectionState extends FormShell, Record<TextField, Fie
   enabledFailed: boolean
   models: OpencodeGoModels
   modelLimits: Omit<FieldState, 'text'>
+  retryInitialDelayMs: number
   modelLimitDraft: OpencodeGoModelLimits
 }
 
@@ -130,6 +131,7 @@ export class OpencodeGoSectionController {
       sidebarEntry: snapshot.value?.sidebarEntry === true, sidebarEntryFailed: this.sidebarEntryFailed,
       ...this.writeFailed === undefined ? {} : { writeFailed: this.writeFailed },
       ...plan.fields,
+      retryInitialDelayMs: plan.retryInitialDelayMs,
       appliedAppearanceTheme: snapshot.value?.appearanceTheme ?? DEFAULT_OPENCODE_GO_THEME,
       modelVisibility: snapshot.value?.modelVisibility ?? {}, pickerSaving: this.pickerSaving, pickerFailed: this.pickerFailed,
       enabledFailed: this.enabledFailed,

@@ -975,9 +975,18 @@ describe("settings page and typed capacity editing", () => {
         const input = screen.getByLabelText(label) as HTMLInputElement
         expect(input.type).toBe('number')
         expect(input.step).toBe(String(limit.step))
-        expect(input.min).toBe(String(limit.min))
+        expect(input.min).toBe(String(name === 'retryMaxDelayMs' ? 500 : limit.min))
         expect(input.max).toBe(limit.max === undefined ? '' : String(limit.max))
       }
+    })
+
+    it('shows the configured initial delay as the maximum delay floor, including its error hint', () => {
+      renderSection(stateOf({ retryInitialDelayMs: 75, retryMaxDelayMs: field('74', { invalid: true }) }))
+      openAdvanced()
+      const input = screen.getByLabelText(en.retryMaxDelayMsLabel) as HTMLInputElement
+      expect(input.min).toBe('75')
+      expect(input.getAttribute('aria-invalid')).toBe('true')
+      expect(screen.getByText(/initial retry delay \(75 ms\)/)).toBeTruthy()
     })
 
     it('returns only the customized rows from each reset', () => {
@@ -1917,6 +1926,7 @@ describe('typed ConfigForm immediate writes and advanced drafts', () => {
         backoff: { initialDelayMs: 250, maxDelayMs: 30_000, jitterRatio: 0.25 },
       },
     })
+    expect(snapshot().retryInitialDelayMs).toBe(250)
     actions.edit('retryMaxDelayMs', '250')
     expect(snapshot().retryMaxDelayMs).toMatchObject({ invalid: false, overridden: true })
     await controller.save()

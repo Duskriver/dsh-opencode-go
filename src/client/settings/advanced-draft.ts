@@ -1,4 +1,4 @@
-import { sameList } from './same-list.ts'
+import { shallowEqual } from '@deepseek-ai/dsh-client-store'
 import type { SettingsPathOpView } from '@deepseek-ai/dsh-api-remotes/client'
 import { SETTING_LIMITS, type NumericFieldLimit } from '../../shared/setting-limits.ts'
 import { MAX_TIMER_DELAY_MS } from '@deepseek-ai/dsh-timeout'
@@ -140,6 +140,7 @@ export function editDraft(current: Drafts, field: StagedTextField, draft: Draft)
 
 function retrySnapshotPlan(snapshot: Snapshot, drafts: Drafts): {
   fields: Record<RetryUiField, FieldState>
+  initialDelayMs: number
   invalid: boolean
   op?: SettingsPathOpView
   draftEntries: Array<readonly [RetryUiField, Draft]>
@@ -182,8 +183,9 @@ function retrySnapshotPlan(snapshot: Snapshot, drafts: Drafts): {
     const draft = drafts.get(field)
     return draft === undefined ? [] : [[field, draft] as const]
   })
-  const invalid = Object.values(fields).some(field => field.invalid)
-  if (!draftEntries.length || invalid) return { fields, invalid, draftEntries }
+  const invalid = RETRY_UI_FIELDS.some(field => fields[field].invalid)
+  const result = { fields, invalid, draftEntries, initialDelayMs: currentFields.initialDelayMs }
+  if (!draftEntries.length || invalid) return result
 
   const preservedRetryableCodes = currentPolicy?.mode === 'normal'
     ? currentFields.retryableCodes
@@ -194,7 +196,7 @@ function retrySnapshotPlan(snapshot: Snapshot, drafts: Drafts): {
     && (effectiveMode === 'always' || effectiveMaxRetries === baseFields.maxRetries)
     && currentFields.initialDelayMs === baseFields.initialDelayMs
     && currentFields.jitterRatio === baseFields.jitterRatio
-    && sameList(preservedRetryableCodes, baseFields.retryableCodes)
+    && shallowEqual(preservedRetryableCodes, baseFields.retryableCodes)
   const matchesCurrent = currentPolicy !== undefined
     && effectiveMode === currentFields.mode
     && effectiveMaxDelayMs === currentFields.maxDelayMs
@@ -212,7 +214,7 @@ function retrySnapshotPlan(snapshot: Snapshot, drafts: Drafts): {
     })
     op = { op: 'set', path: ['retryPolicy'], value: nextPolicy as unknown as Extract<SettingsPathOpView, { op: 'set' }>['value'] }
   }
-  return { fields, invalid, op, draftEntries }
+  return { ...result, op }
 }
 
 export function planDraft(snapshot: Snapshot, drafts: Drafts) {
@@ -255,7 +257,7 @@ export function planDraft(snapshot: Snapshot, drafts: Drafts) {
   if (retry.op) ops.push(retry.op)
   applied.push(...retry.draftEntries)
   return {
-    fields, ops, applied, dirty: invalid || ops.length > 0, invalid,
+    fields, retryInitialDelayMs: retry.initialDelayMs, ops, applied, dirty: invalid || ops.length > 0, invalid,
     modelLimits: { overridden: overridden(snapshot, 'modelLimits'), invalid: false },
     modelLimitDraft: modelLimitsOf(snapshot.value?.modelLimits),
   }

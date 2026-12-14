@@ -1,4 +1,4 @@
-import { sameList } from './same-list.ts'
+import { shallowEqual } from '@deepseek-ai/dsh-client-store'
 import type { Context } from '@deepseek-ai/cordis'
 import type { RemoteResult } from '@deepseek-ai/dsh-typert-protocol'
 import type { ConfigForm } from '@deepseek-ai/dsh-client-ui-settings/client'
@@ -62,7 +62,7 @@ export function subagentPoolCooling(state: GoAccountsState): boolean {
 // Only project rows when they still describe this exact account order. The
 // first account for a duplicate key may change after reordering or selection.
 function poolSelection(pool: SubagentPoolStatus, accounts: readonly GoAccount[], excluded?: string) {
-  if (!sameList(pool.accounts.map(row => row.ref), accounts.map(account => account.apiKeyEnv))) return undefined
+  if (!shallowEqual(pool.accounts.map(row => row.ref), accounts.map(account => account.apiKeyEnv))) return undefined
   return pool.accounts.flatMap((row, index) => row.state === 'configured' && row.duplicateOf === undefined
     && row.ref !== excluded && accounts[index]?.participateInSubagentPool ? [row.ref] : [])
 }
@@ -237,7 +237,7 @@ export class SectionAccounts {
         }
         const pool = result.value
         const expected = poolSelection(pool, accounts, excluded)
-        const matching = expected && sameList(pool.eligibleRefs, expected)
+        const matching = expected && shallowEqual(pool.eligibleRefs, expected)
         this.poolStatus = matching ? pool : undefined
         this.publish()
         if (delay !== undefined && (!matching || pool.accounts.some(row => row.state === 'unknown'))) {

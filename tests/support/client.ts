@@ -155,6 +155,7 @@ export function sectionStateOf(overrides: Partial<OpencodeGoSectionState> = {}):
     retryMode: field('normal'),
     retryMaxRetries: field('5'),
     retryMaxDelayMs: field('30000'),
+    retryInitialDelayMs: 500,
     maxImages: field(''),
     maxRequestImageBytes: field('20971520'),
     requestImagePixelBudget: field('4194304'),

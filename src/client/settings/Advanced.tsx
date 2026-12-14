@@ -8,7 +8,6 @@ import {
   DEFAULT_BASE_URL,
   DEFAULT_TRANSPORT,
   DEFAULT_RETRY_MODE,
-  DEFAULT_RETRY_INITIAL_DELAY_MS,
   type ConnectionProbeInput,
   type ProbeEndpointResult,
   RETRY_MODES,
@@ -84,6 +83,7 @@ function formatAdvancedDefault(
 
 function invalidDetailFor(
   field: StagedTextField,
+  retryInitialDelayMs: number,
   t: Translate,
   locale?: string,
 ): string | undefined {
@@ -93,7 +93,7 @@ function invalidDetailFor(
   if (!limit) return undefined
   if (field === 'retryMaxDelayMs') {
     return t('invalidRetryMaxDelayDetail', {
-      min: formatTokenCount(DEFAULT_RETRY_INITIAL_DELAY_MS, locale),
+      min: formatTokenCount(retryInitialDelayMs, locale),
       max: formatTokenCount(limit.max!, locale),
     })
   }
@@ -169,7 +169,7 @@ export function AdvancedSettings({ state, t, locale, disabled, saving, invalidLa
     const liveUnit = !fieldState.invalid && !matchesDefault
       ? formatAdvancedUnit(field, fieldState.text, t, locale)
       : undefined
-    const detail = invalidDetailFor(field, t, locale)
+    const detail = invalidDetailFor(field, state.retryInitialDelayMs, t, locale)
     return {
       ...(liveUnit ? { unitHint: t('advancedUnitApprox', { value: liveUnit }) } : {}),
       defaultHint: formatAdvancedDefault(field, t, locale),
@@ -305,6 +305,7 @@ export function AdvancedSettings({ state, t, locale, disabled, saving, invalidLa
           hint={t('retryMaxDelayMsHint')}
           field={state.retryMaxDelayMs}
           {...numericBounds('retryMaxDelayMs')}
+          min={state.retryInitialDelayMs}
           invalidLabel={invalidLabel}
           {...metaFor('retryMaxDelayMs', t('retryMaxDelayMsLabel'))}
           disabled={disabled}
