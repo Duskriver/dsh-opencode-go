@@ -35,7 +35,8 @@ declare module '@deepseek-ai/cordis' {
 
 export { OpencodeGoAdapter } from './host/llm/adapter.ts'
 
-export type { OpencodeGoAdapterOptions, OpencodeGoImageAccess } from './host/llm/adapter.ts'
+export type { OpencodeGoAdapterOptions } from './host/llm/adapter.ts'
+export type { OpencodeGoImageAccess } from './host/llm/images.ts'
 export type { GoAccountRouter, GoAccountSettlement, GoSessionRoute } from './host/accounts/index.ts'
 
 export {

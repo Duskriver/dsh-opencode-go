@@ -15,7 +15,8 @@ import {
   type ContentBlock,
 } from '@deepseek-ai/dsh-llm'
 import { AIError, Message, type StreamEvent, type Usage } from '@opencode/ai'
-import { mapUsage, toContext, toStreamChunks, type ImageRequestContext } from '../../src/host/llm/conversion.ts'
+import { mapUsage, toContext, toStreamChunks } from '../../src/host/llm/conversion.ts'
+import type { ImageRequestContext } from '../../src/host/llm/images.ts'
 import { contextBudget } from '../../src/host/llm/replay.ts'
 import { requestOf } from '../support/host.ts'
 
@@ -220,6 +221,25 @@ describe('request-local image budgets and durable offloading', () => {
     expect(read).not.toHaveBeenCalled()
     expect(context.messages[0]!.content).toMatchObject([{ type: 'text' }])
     await expect(convert(requestOf({ messages: [user([{ type: 'image', attachment: image }])] }))).rejects.toThrow(/attachment access/)
+  })
+
+  it('cancels unfinished image reads on the first failure and never starts queued ones', async () => {
+    const error = new Error('failed image')
+    const stalled = new Promise<never>(() => {})
+    const signals: AbortSignal[] = []
+    const readImageRequest = vi.fn(async (image: ImageAttachmentRef, _policy: unknown, signal: AbortSignal) => {
+      signals.push(signal)
+      if (image.attachmentId === ref(1).attachmentId) throw error
+      return stalled
+    })
+    const options = requestOf({ messages: [user(Array.from({ length: 6 }, (_, index) => ({
+      type: 'image', attachment: ref(index + 1),
+    })))] })
+    await expect(convert(options, {
+      attachments: { readImageRequest } as unknown as AttachmentStore, resolveImageAccess: () => undefined,
+    })).rejects.toBe(error)
+    expect(readImageRequest).toHaveBeenCalledTimes(4)
+    expect(signals.every(signal => signal.aborted && signal.reason === error)).toBe(true)
   })
 
   it('bounds concurrent image preparation inside one request and observes cancellation', async () => {

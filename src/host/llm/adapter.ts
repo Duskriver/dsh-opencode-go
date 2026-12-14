@@ -17,27 +17,21 @@ import { ambiguousDelivery, Inference, type SocketSettings } from './inference.t
 import {
   LlmError,
   attributionHeaders,
-  contentHasImage,
   isTokenDelta,
   resolveRetryPolicy,
   type ResolvedRetryPolicy,
   type GenerateOptions,
-  type ImageAttachmentAccess,
   type StreamChunk,
   LlmAdapter,
   ReasoningEffortId,
   type LlmModelInfo,
   type LlmResolvedModelInfo,
 } from '@deepseek-ai/dsh-llm'
-import type { AttachmentStore, ImageAttachmentRef, ImageRequestTarget } from '@deepseek-ai/dsh-attachment'
+import type { ImageAttachmentRef, ImageRequestTarget } from '@deepseek-ai/dsh-attachment'
 import { deadline, idleWatchdog, timeoutOf } from '@deepseek-ai/dsh-timeout'
 import type { Api, Model } from '../../shared/sdk-types.ts'
-import {
-  toContext,
-  toStreamChunks,
-  requestImageTargetFor,
-  type ImageRequestContext,
-} from './conversion.ts'
+import { toContext, toStreamChunks } from './conversion.ts'
+import { imageContextForRequest, requestImageTargetFor, type OpencodeGoImageAccess } from './images.ts'
 import { GatewayDiagnostics, waitWithSignal, ProxyTransport } from '../transport.ts'
 import { reasoningChoices, reasoningIntent, resolveReasoningLevel } from './reasoning.ts'
 import {
@@ -76,11 +70,6 @@ export function requestMaxTokens(
   const configured = limits[model.id]?.maxTokens ?? undefined
   const allowance = configured === undefined ? requested : Math.min(requested ?? configured, configured)
   return allowance ?? (model.maxTokens > DEFAULT_MAX_TOKENS ? DEFAULT_MAX_TOKENS : undefined)
-}
-
-export interface OpencodeGoImageAccess {
-  resolveAttachments: () => AttachmentStore | undefined
-  resolveImageAccess: (attachments: AttachmentStore, ref: ImageAttachmentRef) => ImageAttachmentAccess | undefined
 }
 
 export interface OpencodeGoRequestExecutorOptions {
@@ -183,28 +172,7 @@ export class OpencodeGoRequestExecutor {
       )
       if (!apiKey) throw new LlmError('llm-opencode-go: no credential resolved for the route', 'MISSING_CREDENTIAL')
       snapshot.checkApiKey?.(apiKey)
-      const containsImage = options.messages.some(message => contentHasImage(message.content))
-      if (containsImage && !model.input.includes('image')) {
-        throw new LlmError(`opencode-go model "${model.id}" does not support image input`, 'UNSUPPORTED_CONTENT')
-      }
-      let imageRequest: ImageRequestContext | undefined
-      if (containsImage) {
-        const access = this.options.imageAccess
-        const store = access?.resolveAttachments()
-        if (access === undefined || store === undefined) {
-          throw new LlmError('llm-opencode-go image input requires the durable attachment service', 'UNSUPPORTED_CONTENT')
-        }
-        imageRequest = {
-          attachments: store,
-          resolveImageAccess: ref => access.resolveImageAccess(store, ref),
-          maxImages: config.maxImages ?? undefined,
-          maxRequestImageBytes: config.maxRequestImageBytes,
-          requestImagePolicy: {
-            maxPixels: config.requestImagePixelBudget,
-            maxBytes: config.requestImageMaxBytes,
-          },
-        }
-      }
+      const imageRequest = imageContextForRequest(options.messages, model, config, this.options.imageAccess)
       const onReplayDegrade = this.options.onReplayDegrade === undefined ? undefined
         : (reason: string): void => { observe(() => this.options.onReplayDegrade?.(reason)) }
       const context = await waitWithSignal(() => toContext({ ...options, signal: preparation.signal },

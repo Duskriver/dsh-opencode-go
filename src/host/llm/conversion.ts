@@ -3,12 +3,8 @@ import {
   LlmError,
   type Message as HistoryMessage,
   type ReplayEnvelope,
-  requiredImageOffload,
-  projectOffloadedImages,
-  IMAGE_OFFLOAD_REQUIRED_CODE,
   type RequestMessage as Message,
   contentHasImage,
-  offloadedImageText,
   requestImageHandleText,
   type ContentBlock,
   type GenerateOptions,
@@ -23,19 +19,19 @@ import {
   type StreamChunk,
   type TokenUsage,
 } from '@deepseek-ai/dsh-llm'
-import { AIError, Message as AIMessage, Media, tool, type AssistantMessage, type StreamEvent, type Usage } from '@opencode/ai'
-import type { Api } from '../../shared/sdk-types.ts'
 import {
-  type ImageAttachmentRef,
-  type AttachmentId,
-  type AttachmentStore,
-  type ImageRequestTarget,
-  type RequestImageAttachment,
-  requestImageDimensions,
-} from '@deepseek-ai/dsh-attachment'
+  AIError,
+  Message as AIMessage,
+  Media,
+  tool,
+  type AssistantMessage,
+  type StreamEvent,
+  type Usage,
+} from '@opencode/ai'
+import type { Api } from '../../shared/sdk-types.ts'
+import type { AttachmentId, RequestImageAttachment } from '@deepseek-ai/dsh-attachment'
 import { brandString } from '@deepseek-ai/dsh-brand'
-import { DEFAULT_REQUEST_IMAGE_MAX_BYTES, DEFAULT_REQUEST_IMAGE_PIXEL_BUDGET } from '../../shared/contracts.ts'
-import { waitWithSignal } from '../transport.ts'
+import { prepareMessageImages, type ImageRequestContext } from './images.ts'
 
 interface TextContent { type: 'text'; text: string }
 interface ImageContent { type: 'image'; data: string; mimeType: string }
@@ -106,26 +102,6 @@ function replayState(message: AssistantMessage, api: Api, model: string, provide
   }
 }
 
-interface ImageProjectionPolicy {
-  maxImages?: number
-  maxBytes?: number
-  byteLength: (ref: ImageAttachmentRef) => number
-  placeholder: (ref: ImageAttachmentRef) => string
-  exact: boolean
-}
-
-export function projectRequestImages(messages: readonly Message[], policy: ImageProjectionPolicy): readonly Message[] {
-  if ((policy.exact && policy.maxBytes !== undefined) || policy.maxImages !== undefined) {
-    const offloadImages = requiredImageOffload(messages,
-      { representation: 'base64', maxBytes: policy.exact ? policy.maxBytes : undefined, maxImages: policy.maxImages, countQuantum: 1 },
-      block => policy.exact ? policy.byteLength(block.attachment) : 0)
-    if (offloadImages > 0) throw new LlmError(
-      `OpenCode request images exceed the configured image count or base64 payload bound; ${offloadImages} more oldest occurrence(s) must be offloaded.`,
-      IMAGE_OFFLOAD_REQUIRED_CODE, { offloadImages })
-  }
-  return policy.exact ? projectOffloadedImages(messages, policy.placeholder) : messages
-}
-
 function flattenText(message: Message): string {
   return message.content
     .filter(block => block.type === 'text')
@@ -183,60 +159,6 @@ async function userContent(
   return content
 }
 
-function collectImageRefs(
-  blocks: readonly ContentBlock[],
-  refs: Map<AttachmentId, ImageAttachmentRef>,
-  occurrences: Map<AttachmentId, number>,
-): void {
-  for (const block of blocks) {
-    if (block.type === 'image') {
-      if (block.offloaded !== true) {
-        refs.set(block.attachment.attachmentId, block.attachment)
-        occurrences.set(block.attachment.attachmentId, (occurrences.get(block.attachment.attachmentId) ?? 0) + 1)
-      }
-    }
-  }
-}
-
-async function prepareRequestImages(
-  messages: readonly Message[],
-  attachments: AttachmentStore,
-  budget: ImageRequestBudget,
-  signal?: AbortSignal,
-  maxEncodedBytes?: number,
-  checkBudget?: (versions: ReadonlyMap<AttachmentId, RequestImageAttachment>) => void,
-): Promise<Map<AttachmentId, RequestImageAttachment>> {
-  const refs = new Map<AttachmentId, ImageAttachmentRef>()
-  const occurrences = new Map<AttachmentId, number>()
-  for (const message of messages) collectImageRefs(message.content, refs, occurrences)
-  const orderedRefs = [...refs.values()]
-  const versions = new Map<AttachmentId, RequestImageAttachment>()
-  const cancelled = new AbortController()
-  const preparationSignal = signal ? AbortSignal.any([signal, cancelled.signal]) : cancelled.signal
-  let next = 0
-  let failed = false
-  let failure: unknown
-  let encodedBytes = 0
-  const worker = async (): Promise<void> => {
-    try {
-      while (next < orderedRefs.length) {
-        preparationSignal.throwIfAborted()
-        const ref = orderedRefs[next++]!
-        const image = await waitWithSignal(() => attachments.readImageRequest(ref, requestImageTargetFor(ref, budget), preparationSignal), preparationSignal)
-        preparationSignal.throwIfAborted()
-        versions.set(ref.attachmentId, image)
-        encodedBytes += Math.ceil(image.bytes / 3) * 4 * occurrences.get(ref.attachmentId)!
-        if (maxEncodedBytes !== undefined && encodedBytes > maxEncodedBytes) checkBudget?.(versions)
-      }
-    } catch (error) {
-      if (!failed) { failed = true; failure = error; cancelled.abort(error) }
-    }
-  }
-  await Promise.all(Array.from({ length: Math.min(4, orderedRefs.length) }, worker))
-  if (failed) throw failure
-  return versions
-}
-
 interface SystemPromptSplit {
   systemPrompt: string | undefined
   messages: readonly Message[]
@@ -250,30 +172,6 @@ function splitSystemPrompt(options: GenerateOptions): SystemPromptSplit {
   return { systemPrompt: text.length > 0 ? text : undefined, messages: rest }
 }
 
-export interface ImageRequestContext {
-  attachments: AttachmentStore
-  resolveImageAccess: ImageAttachmentAccessResolver
-  maxImages?: number
-  maxRequestImageBytes?: number
-  requestImagePolicy?: ImageRequestBudget
-}
-
-export interface ImageRequestBudget {
-  maxPixels: number
-  maxBytes: number
-}
-
-export function requestImageTargetFor(
-  ref: ImageAttachmentRef,
-  budget: ImageRequestBudget,
-): ImageRequestTarget {
-  return {
-    ...requestImageDimensions(ref.width, ref.height, budget.maxPixels),
-    maxBytes: budget.maxBytes,
-  }
-}
-
-
 export interface InferenceContext {
   messages: AIMessage[]
   system?: string
@@ -286,35 +184,7 @@ export async function toContext(options: GenerateOptions, api: Api, images?: Ima
   }
   assertSupportedHistory(options.messages)
   const split = splitSystemPrompt(options)
-  let exactMessages = split.messages
-  let requestImages = new Map<AttachmentId, RequestImageAttachment>()
-  const resolveImageAccess = images?.resolveImageAccess ?? (() => undefined)
-  if (images) {
-    const { attachments, maxImages, maxRequestImageBytes } = images
-    const requestImagePolicy = images.requestImagePolicy ?? {
-      maxPixels: DEFAULT_REQUEST_IMAGE_PIXEL_BUDGET,
-      maxBytes: DEFAULT_REQUEST_IMAGE_MAX_BYTES,
-    }
-    const projection = {
-      maxImages,
-      maxBytes: maxRequestImageBytes,
-      placeholder: (ref: ImageAttachmentRef) => offloadedImageText(ref, resolveImageAccess(ref)),
-    }
-    const requestMessages = projectRequestImages(split.messages, {
-      ...projection, exact: false,
-      byteLength: ref => Math.min(ref.bytes, requestImagePolicy.maxBytes),
-    })
-    requestImages = await prepareRequestImages(requestMessages, attachments, requestImagePolicy, options.signal, maxRequestImageBytes, versions => {
-      projectRequestImages(requestMessages, { ...projection, exact: true,
-        byteLength: ref => versions.get(ref.attachmentId)?.bytes ?? 0 })
-    })
-    exactMessages = projectRequestImages(requestMessages, {
-      ...projection, exact: true,
-      byteLength: ref => (requestImages.get(ref.attachmentId) as RequestImageAttachment).bytes,
-    })
-  } else if (options.messages.some(message => contentHasImage(message.content))) {
-    throw new LlmError('Image input requires attachment access', 'UNSUPPORTED_CONTENT')
-  }
+  const { exactMessages, requestImages, resolveImageAccess } = await prepareMessageImages(split.messages, images, options.signal)
   const messages: AIMessage[] = []
   const toolNames = new Map<string, string>()
   for (const message of exactMessages) {
