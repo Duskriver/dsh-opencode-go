@@ -1,5 +1,5 @@
 import css from './Accounts.module.css'
-import { Switch } from '@deepseek-ai/dsh-client-ui-primitives'
+import { Switch } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { Translate } from '../i18n/index.ts'
 import type { GoAccountsActions, GoAccountsState } from './controller.ts'
 import { subagentPoolBlocker, subagentPoolCooling, subagentPoolProblem } from './account-status.ts'

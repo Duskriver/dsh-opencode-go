@@ -4,13 +4,16 @@ import { once } from 'node:events'
 import { Socket } from 'node:net'
 import { setTimeout as delay } from 'node:timers/promises'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { AI } from '@opencode/ai'
+import { model as chat } from '@opencode/ai/providers/openai-compatible'
+import { toStreamChunks } from '../../src/host/llm/conversion.ts'
 import { diagnosticURL } from '../../src/host/redaction.ts'
 import {
   bareHostConnector,
   fetchJsonResponse,
   readJsonResponse,
   transportFailure,
-  GatewayDiagnostics,
+  gatewayFailure,
   ProxyTransport,
 } from '../../src/host/transport.ts'
 import { Context } from '@deepseek-ai/cordis'
@@ -415,31 +418,56 @@ describe("bounded HTTP", () => {
   })
 })
 
+const diagnostics = { provider: 'test', model: 'test', apiKey: 'fixture-key' }
+
+async function sdkFailure(fetch: typeof globalThis.fetch) {
+  const client = AI.make({ fetch })
+  try {
+    const model = chat('test', { apiKey: diagnostics.apiKey, baseURL: 'https://gateway.invalid/v1' })
+    const events = client.stream({ model, prompt: 'hello' })
+    for await (const chunk of toStreamChunks(events, 'openai-completions', diagnostics)) {
+      if (chunk.type === 'finish' && chunk.reason.kind === 'error') return chunk.reason.failure
+    }
+    throw new Error('Expected the SDK request to fail')
+  } finally { await client.dispose() }
+}
+
 describe('gateway evidence', () => {
-  it.each([0, 1])('preserves the SDK body, distinguishing an exact 16 KiB preview from %d extra bytes', async extra => {
+  it.each([0, 1])('uses one SDK body read, distinguishing an exact 16 KiB preview from %d extra bytes', async extra => {
     const text = 'x'.repeat(16 * 1024 + extra)
-    const diagnostics = new GatewayDiagnostics({ provider: 'test', model: 'test', apiKey: 'fixture-key',
-      fetch: async () => new Response(text, { status: 500 }) })
-    const response = await diagnostics.fetch('https://gateway.example/')
-    const detail = await diagnostics.failureMessage('status code (no body)')
-    expect(detail.includes('truncated')).toBe(extra > 0)
-    expect(detail).toContain('response body: nonempty')
-    expect(await response.text()).toBe(text)
+    const response = new Response(text, { status: 500 })
+    const clone = vi.spyOn(response, 'clone')
+    const failure = await sdkFailure(async () => response)
+    expect(failure.message.includes('truncated')).toBe(extra > 0)
+    expect(failure.message).toContain('response body: nonempty')
+    expect(failure.code).toBe('SERVER')
+    expect(response.bodyUsed).toBe(true)
+    expect(clone).not.toHaveBeenCalled()
   })
 
   it('falls back to SDK errors without gateway evidence and prioritizes a failed fetch', async () => {
-    const diagnostics = new GatewayDiagnostics({ provider: 'test', model: 'test', apiKey: 'fixture-key',
-      fetch: async () => { throw new Error('network request failed') } })
-    expect(await diagnostics.failureCode('STREAM_PROTOCOL_ERROR')).toBe('STREAM_PROTOCOL_ERROR')
-    await expect(diagnostics.fetch('https://gateway.example/')).rejects.toThrow('network request failed')
-    expect(await diagnostics.failureCode('AUTH')).toBe('NETWORK')
+    expect(gatewayFailure(diagnostics, { code: 'STREAM_PROTOCOL_ERROR', message: 'failed' }).code).toBe('STREAM_PROTOCOL_ERROR')
+    expect((await sdkFailure(async () => { throw new Error('network request failed') })).code).toBe('NETWORK')
   })
 
-  it('handles malformed Unicode in a credential without throwing during error reporting', async () => {
+  it('does not expose the SDK raw body or HTTP headers on the error finish', async () => {
+    const failure = await sdkFailure(async () => Response.json({
+      error: { message: 'Access denied for fixture-key', details: 'private-body' },
+    }, { status: 403, headers: { 'x-private': 'private-header' } }))
+    expect(failure).toMatchObject({ status: 403, code: 'PERMISSION_DENIED' })
+    expect(JSON.stringify(failure)).not.toMatch(/fixture-key|private-header|private-body/)
+  })
+
+  it('corrects a Retry-After date for server clock skew', async () => {
+    const headers = { date: 'Wed, 21 Oct 2015 07:28:00 GMT', 'retry-after': 'Wed, 21 Oct 2015 07:28:30 GMT' }
+    const failure = await sdkFailure(async () => Response.json({}, { status: 429, headers }))
+    expect(failure.providerRetryAfterMs).toBe(30_000)
+  })
+
+  it('handles malformed Unicode in a credential without throwing during error reporting', () => {
     const apiKey = 'bad-key-\ud800'
-    const diagnostics = new GatewayDiagnostics({ provider: 'test', model: 'test', apiKey })
     const message = apiKey + ' ' + JSON.stringify(apiKey) + ' ' + encodeURIComponent(apiKey.toWellFormed())
-    await expect(diagnostics.failureMessage(message)).resolves.not.toContain('bad-key')
+    expect(gatewayFailure({ ...diagnostics, apiKey }, { code: 'AUTH', message }).message).not.toContain('bad-key')
   })
 })
 
@@ -473,11 +501,10 @@ describe("HTTP classification", () => {
     [400, { model: 'deepseek-v4.1-flash' }, 'INVALID_REQUEST', 'INVALID_REQUEST'],
     [502, { error: { message: 'previous request: context_length_exceeded' } }, 'CONTEXT_WINDOW_EXCEEDED', 'SERVER'],
     [504, {}, 'SERVER', 'TIMEOUT'],
-  ] as const)('classifies HTTP %s from captured response evidence', async (status, body, fallback, expected) => {
-    const diagnostics = new GatewayDiagnostics({ provider: 'test', model: 'test', apiKey: 'fixture-key',
-      fetch: async () => Response.json(body, { status }) })
-    await diagnostics.fetch('https://gateway.example/v1')
-    expect(await diagnostics.failureCode(fallback)).toBe(expected)
+  ] as const)('classifies HTTP %s from captured response evidence', (status, body, fallback, expected) => {
+    const http = { status, headers: {}, body: JSON.stringify(body) }
+    expect(gatewayFailure(diagnostics,
+      { code: fallback, message: 'error' }, http).code).toBe(expected)
   })
 
   it.each([
@@ -490,11 +517,10 @@ describe("HTTP classification", () => {
     { estimatedContextTokens: 95_000, maxTokens: 10_000, contextWindow: undefined, expected: 'INVALID_REQUEST' },
     { estimatedContextTokens: undefined, maxTokens: 100_000, contextWindow: 100_000, expected: 'INVALID_REQUEST' },
     { estimatedContextTokens: 95_000, maxTokens: 10_000, contextWindow: 0, expected: 'INVALID_REQUEST' },
-  ])('uses request capacity to classify a model-only 400: %j', async ({ expected, ...budget }) => {
-    const diagnostics = new GatewayDiagnostics({ provider: 'test', model: 'test', apiKey: 'fixture-key', ...budget,
-      fetch: async () => Response.json({ model: 'test' }, { status: 400 }) })
-    await diagnostics.fetch('https://gateway.example/v1')
-    expect(await diagnostics.failureCode('INVALID_REQUEST')).toBe(expected)
+  ])('uses request capacity to classify a model-only 400: %j', ({ expected, ...budget }) => {
+    const http = { status: 400, headers: {}, body: JSON.stringify({ model: 'test' }) }
+    expect(gatewayFailure({ ...diagnostics, ...budget },
+      { code: 'INVALID_REQUEST', message: 'error' }, http).code).toBe(expected)
   })
 
   it.each([
@@ -506,43 +532,37 @@ describe("HTTP classification", () => {
     { status: 413, body: { model: 'test' }, expected: 'INVALID_REQUEST' },
     { status: 422, body: { model: 'test' }, expected: 'INVALID_REQUEST' },
     { status: 500, body: { model: 'test' }, expected: 'SERVER' },
-  ])('keeps unrelated failures unchanged near capacity: %j', async ({ status, body, expected }) => {
-    const diagnostics = new GatewayDiagnostics({ provider: 'test', model: 'test', apiKey: 'fixture-key',
-      estimatedContextTokens: 95_000, maxTokens: 10_000, contextWindow: 100_000,
-      fetch: async () => Response.json(body, { status }) })
-    await diagnostics.fetch('https://gateway.example/v1')
-    expect(await diagnostics.failureCode('INVALID_REQUEST')).toBe(expected)
+  ])('keeps unrelated failures unchanged near capacity: %j', ({ status, body, expected }) => {
+    const http = { status, headers: {}, body: JSON.stringify(body) }
+    expect(gatewayFailure({ ...diagnostics, estimatedContextTokens: 95_000, maxTokens: 10_000, contextWindow: 100_000 },
+      { code: 'INVALID_REQUEST', message: 'error' }, http).code).toBe(expected)
   })
 })
 
-it('scrubs credential variants and arbitrary URL parameters from gateway messages and body previews', async () => {
+it('scrubs credential variants and arbitrary URL parameters from gateway messages and body previews', () => {
   const apiKey = 'api/"ke+y'
   const basic = Buffer.from('user:pass@word').toString('base64')
   const secrets = [apiKey, encodeURIComponent(apiKey), JSON.stringify(apiKey).slice(1, -1), basic, 'pass@word', 'pass%40word']
   const message = [...secrets, 'https://host.invalid/path?tenant=hidden-query#hidden-fragment',
     'https://[bad?tenant=hidden-invalid', 'Bearer hidden-bearer'].join(' ')
-  const diagnostics = new GatewayDiagnostics({ provider: 'test', model: 'test', apiKey, proxyURL: 'http://user:pass%40word@proxy.test',
-    fetch: async () => new Response(message, { status: 401 }) })
-  await diagnostics.fetch('https://gateway.example/')
+  const http = { status: 401, headers: {}, body: message }
   for (const reason of [message, 'status code (no body)']) {
-    const detail = await diagnostics.failureMessage(reason)
+    const detail = gatewayFailure({ ...diagnostics, apiKey, proxyURL: 'http://user:pass%40word@proxy.test' }, { code: 'AUTH', message: reason }, http).message
     expect(detail).toContain('https://host.invalid/path')
     expect(detail).not.toContain('hidden-')
     for (const secret of secrets) expect(detail).not.toContain(secret)
   }
 })
 
-it('redacts mixed-case URI and form encodings and JSON-escaped URL parameters', async () => {
+it('redacts mixed-case URI and form encodings and JSON-escaped URL parameters', () => {
   const apiKey = 'fixture/a+b!~'
   const encodings = [
     'fixture%2fa%2Bb!~', 'fixture%2Fa%2bb%21~', new URLSearchParams({ key: apiKey }).toString().slice(4),
   ]
   const message = [...encodings, 'https:\\/\\/edge.invalid\\/v1?tenant=hidden-query#hidden-fragment'].join(' ')
-  const diagnostics = new GatewayDiagnostics({ provider: 'test', model: 'test', apiKey,
-    fetch: async () => new Response(message, { status: 403 }) })
-  await diagnostics.fetch('https://gateway.invalid/')
+  const http = { status: 403, headers: {}, body: message }
   for (const reason of [message, 'status code (no body)']) {
-    const detail = await diagnostics.failureMessage(reason)
+    const detail = gatewayFailure({ ...diagnostics, apiKey }, { code: 'AUTH', message: reason }, http).message
     expect(detail).not.toMatch(/fixture|hidden-/)
     expect(detail).toContain('https://edge.invalid/v1')
   }

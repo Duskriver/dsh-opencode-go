@@ -5,7 +5,7 @@ import {
   Switch,
   Tag,
   IconChevronDownOutlineRegular as ChevronDown,
-} from '@deepseek-ai/dsh-client-ui-primitives'
+} from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { en, Translate } from '../i18n/index.ts'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { OpencodeGoModelLimits } from './controller.ts'

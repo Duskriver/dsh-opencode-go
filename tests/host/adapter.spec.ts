@@ -17,8 +17,8 @@ import { type OpencodeGoConfig } from '../../src/shared/contracts.ts'
 import { configOf, testAccountRouter } from '../support/host.ts'
 import { closeMockGateways, listingBody, mockGateway, textEvents, fullLiveListing } from '../support/gateway.ts'
 import { modelsDocument, modelEntry, pricedGoEntry } from '../support/data.ts'
-import SessionStore from '@deepseek-ai/dsh-session'
-import { Session, SessionId } from '@deepseek-ai/dsh-session'
+import { createSession, mountSessions, restoreSession } from '../support/sessions.ts'
+import { type Session, SessionId, SessionSeq } from '@deepseek-ai/dsh-session'
 import { AttachmentId, ImageVariantId, type ImageAttachmentRef, type ImageRequestTarget } from '@deepseek-ai/dsh-attachment'
 import { randomUUID } from 'node:crypto'
 
@@ -454,6 +454,19 @@ describe("requests and deadlines", () => {
       expect(failure.providerRetryAfterMs).toBeLessThanOrEqual(120_000)
     })
 
+    it.each([
+      { 'retry-after-ms': '2300' },
+      { 'retry-after-ms': '2300', 'retry-after': '90' },
+    ])('uses SDK millisecond retry hints with %j', async headers => {
+      const gateway = await mockGateway({ status: 200, body: listingBody(fullLiveListing()) })
+      gateway.pushCompletions({ status: 429, headers, body: JSON.stringify({ error: { message: 'slow down' } }) })
+      const adapter = await adapterFor(gateway.url)
+      try {
+        const failure = errorFailure(await drain(adapter.stream(requestOf())))
+        expect(failure).toMatchObject({ code: 'RATE_LIMIT', status: 429, providerRetryAfterMs: 2300 })
+      } finally { await adapter.dispose() }
+    })
+
     it('does not invent a Retry-After wait for a 429 without the header', async () => {
       const gateway = await mockGateway({ status: 200, body: listingBody(fullLiveListing()) })
       gateway.pushCompletions({ status: 429, body: JSON.stringify({ error: { type: 'RateLimitError', message: 'slow down' } }) })
@@ -879,7 +892,8 @@ describe("requests and deadlines", () => {
       expect(reported).toEqual({
         width: 2048,
         height: 2048,
-        maxBytes: requestImageMaxBytes,
+        maxImageBytes: requestImageMaxBytes,
+        imageTargetBytes: requestImageMaxBytes,
       })
 
       expect(finishOf(await imageRequest(adapter)).reason).toMatchObject({ kind: 'stop' })
@@ -892,7 +906,8 @@ describe("requests and deadlines", () => {
         .toEqual({
           width: 1024,
           height: 1024,
-          maxBytes: 100_000,
+          maxImageBytes: 100_000,
+          imageTargetBytes: 100_000,
         })
     })
   })
@@ -915,11 +930,11 @@ describe("session routing", () => {
 
   it('keeps the Host session identity across continuation, host retry, durable restore and adapter recreation', async () => {
     const ctx = new Context()
-    await ctx.plugin(SessionStore)
+    await mountSessions(ctx)
     const gateway = await mockGateway({ status: 200, body: listingBody(['deepseek-v4.1-flash']) })
     const adapter = () => new OpencodeGoAdapter({ config: () => configOf(gateway.url), resolveApiKey: async () => 'fixture-key' })
     try {
-      const original = ctx.sessions.create(SessionId(randomUUID()))
+      const original = await createSession(ctx, SessionId(randomUUID()))
       prompt(original, 'first turn')
       let current = adapter()
       gateway.pushCompletions({ events: textEvents })
@@ -929,8 +944,7 @@ describe("session routing", () => {
       expect(await generate(current, original)).toContainEqual(expect.objectContaining({ type: 'finish', reason: expect.objectContaining({ kind: 'error' }) }))
       gateway.pushCompletions({ events: textEvents })
       await generate(current, original)
-      const saved = JSON.parse(JSON.stringify({ header: original.header, events: original.snapshotEvents(), inheritedEventCount: original.inheritedEventCount }))
-      const restored = Session.fromRestore(SessionId(saved.header.id), saved.events, saved.header, saved.inheritedEventCount, 'detached')
+      const restored = await restoreSession(ctx, original)
       expect(restored).not.toBe(original)
       expect(restored.deriveMessages()).toEqual(original.deriveMessages())
       current = adapter()
@@ -947,14 +961,15 @@ describe("session routing", () => {
 
   it('uses distinct durable identities for a real fork and subagent child, including concurrent requests and child restore', async () => {
     const ctx = new Context()
-    await ctx.plugin(SessionStore)
+    await mountSessions(ctx)
     const gateway = await mockGateway({ status: 200, body: listingBody(['deepseek-v4.1-flash']) })
     const adapter = new OpencodeGoAdapter({ config: () => configOf(gateway.url), resolveApiKey: async () => 'fixture-key' })
     try {
-      const parent = ctx.sessions.create(SessionId(randomUUID()))
+      const data = await ctx.sessionData.create(SessionId(randomUUID()))
+      const parent = await createSession(ctx, data)
       prompt(parent, 'shared parent history')
-      const fork = ctx.sessions.fork(parent)
-      const child = ctx.sessions.create(SessionId(randomUUID()), { meta: { parentSession: parent.id, origin: 'subagent', delegationDepth: 1 } })
+      const fork = await createSession(ctx, await data.fork(SessionId(randomUUID()), { at: SessionSeq(data.seq - 1) }))
+      const child = await createSession(ctx, SessionId(randomUUID()), { meta: { parentSession: parent.id, origin: 'subagent', delegationDepth: 1 } })
       prompt(child, 'delegated task')
       expect(fork.header.parentSession).toBeUndefined()
       expect(child.header.parentSession).toBe(parent.id)
@@ -967,8 +982,7 @@ describe("session routing", () => {
       expect(new Set(headers.map(header => header['x-opencode-session']))).toEqual(new Set([parent.id, fork.id, child.id]))
       expect(new Set([parent.id, fork.id, child.id]).size).toBe(3)
       for (const session of [fork, child]) {
-        const saved = JSON.parse(JSON.stringify({ header: session.header, events: session.snapshotEvents(), inheritedEventCount: session.inheritedEventCount }))
-        const restored = Session.fromRestore(SessionId(saved.header.id), saved.events, saved.header, saved.inheritedEventCount, 'detached')
+        const restored = await restoreSession(ctx, session)
         gateway.pushCompletions({ events: textEvents })
         await generate(adapter, restored)
         expect(gateway.headers.at(-1)?.['x-opencode-session']).toBe(session.id)
@@ -991,12 +1005,12 @@ describe("session routing", () => {
     { label: 'lone surrogate', id: '\ud800' },
   ])('keeps a $label session stable through restore, prepared title and compaction calls', async ({ id, expected }) => {
     const ctx = new Context()
-    await ctx.plugin(SessionStore)
+    await mountSessions(ctx)
     const gateway = await mockGateway({ status: 200, body: listingBody(['deepseek-v4.1-flash']) })
     const createAdapter = () => new OpencodeGoAdapter({ config: () => configOf(gateway.url), resolveApiKey: async () => 'fixture-key' })
     const adapters = [createAdapter(), createAdapter()]
     try {
-      const original = ctx.sessions.create(SessionId(id))
+      const original = await createSession(ctx, SessionId(id))
       prompt(original, 'first turn')
       gateway.pushCompletions({ events: textEvents })
       expect((await generate(adapters[0]!, original)).at(-1)).toMatchObject({ reason: { kind: 'stop' } })
@@ -1005,8 +1019,7 @@ describe("session routing", () => {
       expect(identity).not.toBe(id)
       if (expected !== undefined) expect(identity).toBe(expected)
 
-      const saved = JSON.parse(JSON.stringify({ header: original.header, events: original.snapshotEvents(), inheritedEventCount: original.inheritedEventCount }))
-      const restored = Session.fromRestore(SessionId(saved.header.id), saved.events, saved.header, saved.inheritedEventCount, 'detached')
+      const restored = await restoreSession(ctx, original)
       const prepared = await adapters[1]!.prepareCall('dsh-opencode-go', 'deepseek-v4.1-flash')
       for (const purpose of ['session-title', 'compaction'] as const) {
         gateway.pushCompletions({ events: textEvents })
@@ -1027,14 +1040,14 @@ describe("session routing", () => {
 
   it('keeps distinct special IDs and a literal mapped-header value in separate sessions', async () => {
     const ctx = new Context()
-    await ctx.plugin(SessionStore)
+    await mountSessions(ctx)
     const gateway = await mockGateway({ status: 200, body: listingBody(['deepseek-v4.1-flash']) })
     const adapter = new OpencodeGoAdapter({ config: () => configOf(gateway.url), resolveApiKey: async () => 'fixture-key' })
     try {
       const ids = ['会话-a', '会话-b', 'session', ' session', 'session ', '\ud800', '\ud801', '\ufffd']
       const identities = []
       for (const id of ids) {
-        const session = ctx.sessions.create(SessionId(id))
+        const session = await createSession(ctx, SessionId(id))
         prompt(session, 'distinct session')
         gateway.pushCompletions({ events: textEvents })
         expect((await generate(adapter, session)).at(-1)).toMatchObject({ reason: { kind: 'stop' } })
@@ -1042,7 +1055,7 @@ describe("session routing", () => {
       }
       expect(new Set(identities).size).toBe(ids.length)
 
-      const literal = ctx.sessions.create(SessionId(String(identities[0])))
+      const literal = await createSession(ctx, SessionId(String(identities[0])))
       prompt(literal, 'literal mapped header')
       for (let i = 0; i < 2; i++) {
         gateway.pushCompletions({ events: textEvents })
@@ -1245,7 +1258,7 @@ describe("provider retry policy", () => {
       expect(ctx.llm.providerRetryPolicy('dsh-opencode-go')).toEqual({
         mode: 'normal',
         maxRetries: 7,
-        retryableCodes: ['EMPTY_RESPONSE', 'RATE_LIMIT', 'SERVER', 'TIMEOUT', 'TRANSPORT'],
+        retryableCodes: ['EMPTY_RESPONSE', 'INVALID_TOOL_ARGUMENTS', 'RATE_LIMIT', 'SERVER', 'TIMEOUT', 'TRANSPORT'],
         initialDelayMs: 500,
         maxDelayMs: 45_000,
         jitterRatio: 0.2,

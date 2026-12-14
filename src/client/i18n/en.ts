@@ -504,7 +504,7 @@ export const en = {
   aboutTitle: 'About',
   aboutVersion: 'Version',
   aboutPackage: 'Package',
-  aboutHost: 'Minimum host',
+  aboutHost: 'Supported DSH versions',
   aboutEntry: 'Sidebar entry',
   aboutBuild: 'Build',
   aboutDiagnostics: 'Diagnostics',

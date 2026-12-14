@@ -506,7 +506,7 @@ export const zh: typeof en = {
   aboutTitle: '关于',
   aboutVersion: '版本',
   aboutPackage: '包名',
-  aboutHost: '最低宿主',
+  aboutHost: '支持的 DSH 版本',
   aboutEntry: '侧边栏入口',
   aboutBuild: '构建',
   aboutDiagnostics: '诊断',

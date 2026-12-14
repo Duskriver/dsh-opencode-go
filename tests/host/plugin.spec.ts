@@ -42,6 +42,7 @@ import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { LocalCredentialProvider } from '@deepseek-ai/dsh-credentials-local'
 import { appendDescriptor, mountAgents } from '../support/agents.ts'
+import { createSession, prepareSession } from '../support/sessions.ts'
 import { agentEvents, type Agent, type SessionStartSource } from '@deepseek-ai/dsh-agent'
 import { SessionId, SessionLogOffset } from '@deepseek-ai/dsh-session'
 import { installSubagentRouting, routeSubagentSteps } from '../../src/host/accounts/subagent-routing.ts'
@@ -69,10 +70,10 @@ describe('subagent route eligibility', () => {
       ctx.emit('loader/volatile-update', [])
     }
     const publish = async (id: string, owner?: Agent, source: SessionStartSource = 'startup') => {
-      const session = ctx.sessions.create(SessionId(id), owner ? { meta: { origin: 'subagent', parentSession: owner.id } } : undefined)
+      const session = await createSession(ctx, SessionId(id), owner ? { meta: { origin: 'subagent', parentSession: owner.id } } : undefined)
       if (owner) appendDescriptor(session)
       const agent = { id: session.id, session, ctx } as Agent
-      ctx.agents.enter(agent, owner)
+      ctx.agents.enter(agent)
       await ctx.agents.announce(agent, source)
       return agent
     }
@@ -325,8 +326,8 @@ describe('subagent route eligibility', () => {
     const ctx = context()
     await mountAgents(ctx)
     const observe = vi.fn()
-    const makeAgent = (id: string, parent?: Agent, kind: 'subagent' | 'fork' = 'subagent', seeded = false): Agent => {
-      const session = ctx.sessions.prepare(SessionId(id), {
+    const makeAgent = async (id: string, parent?: Agent, kind: 'subagent' | 'fork' = 'subagent', seeded = false): Promise<Agent> => {
+      const session = await prepareSession(ctx, SessionId(id), {
         ...(parent ? { meta: { ...(kind === 'subagent' ? { origin: kind } : {}), parentSession: parent.id, isSeeded: seeded } } : {}),
         ...(seeded ? { seed: [], inheritedEventCount: SessionLogOffset(0) } : {}),
       })
@@ -336,28 +337,28 @@ describe('subagent route eligibility', () => {
       const leave = ctx.sessions.enter(agent.session)
       ctx.sessions.announce(agent.session)
       if (owner) appendDescriptor(agent.session)
-      const detach = ctx.agents.enter(agent, owner)
+      const detach = ctx.agents.enter(agent)
       await ctx.agents.announce(agent, source)
       return () => { detach(); leave() }
     }
     const request = (agent: Agent, provider = 'dsh-opencode-go', signal = new AbortController().signal) =>
       agentEvents(ctx, agent).waterfall('agent/request', { turn: 1, step: 1, signal }, async () => ({ provider, model: 'test' }))
 
-    const parent = makeAgent('parent')
+    const parent = await makeAgent('parent')
     await publish(parent)
-    const alreadyRunning = makeAgent('previous-mount', parent)
+    const alreadyRunning = await makeAgent('previous-mount', parent)
     await publish(alreadyRunning, parent)
     installSubagentRouting(ctx, observe)
-    const child = makeAgent('child', parent, 'subagent', true)
+    const child = await makeAgent('child', parent, 'subagent', true)
     const disposeChild = await publish(child, parent)
-    const fork = makeAgent('fork', parent, 'fork', true)
-    const external = makeAgent('external-with-lineage', parent)
-    const noId = { ...makeAgent('missing-id', parent), id: '' } as Agent
+    const fork = await makeAgent('fork', parent, 'fork', true)
+    const external = await makeAgent('external-with-lineage', parent)
+    const noId = { ...await makeAgent('missing-id', parent), id: '' } as Agent
     await publish(fork, parent)
     await publish(external)
     await agentEvents(ctx, noId).serial('agent/created', { source: 'startup' })
     for (const source of ['resume', 'clear', 'compact'] as const) {
-      const restored = makeAgent(source, parent)
+      const restored = await makeAgent(source, parent)
       await publish(restored, parent, source)
       await request(restored)
     }
@@ -375,7 +376,7 @@ describe('subagent route eligibility', () => {
     expect(observe).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ agent: child, turn: 1, step: 1 }))
 
     disposeChild()
-    const replacement = makeAgent('child', parent)
+    const replacement = await makeAgent('child', parent)
     await publish(replacement, parent, 'resume')
     await request(child)
     await request(replacement)
@@ -385,23 +386,22 @@ describe('subagent route eligibility', () => {
   it('requires a locally written continuable descriptor on hosts with the projection contract', async () => {
     const ctx = context()
     await mountAgents(ctx)
-    Object.defineProperty(ctx.agents, 'isOwnedBy', { value: () => true, configurable: true })
     const observe = vi.fn()
     installSubagentRouting(ctx, observe)
-    const parentSession = ctx.sessions.create(SessionId('parent'))
+    const parentSession = await createSession(ctx, SessionId('parent'))
     const makeAgent = (session: Agent['session']) => ({ id: session.id, session, ctx }) as Agent
     const parent = makeAgent(parentSession)
-    ctx.agents.enter(parent, undefined)
+    ctx.agents.enter(parent)
     await ctx.agents.announce(parent, 'startup')
 
     async function child(id: string, descriptor: 'own' | 'inherited' | 'one-shot' | 'missing') {
       const first = descriptor === 'inherited' ? appendDescriptor(parentSession) : parentSession.append('test/seed' as never, {} as never)
-      const session = ctx.sessions.create(SessionId(id), {
+      const session = await createSession(ctx, SessionId(id), {
         meta: { origin: 'subagent', parentSession: parent.id, isSeeded: true },
         seed: [{ ...first, seq: 0 }] as never, inheritedEventCount: SessionLogOffset(1),
       })
       const agent = makeAgent(session)
-      ctx.agents.enter(agent, undefined)
+      ctx.agents.enter(agent)
       await ctx.agents.announce(agent, 'startup')
       if (descriptor === 'own' || descriptor === 'one-shot') appendDescriptor(session, descriptor === 'own' ? 'continuable' : 'one-shot')
       await agentEvents(ctx, agent).waterfall('agent/request', { turn: 1, step: 1, signal: new AbortController().signal },
@@ -975,7 +975,8 @@ describe("route lifecycle", () => {
       expect(readImageRequest).toHaveBeenCalledWith(ref, {
         width: 2048,
         height: 2048,
-        maxBytes: 1024 * 1024,
+        maxImageBytes: 1024 * 1024,
+        imageTargetBytes: 1024 * 1024,
       }, expect.any(AbortSignal))
       expect(JSON.stringify(gateway.bodies[0])).toContain(MODEL_IMAGE_PATH)
       expect(chunks.find(chunk => chunk.type === 'finish')).toMatchObject({ reason: { kind: 'stop' } })
@@ -1525,17 +1526,20 @@ describe('profile forms and live configuration', () => {
 
   it('declares the current host baseline and retains both published entry exports', async () => {
     const pkg = JSON.parse(await readFile(new URL('../../package.json', import.meta.url), 'utf8'))
-    for (const version of ['0.2.2-rc.0', '0.2.1-rc.5', '0.2.1', '0.2.0', '0.1.6']) expect(satisfies(version, pkg.engines.dsh, { includePrerelease: true })).toBe(false)
-    for (const version of ['0.2.2-rc.1', '0.2.2', '0.3.0']) expect(satisfies(version, pkg.engines.dsh, { includePrerelease: true })).toBe(true)
-    // npm excludes prereleases of a different minor or patch unless named in the range.
-    for (const [name, range] of Object.entries<string>(pkg.peerDependencies)) {
-      if (!name.startsWith('@deepseek-ai/dsh-')) continue
-      expect(satisfies('0.2.1-rc.5', range), name).toBe(false)
-      expect(satisfies('0.2.2-rc.1', range), name).toBe(true)
+    const ranges = { dsh: pkg.engines.dsh, ...pkg.peerDependencies }
+    for (const [name, range] of Object.entries<string>(ranges)) {
+      if (name !== 'dsh' && !name.startsWith('@deepseek-ai/dsh-')) continue
+      for (const includePrerelease of [true, false]) {
+        for (const version of ['0.3.0-rc.1', '0.3.0-rc.2']) {
+          expect(satisfies(version, range, { includePrerelease }), name).toBe(true)
+        }
+        for (const version of ['0.2.2-rc.1', '0.2.2', '0.3.0-rc.0', '0.3.0-rc.3', '0.3.0']) {
+          expect(satisfies(version, range, { includePrerelease }), name).toBe(false)
+        }
+      }
     }
-    expect(satisfies('4.0.5', pkg.peerDependencies['@deepseek-ai/cordis'])).toBe(false)
-    expect(satisfies('4.1.0', pkg.peerDependencies['@deepseek-ai/cordis'])).toBe(true)
-    expect(satisfies('4.0.4', pkg.peerDependencies['@deepseek-ai/cordis'])).toBe(false)
+    expect(satisfies('4.1.0', pkg.peerDependencies['@deepseek-ai/cordis'])).toBe(false)
+    expect(satisfies('4.2.0', pkg.peerDependencies['@deepseek-ai/cordis'])).toBe(true)
     for (const entry of ['.', './client']) {
       expect(pkg.exports[entry]).toMatchObject({ types: expect.stringMatching(/\.d\.ts$/), default: expect.stringMatching(/\.js$/) })
       expect((await readFile(new URL('../../' + pkg.exports[entry].default, import.meta.url))).byteLength).toBeGreaterThan(0)

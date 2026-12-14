@@ -42,6 +42,12 @@ jobs:
       - run: npm run check:install:pnpm
 
   installed-dsh:
+    strategy:
+      fail-fast: false
+      matrix:
+        dsh: ['0.3.0-rc.1', '0.3.0-rc.2']
+    env:
+      DSH_VERSION: ${{ matrix.dsh }}
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
@@ -52,7 +58,7 @@ jobs:
           cache: npm
       - run: npm ci --strict-peer-deps
       - run: npm run test:ci
-      - name: Install the packed plugin with the DSH 0.2.2-rc.1 host stack into a temporary consumer
+      - name: Install the packed plugin with DSH ${{ matrix.dsh }} into a temporary consumer
         run: |
           set -euo pipefail
           consumer="$(mktemp -d)"
@@ -62,23 +68,23 @@ jobs:
           npm init -y > /dev/null
           npm install --save-exact --no-audit --no-fund --ignore-scripts --strict-peer-deps \
             "$tarball" \
-            @deepseek-ai/cordis@~4.1.0 \
-            @deepseek-ai/cordis-plugin-loader@~1.1.0 \
-            @deepseek-ai/dsh@0.2.2-rc.1 \
-            @deepseek-ai/dsh-llm@0.2.2-rc.1 \
-            @deepseek-ai/dsh-typert-protocol@0.2.2-rc.1 \
-            @deepseek-ai/dsh-typert-registry@0.2.2-rc.1 \
-            @deepseek-ai/dsh-api-gateway@0.2.2-rc.1 \
-            @deepseek-ai/dsh-api-remotes@0.2.2-rc.1 \
-            @deepseek-ai/dsh-api-settings-controller@0.2.2-rc.1 \
-            @deepseek-ai/dsh-attachment@0.2.2-rc.1 \
-            @deepseek-ai/dsh-brand@0.2.2-rc.1 \
-            @deepseek-ai/dsh-credentials@0.2.2-rc.1 \
-            @deepseek-ai/dsh-fs@0.2.2-rc.1 \
-            @deepseek-ai/dsh-launch-environment@0.2.2-rc.1 \
-            @deepseek-ai/dsh-settings@0.2.2-rc.1 \
-            @deepseek-ai/dsh-timeout@0.2.2-rc.1 \
-            @deepseek-ai/schemastery@3.19.0
+            @deepseek-ai/cordis@4.2.0 \
+            @deepseek-ai/cordis-plugin-loader@1.2.0 \
+            @deepseek-ai/dsh@"$DSH_VERSION" \
+            @deepseek-ai/dsh-llm@"$DSH_VERSION" \
+            @deepseek-ai/dsh-typert-protocol@"$DSH_VERSION" \
+            @deepseek-ai/dsh-typert-registry@"$DSH_VERSION" \
+            @deepseek-ai/dsh-api-gateway@"$DSH_VERSION" \
+            @deepseek-ai/dsh-api-remotes@"$DSH_VERSION" \
+            @deepseek-ai/dsh-api-settings-controller@"$DSH_VERSION" \
+            @deepseek-ai/dsh-attachment@"$DSH_VERSION" \
+            @deepseek-ai/dsh-brand@"$DSH_VERSION" \
+            @deepseek-ai/dsh-credentials@"$DSH_VERSION" \
+            @deepseek-ai/dsh-fs@"$DSH_VERSION" \
+            @deepseek-ai/dsh-launch-environment@"$DSH_VERSION" \
+            @deepseek-ai/dsh-settings@"$DSH_VERSION" \
+            @deepseek-ai/dsh-timeout@"$DSH_VERSION" \
+            @deepseek-ai/schemastery@3.20.0 @types/node@24
       - name: Run the installed-package smoke against the temporary consumer
         run: |
           node --expose-internals scripts/installed-smoke.mjs "$CONSUMER"
@@ -90,9 +96,10 @@ jobs:
           cp tests/public-api.ts "$CONSUMER/public-api.mts"
           cd "$CONSUMER"
           npm install --save-exact --no-audit --no-fund --ignore-scripts --strict-peer-deps \
-            @deepseek-ai/dsh-client-store@0.2.2-rc.1 \
-            @deepseek-ai/dsh-client-ui-slots@0.2.2-rc.1 \
-            @deepseek-ai/dsh-client-ui-layout@0.2.2-rc.1 \
-            react@18.3.1 @types/react@~18.3.1
+            @deepseek-ai/dsh-client-config@"$DSH_VERSION" \
+            @deepseek-ai/dsh-client-store@"$DSH_VERSION" \
+            @deepseek-ai/dsh-client-ui-slots@"$DSH_VERSION" \
+            @deepseek-ai/dsh-client-ui-layout@"$DSH_VERSION" \
+            react@19.3.1 @types/react@19
           "$tsc" --ignoreConfig --noEmit --strict --module NodeNext --target ES2024 \
             --types node --verbatimModuleSyntax public-api.mts

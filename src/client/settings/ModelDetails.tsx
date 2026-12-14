@@ -1,6 +1,6 @@
 import shared from './Section.module.css'
 import css from './Models.module.css'
-import { Tooltip, Button } from '@deepseek-ai/dsh-client-ui-primitives'
+import { Tooltip, Button } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { en, Translate } from '../i18n/index.ts'
 import { formatTokenCount, formatTokenPrice } from '../format.ts'
 import { useEffect, useMemo, useRef, useState } from 'react'

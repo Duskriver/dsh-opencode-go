@@ -39,7 +39,7 @@ describe('console page foundation', () => {
     }
     expect(CLIENT_BUILD_INFO.packageName).toBe(manifest.name)
     expect(CLIENT_BUILD_INFO.version).toBe(manifest.version)
-    expect(manifest.engines.dsh).toContain(CLIENT_BUILD_INFO.minHost)
+    expect(CLIENT_BUILD_INFO.supportedHosts).toBe(manifest.engines.dsh.replaceAll(' || ', ' / '))
   })
 
   it('stores the selected tab outside the mounted page', () => {
@@ -651,7 +651,7 @@ describe('console sub-pages', () => {
     expect(screen.getByRole('heading', { level: 2, name: en.aboutTitle })).toBeTruthy()
     expect(screen.getAllByText('v' + CLIENT_BUILD_INFO.version)).toHaveLength(1)
     expect(screen.getByText(CLIENT_BUILD_INFO.packageName)).toBeTruthy()
-    expect(screen.getByText(CLIENT_BUILD_INFO.minHost)).toBeTruthy()
+    expect(screen.getByText(CLIENT_BUILD_INFO.supportedHosts)).toBeTruthy()
     expect(screen.getByText(en.aboutEntryValue)).toBeTruthy()
     expect(screen.getByText(CLIENT_BUILD_INFO.build)).toBeTruthy()
     expect(screen.getByRole('link', { name: en.aboutRepo }).getAttribute('href'))

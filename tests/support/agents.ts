@@ -1,16 +1,17 @@
 import type { Context } from '@deepseek-ai/cordis'
 import AgentRegistry from '@deepseek-ai/dsh-agent'
-import SessionStore, { type Session } from '@deepseek-ai/dsh-session'
+import type { Session } from '@deepseek-ai/dsh-session'
 import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
 import { z } from 'zod'
+import { mountSessions } from './sessions.ts'
 
 const identity = z.object({ mode: z.enum(['continuable', 'one-shot']), seq: z.number() }).nullable()
 
 // Use the real registries and session log. Supply only the projection owned
 // by the optional subagent plugin, without starting an agent loop.
 export async function mountAgents(ctx: Context) {
+  await mountSessions(ctx)
   await ctx.plugin(SessionProjectionRegistry)
-  await ctx.plugin(SessionStore)
   await ctx.sessionProjections.register({
     key: 'subagent',
     stateVersion: 2,

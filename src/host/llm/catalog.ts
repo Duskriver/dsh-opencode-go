@@ -199,7 +199,10 @@ export class OpencodeGoCatalog {
       || this.pending !== undefined && snapshot.updatedAtMs !== undefined && Date.now() >= snapshot.updatedAtMs + this.refreshMs + STALE_WHILE_REVALIDATE_MS) {
       snapshot = await this.snapshot(true, signal)
     }
-    if (snapshot.unavailable.has(id)) throw new LlmError(`opencode-go model "${id}" is advertised but cannot be configured: ${snapshot.unavailable.get(id)}; refresh the model list to retry`, 'MODEL_METADATA_UNAVAILABLE')
+    if (snapshot.unavailable.has(id)) throw LlmError.fromFailure({
+      code: 'MODEL_METADATA_UNAVAILABLE',
+      message: `opencode-go model "${id}" cannot be configured (${snapshot.unavailable.get(id)}). Refresh the model list to retry.`,
+    })
     if (!snapshot.models.has(id) && !snapshot.live) throw listingError(snapshot)
     return snapshot
   }

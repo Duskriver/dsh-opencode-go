@@ -33,28 +33,28 @@
 
 ## 🚀 Quick Start
 
-Requires DSH `0.2.2-rc.1` or later. Before upgrading, replace `usagePillStyle: plain` with `usagePillStyle: badge` and `usagePillBorder: false`.
+This release supports only DSH `0.3.0-rc.1` and `0.3.0-rc.2`. Before upgrading, replace `usagePillStyle: plain` with `usagePillStyle: badge` and `usagePillBorder: false`.
 
 ### 1. Install the plugin
 
-> **0.7.0-alpha.0 preview** prefers WebSocket and can fall back to HTTP SSE on handshake failure or an unsupported protocol. If delivery is uncertain after sending, the plugin stops retrying to avoid duplicate charges. Install the tarball from this branch.
+> **0.7.0-alpha.1 preview** fixes a credential import error during plugin startup and updates the settings UI, image requests, and subagent routing. The plugin prefers WebSocket and can fall back to HTTP SSE on handshake failure or an unsupported protocol. If delivery is uncertain after sending, the plugin stops retrying to avoid duplicate charges. Install the tarball from this branch.
 
 #### Install the local tarball
 
-1. Save [`dsh-opencode-go-0.7.0-alpha.0.tgz`](dsh-opencode-go-0.7.0-alpha.0.tgz) from this branch to a local folder.
+1. Save [`dsh-opencode-go-0.7.0-alpha.1.tgz`](dsh-opencode-go-0.7.0-alpha.1.tgz) from this branch to a local folder.
 2. **Install via DSH / DS Bot UI**: Go to **Plugins → Add plugin** (remove any older `dsh-opencode-go` entry first — your saved keys and settings are preserved), paste the full local path to the `.tgz` file, click **Install → Enable now**, and **fully restart** the desktop app or `dsh web`.
 3. To **install via CLI**, run the command for your Web or Headless profile with the local tarball path.
    ```sh
-   dsh plugin --profile web add ./dsh-opencode-go-0.7.0-alpha.0.tgz
+   dsh plugin --profile web add ./dsh-opencode-go-0.7.0-alpha.1.tgz
 
-   dsh plugin --profile headless add ./dsh-opencode-go-0.7.0-alpha.0.tgz
+   dsh plugin --profile headless add ./dsh-opencode-go-0.7.0-alpha.1.tgz
    ```
 
 ![Install the plugin in DSH](assets/readme/install-via-dsh.gif)
 
 ### 2. First-time setup
 
-1. After restarting, open **Settings → OpenCode Go** and verify the version reads `0.7.0-alpha.0`.
+1. After restarting, open **Settings → OpenCode Go** and verify the version reads `0.7.0-alpha.1`.
 2. Under **Accounts**, click **Add account**, enter a name and your OpenCode Go API key, and select your **Subscription plan** (for display-only request-count estimates).
 3. *(Optional)* Under **Overview**, enable **Sidebar entry** to add the hand-drawn `go` row to DSH's sidebar and unlock the full 7-tab console.
 4. Select any model under **DSH OpenCode Go** in a conversation and check live usage right beside the composer.
@@ -63,7 +63,7 @@ Requires DSH `0.2.2-rc.1` or later. Before upgrading, replace `usagePillStyle: p
 
 Declare each account in the `accounts` array, which defaults to an empty list. If the profile only sets a top-level `apiKeyEnv`, add a row using the existing environment variable name as shown in the [Headless example](examples/headless.patch.yml). The top-level `apiKeyEnv` selects the default account when it matches a row. Otherwise the first row is used. Removing an external account preserves the shared credential.
 
-## 📱 DSH Go app (0.7.0-alpha.0)
+## 📱 DSH Go app (0.7.0-alpha.1)
 
 The native panels require the latest DSH Go app with the full v2 component set.
 
@@ -79,7 +79,7 @@ The native panels require the latest DSH Go app with the full v2 component set.
 - The native settings page still hides Web-only appearance/style fields and the account/pool/model-visibility fields now managed by the console, while connection, proxy, timeout and image limits remain editable.
 - The API-key field is **plain text** (DSH Go views have no password input). The key is written to the host credential service on submit and immediately cleared; it is never echoed back or logged. The full DSH Go **Web mode** keeps the complete desktop-like UI. Requires the local engine + dsh-go bridge; SSH/relay hosts fall back to the Web entry.
 
-Install 0.7.0-alpha.0: download [`dsh-opencode-go-0.7.0-alpha.0.tgz`](dsh-opencode-go-0.7.0-alpha.0.tgz) and use **Plugins → Add plugin → local path** in DSH Go.
+Install 0.7.0-alpha.1: download [`dsh-opencode-go-0.7.0-alpha.1.tgz`](dsh-opencode-go-0.7.0-alpha.1.tgz) and use **Plugins → Add plugin → local path** in DSH Go.
 
 > **Single Save gesture**: Only **Advanced settings** (gateway URLs, proxy, timeouts, and image budgets) require clicking **Save**; every other toggle and option applies immediately.
 
@@ -163,7 +163,7 @@ Open the **Usage** tab in the sidebar console for the full-page view (or click *
 
 ## Inference and incremental WebSocket transport
 
-This preview pins `@opencode/ai@0.0.0-dev-1437`. Go's live `/models` directory supplies protocol declarations, capabilities, prices, multipliers and context limits. The plugin supports Chat Completions, Responses, Anthropic Messages and Google Generate Content. Older conversations keep readable history and recoverable signatures. Unsupported private state is discarded. Conversations from the retired provider never switch automatically to paid Go requests.
+This preview pins `@opencode/ai@0.0.0-dev-1450`. Go's live `/models` directory supplies protocol declarations, capabilities, prices, multipliers and context limits. The plugin supports Chat Completions, Responses, Anthropic Messages and Google Generate Content. Older conversations keep readable history and recoverable signatures. Unsupported private state is discarded. Conversations from the retired provider never switch automatically to paid Go requests.
 
 Choose **Advanced → Transport** and select **Save** to apply the change or **Discard** to cancel it. The native DSH Go setting uses the same `transport` field. New installations and existing profiles without a transport setting default to `websocket`. An explicit `http` selection is preserved.
 
@@ -232,7 +232,7 @@ The Web UI subscribes to session accounts and switch notices through the DSH Typ
 
 The `x-opencode-session` header carries a stable form of the conversation ID for gateway prompt-cache affinity (printable ASCII IDs pass through verbatim; non-printable or reserved-prefix IDs are hashed with `sha256 + base64url`, containing no message content).
 
-Development requires Node.js `^22.19.0 || >=24.0.0`. The development environment pins DSH `0.2.2-rc.1` and Cordis `4.1.0` (runtime Cordis `^4.1.0`).
+Development pins DSH `0.3.0-rc.2` and Cordis `4.2.0`. CI installs and tests the tarball on DSH `0.3.0-rc.1` and `0.3.0-rc.2`. Both DSH CLI versions require Node.js `^24.22.3 || >=26.13.1`.
 
 ```sh
 npm ci --strict-peer-deps
@@ -257,7 +257,7 @@ npm run check:pack
 <details>
 <summary><strong>Q: Why does installing by package name still give an older version (e.g. 0.4.0) or a collapsed settings panel in DS Bot?</strong></summary>
 
-The npm registry may lag behind the repository. Download [`dsh-opencode-go-0.7.0-alpha.0.tgz`](dsh-opencode-go-0.7.0-alpha.0.tgz) locally, remove the older `dsh-opencode-go` entry (saved keys and settings remain intact), install from the local `.tgz` path, and fully restart DS Bot / DSH.
+The npm registry may lag behind the repository. Download [`dsh-opencode-go-0.7.0-alpha.1.tgz`](dsh-opencode-go-0.7.0-alpha.1.tgz) locally, remove the older `dsh-opencode-go` entry (saved keys and settings remain intact), install from the local `.tgz` path, and fully restart DS Bot / DSH.
 </details>
 
 <details>
@@ -298,7 +298,7 @@ Running many subagents on one account can trigger upstream rate limits. In the w
 
 ```sh
 dsh plugin --profile web remove dsh-opencode-go
-dsh plugin --profile web add /path/to/dsh-opencode-go-0.7.0-alpha.0.tgz
+dsh plugin --profile web add /path/to/dsh-opencode-go-0.7.0-alpha.1.tgz
 ```
 
 *In DS Bot / DSH Desktop UI, remove the old plugin entry, add the local `.tgz` path, enable it, and fully quit and reopen the app.*

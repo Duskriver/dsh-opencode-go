@@ -134,11 +134,12 @@ export function reasoningRequest(model: Model, intent: ReasoningIntent, api: Api
   const maxTokens = budget === undefined ? Math.min(room, requested ?? model.maxTokens)
     : Math.min(limit, (requested ?? model.maxTokens) + budget)
   const body: Record<string, unknown> = {}
-  if (intent.kind === 'default') return { body, maxTokens }
+  const native: Record<string, unknown> = {}
+  if (intent.kind === 'default') return { body, native, maxTokens }
   switch (api) {
     case 'openai-completions': {
       const format = model.compat?.thinkingFormat
-      if (effort) body.reasoning_effort = effort
+      if (effort) native.reasoningEffort = effort
       if (format === 'qwen') body.enable_thinking = enabled
       if (format === 'qwen-chat-template') body.chat_template_kwargs = { enable_thinking: enabled, preserve_thinking: true }
       if (format === 'zai' || format === 'deepseek') body.thinking = { type: enabled ? 'enabled' : 'disabled' }
@@ -146,18 +147,27 @@ export function reasoningRequest(model: Model, intent: ReasoningIntent, api: Api
       break
     }
     case 'openai-responses':
-      body.reasoning = { summary: 'auto', ...(effort ? { effort } : !enabled ? { effort: 'none' } : {}),
-        ...(budget && { budget_tokens: budget }) }
+      if (budget) body.reasoning = { summary: 'auto', budget_tokens: budget }
+      else {
+        native.reasoningSummary = 'auto'
+        if (effort || !enabled) native.reasoningEffort = effort || 'none'
+      }
       break
     case 'anthropic-messages':
-      body.thinking = !enabled ? { type: 'disabled' } : effort ? { type: 'adaptive' }
-        : { type: 'enabled', budget_tokens: budget ?? Math.min(16384, (maxTokens ?? model.maxTokens) - 1024) }
-      if (enabled && effort) body.output_config = { effort }
+      // SDK native numeric budgets are capped at half of maxTokens. Go promises
+      // the selected budget plus answer room, even when the budget is larger.
+      if (budget) body.thinking = { type: 'enabled', budget_tokens: budget }
+      else if (!enabled) native.thinking = { type: 'disabled' }
+      else {
+        native.thinking = { type: 'adaptive' }
+        native.effort = effort
+      }
       break
     case 'google-generative-ai':
-      body.generationConfig = { thinkingConfig: enabled ? { includeThoughts: true,
-        ...(budget ? { thinkingBudget: budget } : effort ? { thinkingLevel: effort.toUpperCase() } : {}) } : { thinkingBudget: 0 } }
+      if (budget || !enabled) body.generationConfig = { thinkingConfig: budget
+        ? { includeThoughts: true, thinkingBudget: budget } : { thinkingBudget: 0 } }
+      else native.thinkingConfig = effort ? { thinkingLevel: effort.toUpperCase() } : { includeThoughts: true }
       break
   }
-  return { body, maxTokens }
+  return { body, native, maxTokens }
 }

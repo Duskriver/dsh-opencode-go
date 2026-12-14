@@ -1,6 +1,6 @@
 import shared from './Section.module.css'
 import css from './Models.module.css'
-import { Button, IconChevronDownOutlineRegular as ChevronDown } from '@deepseek-ai/dsh-client-ui-primitives'
+import { Button, IconChevronDownOutlineRegular as ChevronDown } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { Translate } from '../i18n/index.ts'
 import { formatDateTime } from '../format.ts'
 import { useMemo, useState } from 'react'

@@ -100,7 +100,7 @@ function useSidebarCredentials(
 function usePlacementFocusHandoff(
   focusToken: number,
   active: boolean,
-  targetRef: RefObject<HTMLElement>,
+  targetRef: RefObject<HTMLElement | null>,
 ): void {
   const lastToken = useRef(focusToken)
   useLayoutEffect(() => {

@@ -1,5 +1,4 @@
-import { credentialRef, type CredentialProvider } from '@deepseek-ai/dsh-credentials'
-import { normalizeApiKey } from '@deepseek-ai/dsh-llm'
+import { credentialRef, normalizeApiKey, type CredentialProvider } from '@deepseek-ai/dsh-credentials'
 import {
   ACCOUNT_REF_PREFIX, DEFAULT_GO_PLAN, MAX_ACCOUNTS, PROFILE_ENTRY_ID,
   accountRefOf, accountsOf, moveAccountFirst, parseAccountCommand,

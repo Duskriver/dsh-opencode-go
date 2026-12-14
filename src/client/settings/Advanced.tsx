@@ -1,6 +1,6 @@
 import shared from './Section.module.css'
 import css from './Advanced.module.css'
-import { Button, Tag } from '@deepseek-ai/dsh-client-ui-primitives'
+import { Button, Tag } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { Translate } from '../i18n/index.ts'
 import { formatTokenCount } from '../format.ts'
 import { useEffect, useRef, useState } from 'react'

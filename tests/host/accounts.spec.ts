@@ -56,6 +56,26 @@ describe("seamless account fallback", () => {
     } finally { await adapter.dispose() }
   })
 
+  it.each([
+    ['BudgetLimitError', 'quota', 'ACCOUNT_B'],
+    ['GoUsageLimitError', 'quota', 'ACCOUNT_B'],
+    ['RateLimitError', 'rate-limit', 'ACCOUNT_A'],
+  ])('settles the correct session primary after HTTP 429 %s', async (type, reason, ref) => {
+    const gateway = await mockGateway({ status: 200, body: listingBody([request().model]) })
+    const host = accountHarness(configOf(gateway.url, { accounts, apiKeyEnv: 'ACCOUNT_A', autoSwitch: true }))
+    const adapter = new OpencodeGoAdapter({
+      config: host.value, accountRouter: createGoAccountRouter(host.manager), resolveApiKey: async cfg => cfg.apiKeyEnv,
+    })
+    try {
+      gateway.pushCompletions({ status: 429, body: JSON.stringify({ error: { type, message: 'denied' } }) })
+      gateway.pushCompletions({ events: textEvents })
+      expect((await drain(adapter.stream(request()))).at(-1)).toMatchObject({ reason: { kind: 'stop' } })
+      expect(host.manager.sessionAccount(request().sessionId)).toMatchObject({ ref, notice: { reason } })
+      expect(gateway.headers.filter(h => h.authorization).map(h => h.authorization))
+        .toEqual(['Bearer ACCOUNT_A', 'Bearer ACCOUNT_B'])
+    } finally { await adapter.dispose(); host.disconnect() }
+  })
+
   it('skips an unverified backup that resolves to the primary credential already cooling down', async () => {
     const gateway = await mockGateway({ status: 200, body: listingBody([request().model]) })
     gateway.pushCompletions({ status: 429, headers: { 'retry-after': '20' }, body: JSON.stringify({ error: { message: 'Too many requests' } }) })

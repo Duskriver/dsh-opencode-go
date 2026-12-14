@@ -1,6 +1,6 @@
 import css from './Page.module.css'
 import { Component, useEffect, useRef, type ReactNode } from 'react'
-import { Button } from '@deepseek-ai/dsh-client-ui-primitives'
+import { Button } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import { themeStyle } from '../theme/tokens.ts'
 import { HostSchemeProvider, useGoThemeTokens } from '../theme/host-scheme.ts'
 import type { Translate } from '../i18n/index.ts'

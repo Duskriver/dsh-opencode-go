@@ -2,7 +2,7 @@ import { LlmError, attributionHeaders, type GenerateOptions, type StreamChunk } 
 import { deadline, idleWatchdog, timeoutOf } from '@deepseek-ai/dsh-timeout'
 import { DEFAULT_REQUEST_PREPARATION_TIMEOUT_MS, type OpencodeGoConfig, type OpencodeGoModelLimits } from '../../shared/contracts.ts'
 import type { Api, Model } from '../../shared/sdk-types.ts'
-import { GatewayDiagnostics, waitWithSignal, type ProxyTransport } from '../transport.ts'
+import { waitWithSignal, type ProxyTransport } from '../transport.ts'
 import { toContext, toStreamChunks } from './conversion.ts'
 import { imageContextForRequest, type OpencodeGoImageAccess } from './images.ts'
 import { ambiguousDelivery, Inference, type SocketSettings } from './inference.ts'
@@ -84,33 +84,16 @@ export class OpencodeGoRequestExecutor {
       preparation[Symbol.dispose]()
       watchdog.signal.throwIfAborted()
       const budget = contextBudget(options)
-      const diagnostics = new GatewayDiagnostics({
+      const diagnostics = {
         provider: String(options.provider), model: model.id, apiKey, proxyURL: config.proxyURL,
-        fetch: this.transport.forProxy(config.proxyURL),
         contextWindow: model.contextWindow, maxTokens: maxTokens ?? model.maxTokens,
-        estimatedContextTokens: budget.tokens,
-      })
-      const diagnosticsFetch = diagnostics.fetch
-      let httpStatus: number | undefined
+        estimatedContextTokens: budget.tokens, reservedMaxTokens: maxTokens, key: budget.key, signal: watchdog.signal,
+      }
+      const fetch = this.transport.forProxy(config.proxyURL) ?? globalThis.fetch
       const beforeSend = (): void => {
         try { snapshot.beforeSend() } catch (error) {
           sendRejection = { error }
           throw error
-        }
-      }
-      const observedFetch: typeof globalThis.fetch = async (input, init) => {
-        beforeSend()
-        const response = await diagnosticsFetch(input, init)
-        if (!response.ok) httpStatus = response.status
-        return response
-      }
-      const failureFacts = (): { status?: number; providerRetryAfterMs?: number } => {
-        const retryAt = diagnostics.retryDeadline()
-        const retryAfterMs = retryAt === undefined ? undefined : retryAt - Date.now()
-        return {
-          ...httpStatus === undefined ? {} : { status: httpStatus },
-          ...retryAfterMs === undefined || !Number.isFinite(retryAfterMs) || retryAfterMs <= 0
-            ? {} : { providerRetryAfterMs: retryAfterMs },
         }
       }
       const intent = reasoningIntent(model, reasoning, onWarning)
@@ -120,10 +103,10 @@ export class OpencodeGoRequestExecutor {
         maxTokens: maxTokens ?? model.maxTokens, contextTokens: budget.tokens,
         sessionId, stableSession: Boolean(options.sessionId?.trim() && !options.purpose),
         headers: { ...attributionHeaders(), 'x-opencode-session': sessionId },
-        temperature: options.temperature, fetch: observedFetch,
+        temperature: options.temperature,
+        fetch: (input, init) => { beforeSend(); return fetch(input, init) },
       })
-      const iterator = toStreamChunks(events, model.api, model.id, options.provider, watchdog.signal,
-        model.contextWindow, maxTokens, budget.key)[Symbol.asyncIterator]()
+      const iterator = toStreamChunks(events, model.api, diagnostics)
       let exhausted = false
       try {
         while (true) {
@@ -137,18 +120,7 @@ export class OpencodeGoRequestExecutor {
             exhausted = true
             return
           }
-          const chunk = result.value
-          if (chunk.type === 'finish' && chunk.reason.kind === 'error') {
-            const failure = chunk.reason.failure
-            const message = await waitWithSignal(() => diagnostics.failureMessage(failure.message), watchdog.signal)
-            const code = await waitWithSignal(() => diagnostics.failureCode(failure.code), watchdog.signal)
-            const finished: StreamChunk = { ...chunk, reason: options.signal?.aborted
-              ? { kind: 'aborted', failure: { code: 'ABORTED', message: 'opencode-go request aborted by caller' } }
-              : { ...chunk.reason, failure: { ...chunk.reason.failure, message, code, ...failureFacts() } } }
-            yield finished
-          } else {
-            yield chunk
-          }
+          yield result.value
         }
       } finally {
         if (!exhausted) {

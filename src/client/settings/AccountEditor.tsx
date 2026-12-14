@@ -1,7 +1,7 @@
 import shared from './Section.module.css'
 import css from './Accounts.module.css'
 import { useState } from 'react'
-import { Button } from '@deepseek-ai/dsh-client-ui-primitives'
+import { Button } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import { DEFAULT_GO_PLAN, GO_PLANS, USAGE_WINDOWS, type GoPlan } from '../../shared/contracts.ts'
 import { formatDateTime } from '../format.ts'
 import type { Translate } from '../i18n/index.ts'

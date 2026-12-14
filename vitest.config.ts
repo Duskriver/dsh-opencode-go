@@ -1,5 +1,12 @@
+import { fileURLToPath } from 'node:url'
 import { defineConfig } from 'vitest/config'
 export default defineConfig({
+  resolve: {
+    alias: {
+      // DSH packages the browser entry as a loader registration. Use its source in jsdom.
+      '@deepseek-ai/dsh-client-ui-primitives/client': fileURLToPath(import.meta.resolve('@deepseek-ai/dsh-client-ui-primitives/src/client/index.ts')),
+    },
+  },
   test: {
     setupFiles: ['tests/setup.ts'],
     projects: [

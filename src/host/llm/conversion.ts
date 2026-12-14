@@ -1,3 +1,4 @@
+import { gatewayFailure, type GatewayDiagnostics } from '../transport.ts'
 import { hasPositiveUsage } from './failover.ts'
 import { GeminiSegments, contentKey, usageKey, record, type Segment } from './replay.ts'
 import {
@@ -246,10 +247,6 @@ export function mapUsage(usage: Usage): TokenUsage {
 }
 
 function classifyError(error: unknown, message: string): string {
-  return structuredErrorCode(error) ?? messageErrorCode(message)
-}
-
-function structuredErrorCode(error: unknown): string | undefined {
   if (error instanceof LlmError) return error.code
   if (error instanceof AIError) {
     switch (error.reason._tag) {
@@ -258,15 +255,17 @@ function structuredErrorCode(error: unknown): string | undefined {
       case 'RateLimit': return 'RATE_LIMIT'
       case 'Authentication': return 'AUTH'
       case 'Timeout': return 'TIMEOUT'
-      case 'Network': return 'TRANSPORT'
+      case 'Network': return error.reason.transport === 'http' && error.reason.operation === 'request' ? 'NETWORK' : 'TRANSPORT'
+      case 'Provider': return error.reason.problem === 'internal' ? 'SERVER'
+        : error.reason.problem === 'incomplete-stream' ? 'TRANSPORT' : 'AI_ERROR'
+      case 'InvalidRequest':
       case 'PayloadTooLarge':
       case 'InvalidReasoning':
       case 'MediaLimit': return 'INVALID_REQUEST'
+      default: return 'AI_ERROR'
     }
   }
-}
-
-function messageErrorCode(message: string): string {
+  // Untyped errors can still come from a custom connector or the caller.
   if (isContextWindowExceededError(message)) return CONTEXT_WINDOW_EXCEEDED_CODE
   if (isQuotaExceededError(message)) return QUOTA_EXCEEDED_CODE
   if (/\b(?:401|403)\b/.test(message)) return 'AUTH'
@@ -326,15 +325,18 @@ function mapStopReason(event: Finish, model: string, contextWindow?: number, res
 }
 
 export async function* toStreamChunks(
-  events: AsyncIterable<StreamEvent>, api: Api, model: string, provider: string, signal?: AbortSignal,
-  contextWindow?: number, reservedMaxTokens?: number, key?: string,
+  events: AsyncIterable<StreamEvent>, api: Api,
+  diagnostics: GatewayDiagnostics & { signal?: AbortSignal; key?: string; reservedMaxTokens?: number },
 ): AsyncGenerator<StreamChunk> {
+  const { model, provider, signal, contextWindow, reservedMaxTokens, key } = diagnostics
   const segments = new GeminiSegments()
   const output: ContentBlock[] = []
   const active = new Map<string, { index: number; text: string }>()
   const started = (key: string, event: StreamEvent['type']) => {
     const part = active.get(key)
-    if (!part) throw new LlmError(`OpenCode stream received ${event} without its start event`, 'STREAM_PROTOCOL_ERROR')
+    if (!part) throw LlmError.fromFailure({
+      code: 'STREAM_PROTOCOL_ERROR', message: `OpenCode stream received ${event} without its start event`,
+    })
     return part
   }
   let next = 0
@@ -392,6 +394,7 @@ export async function* toStreamChunks(
         }
         case 'finish': {
           const reason = mapStopReason(event, model, contextWindow, reservedMaxTokens)
+          if (reason.kind === 'error') reason.failure = gatewayFailure(diagnostics, reason.failure)
           const usage = event.usage && mapUsage(event.usage)
           if (usage && (reason.kind !== 'error' || hasPositiveUsage(usage))) yield { type: 'usage', usage }
           yield { type: 'finish', reason, replayState: event.message && replayState(event.message, api, model, provider, segments, key, output, usage) }
@@ -403,7 +406,13 @@ export async function* toStreamChunks(
   } catch (error) {
     signal?.throwIfAborted()
     const message = error instanceof Error ? error.message : String(error)
-    const code = classifyError(error, message)
-    yield { type: 'finish', reason: { kind: 'error', failure: { code, message } } }
+    const failure = { code: classifyError(error, message), message }
+    const sdk = error instanceof AIError ? error : undefined
+    const http = sdk?.reason.http
+    const evidence = sdk && http && http.status >= 400 ? {
+      status: http.status, headers: http.headers, body: sdk.reason.body, retryAfterMs: sdk.retryAfterMs,
+    } : undefined
+    yield { type: 'finish', reason: { kind: 'error',
+      failure: gatewayFailure(diagnostics, failure, evidence) } }
   }
 }

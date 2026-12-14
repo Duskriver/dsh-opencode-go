@@ -52,6 +52,34 @@ afterEach(() => {
 })
 
 describe('settings navigation', () => {
+  it('follows the account launcher through its portalled Settings menu without selecting another menu', async () => {
+    const launcher = document.createElement('div')
+    launcher.dataset.slot = 'settings.launcher'
+    const trigger = document.createElement('button')
+    trigger.setAttribute('aria-haspopup', 'menu')
+    launcher.append(trigger)
+    document.body.append(launcher)
+    const menu = (onClick: () => void) => {
+      const popup = document.createElement('div')
+      popup.setAttribute('role', 'menu')
+      popup.innerHTML = '<button role="menuitem">Other</button><button role="menuitem"><svg data-icon="dsw-icon-settings-outline-regular"></svg>设置</button>'
+      popup.lastElementChild!.addEventListener('click', onClick)
+      document.body.append(popup)
+    }
+    const unrelated = vi.fn()
+    const selected = vi.fn()
+    menu(unrelated)
+    trigger.onclick = () => {
+      trigger.setAttribute('aria-expanded', 'true')
+      queueMicrotask(() => menu(() => {
+        dialog(['General', LABEL]).rows.get(LABEL)!.addEventListener('click', selected)
+      }))
+    }
+    await expect(openOpencodeGoSettings({ label: LABEL, timeoutMs: 500 })).resolves.toBe(true)
+    expect(selected).toHaveBeenCalledOnce()
+    expect(unrelated).not.toHaveBeenCalled()
+  })
+
   it('opens the OpenCode Go overview from a closed settings dialog', async () => {
     const pressed = vi.fn()
     const trigger = triggerButton(() => {

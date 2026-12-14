@@ -3,6 +3,7 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import { Context } from '@deepseek-ai/cordis'
 import LlmRuntime, { markAgentLoopRequest } from '@deepseek-ai/dsh-llm'
 import { appendDescriptor, mountAgents } from '../support/agents.ts'
+import { createSession } from '../support/sessions.ts'
 import { agentEvents, type Agent, type SessionStartSource } from '@deepseek-ai/dsh-agent'
 import { SessionId, SessionLogOffset } from '@deepseek-ai/dsh-session'
 import { apply } from '../../src/index.ts'
@@ -255,13 +256,13 @@ async function mountLabHost(options: {
     inherited?: boolean
   } = {}): Promise<Agent> => {
     const seed = opts.inherited && opts.owner ? [appendDescriptor(opts.owner.session)] : undefined
-    const session = ctx.sessions.create(SessionId(id), opts.owner ? {
+    const session = await createSession(ctx, SessionId(id), opts.owner ? {
       meta: { origin: 'subagent', parentSession: opts.owner.id, isSeeded: Boolean(seed) },
       ...(seed && { seed, inheritedEventCount: SessionLogOffset(seed.length) }),
     } : undefined)
     if (opts.owner && !seed) appendDescriptor(session)
     const agent = { id: session.id, session, ctx } as Agent
-    ctx.agents.enter(agent, opts.owner)
+    ctx.agents.enter(agent)
     await ctx.agents.announce(agent, opts.source ?? 'startup')
     return agent
   }

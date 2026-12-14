@@ -34,7 +34,8 @@ export function requestImageTargetFor(
 ): ImageRequestTarget {
   return {
     ...requestImageDimensions(ref.width, ref.height, budget.maxPixels),
-    maxBytes: budget.maxBytes,
+    maxImageBytes: budget.maxBytes,
+    imageTargetBytes: budget.maxBytes,
   }
 }
 

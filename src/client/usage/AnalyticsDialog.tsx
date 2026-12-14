@@ -1,4 +1,4 @@
-import { Modal } from '@deepseek-ai/dsh-client-ui-primitives'
+import { Modal } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import { DEFAULT_OPENCODE_GO_THEME, type AnalyticsRange } from '../../shared/contracts.ts'
 import { formatDateTime } from '../format.ts'
 import { themeStyle } from '../theme/tokens.ts'

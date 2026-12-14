@@ -46,8 +46,8 @@ export interface SidebarPlacementChrome {
   dragging: boolean
   toggle: () => void
   toggleCollapsed?: () => void
-  toggleRef: RefObject<HTMLButtonElement>
-  collapseRef?: RefObject<HTMLButtonElement>
+  toggleRef: RefObject<HTMLButtonElement | null>
+  collapseRef?: RefObject<HTMLButtonElement | null>
   dragHandlers?: DragSurfaceHandlers
 }
 
@@ -127,7 +127,7 @@ export interface SidebarFloatingFrameProps {
   placement?: SidebarQuotaPlacement
   placementSnapshot?: SidebarQuotaPlacementSnapshot
   appearanceTheme: OpencodeGoTheme
-  contentRef: RefObject<HTMLSpanElement>
+  contentRef: RefObject<HTMLSpanElement | null>
   collapsed: boolean
   onToggleCollapsed: () => void
   t: (key: string, params?: Record<string, unknown>) => string
@@ -148,11 +148,11 @@ export function SidebarFloatingFrame({
   const [dragging, setDragging] = useState(false)
   const [resizingDirection, setResizingDirection] = useState<SidebarQuotaResizeDirection | null>(null)
 
-  const pointRef = useRef<SidebarQuotaPoint>()
+  const pointRef = useRef<SidebarQuotaPoint | undefined>(undefined)
   const widthRef = useRef<number>(SIDEBAR_QUOTA_DEFAULT_WIDTH)
   const dragRef = useRef<DragSession | null>(null)
   const resizeRef = useRef<WidthResizeSession | null>(null)
-  const pendingWidthCommit = useRef<number>()
+  const pendingWidthCommit = useRef<number | undefined>(undefined)
 
   const storedX = placementSnapshot?.x
   const storedY = placementSnapshot?.y

@@ -1,16 +1,10 @@
 import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import type {} from '@deepseek-ai/dsh-session-projection'
+import type {} from '@deepseek-ai/dsh-subagent/client'
 import { isAgentLoopRequest, type GenerateOptions } from '@deepseek-ai/dsh-llm'
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { PROVIDER_ID } from '../../shared/contracts.ts'
-
-type Session = Agent['session']
-type OwnSequence = Parameters<Session['isOwnSeq']>[0]
-
-interface SubagentProjectionReader {
-  snapshot(session: Session, keys: readonly string[]): { values: { subagent?: { mode?: unknown; seq?: unknown } | null } }
-}
 
 export interface GoSubagentStep {
   agent: Agent
@@ -102,19 +96,13 @@ export function installSubagentRouting(ctx: Context, onGoStep?: (step: GoSubagen
     const { parentSession } = agent.session.header
     const agents = ctx.get('agents')
     if (!parentSession || parentSession === agent.id || !agents || agents.get(agent.id) !== agent) return false
-    const parent = agents.get(parentSession)
-    if (!parent) return false
-
-    const projections = ctx.get('sessionProjections') as SubagentProjectionReader | undefined
-    if (projections) {
-      try {
-        const identity = projections.snapshot(agent.session, ['subagent']).values?.subagent
-        const seq = identity?.seq
-        return identity?.mode === 'continuable' && typeof seq === 'number' && Number.isSafeInteger(seq) && seq >= 0
-          && agent.session.isOwnSeq(seq as OwnSequence)
-      } catch { return false }
-    }
-    try { return agents.isOwnedBy(agent.id, parent) } catch { return false }
+    if (!agents.get(parentSession)) return false
+    const projections = ctx.get('sessionProjections')
+    if (!projections) return false
+    try {
+      const { subagent } = projections.getProjections(agent.session, ['subagent']).values
+      return subagent?.mode === 'continuable' && agent.session.isOwnSeq(subagent.seq)
+    } catch { return false }
   }
 
   ctx.on('agent/created', ({ agent, source, signal }) => {

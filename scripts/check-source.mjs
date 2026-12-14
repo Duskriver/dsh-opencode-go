@@ -1,5 +1,6 @@
 import { readdirSync, readFileSync } from 'node:fs'
 import ts from 'typescript'
+import { satisfies } from 'semver'
 import { transform } from 'lightningcss'
 import { posix, sep } from 'node:path'
 
@@ -115,7 +116,11 @@ function checkMetadata() {
       if (!en.has(key) || !zh.has(key)) problems.push(`${surface}: missing ${en.has(key) ? 'zh' : 'en'} translation for ${key}`)
     }
   }
-  const expected = { version: manifest.version, packageName: manifest.name, minHost: manifest.devDependencies['@deepseek-ai/dsh-llm'] }
+  const hostRange = manifest.engines.dsh
+  if (!satisfies(manifest.devDependencies['@deepseek-ai/dsh-llm'], hostRange)) {
+    problems.push('The development DSH version must satisfy engines.dsh')
+  }
+  const expected = { version: manifest.version, packageName: manifest.name, supportedHosts: hostRange.replaceAll(' || ', ' / ') }
   for (const [key, value] of Object.entries(expected)) {
     if (buildInfo?.get(key)?.text !== value) problems.push(`src/client/build-info.ts: ${key} must match package.json (${value})`)
   }

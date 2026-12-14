@@ -2,6 +2,7 @@ import { setImmediate as flush } from 'node:timers/promises'
 import { describe, expect, it, vi } from 'vitest'
 import LlmRuntime from '@deepseek-ai/dsh-llm'
 import { apply, PROVIDER_ID } from '../../src/index.ts'
+import { resolveGoApiKey } from '../../src/host/route-sync.ts'
 import { configOf, context, invokeRemote, mountRemotes } from '../support/host.ts'
 
 const accounts = ['PRIMARY', 'BACKUP'].map(id => ({ id, name: id, apiKeyEnv: 'TEST_' + id }))
@@ -22,6 +23,19 @@ async function host(resolve: (ref: string) => Promise<Credential | undefined>, c
 }
 
 describe('credential probes and route lifetime', () => {
+  it('normalizes credentials and rejects malformed keys without exposing their contents', async () => {
+    const ctx = context()
+    const config = configOf('https://gateway.invalid/v1')
+    let value = '  fixture-secret\n'
+    ctx.provide('credentials', { resolve: async () => ({ value, source: 'test' }) } as never)
+    await expect(resolveGoApiKey(ctx, config)).resolves.toBe('fixture-secret')
+    for (value of ['fixture-secret key', 'fixture-secret\tkey', 'fixture-secret密钥', '   ']) {
+      await expect(resolveGoApiKey(ctx, config)).rejects.toMatchObject({
+        code: 'INVALID_CREDENTIAL', message: expect.not.stringContaining('fixture-secret'),
+      })
+    }
+  })
+
   it('activates a usable backup while the primary is pending and retains it through a failed check', async () => {
     const primary = Promise.withResolvers<Credential>()
     const { active, pool } = await host(async ref => ref === 'TEST_PRIMARY'

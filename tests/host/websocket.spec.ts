@@ -35,7 +35,7 @@ function events(n: number, tool = false) {
 
 type Action = 'normal' | 'handshake' | 'first_frame_timeout' | 'previous_response_not_found' | 'invalid_api_key' |
   'websocket_connection_limit_reached' | 'unsupported_transport' | 'unsupported_protocol' | 'unsupported_model' | 'websocket_not_supported' |
-  'insufficient_quota' | 'drop' | 'partial' | 'accepted' | 'usage' | 'nested-usage' | 'hang' | 'tool' | 'other'
+  'insufficient_quota' | 'BudgetLimitError' | 'drop' | 'partial' | 'accepted' | 'usage' | 'nested-usage' | 'hang' | 'tool' | 'other'
 
 async function gateway(protocol = 'chat-completions', settings: SocketSettings = {}) {
   const config = configOf(DEFAULT_BASE_URL, { apiKeyEnv: 'A', autoSwitch: true,
@@ -79,9 +79,9 @@ async function gateway(protocol = 'chat-completions', settings: SocketSettings =
       if (action === 'hang') return
       if (action === 'drop') { socket.terminate(); return }
       if (action === 'accepted' || action === 'partial') result.slice(0, action === 'accepted' ? 1 : 3).forEach(send)
-      const code = action === 'first_frame_timeout' ? 'websocket_connection_limit_reached'
-        : ['partial', 'usage', 'nested-usage', 'accepted'].includes(action) ? 'previous_response_not_found' : action
-      send({ type: 'error', status: 400, ...(action === 'usage' && { usage: { total_tokens: 1 } }),
+      const code = ['partial', 'usage', 'nested-usage', 'accepted'].includes(action) ? 'previous_response_not_found' : action
+      const status = ['BudgetLimitError', 'websocket_connection_limit_reached'].includes(action) ? 429 : 400
+      send({ type: 'error', status, ...(action === 'usage' && { usage: { total_tokens: 1 } }),
         ...(action === 'nested-usage' && { usage: { total_tokens: 0, output_tokens_details: { reasoning_tokens: 2 } } }),
         error: { type: 'invalid_request_error', code, param: action, message: 'gateway rejection A-fixture' } })
     })
@@ -143,7 +143,7 @@ describe('Go WebSocket transport', () => {
     expect(g.history[1]?.body).toMatchObject({ previous_response_id: 'resp_1', input: [{ type: 'function_call_output', call_id: 'call_probe' }] })
   })
 
-  it.each(['unsupported_transport', 'unsupported_protocol', 'unsupported_model', 'websocket_not_supported', 'websocket_connection_limit_reached'] as const)(
+  it.each(['unsupported_transport', 'unsupported_protocol', 'unsupported_model', 'websocket_not_supported', 'first_frame_timeout', 'websocket_connection_limit_reached'] as const)(
     'retries the original HTTP protocol once when the gateway rejects the first WebSocket request with %s', async action => {
       const g = await gateway()
       g.actions.push(action)
@@ -181,7 +181,15 @@ describe('Go WebSocket transport', () => {
     expect(g.handshakes).toHaveLength(2)
   })
 
-  it.each(['invalid_api_key', 'insufficient_quota'] as const)('restarts with full context on another account after %s', async action => {
+  it('keeps a typed SDK quota rejection on WebSocket even with a generic 429 status', async () => {
+    const g = await gateway()
+    g.config.autoSwitch = false
+    g.actions.push('BudgetLimitError')
+    expect((await g.run()).at(-1)).toMatchObject({ reason: { kind: 'error', failure: { code: 'QUOTA' } } })
+    expect(g.history).toHaveLength(1)
+  })
+
+  it.each(['invalid_api_key', 'insufficient_quota', 'BudgetLimitError'] as const)('restarts with full context on another account after %s', async action => {
     const g = await gateway()
     const first = await g.answer()
     g.actions.push(action)
@@ -259,6 +267,20 @@ describe('WebSocket lifecycle and policy', () => {
     expect(g.handshakes).toHaveLength(2)
     expect(g.history[1]!.body.previous_response_id).toBeUndefined()
     await vi.waitFor(() => expect(g.sockets.clients.size).toBe(0))
+  })
+
+  it('starts fresh after SDK idle eviction and then resumes incremental sends', async () => {
+    const g = await gateway('responses', { closeIdleAfter: 250 })
+    const first = await g.answer()
+    await vi.waitFor(() => expect(g.sockets.clients.size).toBe(0))
+    const messages = [...g.input.messages, first, user('after idle')]
+    const second = await g.answer({ messages })
+    await g.answer({ messages: [...messages, second, user('continue')] })
+    expect(g.handshakes).toHaveLength(2)
+    expect(g.history[1].body.previous_response_id).toBeUndefined()
+    expect(g.history[1].body.input).toHaveLength(3)
+    expect(g.history[2].body.previous_response_id).toBe('resp_2')
+    expect(g.history[2].body.input).toHaveLength(1)
   })
 
   it.each(['streamIdleTimeoutMs', 'requestTimeoutMs'] as const)('never reports retryable %s after sending', async timeout => {

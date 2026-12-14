@@ -47,7 +47,7 @@ interface Request {
 interface Attempt {
   request: Request
   observed: boolean
-  rejected?: 'fallback' | LlmError
+  firstFrame?: string
 }
 
 interface Connection {
@@ -55,7 +55,6 @@ interface Connection {
   account: string
   lifetime: AbortController
   active?: Attempt
-  timer?: NodeJS.Timeout
 }
 
 export function connectSocket(
@@ -71,12 +70,10 @@ export function connectSocket(
       if (ended) return
       ended = true
       endReceive?.()
-      clearTimeout(timer)
       signal.removeEventListener('abort', close)
       reject(new Error('WebSocket handshake failed'))
       if (socket.readyState < UndiciSocket.CLOSING) socket.close()
     }
-    const timer = setTimeout(close, CONNECT_MS).unref()
     signal.addEventListener('abort', close, { once: true })
     const receive = new ReadableStream<string | Uint8Array>({
       start(controller) {
@@ -94,7 +91,6 @@ export function connectSocket(
       cancel() { endReceive = undefined; close() },
     })
     socket.addEventListener('open', () => {
-      clearTimeout(timer)
       resolve({ receive, close, send(frame) {
         if (socket.readyState !== UndiciSocket.OPEN) throw new Error('WebSocket not open')
         socket.send(frame)
@@ -124,7 +120,7 @@ function route(api: Api, req: Request) {
   }
 }
 
-// Only explicit transport or protocol rejections allow resending an already sent turn.
+// Some Go gateways send a type without the code the SDK needs for recovery.
 const HTTP_FALLBACK_CODES = new Set([
   'previous_response_not_found', 'first_frame_timeout', 'websocket_connection_limit_reached',
   'websocket_not_supported', 'unsupported_transport', 'unsupported_protocol', 'unsupported_model',
@@ -144,22 +140,31 @@ function hasReportedUsage(usage: unknown): boolean {
   return false
 }
 
-function observeFrame(attempt: Attempt, frame: string): void {
-  if (attempt.observed) return
+// Let the SDK decode normal frames. Only inspect a single rejected frame when
+// deciding whether a full replay could repeat output or billable work.
+function assertSafeReplay(attempt: Attempt, cause: unknown): void {
+  const { delivery } = attempt.request
+  if (attempt.observed) throw delivery.pending ? ambiguousDelivery() : cause
+  const reason = cause instanceof AIError ? cause.reason : undefined
+  const outcome = reason?._tag === 'Network' ? reason.delivery : undefined
+  if (attempt.firstFrame === undefined) {
+    if (outcome === 'not-sent' || outcome === 'rejected') return
+    throw delivery.pending ? ambiguousDelivery() : cause
+  }
   let data
-  try { data = JSON.parse(frame) } catch { attempt.observed = true; return }
+  try { data = JSON.parse(attempt.firstFrame) } catch { throw ambiguousDelivery() }
   const error = data?.error ?? data?.response?.error ?? data
   if ((data?.type !== 'error' && data?.type !== 'response.failed') || data?.output?.length || data?.response?.output?.length
-    || hasReportedUsage(data.usage) || hasReportedUsage(data.response?.usage) || hasReportedUsage(error?.usage)) {
-    attempt.observed = true
-    return
-  }
-  if (HTTP_FALLBACK_CODES.has(error.code ?? error.type)) {
-    attempt.rejected = 'fallback'
-    return
-  }
-  const code = classifyGatewayError(Number(data.status ?? error.status ?? 0), JSON.stringify(error))
-  attempt.rejected = new LlmError(String(error.message ?? 'WebSocket request rejected'), code)
+    || hasReportedUsage(data.usage) || hasReportedUsage(data.response?.usage) || hasReportedUsage(error?.usage)) throw ambiguousDelivery()
+  if (HTTP_FALLBACK_CODES.has(error.code ?? error.type)) return
+
+  const status = Number(data.status ?? data.status_code ?? error.status ?? 0)
+  const code = classifyGatewayError(status, error, {}, reason?._tag === 'QuotaExceeded' ? 'QUOTA' : 'AI_ERROR')
+  // Stale incremental requests can lack a gateway code. Specific account and
+  // model rejections must reach DSH instead of being retried over HTTP.
+  if (outcome === 'rejected' && (code === 'INVALID_REQUEST' || code === 'AI_ERROR')) return
+  delivery.pending = false
+  throw LlmError.fromFailure({ code, message: String(error.message || 'WebSocket request rejected') })
 }
 
 function digest(values: unknown[]): string {
@@ -167,7 +172,9 @@ function digest(values: unknown[]): string {
 }
 
 export function ambiguousDelivery(): LlmError {
-  return new LlmError('WebSocket delivery uncertain. Check this turn before retrying.', 'AMBIGUOUS_DELIVERY')
+  return LlmError.fromFailure({
+    code: 'AMBIGUOUS_DELIVERY', message: 'WebSocket delivery uncertain. Check this turn before retrying.',
+  })
 }
 
 export class Inference {
@@ -177,10 +184,19 @@ export class Inference {
   private network?: string
   private disposed = false
 
-  constructor(transport: ProxyTransport, private readonly settings: SocketSettings = {}) {
+  constructor(transport: ProxyTransport, settings: SocketSettings = {}) {
     this.pool = WebSocket.pool({
       fallback: 'never', connectTimeout: CONNECT_MS, rotateAfter: settings.rotateAfter ?? ROTATE_MS,
       closeIdleAfter: settings.closeIdleAfter ?? IDLE_MS,
+      // The SDK owns rotation, handshake timeout and idle expiry. This index only
+      // maps DSH sessions/accounts to its opaque keys. Rotation occurs mid-call.
+      onEvent: ({ type, session }) => {
+        if (type !== 'close' && type !== 'protocol-failure') return
+        const entry = this.connections.get(session)
+        if (!entry || entry.active) return
+        if (type === 'protocol-failure') this.close(session)
+        else this.connections.delete(session)
+      },
       connector: { connect: (session, handshake) => {
         const entry = this.connections.get(session)
         if (!entry?.active) throw new Error('WebSocket session closed')
@@ -198,7 +214,10 @@ export class Inference {
       },
       onReceive: ({ session, frame }) => {
         const attempt = this.connections.get(session)?.active
-        if (attempt) observeFrame(attempt, frame)
+        if (attempt && !attempt.observed) {
+          if (attempt.firstFrame === undefined) attempt.firstFrame = frame
+          else { attempt.observed = true; attempt.firstFrame = undefined }
+        }
         return frame
       },
     })
@@ -209,7 +228,6 @@ export class Inference {
     const entry = this.connections.get(key)
     if (!entry) return
     this.connections.delete(key)
-    clearTimeout(entry.timer)
     entry.lifetime.abort()
     void this.pool.close(key).catch(() => {})
   }
@@ -244,10 +262,10 @@ export class Inference {
   private run(req: Request, key?: string) {
     const api = key ? 'openai-responses' : req.model.api
     const room = Math.max(1, req.model.contextWindow - 4096 - req.contextTokens)
-    const { body, maxTokens } = reasoningRequest(req.model, req.intent, api, req.maxTokens, room)
+    const { body, native, maxTokens } = reasoningRequest(req.model, req.intent, api, req.maxTokens, room)
     if (api === 'openai-responses') body.prompt_cache_key = req.sessionId
     return this.client.stream({
-      ...req.context, model: route(api, req), maxTokens, includeRaw: api === 'google-generative-ai',
+      ...req.context, model: route(api, req), native, maxTokens, includeRaw: api === 'google-generative-ai',
       temperature: req.model.compat?.supportsTemperature === false ? undefined : req.temperature,
       http: { fetch: req.fetch, timeout: false, body },
     }, { signal: req.signal, webSocket: key ? { session: key, idleTimeout: false } : undefined })
@@ -266,7 +284,6 @@ export class Inference {
       if (other !== key && entry.session === sessionId && !entry.active) this.close(other)
     }
     const entry: Connection = this.connections.get(key) ?? { session: sessionId, account, lifetime: new AbortController() }
-    clearTimeout(entry.timer)
     const attempt: Attempt = { request: req, observed: false }
     entry.active = attempt
     this.connections.set(key, entry)
@@ -278,10 +295,11 @@ export class Inference {
     try {
       for await (const event of this.run(req, key)) {
         attempt.observed = true
+        attempt.firstFrame = undefined
         if (event.type === 'finish') finish = event
         else yield event
       }
-      if (!finish) throw new LlmError('Missing WebSocket terminal event', 'AMBIGUOUS_DELIVERY')
+      if (!finish) throw ambiguousDelivery()
     } catch (error) {
       finish = undefined
       signal.throwIfAborted()
@@ -289,25 +307,12 @@ export class Inference {
         if (req.delivery.pending) throw ambiguousDelivery()
         throw new LlmError('WebSocket session closed', 'INVALID_PREPARED_CALL')
       }
-      const delivery = error instanceof AIError && error.reason._tag === 'Network' ? error.reason.delivery : undefined
-      if (!attempt.observed && attempt.rejected instanceof LlmError) {
-        req.delivery.pending = false
-        // The SDK can identify a stale incremental request even without a gateway code.
-        // Preserve specific account and model errors for the normal routing policy.
-        if (delivery !== 'rejected' || !['INVALID_REQUEST', 'AI_ERROR'].includes(attempt.rejected.code)) throw attempt.rejected
-      }
-      if (attempt.observed || (delivery !== 'not-sent' && delivery !== 'rejected' && attempt.rejected !== 'fallback')) {
-        if (!req.delivery.pending) throw error
-        throw ambiguousDelivery()
-      }
+      assertSafeReplay(attempt, error)
       req.delivery.pending = false
     } finally {
       signal.removeEventListener('abort', abort)
       entry.active = undefined
       if (!finish) abort()
-      else if (this.connections.get(key) === entry) {
-        entry.timer = setTimeout(() => this.close(key), this.settings.closeIdleAfter ?? IDLE_MS).unref()
-      }
     }
     if (finish) { yield finish; return }
     // A confirmed rejection is the only post-send path back to native HTTP.

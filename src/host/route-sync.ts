@@ -1,8 +1,8 @@
 import type { Context } from '@deepseek-ai/cordis'
-import { credentialRef, type CredentialProvider } from '@deepseek-ai/dsh-credentials'
+import { credentialRef, normalizeApiKey, type CredentialProvider } from '@deepseek-ai/dsh-credentials'
 import { launchEnvironmentOf } from '@deepseek-ai/dsh-launch-environment'
 import {
-  LlmError, assertUsableApiKey, type AdapterRegistrationHandle, type DirectoryRegistrationHandle,
+  LlmError, type AdapterRegistrationHandle, type DirectoryRegistrationHandle,
   type LlmModelDiscoveryRequest,
 } from '@deepseek-ai/dsh-llm'
 import { accountRefOf, accountsOf, PROFILE_ENTRY_ID, type OpencodeGoConfig } from '../shared/contracts.ts'
@@ -39,7 +39,15 @@ export async function resolveGoApiKey(ctx: Context, config: OpencodeGoConfig): P
 }
 
 function requireApiKey(ref: string, hit: string | undefined): string {
-  if (hit) return assertUsableApiKey(hit, PLUGIN_NAME, ref)
+  if (hit) {
+    const key = normalizeApiKey(hit)
+    if (key.ok) return key.value
+    const problem = key.reason === 'empty' ? 'is blank' : 'contains invalid characters'
+    throw new LlmError(
+      `${PLUGIN_NAME}: the API key resolved from ${ref} ${problem}. Set ${ref} to the raw key alone.`,
+      'INVALID_CREDENTIAL',
+    )
+  }
   throw new LlmError(
     `llm-opencode-go: no credential; the profile resolves ${ref}, which is not set — store ${ref} through the`
     + ' credentials service or export it',

@@ -72,6 +72,37 @@ function waitFor(
   })
 }
 
+async function openSettingsDialog(root: ParentNode, timeoutMs: number, signal?: AbortSignal): Promise<boolean> {
+  const trigger = findSettingsTrigger(root)
+  if (!trigger) return false
+  if (trigger.getAttribute('aria-haspopup') !== 'menu') {
+    trigger.click()
+    return true
+  }
+
+  // The account launcher renders its menu in a portal. Identify Settings by
+  // its icon so this works in every locale and with an unbound shortcut.
+  const expanded = () => trigger.getAttribute('aria-expanded') === 'true'
+  const wasOpen = expanded()
+  const otherMenus = new Set(wasOpen ? [] : root.querySelectorAll('[role="menu"]'))
+  if (!wasOpen) trigger.click()
+  const item = await waitFor(root, () => {
+    if (!expanded()) return
+    for (const menu of root.querySelectorAll('[role="menu"]')) {
+      if (otherMenus.has(menu)) continue
+      const icon = menu.querySelector('[data-icon="dsw-icon-settings-outline-regular"]')
+      const button = icon?.closest<HTMLButtonElement>('button[role="menuitem"]')
+      if (button && !button.disabled) return button
+    }
+  }, timeoutMs, signal)
+  if (!item || signal?.aborted) {
+    if (!wasOpen && expanded()) trigger.click()
+    return false
+  }
+  item.click()
+  return true
+}
+
 export interface OpenOpencodeGoSettingsOptions {
   label: string
   root?: ParentNode
@@ -81,7 +112,7 @@ export interface OpenOpencodeGoSettingsOptions {
 }
 
 export async function openOpencodeGoSettings(options: OpenOpencodeGoSettingsOptions): Promise<boolean> {
-  if (typeof document === 'undefined' && options.root === undefined) return false
+  if (options.signal?.aborted || (typeof document === 'undefined' && options.root === undefined)) return false
   const root = options.root ?? document
   const timeoutMs = options.timeoutMs ?? SETTINGS_NAVIGATION_TIMEOUT_MS
   if (openSettingsSection(options.label, root)) {
@@ -90,7 +121,7 @@ export async function openOpencodeGoSettings(options: OpenOpencodeGoSettingsOpti
   }
   try {
     if (options.open !== undefined) await options.open()
-    else findSettingsTrigger(root)?.click()
+    else if (!await openSettingsDialog(root, timeoutMs, options.signal)) return false
   } catch {
     return false
   }

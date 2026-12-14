@@ -1,6 +1,6 @@
 import shared from './Section.module.css'
 import css from './Fields.module.css'
-import { Tooltip, IconQuestionOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives'
+import { Tooltip, IconQuestionOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { OpencodeGoSectionState } from './controller.ts'
 
 export function HintMark(props: { hint: string }) {

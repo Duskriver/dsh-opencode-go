@@ -31,7 +31,7 @@ import { runInNewContext } from 'node:vm'
 import * as React from 'react'
 import * as jsx from 'react/jsx-runtime'
 import { Context } from '@deepseek-ai/cordis'
-import * as primitives from '@deepseek-ai/dsh-client-ui-primitives'
+import * as primitives from '@deepseek-ai/dsh-client-ui-primitives/client'
 import { hostSchemeOf } from '../../src/client/theme/host-scheme.ts'
 import type { ThemeRuntime as HostThemeRuntime, ThemeSettings } from '@deepseek-ai/dsh-client-ui-theme/client'
 import type { LocaleRuntime as HostLocaleRuntime, LocaleSettings } from '@deepseek-ai/dsh-client-locale/client'
@@ -1450,7 +1450,7 @@ describe("installed Host locale and theme services", () => {
     const table = new Map<string, unknown>([
       ['react', React], ['react/jsx-runtime', jsx],
       ['@deepseek-ai/dsh-client-store', store],
-      ['@deepseek-ai/dsh-client-ui-primitives', primitives],
+      ['@deepseek-ai/dsh-client-ui-primitives/client', primitives],
     ])
     let registration: { factory: (require: (id: string) => unknown) => Exports } | undefined
     runInNewContext(readFileSync(require.resolve(path), 'utf8'), {

@@ -1,6 +1,6 @@
 import css from './AboutPage.module.css'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
-import { Button, Tag } from '@deepseek-ai/dsh-client-ui-primitives'
+import { Button, Tag } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import { CLIENT_BUILD_INFO } from '../build-info.ts'
 import { GoRowIcon } from '../GoMark.tsx'
 import { formatDateTime } from '../format.ts'
@@ -43,7 +43,7 @@ export function buildDiagnosticsMarkdown(
   const lines = [
     '### dsh-opencode-go diagnostics',
     `- Version: v${CLIENT_BUILD_INFO.version} (${CLIENT_BUILD_INFO.packageName})`,
-    `- Minimum host: ${CLIENT_BUILD_INFO.minHost}`,
+    `- Supported DSH versions: ${CLIENT_BUILD_INFO.supportedHosts}`,
     `- Service enabled: ${state.enabled ? 'yes' : 'no'}`,
     `- Transport: ${state.transport.text}`,
     `- Sidebar entry: ${state.sidebarEntry ? 'enabled' : 'disabled'}`,
@@ -132,7 +132,7 @@ export function AboutPage({ state, actions, locale }: PageViewProps): ReactNode 
       </div>
       <dl className={css.rows}>
         <InfoRow label={t('aboutPackage')} value={CLIENT_BUILD_INFO.packageName} mono />
-        <InfoRow label={t('aboutHost')} value={CLIENT_BUILD_INFO.minHost} mono />
+        <InfoRow label={t('aboutHost')} value={CLIENT_BUILD_INFO.supportedHosts} mono />
         <InfoRow label={t('aboutEntry')} value={state.sidebarEntry ? t('aboutEntryValue') : t('aboutEntryHidden')} mono />
         <InfoRow label={t('aboutBuild')} value={CLIENT_BUILD_INFO.build} />
       </dl>

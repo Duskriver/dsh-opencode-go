@@ -46,8 +46,8 @@ export function SidebarSetup({
   navigationFailed: boolean
   openPending: boolean
   chrome?: SidebarPlacementChrome
-  iconRef: RefObject<HTMLButtonElement>
-  rootRef: RefObject<HTMLSpanElement>
+  iconRef: RefObject<HTMLButtonElement | null>
+  rootRef: RefObject<HTMLSpanElement | null>
 }) {
   const tokens = useGoThemeTokens(appearanceTheme)
   if (variant === 'sidebar-icon') {
@@ -128,8 +128,8 @@ export function SidebarQuotaCard({
   variant: SidebarVariant
   appearanceTheme: OpencodeGoTheme
   placementChrome?: SidebarPlacementChrome
-  iconRef: RefObject<HTMLButtonElement>
-  rootRef: RefObject<HTMLSpanElement>
+  iconRef: RefObject<HTMLButtonElement | null>
+  rootRef: RefObject<HTMLSpanElement | null>
 }) {
   const { current, usage, failure, stale, refreshing, refresh } = useQuotaPolling(usageStore, accounts.length ? activeRef : undefined, false)
   const tokens = useGoThemeTokens(appearanceTheme)
