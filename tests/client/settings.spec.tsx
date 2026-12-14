@@ -1,3 +1,4 @@
+import { sessionTransport } from '../support/session-stream.ts'
 import { apply, accountCommands, inject as clientInject } from '../../src/client/index.ts'
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi, beforeEach } from 'vitest'
@@ -2159,6 +2160,7 @@ describe('client registration and remote lifecycle', () => {
         'layout',
         'modelDirectories',
         'remote.opencodeGoAccounts',
+        'remote.opencodeGoAccounts,remote.opencodeGoUsage',
         'remote.opencodeGoAnalytics',
         'remote.opencodeGoUsage',
       ].sort())
@@ -2375,14 +2377,11 @@ describe('client registration and remote lifecycle', () => {
     })
     const quota = { status: 'ok', percent: 10, resetsAt: '2026-12-01T00:00:00Z' }
     const read = vi.fn(async () => ({ ok: true, value: { rolling: quota, weekly: quota, monthly: quota } }))
-    const overrides = new Map<string, string>()
-    const readSession = vi.fn(async (id: string) => ({ ok: true, value: { ref: overrides.get(id) ?? 'ACCOUNT_A' } }))
-    const selectSession = vi.fn(async (id: string, ref: string) => {
-      overrides.set(id, ref)
-      return readSession(id)
-    })
+    const transport = sessionTransport()
+    const { selectSession } = transport.accounts
     Object.assign(harness.ctx, { modelDirectories: { directoryFor: () => ({ store: directory }) } })
-    Object.assign(harness.ctx.remote.opencodeGoAccounts, { readSession, selectSession })
+    Object.assign(harness.ctx.remote, { $stream: transport.$stream })
+    Object.assign(harness.ctx.remote.opencodeGoAccounts, transport.accounts)
     Object.assign(harness.ctx.remote, { opencodeGoUsage: { read, readAccount: read } })
     apply(harness.ctx as never)
     type BoundUsageProps = UsagePillProps & { sessionId: string }

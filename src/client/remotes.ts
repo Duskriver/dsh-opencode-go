@@ -1,6 +1,6 @@
 import type { Context } from '@deepseek-ai/cordis'
 import { createSnapshotStore } from '@deepseek-ai/dsh-client-store'
-import type { AnalyticsQuery } from '../shared/contracts.ts'
+import { parseSessionAccount, type GoSessionAccount, type AnalyticsQuery } from '../shared/contracts.ts'
 import type { PageReaders } from './pages/types.ts'
 import type { ExecuteAccountCommand } from './settings/controller.ts'
 import { createSharedUsageStore, type SharedUsageStore } from './usage/usage-store.ts'
@@ -74,4 +74,40 @@ export function accountCommands(ctx: Context,
     })
   })
   return command => execute(command)
+}
+
+export function createSessionRemote(ctx: Context, mounted: Promise<unknown>) {
+  function follow(sessionId: string, receive: (snapshot?: GoSessionAccount) => void): () => void {
+    let closed = false
+    let stream: import('@deepseek-ai/dsh-api-gateway/client').RemoteStream<GoSessionAccount> | undefined
+    const consume = async () => {
+      await mounted
+      if (closed) return
+      stream = ctx.remote.$stream({
+        name: 'OpenCode Go session',
+        open: signal => ctx.remote.opencodeGoAccounts.followSession(sessionId, signal),
+        // Gateway reopens on carrier loss. A normal end means the owner service stopped.
+        ended: () => new Error('OpenCode Go session stream ended'),
+        carrierFailed: () => { if (!closed) receive() },
+      })
+      for await (const frame of stream) {
+        if (closed || frame.signal.aborted) continue
+        const snapshot = parseSessionAccount(frame.value)
+        frame.accept()
+        receive(snapshot)
+      }
+    }
+    void consume().catch(() => { if (!closed) receive() })
+    return () => {
+      closed = true
+      void stream?.dispose()
+    }
+  }
+  async function select(sessionId: string, ref: string): Promise<boolean> {
+    await mounted
+    const result = await ctx.remote.opencodeGoAccounts.selectSession(sessionId, ref)
+    // Only the stream may publish a selection. A late acknowledgement can be obsolete.
+    return result.ok && parseSessionAccount(result.value).ref === ref
+  }
+  return { follow, select }
 }

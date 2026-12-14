@@ -5,7 +5,7 @@ import type {} from '@deepseek-ai/dsh-client-ui-conversation/client'
 import type { Context as ClientContext, Context } from '@deepseek-ai/cordis'
 import type { ConfigForm } from '@deepseek-ai/dsh-client-ui-settings/client'
 import { createConversationUsage } from './usage/ConversationUsage.tsx'
-import { accountCommands, createPageReaders } from './remotes.ts'
+import { accountCommands, createPageReaders, createSessionRemote } from './remotes.ts'
 export { accountCommands } from './remotes.ts'
 import {
   parseProbeEndpointResult,
@@ -154,7 +154,7 @@ function mountSettings(ctx: ClientContext, scope: ConfigForm<OpencodeGoSettings>
     return result.value
   }
   const openAccountSettings = (): Promise<boolean> => openOpencodeGoSettings({ label: t('nav') })
-  registerUsagePill(ctx, scope, undefined, readers, openPage, pageRegistered, readModelsCatalog, sharedCatalog,
+  registerUsagePill(ctx, scope, modelsReady, undefined, readers, openPage, pageRegistered, readModelsCatalog, sharedCatalog,
     describeCredentials, openAccountSettings, placement)
 
   ctx.effect(() => {
@@ -251,6 +251,7 @@ function registerSidebarPage(
 export function registerUsagePill(
   ctx: Context,
   settings: ConfigForm<OpencodeGoSettings>,
+  mounted: Promise<unknown>,
   selectAccount?: (ref: string) => Promise<boolean>,
   readers?: PageReaders,
   openPage?: (tab?: PageTab, accountRef?: string) => void | boolean,
@@ -262,7 +263,7 @@ export function registerUsagePill(
   placement?: ReturnType<typeof createSidebarQuotaPlacement>,
 ): void {
   if (isDshGoIslandContext()) return
-  ctx.inject(['remote.opencodeGoUsage'], ready => {
+  ctx.inject(['remote.opencodeGoUsage', 'remote.opencodeGoAccounts'], ready => {
     let nativeSurface = false
     let disposeFooter: (() => void) | undefined
     let disposeOverlay: (() => void) | undefined
@@ -280,7 +281,7 @@ export function registerUsagePill(
     }
     const stopNativeWatch = watchDshGoIsland(() => { nativeSurface = true; dropNativeSlots() })
     ready.effect(() => () => stopNativeWatch())
-    const { activeConversation, ConversationUsage } = createConversationUsage(ready, settings)
+    const { activeConversation, ConversationUsage } = createConversationUsage(createSessionRemote(ready, mounted), settings)
     const credentialChanges = createSnapshotStore(0)
     ready.effect(() => ready.remote.$on('credentials/reference-updated', ref => {
       if (accountsOf(settings.getSnapshot().value ?? {}).some(account => account.apiKeyEnv === ref)) {
