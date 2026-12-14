@@ -291,6 +291,7 @@ describe('settings page host-height contract', () => {
 
 describe('model split-pane scroll contract', () => {
   const sectionCss = readFileSync(new URL('../../src/client/settings/Section.module.css', import.meta.url), 'utf8')
+  const modelsCss = readFileSync(new URL('../../src/client/settings/Models.module.css', import.meta.url), 'utf8')
   const pageCss = readFileSync(new URL('../../src/client/pages/Page.module.css', import.meta.url), 'utf8')
   const analyticsCss = readFileSync(new URL('../../src/client/usage/AnalyticsDialog.module.css', import.meta.url), 'utf8')
   const pillCss = readFileSync(new URL('../../src/client/usage/UsagePill.module.css', import.meta.url), 'utf8')
@@ -302,20 +303,20 @@ describe('model split-pane scroll contract', () => {
   }
 
   it('bounds the model grid row track so both panes overflow independently inside auto-height shells', () => {
-    const layoutBody = allRuleBodies(sectionCss, '.modelLayout')
+    const layoutBody = allRuleBodies(modelsCss, '.modelLayout')
     expect(layoutBody).toMatch(/grid-template-rows:\s*minmax\(0,\s*1fr\)/)
     expect(layoutBody).toMatch(/max-height:\s*clamp\(/)
-    const pageLayoutBody = allRuleBodies(sectionCss, '.cardModelsPage .modelLayout')
+    const pageLayoutBody = allRuleBodies(modelsCss, '.cardModelsPage .modelLayout')
     expect(pageLayoutBody).toMatch(/max-height:\s*none/)
-    expect(allRuleBodies(sectionCss, '.cardModelsPage .modelDetails')).toMatch(/overflow:\s*visible/)
-    const stackedMatch = sectionCss.match(/@container\s*\(max-width:\s*440px\)\s*\{([\s\S]*?)\n\}/)
+    expect(allRuleBodies(modelsCss, '.cardModelsPage .modelDetails')).toMatch(/overflow:\s*visible/)
+    const stackedMatch = modelsCss.match(/@container\s*\(max-width:\s*440px\)\s*\{([\s\S]*?)\n\}/)
     expect(stackedMatch, '@container (max-width: 440px) block must exist').not.toBeNull()
     expect(stackedMatch![1]).toMatch(/grid-template-rows:\s*auto/)
   })
 
   it('keeps both model panes scrollable with parent scroll chaining and contained outer scrollers', () => {
     for (const selector of ['.modelList', '.modelDetails']) {
-      const body = allRuleBodies(sectionCss, selector)
+      const body = allRuleBodies(modelsCss, selector)
       expect(body, `${selector} must scroll vertically`).toMatch(/overflow-y:\s*auto/)
       expect(body, `${selector} must allow shrinking to its grid track`).toMatch(/min-height:\s*0/)
       expect(body, `${selector} must allow vertical scroll chaining to the parent page`).toMatch(/overscroll-behavior-y:\s*auto/)
@@ -328,6 +329,7 @@ describe('model split-pane scroll contract', () => {
     expect(allRuleBodies(sectionCss, '.pageBody')).toMatch(/overscroll-behavior:\s*contain/)
     expect(allRuleBodies(pageCss, '.scroller')).toMatch(/overscroll-behavior:\s*contain/)
     expect(sectionCss).toContain('@supports not (scrollbar-color: auto)')
+    expect(modelsCss).toContain('@supports not (scrollbar-color: auto)')
     expect(pageCss).toContain('@supports not (scrollbar-color: auto)')
   })
 
