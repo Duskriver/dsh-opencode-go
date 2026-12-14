@@ -1,6 +1,6 @@
-import { clampPercent, windowTone, worstTone } from '../../shared/formatters.ts'
+import { windowTone } from '../../shared/formatters.ts'
 import css from './UsagePill.module.css'
-import { Fragment, useCallback, useEffect, useId, useRef, useState, useSyncExternalStore } from 'react'
+import { useCallback, useEffect, useId, useRef, useState, useSyncExternalStore } from 'react'
 import type { SnapshotStore } from '@deepseek-ai/dsh-client-store'
 import type { ModelDirectoryState } from '@deepseek-ai/dsh-client-ui-model-selection/client'
 import {
@@ -11,246 +11,38 @@ import {
   DEFAULT_OPENCODE_GO_THEME,
   DEFAULT_USAGE_DISPLAY,
   resolveGoPlan,
-  USAGE_WINDOWS,
   PROVIDER_ID,
   DEFAULT_USAGE_PILL_STYLE,
   DEFAULT_USAGE_PILL_BORDER,
   type GoAccount,
   type GoAccountSwitch,
   type GoPlan,
-  type GoUsage,
   type OpencodeGoTheme,
   type UsagePillStyle,
-  type UsageWindow,
 } from '../../shared/contracts.ts'
 import { AnalyticsDialog } from './AnalyticsDialog.tsx'
-import { formatDateTime, formatTokenCount } from '../format.ts'
+import { formatDateTime } from '../format.ts'
 import { themeStyle } from '../theme/tokens.ts'
 import { HostSchemeProvider, useGoThemeTokens } from '../theme/host-scheme.ts'
-import { estimateModelQuota } from '../../shared/quota-estimate.ts'
 import {
   ChartIcon,
   ChevronDown,
-  ChevronLeft,
-  formatTranslated,
   panelClock,
   panelDateTime,
-  resetCountdown,
-  Tick,
-  usageLevel,
   useUsageRevision,
   useQuotaPolling,
-  useUsageSnapshot,
   useSettingsSnapshot,
   type QuotaSurfaceSharedProps,
 } from './usage-shared.tsx'
+import { UsageTriggerContent } from './UsageTrigger.tsx'
+import { UsageAccountList } from './UsageAccountList.tsx'
+import { UsageDetails } from './UsageDetails.tsx'
 
 export interface UsagePillProps extends QuotaSurfaceSharedProps {
   directory: SnapshotStore<ModelDirectoryState>
 }
 
-const noSubscription = () => () => {}
-const noCatalog = () => undefined
-
 const focusableSelector = 'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
-
-function ringArc(radius: number, percent: number): { c: string; offset: string } {
-  const circumference = 2 * Math.PI * radius
-  const clamped = clampPercent(percent)
-  const dash = clamped === 0 ? 0 : Math.max(circumference * 0.045, (clamped / 100) * circumference)
-  return { c: circumference.toFixed(2), offset: (circumference - dash).toFixed(2) }
-}
-
-function MiniRing({ window, role, size = 14, stroke = 2 }: {
-  window: UsageWindow; role: 'rolling' | 'weekly'; size?: number; stroke?: number
-}) {
-  const radius = (size - stroke) / 2
-  const center = size / 2
-  const tone = windowTone(window)
-  const { c, offset } = ringArc(radius, window.percent)
-  return <svg className={css.ring} width={size} height={size} viewBox={`0 0 ${size} ${size}`} aria-hidden="true">
-    <circle cx={center} cy={center} r={radius} className={css.ringTrack} strokeWidth={stroke} />
-    {window.percent > 0 || window.status === 'rate-limited'
-      ? <circle cx={center} cy={center} r={radius} className={css.ringArc} data-role={role}
-        data-level={tone} strokeWidth={stroke} strokeDasharray={c} strokeDashoffset={offset} />
-      : null}
-  </svg>
-}
-
-function ConcentricRings({ rolling, weekly, size = 18 }: {
-  rolling: UsageWindow; weekly: UsageWindow; size?: number
-}) {
-  const center = size / 2
-  const outerR = center - 2
-  const innerR = outerR - 3.1
-  const outer = ringArc(outerR, rolling.percent)
-  const inner = ringArc(innerR, weekly.percent)
-  return <svg className={css.ring} width={size} height={size} viewBox={`0 0 ${size} ${size}`} aria-hidden="true">
-    <circle cx={center} cy={center} r={outerR} className={css.ringTrack} strokeWidth={2} />
-    {rolling.percent > 0 || rolling.status === 'rate-limited'
-      ? <circle cx={center} cy={center} r={outerR} className={css.ringArc} data-role="rolling"
-        data-level={windowTone(rolling)} strokeWidth={2} strokeDasharray={outer.c} strokeDashoffset={outer.offset} />
-      : null}
-    <circle cx={center} cy={center} r={innerR} className={css.ringTrack} strokeWidth={2} />
-    {weekly.percent > 0 || weekly.status === 'rate-limited'
-      ? <circle cx={center} cy={center} r={innerR} className={css.ringArc} data-role="weekly"
-        data-level={windowTone(weekly)} strokeWidth={2} strokeDasharray={inner.c} strokeDashoffset={inner.offset} />
-      : null}
-  </svg>
-}
-
-interface UsageTriggerContentProps {
-  style: UsagePillStyle
-  rolling: UsageWindow
-  weekly: UsageWindow
-  monthly?: UsageWindow
-  rollingShort: string
-  weekShort: string
-  monthShort?: string
-  accountName?: string
-  stale?: boolean
-  staleLabel?: string
-  fallback?: boolean
-  fallbackLabel?: string
-}
-
-function LimitMark({ window }: { window: UsageWindow }) {
-  return window.status === 'rate-limited' ? <span className={css.limitMark} aria-hidden="true">!</span> : null
-}
-
-function UsageTriggerSuffix({ monthly, monthShort, stale, staleLabel, fallback, fallbackLabel, accountName }: Pick<
-  UsageTriggerContentProps, 'monthly' | 'monthShort' | 'stale' | 'staleLabel' | 'fallback' | 'fallbackLabel' | 'accountName'
->) {
-  const monthlyTone = monthly ? windowTone(monthly) : 'normal'
-  return <>
-    {monthly && monthlyTone !== 'normal' && monthShort
-      ? <span className={css.monthAlert} data-level={monthlyTone}>
-        {' · '}{monthShort} {monthly.percent}%<LimitMark window={monthly} />
-      </span>
-      : null}
-    {stale && staleLabel ? <span className={css.stale}> · {staleLabel}</span> : null}
-    {fallback && fallbackLabel ? <span className={css.fallback}> · {fallbackLabel}</span> : null}
-    {accountName ? <>{' · '}<span className={css.account}>{accountName}</span></> : null}
-  </>
-}
-
-function UsageTriggerContent(props: UsageTriggerContentProps) {
-  const { style, rolling, weekly, monthly, rollingShort, weekShort, stale, fallback } = props
-  const tone = worstTone(rolling, weekly, monthly)
-  const warning = Boolean(stale || fallback) || tone !== 'normal'
-  const suffix = <UsageTriggerSuffix {...props} />
-  if (style === 'concentric') {
-    return <>
-      <ConcentricRings rolling={rolling} weekly={weekly} />
-      <span className={css.reading} data-stale={stale ? '' : undefined}>
-        <span className={css.valTone} data-level={windowTone(rolling)}>{rolling.percent}%<LimitMark window={rolling} /></span>
-        <span className={css.sep}> / </span>
-        <span className={css.valTone} data-level={windowTone(weekly)}>{weekly.percent}%<LimitMark window={weekly} /></span>
-      </span>
-      {suffix}
-    </>
-  }
-  if (style === 'rings') {
-    return <>
-      <span className={css.ringsGroup} data-stale={stale ? '' : undefined}>
-        <span className={css.ringItem}>
-          <MiniRing window={rolling} role="rolling" />
-          <span className={`${css.reading} ${css.valTone}`} data-level={windowTone(rolling)}>
-            {rolling.percent}%<LimitMark window={rolling} />
-          </span>
-        </span>
-        <span className={css.sep}>·</span>
-        <span className={css.ringItem}>
-          <MiniRing window={weekly} role="weekly" />
-          <span className={`${css.reading} ${css.valTone}`} data-level={windowTone(weekly)}>
-            {weekly.percent}%<LimitMark window={weekly} />
-          </span>
-        </span>
-      </span>
-      {suffix}
-    </>
-  }
-  if (style === 'bars') {
-    return <>
-      <span className={css.barsGroup} data-stale={stale ? '' : undefined}>
-        <span className={css.barItem}>
-          <span className={css.barMeta}>
-            <span className={css.unit}>{rollingShort}</span>
-            <span className={`${css.barVal} ${css.valTone}`} data-level={windowTone(rolling)}>
-              {rolling.percent}%<LimitMark window={rolling} />
-            </span>
-          </span>
-          <progress className={[css.miniProgress, css.progressRolling, usageLevel(rolling)].filter(Boolean).join(' ')}
-            max={100} value={clampPercent(rolling.percent)} aria-hidden="true" />
-        </span>
-        <span className={css.barItem} data-kind="weekly">
-          <span className={css.barMeta}>
-            <span className={css.unit}>{weekShort}</span>
-            <span className={`${css.barVal} ${css.valTone}`} data-level={windowTone(weekly)}>
-              {weekly.percent}%<LimitMark window={weekly} />
-            </span>
-          </span>
-          <progress className={[css.miniProgress, css.progressWeekly, usageLevel(weekly)].filter(Boolean).join(' ')}
-            max={100} value={clampPercent(weekly.percent)} aria-hidden="true" />
-        </span>
-      </span>
-      {suffix}
-    </>
-  }
-  const reading = <>
-    <span className={css.pillStatus} data-warning={warning ? '' : undefined} data-level={tone === 'limited' ? 'limited' : undefined} aria-hidden="true" />
-    <span className={css.reading} data-stale={stale ? '' : undefined}>
-      <span className={css.unit}>{rollingShort} </span>{rolling.percent}%
-      {' · '}
-      <span className={css.unit}>{weekShort} </span>{weekly.percent}%
-    </span>
-    {suffix}
-  </>
-  if (style === 'fill') {
-    return <>
-      <span className={css.fillTrack} aria-hidden="true">
-        <span className={css.fillBar} data-level={windowTone(rolling)} style={{ width: `${clampPercent(rolling.percent)}%` }} />
-      </span>
-      <span className={css.fillBottom} data-level={windowTone(weekly)} style={{ width: `${clampPercent(weekly.percent)}%` }} aria-hidden="true" />
-      <span className={css.fillContent}>{reading}</span>
-    </>
-  }
-  return reading
-}
-
-const PREVIEW_WINDOWS = {
-  rolling: { status: 'ok' as const, percent: 24, resetsAt: '2026-11-17T00:00:00Z' },
-  weekly: { status: 'ok' as const, percent: 48, resetsAt: '2026-11-24T00:00:00Z' },
-}
-
-export function UsageTriggerPreview({
-  style, border, rollingShort, weekShort, monthShort, rolling, weekly, monthly, accountName, className,
-}: {
-  style: UsagePillStyle
-  border: boolean
-  rollingShort: string
-  weekShort: string
-  monthShort?: string
-  rolling?: UsageWindow
-  weekly?: UsageWindow
-  monthly?: UsageWindow
-  accountName?: string
-  className?: string
-}) {
-  return <span className={[css.trigger, !border ? css.borderless : undefined, className].filter(Boolean).join(' ')}
-    data-pill-style={style} data-pill-border={String(border)}>
-    <UsageTriggerContent
-      style={style}
-      rolling={rolling ?? PREVIEW_WINDOWS.rolling}
-      weekly={weekly ?? PREVIEW_WINDOWS.weekly}
-      monthly={monthly}
-      rollingShort={rollingShort}
-      weekShort={weekShort}
-      monthShort={monthShort}
-      accountName={accountName}
-    />
-  </span>
-}
 
 export function UsagePill({
   directory, settings, usageStore, openUsagePage, sessionId, sessionAccount, ...props
@@ -290,7 +82,6 @@ export function UsagePill({
       t={props.t}
       getLocale={props.getLocale}
       accounts={accounts}
-      activeRef={callingRef}
       callingRef={callingRef}
       writable={config.writable}
       selectAccount={props.selectAccount}
@@ -310,29 +101,13 @@ export function UsagePill({
   </HostSchemeProvider>
 }
 
-function AccountQuota({ usageStore, accountRef, current, t }: Pick<QuotaSurfaceSharedProps, 'usageStore' | 't'> & {
-  accountRef: string
-  current?: GoUsage
-}) {
-  const snapshot = useUsageSnapshot(usageStore, accountRef)
-  useEffect(() => {
-    if (!current) void usageStore.readAccount(accountRef).catch(() => {})
-  }, [usageStore, accountRef, current])
-  const usage = current ?? snapshot?.reading?.usage
-  if (!usage) return snapshot?.failure ? <span className={css.optionQuotaFailed}>{t('usageUnavailable')}</span> : null
-  return <span className={css.optionQuota} data-level={worstTone(usage.rolling, usage.weekly, usage.monthly)}>
-    {t('usageRollingShort')} {usage.rolling.percent}% · {t('usageWeekShort')} {usage.weekly.percent}%
-  </span>
-}
-
 function ComposerUsagePill({
-  usageStore, usageRef, catalog, readAnalytics, t, getLocale, accounts, activeRef, callingRef,
+  usageStore, usageRef, catalog, readAnalytics, t, getLocale, accounts, callingRef,
   sessionNotice, writable, selectAccount, onAnalyticsOpenChange, pillStyle, pillBorder, appearanceTheme,
   goPlan, activeModelId,
-}: Omit<QuotaSurfaceSharedProps, 'settings' | 'describeCredentials' | 'openSettings' | 'placement' | 'openUsagePage'> & {
+}: Pick<QuotaSurfaceSharedProps, 'usageStore' | 'catalog' | 'readAnalytics' | 't' | 'getLocale' | 'selectAccount'> & {
   usageRef?: string
   accounts: readonly GoAccount[]
-  activeRef: string
   callingRef: string
   sessionNotice?: GoAccountSwitch
   writable: boolean
@@ -348,29 +123,17 @@ function ComposerUsagePill({
   const [switching, setSwitching] = useState(false)
   const [switchFailed, setSwitchFailed] = useState(false)
   const [view, setView] = useState<'usage' | 'accounts'>('usage')
-  const [rovingIndex, setRovingIndex] = useState(0)
   const [panelShiftX, setPanelShiftX] = useState(0)
-  const catalogState = useSyncExternalStore(catalog?.subscribe ?? noSubscription,
-    catalog?.getSnapshot ?? noCatalog, catalog?.getSnapshot ?? noCatalog)
-  const catalogModels = catalogState?.status === 'ready' ? catalogState.entries : undefined
   const tokens = useGoThemeTokens(appearanceTheme)
   const root = useRef<HTMLSpanElement>(null)
   const triggerRef = useRef<HTMLButtonElement>(null)
   const panelRef = useRef<HTMLDivElement>(null)
   const panelId = useId()
   const focusTrigger = useCallback(() => { triggerRef.current?.focus() }, [])
-  const focusPanel = useCallback(() => {
-    const panel = panelRef.current
-    if (!panel) return
-    const first = panel.querySelector<HTMLElement>(focusableSelector)
-    ;(first ?? panel).focus()
-  }, [])
 
   const notice = sessionNotice ?? usage?.lastSwitch ?? failure?.lastSwitch
-  const accountName = accounts.find(account => account.apiKeyEnv === activeRef)?.name || t('accountDefault')
+  const accountName = accounts.find(account => account.apiKeyEnv === callingRef)?.name || t('accountDefault')
   const accountsView = view === 'accounts' && accounts.length > 1
-  const selectedIndex = Math.max(0, accounts.findIndex(account => account.apiKeyEnv === activeRef))
-  const roving = Math.min(rovingIndex, Math.max(0, accounts.length - 1))
 
   useEffect(() => {
     if (!open) return
@@ -398,27 +161,12 @@ function ComposerUsagePill({
   }, [open, catalog, activeModelId])
 
   useEffect(() => {
-    if (!open) return
     const panel = panelRef.current
-    if (!panel) return
-    const first = panel.querySelector<HTMLElement>(focusableSelector)
-    ;(first ?? panel).focus()
-  }, [open])
-
-  useEffect(() => {
-    if (!open || accountsView) return
-    focusPanel()
-  }, [open, accountsView, focusPanel])
-
-  useEffect(() => {
-    if (!open || !accountsView) return
-    const panel = panelRef.current
-    if (!panel) return
-    const options = Array.from(panel.querySelectorAll<HTMLElement>('[role="option"]'))
-    const index = Math.max(0, Math.min(selectedIndex, options.length - 1))
-    setRovingIndex(index)
-    ;(options[index] ?? panel).focus()
-  }, [open, accountsView, selectedIndex])
+    if (open && !accountsView && panel) {
+      const first = panel.querySelector<HTMLElement>(focusableSelector)
+      ;(first ?? panel).focus()
+    }
+  }, [open, accountsView])
 
   useEffect(() => {
     if (!open) { setPanelShiftX(0); return }
@@ -489,51 +237,9 @@ function ComposerUsagePill({
       aria-label={t('usageTitle')} aria-busy={refreshing} tabIndex={-1}>
       <div className={css.material} aria-hidden="true" />
       <div className={css.body}>
-        {accountsView ? <>
-          <div className={css.panelHead}>
-            <button type="button" className={css.back} aria-label={t('accountSwitchBack')}
-              onClick={() => { setView('usage') }}>
-              <ChevronLeft />
-            </button>
-            <strong>{t('accountSwitchTitle')}</strong>
-          </div>
-          <div className={css.list} role="listbox" aria-label={t('accountSwitchTitle')} aria-orientation="vertical"
-            onKeyDown={event => {
-              if (event.key === 'Escape') { event.stopPropagation(); setView('usage'); return }
-              const options = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="option"]'))
-              if (!options.length) return
-              const focused = options.findIndex(option => option === document.activeElement)
-              const at = focused >= 0 ? focused : Math.min(roving, options.length - 1)
-              const next = event.key === 'ArrowDown' ? (at + 1) % options.length
-                : event.key === 'ArrowUp' ? (at - 1 + options.length) % options.length
-                : event.key === 'Home' ? 0
-                : event.key === 'End' ? options.length - 1
-                : -1
-              if (next < 0) return
-              event.preventDefault()
-              setRovingIndex(next)
-              options[next]?.focus()
-            }}>
-            {accounts.map((account, index) => {
-              return <Fragment key={account.id}>
-                {index ? <div className={css.divider} /> : null}
-                <button type="button" role="option" aria-selected={account.apiKeyEnv === activeRef}
-                  data-selected={account.apiKeyEnv === activeRef ? '' : undefined}
-                  className={css.option} disabled={switching}
-                  tabIndex={index === roving ? 0 : -1}
-                  onFocus={() => { setRovingIndex(index) }}
-                  onClick={() => { switchTo(account.apiKeyEnv) }}>
-                  <span className={css.optionName}>{account.name || t('accountDefault')}</span>
-                  <AccountQuota usageStore={usageStore} accountRef={account.apiKeyEnv} t={t}
-                    current={account.apiKeyEnv === activeRef ? usage : undefined} />
-                  {account.apiKeyEnv === activeRef ? <Tick /> : null}
-                </button>
-              </Fragment>
-            })}
-          </div>
-          {switchFailed ? <p className={css.warning} role="alert">{t('accountSwitchFailed')}</p> : null}
-          <p className={css.hint}>{t('accountSwitchHint')}</p>
-        </> : <>
+        {accountsView ? <UsageAccountList accounts={accounts} activeRef={callingRef} usageStore={usageStore}
+          switching={switching} switchFailed={switchFailed} switchTo={switchTo} t={t} usage={usage}
+          onBack={() => { setView('usage') }} /> : <>
           <div className={css.panelHead}>
             <strong>{t('usageTitle')}</strong>
             {accounts.length ? (switchable
@@ -566,51 +272,8 @@ function ComposerUsagePill({
           </div> : null}
           {failure ? <button type="button" className={css.retry} disabled={refreshing}
             onClick={refresh}>{t(refreshing ? 'usageRefreshing' : 'usageRetry')}</button> : null}
-          {usage ? <div className={css.windows}>
-            {USAGE_WINDOWS.map(key => <div className={css.win} key={key}>
-              <div className={css.meta}>
-                <span className={css.winLabel}>{t(`usage_${key}`)}</span>
-                <span className={css.winReset} title={`${t('usageResets')} ${panelDateTime(usage[key].resetsAt, getLocale?.())}`}>{resetCountdown(usage[key].resetsAt, t)}</span>
-                <strong className={css.winPercent}>{usage[key].percent}%</strong>
-              </div>
-              <progress className={[usageLevel(usage[key]), key === 'rolling' ? css.progressRolling : key === 'weekly' ? css.progressWeekly : css.progressMonthly].filter(Boolean).join(' ')}
-                aria-label={t(`usage_${key}`)} max={100} value={Math.min(100, usage[key].percent)} />
-              {usage[key].status === 'rate-limited' && <div className={css.limitedText}>{t('usageLimited')}</div>}
-            </div>)}
-          </div> : failure ? null : <p className={css.hint}>{t('usageLoading')}</p>}
-          {usage && catalogModels && activeModelId ? (() => {
-            const activeEntry = catalogModels.find(entry => entry.id === activeModelId)
-            if (!activeEntry) return null
-            const estimate = estimateModelQuota({ model: activeEntry, plan: goPlan, usage, nowMs: Date.now() })
-            if (estimate?.kind !== 'go' || estimate.remainingRequests === undefined) return null
-            const locale = getLocale?.()
-            const callText = estimate.limited
-              ? t('quotaPillModelLimited')
-              : formatTranslated(t, 'quotaPillRemainingCalls', {
-                count: formatTokenCount(estimate.remainingRequests, locale),
-              })
-            return <div className={css.modelSection}>
-              <div className={css.modelEstimateRow} data-active="">
-                <span className={css.modelEstimateName} title={activeEntry.name ?? activeEntry.id}>
-                  {activeEntry.name ?? activeEntry.id}
-                </span>
-                {estimate.isPeak
-                  ? <span className={css.modelEstimatePeak}
-                    title={formatTranslated(t, 'quotaPillPeakTitle', { factor: estimate.peakFactor ?? estimate.multiplier })}>
-                    {t('quotaPillPeakBadge')}
-                  </span>
-                  : estimate.peakFactor !== undefined
-                    ? <span className={css.modelEstimateOffPeak} title={t('quotaPillOffPeakTitle')}>
-                      {t('quotaPillOffPeakBadge')}
-                    </span>
-                    : null}
-                <strong className={css.modelEstimateVal}>{callText}</strong>
-              </div>
-              {estimate.bottleneck ? <div className={css.modelBottleneck}>
-                {t(`quotaBottleneck_${estimate.bottleneck}`)}
-              </div> : null}
-            </div>
-          })() : null}
+          {usage ? <UsageDetails usage={usage} t={t} getLocale={getLocale} catalog={catalog}
+            activeModelId={activeModelId} goPlan={goPlan} /> : failure ? null : <p className={css.hint}>{t('usageLoading')}</p>}
           {readAnalytics || current ? <div className={css.actions}>
             {readAnalytics ? <button type="button" className={css.hist} aria-haspopup="dialog"
               onClick={() => { setOpen(false); onAnalyticsOpenChange(true) }}>

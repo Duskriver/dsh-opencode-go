@@ -1,7 +1,7 @@
 import shared from './Section.module.css'
 import css from './Appearance.module.css'
 import usageCss from '../usage/UsagePill.module.css'
-import { UsageTriggerPreview } from '../usage/UsagePill.tsx'
+import { UsageTriggerPreview } from '../usage/UsageTrigger.tsx'
 import { Switch } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { Translate } from '../i18n/index.ts'
 import { GO_THEME_TOKENS, themeStyle } from '../theme/tokens.ts'

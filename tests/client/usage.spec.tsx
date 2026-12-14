@@ -1,5 +1,6 @@
 import { describe, afterEach, beforeEach, expect, it, vi } from 'vitest'
 import css from '../../src/client/usage/UsagePill.module.css'
+import triggerStyle from '../../src/client/usage/UsageTrigger.module.css'
 import sidebar from '../../src/client/usage/SidebarQuota.module.css'
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { flushSync } from 'react-dom'
@@ -170,8 +171,8 @@ describe("conversation usage", () => {
     await act(async () => { pill.publish({ value: { usageDisplay: 'always', usagePillStyle: 'concentric', usagePillBorder: true } }) })
     expect(trigger().querySelectorAll('svg')).toHaveLength(1)
     expect(trigger().querySelectorAll('circle')).toHaveLength(4)
-    expect(trigger().querySelector(`.${css.ringArc}[data-role="rolling"]`)?.getAttribute('data-level')).toBe('high')
-    expect(trigger().querySelector(`.${css.ringArc}[data-role="weekly"]`)?.getAttribute('data-level')).toBe('limited')
+    expect(trigger().querySelector(`.${triggerStyle.ringArc}[data-role="rolling"]`)?.getAttribute('data-level')).toBe('high')
+    expect(trigger().querySelector(`.${triggerStyle.ringArc}[data-role="weekly"]`)?.getAttribute('data-level')).toBe('limited')
     expect(trigger().querySelector(`.${css.valTone}[data-level="high"]`)?.textContent).toBe('85%')
     expect(trigger().querySelector(`.${css.valTone}[data-level="limited"]`)?.textContent).toBe('100%!')
 
@@ -183,8 +184,8 @@ describe("conversation usage", () => {
     expect(trigger().querySelectorAll('progress')).toHaveLength(2)
 
     await act(async () => { pill.publish({ value: { usageDisplay: 'always', usagePillStyle: 'fill', usagePillBorder: true } }) })
-    expect((trigger().querySelector(`.${css.fillBar}`) as HTMLElement).style.width).toBe('85%')
-    expect((trigger().querySelector(`.${css.fillBottom}`) as HTMLElement).style.width).toBe('100%')
+    expect((trigger().querySelector(`.${triggerStyle.fillBar}`) as HTMLElement).style.width).toBe('85%')
+    expect((trigger().querySelector(`.${triggerStyle.fillBottom}`) as HTMLElement).style.width).toBe('100%')
   })
 
   it.each([
@@ -1346,7 +1347,7 @@ describe("conversation usage", () => {
     expect(trigger().textContent).toContain(percentageLabel(usage))
     expect(trigger().title).toBe(percentageLabel(usage) + defaultAccountSuffix)
     expect(trigger().querySelectorAll(`.${css.unit}`)).toHaveLength(2)
-    expect(trigger().querySelector(`.${css.reading}`)?.hasAttribute('data-stale')).toBe(false)
+    expect(trigger().querySelector(`.${triggerStyle.reading}`)?.hasAttribute('data-stale')).toBe(false)
     expect(trigger().querySelector(`.${css.stale}`)).toBeNull()
     expect(trigger().querySelector(`.${css.account}`)?.textContent).toBe(en.accountDefault)
     showDetails()
@@ -1373,7 +1374,7 @@ describe("conversation usage", () => {
     expect(trigger().textContent).toContain(percentageLabel(usage))
     expect(trigger().textContent).toContain(en.usageStaleShort)
     expect(trigger().title).toBe(`${percentageLabel(usage)} · ${en.usageStaleShort}${defaultAccountSuffix}`)
-    expect(trigger().querySelector(`.${css.reading}`)?.getAttribute('data-stale')).toBe('')
+    expect(trigger().querySelector(`.${triggerStyle.reading}`)?.getAttribute('data-stale')).toBe('')
     expect(trigger().querySelector(`.${css.stale}`)?.textContent).toContain(en.usageStaleShort)
     expect(lastUpdated()).toBe(firstUpdated)
     expect(screen.getAllByRole('progressbar')).toHaveLength(3)
@@ -1394,7 +1395,7 @@ describe("conversation usage", () => {
     expect(trigger().textContent).not.toContain(en.usageStaleShort)
     expect(trigger().title).toBe(percentageLabel(updated) + defaultAccountSuffix)
     expect(trigger().querySelector(`.${css.stale}`)).toBeNull()
-    expect(trigger().querySelector(`.${css.reading}`)?.hasAttribute('data-stale')).toBe(false)
+    expect(trigger().querySelector(`.${triggerStyle.reading}`)?.hasAttribute('data-stale')).toBe(false)
     expect(screen.queryByText(en.usageStaleHint)).toBeNull()
     expect(screen.queryByText(transientMessage)).toBeNull()
     expect(lastUpdated()).not.toBe(firstUpdated)
@@ -1418,7 +1419,7 @@ describe("conversation usage", () => {
     expect(trigger().textContent).toContain(en.usageUnavailable)
     expect(trigger().textContent).not.toContain('%')
     expect(trigger().textContent).not.toContain(en.usageStaleShort)
-    expect(trigger().querySelector(`.${css.reading}`)).toBeNull()
+    expect(trigger().querySelector(`.${triggerStyle.reading}`)).toBeNull()
     expect(trigger().querySelector(`.${css.unit}`)).toBeNull()
     expect(trigger().querySelector(`.${css.stale}`)).toBeNull()
     showDetails()
@@ -1510,7 +1511,7 @@ describe("conversation usage", () => {
     expect(trigger().title).toContain(en.usageStaleShort)
     expect(trigger().title).toContain(en.usageLastUpdated)
     expect(trigger().title).toMatch(/\d{1,2}:\d{2}/)
-    expect(trigger().querySelector(`.${css.reading}`)?.getAttribute('data-stale')).toBe('')
+    expect(trigger().querySelector(`.${triggerStyle.reading}`)?.getAttribute('data-stale')).toBe('')
     expect(trigger().hasAttribute('data-stale')).toBe(true)
     expect(screen.queryByText(en.usageUnavailable)).toBeNull()
     showDetails()
@@ -1625,7 +1626,7 @@ describe("conversation usage", () => {
     expect(trigger().textContent).toBe(`${en.usageUnavailable}${accountSuffix('Backup')}`)
     expect(trigger().title).toContain('Backup')
     expect(trigger().querySelector(`.${css.account}`)?.textContent).toBe('Backup')
-    expect(trigger().querySelector(`.${css.reading}`)).toBeNull()
+    expect(trigger().querySelector(`.${triggerStyle.reading}`)).toBeNull()
     expect(trigger().querySelector(`.${css.unit}`)).toBeNull()
   })
 

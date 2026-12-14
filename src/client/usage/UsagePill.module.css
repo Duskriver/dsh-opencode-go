@@ -13,7 +13,6 @@
 .pillStatus { flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--go-success); }
 .pillStatus[data-warning] { background: var(--go-warning); }
 .pillStatus[data-level='limited'] { background: var(--go-danger); box-shadow: 0 0 0 3px color-mix(in srgb, var(--go-danger) 18%, transparent); }
-.reading { flex: none; min-width: 0; font-family: var(--go-font); font-variant-numeric: tabular-nums; letter-spacing: -.01em; }
 .unit { color: var(--go-muted); }
 .sep { color: var(--go-muted); }
 .stale, .fallback { color: var(--go-warning); font-size: var(--go-fs-2xs); }
@@ -21,34 +20,8 @@
 .monthAlert[data-level='high'] { color: var(--go-warning); }
 .monthAlert[data-level='limited'] { color: var(--go-danger); }
 .account { flex: 0 100 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--go-muted); }
-.limitMark { margin-left: 2px; font-weight: 600; color: var(--go-danger); }
-
-.ring { display: block; flex: none; transform: rotate(-90deg); }
-.ringTrack { fill: none; stroke: var(--go-track); }
-.ringArc { fill: none; stroke-linecap: round; transition: stroke-dashoffset .25s ease, stroke .18s ease; }
-.ringArc[data-role='rolling'] { stroke: var(--go-accent); }
-.ringArc[data-role='weekly'] { stroke: var(--go-success); }
-.ringArc[data-level='high'] { stroke: var(--go-warning); }
-.ringArc[data-level='limited'] { stroke: var(--go-danger); }
-.ringsGroup { flex: none; display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
-.ringItem { display: inline-flex; align-items: center; gap: 4px; }
 .valTone[data-level='high'] { color: var(--go-warning); }
 .valTone[data-level='limited'] { color: var(--go-danger); }
-
-.fillTrack { position: absolute; inset: 0; pointer-events: none; }
-.fillBar { display: block; height: 100%; --fill-tone: var(--go-accent);
-  background: color-mix(in srgb, var(--fill-tone) 18%, transparent); transition: width .25s ease, background-color .18s ease; }
-.fillBottom { position: absolute; left: 0; bottom: 0; height: 2px; --fill-tone: var(--go-success);
-  background: var(--fill-tone); pointer-events: none; transition: width .25s ease, background-color .18s ease; }
-.fillBar[data-level='high'], .fillBottom[data-level='high'] { --fill-tone: var(--go-warning); }
-.fillBar[data-level='limited'], .fillBottom[data-level='limited'] { --fill-tone: var(--go-danger); }
-.fillContent { position: relative; z-index: 1; display: inline-flex; align-items: center; gap: 7px; min-width: 0; max-width: 100%; }
-
-.barsGroup { flex: none; display: inline-flex; align-items: center; gap: 10px; min-width: 0; }
-.barItem { display: inline-flex; flex-direction: column; justify-content: center; gap: 3px; min-width: 48px; }
-.barItem[data-kind='weekly'] { min-width: 38px; }
-.barMeta { display: flex; align-items: baseline; justify-content: space-between; gap: 4px; font-size: var(--go-fs-2xs); line-height: 1.05; }
-.barVal { font-family: var(--go-number-font); font-variant-numeric: tabular-nums; letter-spacing: -.025em; }
 .miniProgress { display: block; width: 100%; min-width: 0; height: 3px; appearance: none; border: 0 solid; border-radius: 99px;
   overflow: clip; background: var(--go-track); }
 .miniProgress::-webkit-progress-bar { background: transparent; border-radius: 99px; }
@@ -58,23 +31,12 @@
 .miniProgress.high { --go-progress: var(--go-warning); }
 .miniProgress.limited { --go-progress: var(--go-danger); }
 
-@media (prefers-reduced-motion: reduce) {
-  .ringArc, .fillBar, .fillBottom { transition: none; }
-}
-@media (forced-colors: active) {
-  .ring { forced-color-adjust: none; }
-  .ringTrack { stroke: CanvasText; opacity: .25; }
-  .ringArc { stroke: Highlight; }
-}
-
 @container (max-width: 460px) {
   .stale, .fallback { display: none; }
-  .reading[data-stale]::after, .ringsGroup[data-stale]::after, .barsGroup[data-stale]::after { content: '*'; }
   .trigger[data-fallback]::after { content: ' ↳'; color: var(--go-warning); }
 }
 @container (max-width: 360px) {
   .unit { display: none; }
-  .barItem, .barItem[data-kind='weekly'] { min-width: 34px; }
 }
 
 .panel { position: absolute; bottom: calc(100% + 9px); right: 0; z-index: 100; box-sizing: border-box;
