@@ -59,7 +59,7 @@ async function fixture(options: {
   const panels = new Map<string, any>()
   const panel = vi.fn((id: string, definition: any) => { panels.set(id, definition) })
   const read = vi.fn(options.read ?? (async () => report()))
-  const exportCsv = vi.fn(async () => ({ filename: 'usage.csv', csv: 'day,requests\r\n2026-12-01,1\r\n' }))
+  const exportCsv = vi.fn(async (_query: unknown, _signal: AbortSignal) => ({ filename: 'usage.csv', csv: 'day,requests\r\n2026-12-01,1\r\n' }))
   const releaseSession = vi.fn()
   const watchSession = vi.fn((_id: string, _listener: () => void) => releaseSession)
   const sessionAccount = vi.fn(() => ({ ref: REF_B }))
@@ -222,6 +222,49 @@ describe('DSH Go usage history panel', () => {
     next.resolve(report())
     await vi.waitFor(() => expect(emit.mock.lastCall?.[0].totals.requests).not.toBe('—'))
     close()
+  })
+
+  it.each(['key', 'provider', 'gateway', 'account', 'range', 'session', 'closed', 'disposed'])(
+    'does not copy a late CSV after a change to %s', async change => {
+      const { panel, context, current, exportCsv, watchSession, sessionAccount } = await fixture()
+      const scope = { sessionId: 'exporting' }
+      const { close } = await dataOf(panel, scope)
+      const csv = Promise.withResolvers<{ filename: string; csv: string }>()
+      exportCsv.mockReturnValueOnce(csv.promise)
+      const pending = panel.actions['usage-export'](scope, { locale: 'en' }).result()
+      if (change === 'key') context.emit('credentials/reference-updated', REF_B)
+      if (change === 'provider') context.provide('credentials', {} as never)
+      if (change === 'gateway') {
+        current.proxyURL = 'https://example.invalid'
+        context.emit('settings/document-updated', 'opencode-go')
+      }
+      if (change === 'account') panel.actions['usage-account'](scope, { value: { value: ID_A } })
+      if (change === 'range') panel.actions['usage-range'](scope, { value: { value: 'today' } })
+      if (change === 'session') {
+        sessionAccount.mockReturnValue({ ref: REF_A })
+        watchSession.mock.calls[0][1]()
+      }
+      if (change === 'closed') close()
+      if (change === 'disposed') await context.fiber.dispose()
+      csv.resolve({ filename: 'old.csv', csv: 'stale data' })
+      await expect(pending).resolves.toEqual({ toast: 'CSV export cancelled' })
+      expect(exportCsv.mock.calls[0][1].aborted).toBe(true)
+      if (change !== 'closed' && change !== 'disposed') close()
+    },
+  )
+
+  it('keeps an export for its remaining viewer when another credential changes', async () => {
+    const { panel, context, exportCsv } = await fixture()
+    const first = await dataOf(panel)
+    const second = await dataOf(panel)
+    const csv = Promise.withResolvers<{ filename: string; csv: string }>()
+    exportCsv.mockReturnValueOnce(csv.promise)
+    const pending = panel.actions['usage-export']({}, { locale: 'en' }).result()
+    context.emit('credentials/reference-updated', REF_B)
+    first.close()
+    csv.resolve({ filename: 'current.csv', csv: 'current data' })
+    await expect(pending).resolves.toMatchObject({ copy: 'current data' })
+    second.close()
   })
 
   it('copies a small CSV and refuses a large one', async () => {

@@ -53,6 +53,12 @@ interface UsageState {
   range: AnalyticsRange
   metric: UsageMetric
   accountId?: string
+  exporting?: { ref: string; range: AnalyticsRange; controller: AbortController }
+}
+
+function cancelExport(state: UsageState | undefined): void {
+  state?.exporting?.controller.abort()
+  if (state) state.exporting = undefined
 }
 
 const freshState = (): UsageState => ({ range: '7d', metric: 'tokens' })
@@ -138,6 +144,10 @@ export function installDshGoUsage(ctx: Context, options: DshGoUsageOptions): voi
     const analytics = ready.get('opencodeGoAnalytics') as AnalyticsRemote
     const now = options.now ?? (() => Date.now())
     const states = new Map<string, UsageState>()
+    ready.effect(() => () => {
+      for (const state of states.values()) cancelExport(state)
+      states.clear()
+    })
     const stateFor = (scope: Scope): UsageState => {
       const key = scopeKey(scope)
       let state = states.get(key)
@@ -167,6 +177,9 @@ export function installDshGoUsage(ctx: Context, options: DshGoUsageOptions): voi
       const key = only ? scopeKey(only) : undefined
       for (const listener of listeners) {
         if (key !== undefined && scopeKey(listener.scope) !== key) continue
+        const state = stateFor(listener.scope)
+        const task = state.exporting
+        if (task && (task.range !== state.range || task.ref !== selectedAccount(listener.scope)?.apiKeyEnv)) cancelExport(state)
         try { listener.emit(build(listener.scope, listener.locale)) } catch {}
       }
     }
@@ -419,16 +432,24 @@ export function installDshGoUsage(ctx: Context, options: DshGoUsageOptions): voi
         const selected = selectedAccount(scope)
         const range = state.range
         if (!selected) return { toast: t.usageErrorMissing }
+        cancelExport(state)
+        const controller = new AbortController()
+        const { signal } = controller
+        state.exporting = { ref: selected.apiKeyEnv, range, controller }
         return {
           pending: { label: locale === 'zh' ? '正在导出…' : 'Exporting…', timeoutMs: 30_000 },
           result: async () => {
             try {
-              const result = await analytics.exportCsv({ accountRef: selected.apiKeyEnv, range })
+              signal.throwIfAborted()
+              const result = await analytics.exportCsv({ accountRef: selected.apiKeyEnv, range }, signal)
+              signal.throwIfAborted()
               return result.csv.length <= 8_000
                 ? { copy: result.csv, toast: t.usageExported }
                 : { toast: t.usageTooLarge }
             } catch (error: unknown) {
-              return { toast: errorText(errorDetails(error)?.reason, locale) }
+              return { toast: signal.aborted ? t.usageExportCancelled : errorText(errorDetails(error)?.reason, locale) }
+            } finally {
+              if (state.exporting?.controller === controller) state.exporting = undefined
             }
           },
         }
@@ -449,7 +470,10 @@ export function installDshGoUsage(ctx: Context, options: DshGoUsageOptions): voi
       const listener: Listener = { scope: normalized, emit, locale }
       const release = watchSession(normalized)
       listeners.add(listener)
-      if (first) states.set(key, freshState())
+      if (first) {
+        cancelExport(states.get(key))
+        states.set(key, freshState())
+      }
       const state = stateFor(normalized)
       try { emit(build(normalized, locale)) } catch {}
       const selected = selectedAccount(normalized)
@@ -457,11 +481,17 @@ export function installDshGoUsage(ctx: Context, options: DshGoUsageOptions): voi
       return () => {
         release()
         listeners.delete(listener)
-        if (![...listeners].some(entry => scopeKey(entry.scope) === key)) states.delete(key)
+        if (![...listeners].some(entry => scopeKey(entry.scope) === key)) {
+          cancelExport(states.get(key))
+          states.delete(key)
+        }
       }
     }
 
     watchPanelInputs(ready, config, (networkChanged, changed) => {
+      for (const state of states.values()) {
+        if (state.exporting && (networkChanged || changed.has(state.exporting.ref))) cancelExport(state)
+      }
       for (const key of cache.keys()) {
         if (!networkChanged && !changed.has(key.split('\u0000')[0])) continue
         cache.delete(key)
