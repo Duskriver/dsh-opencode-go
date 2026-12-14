@@ -37,7 +37,7 @@ Requires DSH `0.2.2-rc.1` or later. Before upgrading, replace `usagePillStyle: p
 
 ### 1. Install the plugin
 
-> **0.7.0-alpha.0 preview** prefers WebSocket by default and uses HTTP SSE when WebSocket is unsupported or the connection fails. Install the tarball from this branch.
+> **0.7.0-alpha.0 preview** prefers WebSocket and can fall back to HTTP SSE on handshake failure or an unsupported protocol. If delivery is uncertain after sending, the plugin stops retrying to avoid duplicate charges. Install the tarball from this branch.
 
 #### Install the local tarball
 
@@ -210,20 +210,25 @@ Open **Advanced** to tune connection, timeout, and image parameters (click **Sav
   <img src="./assets/readme/en/architecture.svg" width="100%" alt="dsh-opencode-go inference transport and pre-output failover architecture">
 </p>
 
-The host and browser communicate through DSH Typert RPC using the interfaces in `src/shared/`.
+The Web UI subscribes to session accounts and switch notices through the DSH Typert `followSession` stream. DSH Go listens to the same state on the host. Web views share one model catalog and one live quota cache. See the [state synchronization notes in Chinese](docs/state-sync.md).
+
+**Direct adapter integrations** can move the previous account callbacks into `OpencodeGoAdapterOptions.accountRouter`. Share one `GoAccountHealth` instance and read the account and optional `event.notice` in `settle(event)`. Omit `accountRouter` to use the default routing behavior. Model catalog status and gateway probe results now use top-level fields.
 
 | Source path | Responsibility |
 | :--- | :--- |
-| `src/index.ts` | Host plugin entry, service registration and configuration updates |
-| `src/host/accounts/` | Credentials, live quota, cooldowns and subagent routing |
-| `src/host/llm/` | Model discovery, request dispatch, message and stream conversion |
+| `src/index.ts` | Host entry point, service and adapter registration |
+| `src/host/accounts/` | Account commands, session selection, credential health and subagent routing |
+| `src/host/llm/` | Model discovery, reasoning, images, failover, transport, conversion and replay |
 | `src/host/dsh-go/` | Native DSH Go console and usage panels |
-| `src/host/config.ts`, `analytics.ts`, `transport.ts` | Settings, historical usage and network transport |
-| `src/shared/` | RPC contracts, shared types, pricing, quota estimates and model badges |
-| `src/client/index.ts`, `i18n/`, `theme/`, `format.ts` | Browser registration, localized copy, themes and formatting |
+| `src/host/config.ts`, `migrations.ts`, `route-sync.ts` | Validation, settings migration, credential checks and live route updates |
+| `src/host/usage.ts`, `analytics.ts` | Live quota, historical usage and CSV export |
+| `src/host/transport.ts`, `redaction.ts` | Proxies, bounded response reads, diagnostics and redaction |
+| `src/shared/` | RPC contracts, setting limits, pricing, quota estimates, badges and formatting |
+| `src/client/index.ts`, `remotes.ts` | Browser registration, RPC response validation and session subscriptions |
+| `src/client/i18n/`, `theme/`, `format.ts` | Localized copy, host theme and display formatting |
 | `src/client/pages/` | Console navigation, overview, usage and about pages |
 | `src/client/settings/` | Account, model, appearance and advanced settings shared by the console and settings UI |
-| `src/client/models/`, `usage/` | Model catalog, quota estimates, quota pill, sidebar and dashboard |
+| `src/client/models/`, `usage/` | Shared model and quota caches, quota pill, sidebar and dashboard |
 
 The `x-opencode-session` header carries a stable form of the conversation ID for gateway prompt-cache affinity (printable ASCII IDs pass through verbatim; non-printable or reserved-prefix IDs are hashed with `sha256 + base64url`, containing no message content).
 
@@ -234,7 +239,7 @@ npm ci --strict-peer-deps
 npm run verify
 ```
 
-`npm ci` generates `lib/` automatically. Git ignores this directory. Run `npm run compile` to rebuild it manually. The `verify` command checks types and source formatting, rebuilds the plugin, runs the full test suite and loads the plugin in a smoke test.
+`npm ci` generates `lib/` automatically. Git ignores this directory. Run `npm run compile` to rebuild it manually. The `verify` command checks types, module boundaries and translation keys, rebuilds the plugin, runs the full test suite and loads the plugin in a smoke test.
 
 The repository root tracks one offline installer for the current version. After changing source code or other packaged files, run both commands below and commit the updated `.tgz` alongside your changes.
 

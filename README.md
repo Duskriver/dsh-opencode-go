@@ -37,7 +37,7 @@
 
 ### 1. 安装插件
 
-> **0.7.0-alpha.0 预览版** 默认优先使用 WebSocket。不支持或连接失败时自动使用 HTTP SSE。请使用本分支提供的安装包。
+> **0.7.0-alpha.0 预览版** 默认优先使用 WebSocket。握手失败或协议不支持时可回退到 HTTP SSE。发送后状态不明时会停止重试，避免重复计费。请使用本分支提供的安装包。
 
 #### 使用本地安装包
 
@@ -212,25 +212,32 @@ WebSocket 使用 Responses 帧和 `store: false`。SDK 检查上下文前缀，�
   <img src="./assets/readme/architecture.svg" width="100%" alt="dsh-opencode-go 架构与出词前无感容灾流程图">
 </p>
 
-宿主和浏览器通过 DSH Typert RPC 通信，共用 `src/shared/` 中的接口定义。
+宿主和浏览器通过 DSH Typert RPC 通信。Web 用 `followSession` 订阅会话账号和切换提示，DSH Go 在宿主内监听同一份状态。目录和实时额度各有一份共享缓存。详见[会话和额度同步](docs/state-sync.md)。
+
+**直接集成适配器的项目**可将原有的账号回调迁入 `OpencodeGoAdapterOptions.accountRouter`。路由器共用一个 `GoAccountHealth` 实例，在 `settle(event)` 中读取账号和可选的 `event.notice`。只用默认路由时可省略 `accountRouter`。模型目录的状态字段和网关探测结果都在返回值顶层。
 
 ```text
 src/
-├── index.ts              宿主插件入口，注册服务并响应配置变化
+├── index.ts              宿主插件入口，装配服务和适配器
 ├── host/
-│   ├── accounts/         账号、凭据、实时配额、账号冷却和子智能体分配
-│   ├── llm/              模型目录、请求调度、消息与流式响应转换
+│   ├── accounts/         账号命令、会话选择、凭据健康状态和子智能体分配
+│   ├── llm/              目录、推理参数、图片、容灾、传输、消息转换和历史回放
 │   ├── dsh-go/           DSH Go 手机端控制台和用量面板
 │   ├── config.ts         宿主设置与校验
+│   ├── migrations.ts     旧配置清理和网关地址迁移
+│   ├── route-sync.ts     凭据探测和模型路由热更新
+│   ├── usage.ts          实时额度
 │   ├── analytics.ts      历史用量读取、聚合和导出
-│   └── transport.ts      网络请求、代理和错误处理
-├── shared/               两端共用的数据结构、RPC 接口、价格和额度计算
+│   ├── transport.ts      代理、响应体读取和错误诊断
+│   └── redaction.ts      凭据和网址脱敏
+├── shared/               跨端契约、设置范围、价格和额度计算、格式化
 └── client/
     ├── index.ts          浏览器入口，注册设置页与宿主界面组件
+    ├── remotes.ts        挂载远程服务、校验响应和订阅会话
     ├── pages/            控制台导航、概览、用量和关于页面
     ├── settings/         控制台和设置页共用的账号、模型、外观及高级设置
-    ├── models/           模型目录缓存、额度估算和倍率说明
-    ├── usage/            用量胶囊、侧边栏额度卡和历史看板
+    ├── models/           模型目录缓存
+    ├── usage/            实时额度缓存、用量胶囊、侧边栏额度卡和历史看板
     ├── i18n/             中英文文案
     ├── theme/            宿主主题订阅与配色
     └── format.ts         日期和数值格式化
@@ -323,7 +330,7 @@ npm ci --strict-peer-deps
 npm run verify
 ```
 
-`npm ci` 会自动生成 `lib/`，Git 忽略这个目录。单独构建可运行 `npm run compile`。`npm run verify` 包含类型检查、源码格式检查、重新构建、全量测试和插件加载验证。
+`npm ci` 会自动生成 `lib/`，Git 忽略这个目录。单独构建可运行 `npm run compile`。`npm run verify` 包含类型检查、代码分层和双语词条等一致性检查、重新构建、全量测试和插件加载验证。
 
 根目录只保留当前版本的离线安装包。修改源码或其他随包发布的文件后，运行以下命令，连同源码一起提交更新的 `.tgz`。
 

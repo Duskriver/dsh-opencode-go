@@ -20,6 +20,7 @@ const REQUIRED_FILES = [
   'LICENSE',
   'README.md',
   'README.en.md',
+  'docs/state-sync.md',
   'cordis.patch.yml',
   'assets/icon.svg',
   'assets/icon.png',
