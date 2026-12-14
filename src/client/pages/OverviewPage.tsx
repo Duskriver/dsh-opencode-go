@@ -83,7 +83,6 @@ export function OverviewPage({ state, actions, locale, go }: PageViewProps): Rea
     ? t('accountsSummaryEmpty')
     : accounts.map(entry => entry.name || t('accountDefault')).join(' → ')
   const switchDisabled = state.accounts.busy || state.accounts.blocked || !state.writable
-  const assignSubagents = actions.setAutoAssignSubagents
   const poolBlocker = subagentPoolBlocker(state.accounts, state.writable)
   const poolProblem = subagentPoolProblem(state.accounts, state.writable)
   const poolPaused = state.accounts.autoAssignSubagents && state.accounts.subagentPool?.ready === false
@@ -212,7 +211,7 @@ export function OverviewPage({ state, actions, locale, go }: PageViewProps): Rea
               disabled={switchDisabled}
               onChange={next => { void actions.setAutoSwitch(next) }} />
           </div>
-          {assignSubagents ? <div className={css.switchRow}>
+          <div className={css.switchRow}>
             <div className={css.switchText}>
               <span className={css.switchTitle}>{t('subagentAutoAssign')}</span>
               <span className={css.switchHint}>{t('subagentAutoAssignHint')}</span>
@@ -223,8 +222,8 @@ export function OverviewPage({ state, actions, locale, go }: PageViewProps): Rea
             </div>
             <Switch checked={state.accounts.autoAssignSubagents} label={t('subagentAutoAssign')}
               disabled={switchDisabled || (!state.accounts.autoAssignSubagents && poolBlocker !== undefined)}
-              onChange={next => { void assignSubagents(next) }} />
-          </div> : null}
+              onChange={next => { void actions.setAutoAssignSubagents(next) }} />
+          </div>
           <div className={css.cardActions}>
             {usageUpdatedAt === 0 ? null : <span className={css.stamp}>
               {t('usageLastUpdated')} {formatDateTime(usageUpdatedAt, locale, { hour: '2-digit', minute: '2-digit', second: '2-digit' })}

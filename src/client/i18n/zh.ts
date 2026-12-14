@@ -7,7 +7,6 @@ export const zh: typeof en = {
   accountsEmpty: '添加账号后即可使用 OpenCode Go。',
   accountsWriteFailed: '账号修改未生效，输入已保留，请重试。',
   accountsReadFailed: '未能读取账号状态，请刷新重试。',
-  accountsCleanupFailed: '账号已移除，但保存的 Key 未能删除，请在凭据设置中清理。',
   accountsRemoveKeyFailed: '未能删除已保存的 Key，账号暂时保留，请重试。',
   accountsStatusUnknown: '状态未知',
   accountDefault: '默认账号',

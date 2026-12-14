@@ -36,7 +36,7 @@ export interface GoAccountsState {
   busy: boolean
   blocked: boolean
   refreshing: boolean
-  failure?: 'write' | 'cleanup' | 'remove' | 'read'
+  failure?: 'write' | 'remove' | 'read'
 }
 
 export function subagentPoolBlocker(state: GoAccountsState, writable: boolean) {

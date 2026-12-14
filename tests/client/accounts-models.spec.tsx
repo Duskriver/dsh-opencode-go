@@ -878,6 +878,30 @@ describe("account cards, quota rows and ordering", () => {
     fixture.controller.dispose()
   })
 
+  it('scopes sensitive input to one editor and returns keyboard focus after Escape', async () => {
+    const fixture = setup()
+    mountAccounts(fixture)
+    for (const name of ['Primary', 'Backup']) {
+      fireEvent.click(await screen.findByRole('button', { name: t('accountsDetails', { name }) }))
+    }
+    const [primary, backup] = screen.getAllByRole('button', { name: en.accountReplaceKey })
+    fireEvent.click(primary)
+    fireEvent.change(screen.getByLabelText(en.keyLabel), { target: { value: 'unsaved' } })
+    fireEvent.click(screen.getByRole('button', { name: en.accountKeyShow }))
+    fireEvent.click(backup)
+    const input = screen.getByLabelText<HTMLInputElement>(en.keyLabel)
+    expect(document.activeElement).toBe(input)
+    expect(input.type).toBe('password')
+    expect(input.value).toBe('')
+    fireEvent.keyDown(input, { key: 'Escape' })
+    expect(screen.queryByLabelText(en.keyLabel)).toBeNull()
+    expect(document.activeElement).toBe(backup)
+    fireEvent.click(screen.getByRole('button', { name: en.accountAdd }))
+    fireEvent.keyDown(screen.getByLabelText(en.accountName), { key: 'Escape' })
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: en.accountAdd }))
+    expect(fixture.execute).not.toHaveBeenCalled()
+  })
+
   it('carries the automatic-fallback hint behind its mark without a duplicate title', () => {
     const fixture = setup()
     const props = { state: fixture.controller.accounts.state(), actions: fixture.actions, writable: true, t }
@@ -1288,7 +1312,7 @@ describe("account cards, quota rows and ordering", () => {
       .mockResolvedValueOnce('applied').mockResolvedValueOnce('applied')
     expect(await actions.addAccount('Alice', 'first')).toBe(false)
     expect(await actions.addAccount(' Alice ', 'retry')).toBe(false)
-    actions.resetAddition!()
+    actions.resetAddition()
     expect(await actions.addAccount('Alice', 'replacement')).toBe(true)
     expect(await actions.addAccount('Alice', 'another')).toBe(true)
     const [first, retry, reset, next] = execute.mock.calls.map(([command]) => command)

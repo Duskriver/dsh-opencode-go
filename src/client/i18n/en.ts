@@ -5,7 +5,6 @@ export const en = {
   accountsEmpty: 'Add an account to use OpenCode Go.',
   accountsWriteFailed: 'Could not apply the account change. Your input is kept; please retry.',
   accountsReadFailed: 'Could not read account status. Please refresh.',
-  accountsCleanupFailed: 'The account was removed, but its saved key could not be deleted. Remove the leftover key in your credentials settings.',
   accountsRemoveKeyFailed: 'The stored key could not be deleted, so the account was kept. Please retry.',
   accountsStatusUnknown: 'Status unknown',
   accountDefault: 'Default account',

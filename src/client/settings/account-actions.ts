@@ -9,18 +9,18 @@ function operationId(): string {
 export interface GoAccountsActions {
   loadAccounts: () => void
   addAccount: (name: string, key: string, plan?: GoPlan) => Promise<boolean>
-  resetAddition?: () => void
+  resetAddition: () => void
   renameAccount: (ref: string, name: string) => Promise<boolean>
   removeAccount: (ref: string) => Promise<boolean>
   selectAccount: (ref: string) => Promise<boolean>
   setAutoSwitch: (next: boolean) => Promise<boolean>
-  setAutoAssignSubagents?: (next: boolean) => Promise<boolean>
-  setExcludeDefaultFromSubagentPool?: (next: boolean) => Promise<boolean>
-  selectEligibleSubagentPool?: () => Promise<boolean>
-  setSubagentPoolParticipation?: (ref: string, next: boolean) => Promise<boolean>
+  setAutoAssignSubagents: (next: boolean) => Promise<boolean>
+  setExcludeDefaultFromSubagentPool: (next: boolean) => Promise<boolean>
+  selectEligibleSubagentPool: () => Promise<boolean>
+  setSubagentPoolParticipation: (ref: string, next: boolean) => Promise<boolean>
   replaceAccountKey: (ref: string, key: string) => Promise<boolean>
   moveAccount: (ref: string, toIndex: number) => Promise<boolean>
-  setAccountPlan?: (ref: string, plan: GoPlan) => Promise<boolean>
+  setAccountPlan: (ref: string, plan: GoPlan) => Promise<boolean>
 }
 
 export function createAccountActions(

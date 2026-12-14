@@ -1,31 +1,22 @@
-import css from './Section.module.css'
+import shared from './Section.module.css'
+import css from './Accounts.module.css'
 import {
   Button,
-  Switch,
   IconChevronDownOutlineRegular as ChevronDown,
 } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { Translate } from '../i18n/index.ts'
 import { formatDateTime } from '../format.ts'
-import { Fragment, useEffect, useState } from 'react'
-import type { GoAccountsActions, GoAccountsState, GoAccountView } from './controller.ts'
-import { subagentPoolBlocker, subagentPoolCooling, subagentPoolProblem } from './account-status.ts'
+import { useEffect, useRef, useState } from 'react'
+import type { GoAccountsActions, GoAccountsState } from './controller.ts'
 import {
   MAX_ACCOUNTS,
   DEFAULT_GO_PLAN,
-  GO_PLANS,
   accountPlanOf,
-  USAGE_WINDOWS,
   type GoPlan,
 } from '../../shared/contracts.ts'
 import { quotaLevel, resetCountdown } from '../usage/usage-shared.tsx'
-import { HintMark } from './Fields.tsx'
-
-type Editor = { kind: 'add' | 'rename' | 'key' | 'remove'; ref?: string }
-
-function compactDateTime(value: string, locale: string | undefined, t: Translate): string {
-  if (!Number.isFinite(Date.parse(value))) return t('usageResetUnknown')
-  return formatDateTime(value, locale, { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })
-}
+import { AccountEditor, AccountDetails, type Editor } from './AccountEditor.tsx'
+import { AccountPolicies } from './AccountPolicies.tsx'
 
 function stampText(at: number, locale?: string): string {
   const date = new Date(at)
@@ -50,27 +41,6 @@ function slotAt(container: HTMLElement, clientY: number): number {
   return rows.length
 }
 
-function PlanSelector({ label, hint, value, disabled, t, onSelect }: {
-  label: string
-  hint: string
-  value: GoPlan
-  disabled: boolean
-  t: Translate
-  onSelect: (plan: GoPlan) => void
-}) {
-  return <div className={css.planRow}>
-    <span className={css.planMeta}>
-      <span>{label}</span>
-      <HintMark hint={hint} />
-    </span>
-    <div className={css.planSeg} role="group" aria-label={label}>
-      {GO_PLANS.map(option => <button key={option} type="button" className={css.planOption}
-        aria-pressed={value === option} disabled={disabled}
-        onClick={() => { onSelect(option) }}>{t(`goPlan_${option}`)}</button>)}
-    </div>
-  </div>
-}
-
 export function AccountsCard({ state, actions, writable, t, locale, fallbackPlan = DEFAULT_GO_PLAN, defaultOpen = false, surface = 'settings' }: {
   state: GoAccountsState
   actions: GoAccountsActions
@@ -87,16 +57,7 @@ export function AccountsCard({ state, actions, writable, t, locale, fallbackPlan
   const [dragging, setDragging] = useState<string | null>(null)
   const [dropAt, setDropAt] = useState<number | null>(null)
   const [editor, setEditor] = useState<Editor | null>(null)
-  const [name, setName] = useState('')
-  const [key, setKey] = useState('')
-  const [showKey, setShowKey] = useState(false)
-  const [addPlan, setAddPlan] = useState<GoPlan>(DEFAULT_GO_PLAN)
   const disabled = state.busy || state.blocked || !writable
-  const { setAutoAssignSubagents, setExcludeDefaultFromSubagentPool, setSubagentPoolParticipation, selectEligibleSubagentPool } = actions
-  const poolBlocker = subagentPoolBlocker(state, writable)
-  const poolProblem = subagentPoolProblem(state, writable)
-  const poolPaused = state.autoAssignSubagents && state.subagentPool?.ready === false
-  const poolCooling = subagentPoolCooling(state)
   const total = state.entries.length
   const ready = state.entries.filter(entry => entry.configured === true).length
   const unreadable = state.entries.filter(entry => entry.failed === true).length
@@ -123,16 +84,25 @@ export function AccountsCard({ state, actions, writable, t, locale, fallbackPlan
     const timer = setInterval(() => { if (document.visibilityState !== 'hidden') actions.loadAccounts() }, 60_000)
     return () => { clearInterval(timer) }
   }, [actions.loadAccounts])
-  const start = (next: Editor, label = '') => {
-    if (next.kind === 'add') actions.resetAddition?.()
-    setEditor(next); setName(label); setKey(''); setShowKey(false); setAddPlan(DEFAULT_GO_PLAN)
+  const returnFocus = useRef<HTMLButtonElement | null>(null)
+  const addButton = useRef<HTMLButtonElement>(null)
+  const start = (next: Editor, trigger: HTMLButtonElement) => {
+    returnFocus.current = trigger
+    if (next.kind === 'add') actions.resetAddition()
+    setEditor(next)
   }
   const cancel = () => {
-    if (editor?.kind === 'add') actions.resetAddition?.()
-    setEditor(null); setName(''); setKey(''); setShowKey(false); setAddPlan(DEFAULT_GO_PLAN)
+    if (editor?.kind === 'add') actions.resetAddition()
+    setEditor(current => current === editor ? null : current)
   }
   useEffect(() => {
-    if (editor?.ref != null && !state.entries.some(entry => entry.apiKeyEnv === editor.ref)) cancel()
+    if (!editor && returnFocus.current) {
+      const trigger = returnFocus.current
+      returnFocus.current = null
+      if (trigger.isConnected) trigger.focus()
+      else addButton.current?.focus()
+    }
+    if (editor?.ref != null && !state.entries.some(entry => entry.id === editor.id && entry.apiKeyEnv === editor.ref)) cancel()
   }, [state.entries, editor])
   useEffect(() => {
     if (dragging !== null && !state.entries.some(entry => entry.apiKeyEnv === dragging)) {
@@ -140,122 +110,19 @@ export function AccountsCard({ state, actions, writable, t, locale, fallbackPlan
       setDropAt(null)
     }
   }, [state.entries, dragging])
-  const submit = async () => {
-    if (!editor) return
-    const accepted = editor.kind === 'add'
-      ? (addPlan !== DEFAULT_GO_PLAN ? await actions.addAccount(name, key, addPlan) : await actions.addAccount(name, key))
-      : editor.kind === 'rename' ? await actions.renameAccount(editor.ref!, name)
-        : editor.kind === 'key' ? await actions.replaceAccountKey(editor.ref!, key)
-          : await actions.removeAccount(editor.ref!)
-    if (accepted) cancel()
-  }
   const move = (ref: string, toIndex: number): void => { void actions.moveAccount(ref, toIndex) }
   const summary = total
     ? t('accountsSummary', { count: total, name: preferred ? (preferred.name || t('accountDefault')) : '' })
     : t('accountsSummaryEmpty')
-  const editorTitle = (kind: Editor['kind']): string => t(kind === 'add' ? 'accountAdd' : kind === 'rename' ? 'accountRename'
-    : kind === 'key' ? 'accountReplaceKey' : 'accountRemove')
-  const editorForm = (label = '') => editor ? <form className={css.accountEditor}
-    onSubmit={event => { event.preventDefault(); void submit() }}
-    onKeyDown={event => { if (event.key === 'Escape') { event.preventDefault(); cancel() } }}>
-    <div className={css.accountEditorHead}>
-      <span className={css.accountEditorTitle}>{editorTitle(editor.kind)}</span>
-      {label ? <span className={css.accountEditorFor}>{label}</span> : null}
-    </div>
-    {editor.kind === 'remove' ? <p className={css.hint}>{t('accountRemoveHint', { name })}</p> : null}
-    {editor.kind === 'add' || editor.kind === 'rename' ? <label className={css.accountField}>{t('accountName')}
-      <input className={css.input} value={name} maxLength={80} required disabled={state.busy} autoFocus
-        onChange={event => { setName(event.target.value) }} />
-    </label> : null}
-    {editor.kind === 'add' || editor.kind === 'key' ? <><label className={css.accountField}>{t('keyLabel')}
-      <span className={css.keyInputWrap}>
-        <input className={css.input} type={showKey ? 'text' : 'password'} autoComplete="off" value={key} required disabled={state.busy}
-          autoFocus={editor.kind === 'key'}
-          onChange={event => { setKey(event.target.value) }} />
-        <button type="button" className={css.keyToggle} disabled={state.busy}
-          aria-pressed={showKey}
-          aria-label={t(showKey ? 'accountKeyHide' : 'accountKeyShow')}
-          title={t(showKey ? 'accountKeyHide' : 'accountKeyShow')}
-          onClick={() => { setShowKey(previous => !previous) }}>
-          <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-            {showKey
-              ? <><path d="M2 2l12 12" /><path d="M6.4 6.5a2.3 2.3 0 0 0 3.1 3.1" /><path d="M4.2 4.6C2.8 5.5 1.8 6.8 1.5 8c.9 2.4 3.5 4 6.5 4 1.1 0 2.2-.2 3.1-.7" /><path d="M7 4.1c.3 0 .7-.1 1-.1 3 0 5.6 1.6 6.5 4-.3.8-.9 1.6-1.6 2.2" /></>
-              : <><path d="M1.5 8c.9-2.4 3.5-4 6.5-4s5.6 1.6 6.5 4c-.9 2.4-3.5 4-6.5 4s-5.6-1.6-6.5-4Z" /><circle cx="8" cy="8" r="2.1" /></>}
-          </svg>
-        </button>
-      </span>
-    </label><p className={css.hint}>{t('accountKeyHint')}</p></> : null}
-    {editor.kind === 'add' ? <PlanSelector
-      label={t('goPlanLabel')}
-      hint={t('goPlanHint')}
-      value={addPlan}
-      disabled={state.busy}
-      t={t}
-      onSelect={setAddPlan}
-    /> : null}
-    <div className={css.accountEditorActions}>
-      {editor.kind === 'remove'
-        ? <Button className={css.accountRemoveBtn} variant="outline" size="sm" type="submit"
-            disabled={disabled}>{t(state.busy ? 'saving' : 'accountRemoveConfirm')}</Button>
-        : <Button variant="primary" size="sm" type="submit"
-            disabled={editor.kind === 'key' ? state.busy || state.blocked : disabled}>{t(state.busy ? 'saving' : 'accountConfirm')}</Button>}
-      <Button variant="outline" size="sm" type="button" disabled={state.busy} onClick={cancel}>{t('accountCancel')}</Button>
-    </div>
-  </form> : null
-  const detail = (account: GoAccountView, label: string, index: number, isActive: boolean, panelId: string, rowPlan: GoPlan) =>
-    <div id={panelId} className={css.accountDetail} data-account-detail="">
-      <div className={css.accountManageStrip} data-account-manage="">
-        <span className={css.accountManageMeta}>
-          <span>{t(isActive ? 'accountManagePrimary' : 'accountManageBackup', { rank: index + 1 })}</span>
-          <span className={css.accountManageSep} aria-hidden="true">·</span>
-          <span className={css.accountManageState}>
-            <span className={css.accountDot} data-off={account.configured === false ? 'true' : undefined} aria-hidden="true" />
-            <span>
-              {account.configured === undefined ? t(account.failed ? 'accountsStatusUnknown' : 'usageLoading') : account.configured ? t('keyConfigured') : t('keyMissing')}
-            </span>
-          </span>
-        </span>
-        <div className={css.accountActions}>
-          {!isActive ? <Button variant="primary" size="sm" disabled={disabled}
-            onClick={() => { void actions.selectAccount(account.apiKeyEnv) }}>{t('accountSetPrimary')}</Button> : null}
-          <Button variant="outline" size="sm" disabled={disabled}
-            onClick={() => { start({ kind: 'rename', ref: account.apiKeyEnv }, label) }}>{t('accountRename')}</Button>
-          <Button variant="outline" size="sm" disabled={state.busy || state.blocked || account.writable === false}
-            onClick={() => { start({ kind: 'key', ref: account.apiKeyEnv }, label) }}>{t('accountReplaceKey')}</Button>
-          <Button className={css.accountRemoveBtn} variant="outline" size="sm" disabled={disabled}
-            onClick={() => { start({ kind: 'remove', ref: account.apiKeyEnv }, label) }}>{t('accountRemove')}</Button>
-        </div>
-      </div>
-      {actions.setAccountPlan ? <PlanSelector
-        label={t('goPlanLabel')}
-        hint={t('goPlanHint')}
-        value={rowPlan}
-        disabled={disabled}
-        t={t}
-        onSelect={plan => { void actions.setAccountPlan!(account.apiKeyEnv, plan) }}
-      /> : null}
-      {account.usage ? <div className={css.accountUsage} data-account-quotas="">
-        {USAGE_WINDOWS.map(window => <div key={window} className={css.accountBentoTile}>
-          <div className={css.accountBentoTop}>
-            <span className={css.accountBentoLabel}>{t(`usage_${window}`)}</span>
-            <strong className={css.accountBentoPct}>{account.usage![window].percent}%</strong>
-          </div>
-          <progress data-level={quotaLevel(account.usage![window])} max={100}
-            value={Math.min(100, account.usage![window].percent)}
-            aria-label={`${label} ${t(`usage_${window}`)}`} />
-          <span className={css.accountBentoReset} title={`${t('usageResets')} ${formatDateTime(account.usage![window].resetsAt, locale)}`}>
-            {t('usageResets')} {compactDateTime(account.usage![window].resetsAt, locale, t)}
-          </span>
-        </div>)}
-      </div> : <p className={css.hint}>{t(account.loading ? 'usageLoading' : 'usageUnavailable')}</p>}
-    </div>
-  const cardClass = surface === 'page' ? css.cardPage + ' ' + css.accountsCard : open ? css.card : css.card + ' ' + css.cardFolded
+  const editorForm = editor ? <AccountEditor key={editor.kind} editor={editor} cancel={cancel}
+    state={state} actions={actions} disabled={disabled} t={t} /> : null
+  const cardClass = surface === 'page' ? shared.cardPage + ' ' + css.accountsCard : open ? shared.card : shared.card + ' ' + css.cardFolded
   const foldTone = total === 0 ? 'neutral' : unreadable > 0 || ready < total ? 'warning' : 'success'
   const headerContent = <>
-    <span className={css.cardTriggerRow}>
-      <span className={css.cardTitle}>{t('accountsTitle')}</span>
-      <span className={css.foldBadge} data-tone={foldTone}>
-        {total > 0 ? <span className={css.foldDot} aria-hidden="true" /> : null}
+    <span className={shared.cardTriggerRow}>
+      <span className={shared.cardTitle}>{t('accountsTitle')}</span>
+      <span className={shared.foldBadge} data-tone={foldTone}>
+        {total > 0 ? <span className={shared.foldDot} aria-hidden="true" /> : null}
         {total > 0 ? <span className={css.foldText}>
           {t(unreadable > 0 ? 'accountsAvailabilityFailed' : 'accountsAvailability', { ready, total, failed: unreadable })}
         </span> : null}
@@ -265,14 +132,14 @@ export function AccountsCard({ state, actions, writable, t, locale, fallbackPlan
     <span className={css.cardSub}>{summary}</span>
   </>
   return <section className={cardClass}>
-    <div className={css.cardHead + ' ' + css.accountsHead}>
-      {collapsible ? <button type="button" className={css.cardTrigger} aria-expanded={open} aria-controls="opencode-go-accounts"
+    <div className={shared.cardHead + ' ' + shared.accountsHead}>
+      {collapsible ? <button type="button" className={shared.cardTrigger} aria-expanded={open} aria-controls="opencode-go-accounts"
         onClick={() => { setOpen(!open) }}>
         {headerContent}
       </button> : <div className={css.cardTriggerStatic}>
         {headerContent}
       </div>}
-      <span className={css.trailing}>
+      <span className={shared.trailing}>
         {updatedAt > 0 ? <span className={css.cardStamp} title={formatDateTime(updatedAt, locale)}>
           {t('usageLastUpdated')} {stampText(updatedAt, locale)}
         </span> : null}
@@ -280,12 +147,11 @@ export function AccountsCard({ state, actions, writable, t, locale, fallbackPlan
           onClick={actions.loadAccounts}>{t(state.refreshing ? 'usageRefreshing' : 'accountsRefresh')}</Button>
       </span>
     </div>
-    {open ? <div id="opencode-go-accounts" className={css.cardBody}>
-      {state.blocked ? <p className={css.hint}>{t('accountsBlocked')}</p> : null}
-      {state.failure ? <p className={css.failedNote} role="alert">{t(state.failure === 'cleanup' ? 'accountsCleanupFailed'
-        : state.failure === 'remove' ? 'accountsRemoveKeyFailed'
+    {open ? <div id="opencode-go-accounts" className={shared.cardBody}>
+      {state.blocked ? <p className={shared.hint}>{t('accountsBlocked')}</p> : null}
+      {state.failure ? <p className={shared.failedNote} role="alert">{t(state.failure === 'remove' ? 'accountsRemoveKeyFailed'
         : state.failure === 'read' ? 'accountsReadFailed' : 'accountsWriteFailed')}</p> : null}
-      {!total ? <p className={css.hint}>{t('accountsEmpty')}</p> : null}
+      {!total ? <p className={shared.hint}>{t('accountsEmpty')}</p> : null}
       <div className={css.accountsScope}>
         <div className={css.accounts}
           onDragEnter={event => {
@@ -312,18 +178,17 @@ export function AccountsCard({ state, actions, writable, t, locale, fallbackPlan
           }}
           onDragEnd={() => { setDragging(null); setDropAt(null) }}>
           {state.entries.map((account, index) => {
-          const label = account.name || t('accountDefault')
-          const rolling = account.usage?.rolling
-          const expanded = expandedRefs.has(account.apiKeyEnv)
-          const panelId = `opencode-go-account-${index}`
-          const isActive = state.activeRef ? account.apiKeyEnv === state.activeRef : index === 0
-          const rowPlan = accountPlanOf(account, isActive || total === 1 ? fallbackPlan : DEFAULT_GO_PLAN)
-          const duplicateOf = state.subagentPool?.accounts.find(row => row.ref === account.apiKeyEnv)?.duplicateOf
-          const original = state.entries.find(row => row.apiKeyEnv === duplicateOf)
-          const duplicateMessage = duplicateOf === undefined ? undefined
-            : t('subagentPoolDuplicate', { name: original?.name || t('accountDefault') })
-          return <Fragment key={account.id}>
-            <div className={css.accountRow} data-account-row={account.apiKeyEnv}
+            const label = account.name || t('accountDefault')
+            const rolling = account.usage?.rolling
+            const expanded = expandedRefs.has(account.apiKeyEnv)
+            const panelId = `opencode-go-account-${index}`
+            const isActive = state.activeRef ? account.apiKeyEnv === state.activeRef : index === 0
+            const rowPlan = accountPlanOf(account, isActive || total === 1 ? fallbackPlan : DEFAULT_GO_PLAN)
+            const duplicateOf = state.subagentPool?.accounts.find(row => row.ref === account.apiKeyEnv)?.duplicateOf
+            const original = state.entries.find(row => row.apiKeyEnv === duplicateOf)
+            const duplicateMessage = duplicateOf === undefined ? undefined
+              : t('subagentPoolDuplicate', { name: original?.name || t('accountDefault') })
+            return <div key={account.id} className={css.accountRow} data-account-row={account.apiKeyEnv}
               data-active={isActive ? 'true' : undefined}
               data-open={expanded ? 'true' : undefined}
               data-dragging={dragging === account.apiKeyEnv ? 'true' : undefined}
@@ -385,7 +250,7 @@ export function AccountsCard({ state, actions, writable, t, locale, fallbackPlan
                   </button>
                 </div>
                 {account.failed ? <div className={css.accountProblems} role="alert">
-                  <p className={css.failedNote}>{account.problem ?? t(account.stale ? 'usageStaleHint' : 'usageRefreshFailed')}</p>
+                  <p className={shared.failedNote}>{account.problem ?? t(account.stale ? 'usageStaleHint' : 'usageRefreshFailed')}</p>
                   <button type="button" className={css.accountRetry} disabled={state.refreshing}
                     onClick={actions.loadAccounts}>{t('usageRetry')}</button>
                 </div> : null}
@@ -393,8 +258,9 @@ export function AccountsCard({ state, actions, writable, t, locale, fallbackPlan
                   className={css.accountPoolNotice} data-account-pool-notice="">
                   {duplicateMessage}
                 </p>}
-                {expanded ? detail(account, label, index, isActive, panelId, rowPlan) : null}
-                {editor?.ref === account.apiKeyEnv ? editorForm(label) : null}
+                {expanded ? <AccountDetails account={account} label={label} index={index} isActive={isActive}
+                  panelId={panelId} rowPlan={rowPlan} start={start} actions={actions} state={state} t={t} disabled={disabled} locale={locale} /> : null}
+                {editor?.ref === account.apiKeyEnv && editor.id === account.id ? editorForm : null}
                 {!expanded && rolling ? <span className={css.accountBar} role="progressbar" data-level={quotaLevel(rolling)}
                   aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.min(100, rolling.percent)}
                   aria-label={`${label} ${t('usage_rolling')}`}>
@@ -402,157 +268,16 @@ export function AccountsCard({ state, actions, writable, t, locale, fallbackPlan
                 </span> : null}
               </div>
             </div>
-          </Fragment>
-        })}
-      </div>
-      {editor ? (editor.kind === 'add' ? editorForm() : null) : (
-        <div className={css.accountListFoot} data-account-foot-actions="">
-          <Button className={css.addAccount} variant="outline" size="sm" disabled={disabled || total >= MAX_ACCOUNTS}
-            onClick={() => { start({ kind: 'add' }) }}>{t('accountAdd')}</Button>
-          {reorderable ? <span className={css.accountReorderHint}>{t('accountReorderHint')}</span> : null}
+          })}
         </div>
-      )}
-      <div className={css.accountsFoot} data-accounts-foot="">
-        <div className={css.accountPolicies}>
-          <section className={css.accountPolicyCard} data-account-policy="failover"
-            aria-label={t('accountPoliciesFailover')}>
-            <div className={css.accountPolicyHead}>
-              <div className={css.accountPolicyHeading}>
-                <h3 className={css.accountPolicyTitle}>{t('accountPoliciesFailover')}</h3>
-                <HintMark hint={t('accountAutoSwitchHint')} />
-              </div>
-              <Switch checked={state.autoSwitch} disabled={disabled} label={t('accountAutoSwitch')}
-                onChange={next => { void actions.setAutoSwitch(next) }} />
-            </div>
-            <p className={css.accountPolicyDesc}>{t('accountPoliciesFailoverDesc')}</p>
-            <p className={css.policyStatus} data-tone={state.autoSwitch ? 'active' : 'idle'}>
-              <span className={css.policyStatusDot} aria-hidden="true" />
-              <span>{t(state.autoSwitch ? 'failoverActiveHint' : 'failoverInactiveHint')}</span>
-            </p>
-          </section>
-
-          {setAutoAssignSubagents ? (() => {
-            const subagentStatus = (() => {
-              if (poolBlocker !== undefined) {
-                return {
-                  tone: poolBlocker === 'subagentPoolNeedsAccounts' || poolPaused ? 'warning' as const : 'idle' as const,
-                  paused: poolPaused,
-                  text: t(poolBlocker),
-                  role: 'status' as const,
-                }
-              }
-              if (!state.autoAssignSubagents) {
-                return {
-                  tone: 'idle' as const,
-                  paused: false,
-                  text: t('subagentInactiveHint', { count: state.subagentPool?.configuredCount ?? 0 }),
-                  role: undefined,
-                }
-              }
-              if (poolProblem !== undefined) {
-                return {
-                  tone: 'warning' as const,
-                  paused: poolPaused,
-                  text: t(poolProblem),
-                  role: 'status' as const,
-                }
-              }
-              if (poolCooling) {
-                return {
-                  tone: 'warning' as const,
-                  paused: false,
-                  text: t('subagentPoolCooling'),
-                  role: 'status' as const,
-                }
-              }
-              return {
-                tone: 'active' as const,
-                paused: false,
-                text: t('subagentActiveHint', { count: state.subagentPool?.eligibleRefs.length ?? 0 }),
-                role: undefined,
-              }
-            })()
-            return <section className={css.accountPolicyCard} data-account-policy="subagent"
-              aria-label={t('accountPoliciesSubagent')}>
-              <div className={css.accountPolicyHead}>
-                <div className={css.accountPolicyHeading}>
-                  <h3 className={css.accountPolicyTitle}>{t('accountPoliciesSubagent')}</h3>
-                  <HintMark hint={t('subagentAutoAssignHint')} />
-                </div>
-                <Switch checked={state.autoAssignSubagents} label={t('subagentAutoAssign')}
-                  disabled={disabled || (!state.autoAssignSubagents && poolBlocker !== undefined)}
-                  title={t((!state.autoAssignSubagents ? poolBlocker : undefined) ?? 'subagentAutoAssignHint')}
-                  onChange={next => { void setAutoAssignSubagents(next) }} />
-              </div>
-              <p className={css.accountPolicyDesc}>{t('accountPoliciesSubagentDesc')}</p>
-              <p className={css.policyStatus} data-tone={subagentStatus.tone} role={subagentStatus.role}>
-                <span className={css.policyStatusDot} aria-hidden="true" />
-                <span>
-                  {subagentStatus.paused ? <strong>{t('subagentPoolPaused')} · </strong> : null}
-                  {subagentStatus.text}
-                </span>
-              </p>
-
-              {state.autoAssignSubagents ? <div className={css.accountPoolEmbedded}
-                role="region" aria-label={t('subagentPoolPanelTitle')} data-account-pool-panel="">
-                <div className={css.accountPoolHeader}>
-                  <span className={css.accountPoolLabel}>{t('subagentPoolQuickLabel')}</span>
-                  {poolBlocker === undefined && state.subagentPool && state.subagentPool.eligibleRefs.length === 0 && selectEligibleSubagentPool
-                    ? <button type="button" className={css.accountPoolSelectAll} disabled={disabled}
-                        onClick={() => { void selectEligibleSubagentPool() }}>
-                        {t('subagentPoolSelectAll')}
-                      </button>
-                    : state.subagentPool ? <span className={css.accountPoolCount} data-account-pool-count="">
-                        {t('subagentPoolCount', { count: state.subagentPool.eligibleRefs.length })}
-                      </span> : null}
-                </div>
-                {setSubagentPoolParticipation ? <div className={css.accountPoolChips} role="group" aria-label={t('subagentPoolQuickLabel')}>
-                  {state.entries.map((account, index) => {
-                    const label = account.name || t('accountDefault')
-                    const isActive = state.activeRef ? account.apiKeyEnv === state.activeRef : index === 0
-                    const poolRow = state.subagentPool?.accounts.find(row => row.ref === account.apiKeyEnv)
-                    const duplicateOf = poolRow?.duplicateOf
-                    const original = state.entries.find(row => row.apiKeyEnv === duplicateOf)
-                    const isUnconfigured = poolRow ? poolRow.state !== 'configured' : account.configured === false
-                    const isDefaultExcluded = isActive && state.excludeDefaultFromSubagentPool
-                    const chipDisabled = disabled || isUnconfigured || (duplicateOf !== undefined && !account.participateInSubagentPool)
-                    const active = account.participateInSubagentPool === true && !isDefaultExcluded && !isUnconfigured && duplicateOf === undefined
-                    const suffix = duplicateOf !== undefined ? t('subagentPoolChipDuplicate')
-                      : isUnconfigured ? t('subagentPoolChipMissing')
-                        : isDefaultExcluded ? t('subagentPoolChipDefaultExcluded')
-                          : undefined
-                    const chipTitle = duplicateOf !== undefined
-                      ? t('subagentPoolDuplicate', { name: original?.name || t('accountDefault') })
-                      : isDefaultExcluded ? t('subagentPoolDefaultExcluded')
-                        : t('subagentPoolInclude')
-                    return <button key={account.id} type="button" className={css.accountPoolChip}
-                      data-account-pool-chip={account.apiKeyEnv}
-                      data-active={active ? 'true' : undefined}
-                      data-excluded={isDefaultExcluded ? 'true' : undefined}
-                      aria-pressed={account.participateInSubagentPool === true}
-                      aria-describedby={duplicateOf !== undefined ? `opencode-go-account-${index}-duplicate` : undefined}
-                      disabled={chipDisabled}
-                      title={chipTitle}
-                      onClick={() => { void setSubagentPoolParticipation(account.apiKeyEnv, account.participateInSubagentPool !== true) }}>
-                      <span className={css.accountPoolChipMark} aria-hidden="true">{active ? '✓' : '+'}</span>
-                      <span className={css.accountPoolChipRank}>#{index + 1}</span>
-                      <span className={css.accountPoolChipName}>{label}</span>
-                      {suffix ? <span className={css.accountPoolChipNote}>· {suffix}</span> : null}
-                    </button>
-                  })}
-                </div> : null}
-                {setExcludeDefaultFromSubagentPool ? <div className={css.accountPoolFooter}>
-                  <label className={css.accountCheckbox}>
-                    <input type="checkbox" checked={state.excludeDefaultFromSubagentPool} disabled={disabled}
-                      onChange={event => { void setExcludeDefaultFromSubagentPool(event.currentTarget.checked) }} />
-                    {t('subagentPoolExcludeDefault')}
-                  </label>
-                </div> : null}
-              </div> : null}
-            </section>
-          })() : null}
-        </div>
-      </div>
+        {editor ? (editor.kind === 'add' ? editorForm : null) : (
+          <div className={css.accountListFoot} data-account-foot-actions="">
+            <Button ref={addButton} className={css.addAccount} variant="outline" size="sm" disabled={disabled || total >= MAX_ACCOUNTS}
+              onClick={event => { start({ kind: 'add' }, event.currentTarget) }}>{t('accountAdd')}</Button>
+            {reorderable ? <span className={css.accountReorderHint}>{t('accountReorderHint')}</span> : null}
+          </div>
+        )}
+        <AccountPolicies state={state} actions={actions} writable={writable} t={t} />
       </div>
     </div> : null}
   </section>
