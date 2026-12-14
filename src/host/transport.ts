@@ -120,7 +120,9 @@ export function transportFailure(error: unknown): string {
 }
 
 export function diagnosticURL(raw: string): string {
-  const url = new URL(raw)
+  let url: URL
+  try { url = new URL(raw) } catch { return '[redacted URL]' }
+  if (!url.host || !['http:', 'https:', 'socks5:'].includes(url.protocol)) return '[redacted URL]'
   url.username = ''
   url.password = ''
   url.search = ''
@@ -343,42 +345,13 @@ export class GatewayDiagnostics {
   private transportFailed = false
   private evidence: Promise<{ status: number; body: BodyPreview }> | undefined
   private code: Promise<string> | undefined
-  private readonly secrets: string[]
-
   constructor(private readonly options: GatewayContextBudget & {
     provider: string
     model: string
     apiKey: string
     proxyURL?: string
     fetch?: typeof globalThis.fetch
-  }) {
-    this.secrets = [options.apiKey]
-    if (options.proxyURL) {
-      const url = new URL(options.proxyURL)
-      for (const value of [url.username, url.password]) {
-        if (value) this.secrets.push(value, decodeURIComponent(value))
-      }
-      if (url.username || url.password) {
-        this.secrets.push(Buffer.from(`${decodeURIComponent(url.username)}:${decodeURIComponent(url.password)}`).toString('base64'))
-      }
-    }
-    this.secrets = [...new Set(this.secrets.flatMap(secret => [secret, JSON.stringify(secret).slice(1, -1)]))]
-      .sort((a, b) => b.length - a.length)
-  }
-
-  private redact(text: string, truncated = false): string {
-    for (const secret of this.secrets) {
-      if (!secret) continue
-      text = text.replaceAll(secret, '[REDACTED]')
-      if (truncated) for (let length = Math.min(secret.length - 1, text.length); length > 0; length--) {
-        if (text.endsWith(secret.slice(0, length))) {
-          text = text.slice(0, -length) + '[REDACTED]'
-          break
-        }
-      }
-    }
-    return text
-  }
+  }) {}
 
   readonly fetch: typeof globalThis.fetch = async (input, init) => {
     let response: Response
@@ -390,7 +363,7 @@ export class GatewayDiagnostics {
       const preview = previewBody(response, signal)
       this.code = preview.then(body => classifyGatewayError(response.status, body.text, 'AI_ERROR', this.options))
       this.evidence = preview.then(body => ({ status: response.status,
-        body: { ...body, text: this.redact(body.text, body.truncated || body.readFailed) } }))
+        body: { ...body, text: redact(body.text, this.options, !!(body.truncated || body.readFailed)) } }))
     }
     return response
   }
@@ -405,7 +378,7 @@ export class GatewayDiagnostics {
   retryDeadline(): number | undefined { return this.retryAt }
 
   async failureMessage(original: string): Promise<string> {
-    let message = this.redact(original)
+    let message = redact(original, this.options)
     const evidence = await this.evidence
     if (!evidence) return `${this.options.provider}/${this.options.model}: ${message}`
     const { status, body } = evidence
@@ -446,17 +419,18 @@ function errorMessage(value: unknown): string | undefined {
     : typeof error.code === 'string' ? error.code : undefined)
 }
 
-function redact(text: string, options: UsageErrorOptions, incomplete: boolean): string {
+function redact(text: string, options: { apiKey: string; baseURL?: string; proxyURL?: string }, incomplete = false): string {
   const secrets = [options.apiKey]
   for (const endpoint of [options.baseURL, options.proxyURL]) {
     if (!endpoint) continue
-    const url = new URL(endpoint)
-    for (const credential of [url.username, url.password]) {
-      if (credential) secrets.push(credential, decodeURIComponent(credential))
-    }
-    if (url.username || url.password) {
-      secrets.push(Buffer.from(`${decodeURIComponent(url.username)}:${decodeURIComponent(url.password)}`).toString('base64'))
-    }
+    let url: URL
+    try { url = new URL(endpoint) } catch { return '[REDACTED]' }
+    try {
+      for (const credential of [url.username, url.password]) {
+        if (credential) secrets.push(credential, decodeURIComponent(credential))
+      }
+      if (url.username || url.password) secrets.push(Buffer.from(`${decodeURIComponent(url.username)}:${decodeURIComponent(url.password)}`).toString('base64'))
+    } catch { return '[REDACTED]' }
   }
   const variants = [...new Set(secrets.filter(Boolean).flatMap(secret =>
     [secret, JSON.stringify(secret).slice(1, -1), encodeURIComponent(secret)]))]
@@ -476,13 +450,7 @@ function redact(text: string, options: UsageErrorOptions, incomplete: boolean): 
       '$1$2[REDACTED]')
     .replace(/\b(api[_ -]?key|access[_ -]?token|refresh[_ -]?token|client[_ -]?secret|token|password|secret|authorization|cookie)\b(["']?\s*[:=]\s*)("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[^\s,;<>]+)/gi,
       '$1$2[REDACTED]')
-    .replace(/https?:\/\/[^\s<>"']+/gi, raw => {
-      try {
-        const url = new URL(raw)
-        url.username = ''; url.password = ''; url.search = ''; url.hash = ''
-        return url.href
-      } catch { return '[REDACTED URL]' }
-    })
+    .replace(/(?:https?|socks5):\/\/[^\s<>"']+/gi, diagnosticURL)
 }
 
 export async function readUsageError(response: Response, options: UsageErrorOptions): Promise<string | undefined> {

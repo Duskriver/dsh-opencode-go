@@ -605,6 +605,12 @@ describe('settings RPC and lifecycle', () => {
     expect(both.go.ok).toBe(true)
     expect(both.go.modelCount).toBe(2)
 
+    for (const baseURL of ['invalid?tenant=private', 'ftp://example.test/' + 'x'.repeat(1800) + '?tenant=private']) {
+      const invalid = await invokeRemote(ctx, { namespace: 'opencodeGoModels', method: 'probe', args: { input: { baseURL } } }) as { go: { ok: boolean; error: string } }
+      expect(invalid.go.ok).toBe(false)
+      expect(invalid.go.error.length).toBeLessThanOrEqual(1024)
+      expect(invalid.go.error).not.toContain('private')
+    }
     const badProxy = await invokeRemote(ctx, {
       namespace: 'opencodeGoModels',
       method: 'probe',

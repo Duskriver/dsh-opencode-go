@@ -1,3 +1,4 @@
+import { diagnosticURL } from './transport.ts'
 import z from '@deepseek-ai/schemastery'
 import type {} from '@deepseek-ai/dsh-settings'
 import type {} from '@deepseek-ai/dsh-config-editor'
@@ -152,30 +153,17 @@ export function readConfig(config: LiveConfig): OpencodeGoConfig {
   }
 }
 
-function diagnosticBaseURL(raw: string): string {
-  try {
-    const url = new URL(raw)
-    url.username = ''
-    url.password = ''
-    url.search = ''
-    url.hash = ''
-    return url.href
-  } catch {
-    return raw.includes('@') ? '[redacted URL]' : raw
-  }
-}
-
 export function assertBaseURL(raw: string): string {
   let url: URL
   try {
     url = new URL(raw)
   } catch {
-    throw new Error(`llm-opencode-go: baseURL "${diagnosticBaseURL(raw)}" is not a valid URL`)
+    throw new Error(`llm-opencode-go: baseURL "${diagnosticURL(raw)}" is not a valid URL`)
   }
   if (url.username || url.password) {
     throw new Error(`llm-opencode-go: baseURL must not embed credentials; remove the user:password@ part`)
   }
-  const display = diagnosticBaseURL(raw)
+  const display = diagnosticURL(raw)
   if (url.protocol !== 'https:' && url.protocol !== 'http:') {
     throw new Error(`llm-opencode-go: baseURL "${display}" must be http or https`)
   }

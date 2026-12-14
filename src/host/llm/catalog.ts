@@ -621,10 +621,10 @@ export async function probeGatewayEndpoint(
   try {
     baseURL = assertBaseURL(rawBaseURL)
   } catch (error) {
-    return { ok: false, latencyMs: 0, error: error instanceof Error ? error.message : String(error) }
+    return { ok: false, latencyMs: 0, error: (error instanceof Error ? error.message : String(error)).slice(0, 1024) }
   }
   const url = `${baseURL}/models`
-  const safeUrl = diagnosticURL(url)
+  const safeUrl = diagnosticURL(url).slice(0, 2048)
   try {
     const { response, body } = await fetchJsonResponse(url, {
       method: 'GET',
@@ -646,7 +646,7 @@ export async function probeGatewayEndpoint(
         url: safeUrl,
         status: response.status,
         latencyMs,
-        error: `invalid model listing: ${error instanceof Error ? error.message : 'invalid data'}`,
+        error: ('invalid model listing: ' + (error instanceof Error ? error.message : 'invalid data')).slice(0, 1024),
       }
     }
   } catch (error) {
@@ -655,7 +655,7 @@ export async function probeGatewayEndpoint(
       : error instanceof SyntaxError ? 'invalid JSON response'
       : error instanceof RangeError ? `response exceeds the ${MODEL_LISTING_MAX_BYTES} byte limit`
       : transportFailure(error)
-    return { ok: false, url: safeUrl, latencyMs, error: detail }
+    return { ok: false, url: safeUrl, latencyMs, error: detail.slice(0, 1024) }
   }
 }
 
@@ -681,7 +681,7 @@ export class GoModelsService extends TypertRemoteService {
       fetcher = this.options.transport?.forProxy(proxy)
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error)
-      return { go: { ok: false, latencyMs: 0, error: message } }
+      return { go: { ok: false, latencyMs: 0, error: message.slice(0, 1024) } }
     }
     const goBase = input.baseURL?.trim() || live?.baseURL || DEFAULT_BASE_URL
     return { go: await probeGatewayEndpoint(goBase, 'go', fetcher) }

@@ -487,6 +487,23 @@ describe("HTTP classification", () => {
   })
 })
 
+it('scrubs credential variants and arbitrary URL parameters from gateway messages and body previews', async () => {
+  const apiKey = 'api/"ke+y'
+  const basic = Buffer.from('user:pass@word').toString('base64')
+  const secrets = [apiKey, encodeURIComponent(apiKey), JSON.stringify(apiKey).slice(1, -1), basic, 'pass@word', 'pass%40word']
+  const message = [...secrets, 'https://host.invalid/path?tenant=hidden-query#hidden-fragment',
+    'https://[bad?tenant=hidden-invalid', 'Bearer hidden-bearer'].join(' ')
+  const diagnostics = new GatewayDiagnostics({ provider: 'test', model: 'test', apiKey, proxyURL: 'http://user:pass%40word@proxy.test',
+    fetch: async () => new Response(message, { status: 401 }) })
+  await diagnostics.fetch('https://gateway.example/')
+  for (const reason of [message, 'status code (no body)']) {
+    const detail = await diagnostics.failureMessage(reason)
+    expect(detail).toContain('https://host.invalid/path')
+    expect(detail).not.toContain('hidden-')
+    for (const secret of secrets) expect(detail).not.toContain(secret)
+  }
+})
+
 describe("proxy dispatch", () => {
   const cleanups: Array<() => Promise<unknown>> = []
 
