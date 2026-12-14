@@ -61,24 +61,20 @@ export function imageContextForRequest(
   }
 }
 
-interface ImageProjectionPolicy {
-  maxImages?: number
-  maxBytes?: number
-  byteLength: (ref: ImageAttachmentRef) => number
-  placeholder: (ref: ImageAttachmentRef) => string
-  exact: boolean
-}
-
-function projectRequestImages(messages: readonly Message[], policy: ImageProjectionPolicy): readonly Message[] {
-  if ((policy.exact && policy.maxBytes !== undefined) || policy.maxImages !== undefined) {
-    const offloadImages = requiredImageOffload(messages,
-      { representation: 'base64', maxBytes: policy.exact ? policy.maxBytes : undefined, maxImages: policy.maxImages, countQuantum: 1 },
-      block => policy.exact ? policy.byteLength(block.attachment) : 0)
-    if (offloadImages > 0) throw new LlmError(
-      `OpenCode request images exceed the configured image count or base64 payload bound; ${offloadImages} more oldest occurrence(s) must be offloaded.`,
-      IMAGE_OFFLOAD_REQUIRED_CODE, { offloadImages })
-  }
-  return policy.exact ? projectOffloadedImages(messages, policy.placeholder) : messages
+// Check count before reading attachments. Only normalized versions have the
+// exact byte length that contributes to the base64 payload.
+function assertImageBudget(
+  messages: readonly Message[], images: ImageRequestContext,
+  versions?: ReadonlyMap<AttachmentId, RequestImageAttachment>,
+): void {
+  const maxBytes = versions ? images.maxRequestImageBytes : undefined
+  if (maxBytes === undefined && images.maxImages === undefined) return
+  const offloadImages = requiredImageOffload(messages,
+    { representation: 'base64', maxBytes, maxImages: images.maxImages, countQuantum: 1 },
+    block => versions?.get(block.attachment.attachmentId)?.bytes ?? 0)
+  if (offloadImages > 0) throw new LlmError(
+    `OpenCode request images exceed the configured image count or base64 payload bound; ${offloadImages} more oldest occurrence(s) must be offloaded.`,
+    IMAGE_OFFLOAD_REQUIRED_CODE, { offloadImages })
 }
 
 function collectImageRefs(
@@ -87,23 +83,23 @@ function collectImageRefs(
   occurrences: Map<AttachmentId, number>,
 ): void {
   for (const block of blocks) {
-    if (block.type === 'image') {
-      if (block.offloaded !== true) {
-        refs.set(block.attachment.attachmentId, block.attachment)
-        occurrences.set(block.attachment.attachmentId, (occurrences.get(block.attachment.attachmentId) ?? 0) + 1)
-      }
-    }
+    if (block.type !== 'image' || block.offloaded === true) continue
+    const id = block.attachment.attachmentId
+    refs.set(id, block.attachment)
+    occurrences.set(id, (occurrences.get(id) ?? 0) + 1)
   }
 }
 
 async function prepareRequestImages(
   messages: readonly Message[],
-  attachments: AttachmentStore,
-  budget: ImageRequestBudget,
+  images: ImageRequestContext,
   signal?: AbortSignal,
-  maxEncodedBytes?: number,
-  checkBudget?: (versions: ReadonlyMap<AttachmentId, RequestImageAttachment>) => void,
 ): Promise<Map<AttachmentId, RequestImageAttachment>> {
+  const { attachments, maxRequestImageBytes } = images
+  const budget = images.requestImagePolicy ?? {
+    maxPixels: DEFAULT_REQUEST_IMAGE_PIXEL_BUDGET,
+    maxBytes: DEFAULT_REQUEST_IMAGE_MAX_BYTES,
+  }
   const refs = new Map<AttachmentId, ImageAttachmentRef>()
   const occurrences = new Map<AttachmentId, number>()
   for (const message of messages) collectImageRefs(message.content, refs, occurrences)
@@ -120,11 +116,15 @@ async function prepareRequestImages(
       while (next < orderedRefs.length) {
         preparationSignal.throwIfAborted()
         const ref = orderedRefs[next++]!
-        const image = await waitWithSignal(() => attachments.readImageRequest(ref, requestImageTargetFor(ref, budget), preparationSignal), preparationSignal)
+        const image = await waitWithSignal(
+          () => attachments.readImageRequest(ref, requestImageTargetFor(ref, budget), preparationSignal), preparationSignal,
+        )
         preparationSignal.throwIfAborted()
         versions.set(ref.attachmentId, image)
         encodedBytes += Math.ceil(image.bytes / 3) * 4 * occurrences.get(ref.attachmentId)!
-        if (maxEncodedBytes !== undefined && encodedBytes > maxEncodedBytes) checkBudget?.(versions)
+        if (maxRequestImageBytes !== undefined && encodedBytes > maxRequestImageBytes) {
+          assertImageBudget(messages, images, versions)
+        }
       }
     } catch (error) {
       if (!failed) { failed = true; failure = error; cancelled.abort(error) }
@@ -138,34 +138,17 @@ async function prepareRequestImages(
 export async function prepareMessageImages(
   messages: readonly Message[], images?: ImageRequestContext, signal?: AbortSignal,
 ) {
-  let exactMessages = messages
-  let requestImages = new Map<AttachmentId, RequestImageAttachment>()
   const resolveImageAccess = images?.resolveImageAccess ?? (() => undefined)
-  if (images) {
-    const { attachments, maxImages, maxRequestImageBytes } = images
-    const requestImagePolicy = images.requestImagePolicy ?? {
-      maxPixels: DEFAULT_REQUEST_IMAGE_PIXEL_BUDGET,
-      maxBytes: DEFAULT_REQUEST_IMAGE_MAX_BYTES,
+  if (!images) {
+    if (messages.some(message => contentHasImage(message.content))) {
+      throw new LlmError('Image input requires attachment access', 'UNSUPPORTED_CONTENT')
     }
-    const projection = {
-      maxImages,
-      maxBytes: maxRequestImageBytes,
-      placeholder: (ref: ImageAttachmentRef) => offloadedImageText(ref, resolveImageAccess(ref)),
-    }
-    const requestMessages = projectRequestImages(messages, {
-      ...projection, exact: false,
-      byteLength: ref => Math.min(ref.bytes, requestImagePolicy.maxBytes),
-    })
-    requestImages = await prepareRequestImages(requestMessages, attachments, requestImagePolicy, signal, maxRequestImageBytes, versions => {
-      projectRequestImages(requestMessages, { ...projection, exact: true,
-        byteLength: ref => versions.get(ref.attachmentId)?.bytes ?? 0 })
-    })
-    exactMessages = projectRequestImages(requestMessages, {
-      ...projection, exact: true,
-      byteLength: ref => (requestImages.get(ref.attachmentId) as RequestImageAttachment).bytes,
-    })
-  } else if (messages.some(message => contentHasImage(message.content))) {
-    throw new LlmError('Image input requires attachment access', 'UNSUPPORTED_CONTENT')
+    return { exactMessages: messages, requestImages: new Map<AttachmentId, RequestImageAttachment>(), resolveImageAccess }
   }
+
+  assertImageBudget(messages, images)
+  const requestImages = await prepareRequestImages(messages, images, signal)
+  assertImageBudget(messages, images, requestImages)
+  const exactMessages = projectOffloadedImages(messages, ref => offloadedImageText(ref, resolveImageAccess(ref)))
   return { exactMessages, requestImages, resolveImageAccess }
 }
