@@ -2163,7 +2163,7 @@ describe('client registration and remote lifecycle', () => {
         'remote.opencodeGoUsage',
       ].sort())
       const declared = new Set<string>([...clientInject, ...harness.serviceRequests.flat()])
-      const sources = ['index.ts', 'settings/controller.ts', 'settings/Section.tsx', 'usage/UsagePill.tsx', 'usage/AnalyticsDialog.tsx', 'presentation.ts']
+      const sources = ['index.ts', 'remotes.ts', 'usage/ConversationUsage.tsx', 'settings/controller.ts', 'settings/Section.tsx', 'usage/UsagePill.tsx', 'usage/AnalyticsDialog.tsx', 'presentation.ts']
         .map(name => readFileSync(resolve('src/client', name), 'utf8'))
         .map(text => text.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/[^\n]*/g, ''))
         .join('\n')

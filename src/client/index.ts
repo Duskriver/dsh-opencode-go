@@ -4,7 +4,9 @@ import type {} from '@deepseek-ai/dsh-client-ui-model-selection/client'
 import type {} from '@deepseek-ai/dsh-client-ui-conversation/client'
 import type { Context as ClientContext, Context } from '@deepseek-ai/cordis'
 import type { ConfigForm } from '@deepseek-ai/dsh-client-ui-settings/client'
-import { createElement, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { createConversationUsage } from './usage/ConversationUsage.tsx'
+import { accountCommands, createPageReaders } from './remotes.ts'
+export { accountCommands } from './remotes.ts'
 import {
   DEFAULT_SHOW_MODEL_MULTIPLIER,
   PROFILE_ENTRY_ID,
@@ -12,8 +14,6 @@ import {
   type ConnectionProbeResult,
   type GoModelCatalog,
   type GoUsage,
-  type GoSessionAccount,
-  type AnalyticsQuery,
   type AnalyticsReport,
   type AnalyticsExport,
   goRemote,
@@ -32,15 +32,13 @@ import { openOpencodeGoSettings } from './settings/navigation.ts'
 import { installSettingsModelsEntry } from './settings/ModelsEntry.tsx'
 import { ModelLabel } from './models/ModelLabel.tsx'
 import { createSharedModelCatalog, endpointKeyOf, type SharedModelCatalog } from './models/model-catalog-store.ts'
-import { createSharedUsageStore, type SharedUsageStore } from './usage/usage-store.ts'
 import { createSidebarQuotaPlacement } from './usage/sidebar-quota-placement.ts'
 import {
   OpencodeGoSectionController,
   type OpencodeGoSettings,
-  type ExecuteAccountCommand,
 } from './settings/controller.ts'
 import { en, zh, type OpencodeGoKey } from './presentation.ts'
-import { UsagePill, type UsagePillProps } from './usage/UsagePill.tsx'
+import type { UsagePillProps } from './usage/UsagePill.tsx'
 import { SidebarQuota, SidebarQuotaOverlay, type SidebarQuotaProps } from './usage/SidebarQuota.tsx'
 import type { SidebarCredentialReader } from './usage/usage-shared.tsx'
 import { createSnapshotStore } from '@deepseek-ai/dsh-client-store'
@@ -206,53 +204,6 @@ function mountSettings(ctx: ClientContext, scope: ConfigForm<OpencodeGoSettings>
   }
 }
 
-function createPageReaders(
-  ctx: ClientContext,
-  endpointKey?: () => string,
-): { readers: PageReaders; usageStore: () => SharedUsageStore | undefined } {
-  const analyticsReady = createSnapshotStore(false)
-  const readers: PageReaders = { analyticsReady }
-  let sharedUsage: SharedUsageStore | undefined
-  ctx.inject(['remote.opencodeGoUsage'], usageScope => {
-    const remote = (usageScope as ClientContext).remote
-    const store = createSharedUsageStore({
-      readActive: async () => {
-        const result = await remote.opencodeGoUsage.read()
-        if (!result.ok) throw result.error
-        return result.value
-      },
-      readAccount: async (ref: string) => {
-        const result = await remote.opencodeGoUsage.readAccount(ref)
-        if (!result.ok) throw result.error
-        return result.value
-      },
-      ...(endpointKey ? { endpointKey } : {}),
-    })
-    sharedUsage = store
-    readers.readUsage = (force?: boolean) => store.readActive(force)
-    readers.readAccountUsage = (ref: string, force?: boolean) => store.readAccount(ref, force)
-    usageScope.inject(['remote.opencodeGoAnalytics'], analyticsScope => {
-      readers.readAnalytics = async (query: AnalyticsQuery, signal?: AbortSignal) => {
-        const result = await (analyticsScope as ClientContext).remote.opencodeGoAnalytics.read(query, signal)
-        if (!result.ok) throw result.error
-        return result.value
-      }
-      readers.exportAnalytics = async (query: AnalyticsQuery, signal?: AbortSignal) => {
-        const result = await (analyticsScope as ClientContext).remote.opencodeGoAnalytics.exportCsv(query, signal)
-        if (!result.ok) throw result.error
-        return result.value
-      }
-      analyticsReady.set(true)
-      analyticsScope.effect(() => () => {
-        readers.readAnalytics = undefined
-        readers.exportAnalytics = undefined
-        analyticsReady.set(false)
-      })
-    })
-  })
-  return { readers, usageStore: () => sharedUsage }
-}
-
 function registerSidebarPage(
   ctx: ClientContext,
   pageInjected: () => PageInjected,
@@ -388,30 +339,6 @@ function registerModelLabel(
   }, 'llm-opencode-go: model label opt-in')
 }
 
-export function accountCommands(ctx: Context,
-  poolReader?: (read: ClientContext['remote']['opencodeGoAccounts']['readSubagentPool'] | undefined) => void,
-): ExecuteAccountCommand {
-  const unavailable: ExecuteAccountCommand = async () => 'unknown'
-  let execute = unavailable
-  ctx.inject(['remote.opencodeGoAccounts'], ready => {
-    ready.effect(() => {
-      const connected: ExecuteAccountCommand = async command => {
-        const result = await ready.remote.opencodeGoAccounts.execute(command)
-        return result.ok ? result.value : 'unknown'
-      }
-      execute = connected
-      const remote = ready.remote.opencodeGoAccounts
-      poolReader?.(typeof remote.readSubagentPool === 'function' ? () => remote.readSubagentPool() : undefined)
-      return () => {
-        if (execute !== connected) return
-        execute = unavailable
-        poolReader?.(undefined)
-      }
-    })
-  })
-  return command => execute(command)
-}
-
 export function registerUsagePill(
   ctx: Context,
   settings: ConfigForm<OpencodeGoSettings>,
@@ -444,83 +371,7 @@ export function registerUsagePill(
     }
     const stopNativeWatch = watchDshGoIsland(() => { nativeSurface = true; dropNativeSlots() })
     ready.effect(() => () => stopNativeWatch())
-    const activeConversation = createSnapshotStore<{ id: string; account?: GoSessionAccount } | undefined>(undefined, { flush: 'sync' })
-    const mountedComposers = new Map<object, { id: string; account?: GoSessionAccount }>()
-    const publishConversation = () => activeConversation.set([...mountedComposers.values()].at(-1))
-    let sessionRemote: ClientContext['remote']['opencodeGoAccounts'] | undefined
-    ready.inject(['remote.opencodeGoAccounts'], connected => {
-      connected.effect(() => {
-        const remote = connected.remote.opencodeGoAccounts
-        sessionRemote = remote
-        return () => { if (sessionRemote === remote) sessionRemote = undefined }
-      })
-    })
-
-    function ConversationUsage({ sessionId, ...props }: UsagePillProps & { sessionId: string }) {
-      const seat = useRef({})
-      const version = useRef(0)
-      const [snapshot, setSnapshot] = useState<{ id: string; account?: GoSessionAccount }>()
-      const account = snapshot?.id === sessionId ? snapshot?.account : undefined
-      useLayoutEffect(() => {
-        const token = seat.current
-        mountedComposers.set(token, { id: sessionId })
-        publishConversation()
-        return () => {
-          mountedComposers.delete(token)
-          publishConversation()
-        }
-      }, [sessionId])
-      useLayoutEffect(() => {
-        mountedComposers.set(seat.current, { id: sessionId, account })
-        if ([...mountedComposers.keys()].at(-1) === seat.current) publishConversation()
-      }, [sessionId, account])
-      useEffect(() => {
-        let disposed = false
-        let pending = false
-        const refresh = async () => {
-          const remote = sessionRemote
-          if (pending || document.visibilityState === 'hidden' || !remote?.readSession) return
-          pending = true
-          const requestVersion = version.current
-          try {
-            const result = await remote.readSession(sessionId)
-            if (result.ok && !disposed && version.current === requestVersion) {
-              setSnapshot(previous => previous?.id === sessionId && previous.account?.ref === result.value.ref
-                && JSON.stringify(previous.account?.notice) === JSON.stringify(result.value.notice)
-                ? previous : { id: sessionId, account: result.value })
-            }
-          } catch {}
-          finally { pending = false }
-        }
-        void refresh()
-        const timer = setInterval(() => { void refresh() }, 2500)
-        const visible = () => { void refresh() }
-        document.addEventListener('visibilitychange', visible)
-        const unsubscribe = settings.subscribe(visible)
-        return () => {
-          disposed = true
-          version.current++
-          clearInterval(timer)
-          unsubscribe()
-          document.removeEventListener('visibilitychange', visible)
-        }
-      }, [sessionId])
-      const select = async (ref: string): Promise<boolean> => {
-        const config = settings.getSnapshot()
-        if (!config.writable || !accountsOf(config.value ?? {}).some(account => account.apiKeyEnv === ref)) return false
-        const remote = sessionRemote
-        if (!remote?.selectSession) return props.selectAccount?.(ref) ?? false
-        const requestVersion = ++version.current
-        try {
-          const result = await remote.selectSession(sessionId, ref)
-          if (!result.ok || requestVersion !== version.current) return false
-          version.current++
-          setSnapshot({ id: sessionId, account: result.value })
-          return true
-        } catch { return false }
-      }
-      return createElement(UsagePill, { ...props, sessionId, sessionAccount: account, selectAccount: select })
-    }
+    const { activeConversation, ConversationUsage } = createConversationUsage(ready, settings)
     const credentialChanges = createSnapshotStore(0)
     ready.effect(() => ready.remote.$on('credentials/reference-updated', ref => {
       if (accountsOf(settings.getSnapshot().value ?? {}).some(account => account.apiKeyEnv === ref)) {
