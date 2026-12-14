@@ -14,7 +14,7 @@ import {
   validateGoConfig,
 } from './host/config.ts'
 import { GoUsageService } from './host/usage.ts'
-import { GoAccountManager, GoAccountsService } from './host/accounts/index.ts'
+import { createGoAccountRouter, GoAccountManager, GoAccountsService } from './host/accounts/index.ts'
 import { GoAccountHealth } from './host/accounts/health.ts'
 import { routeSubagentSteps } from './host/accounts/subagent-routing.ts'
 import { GoAnalyticsService } from './host/analytics.ts'
@@ -36,7 +36,7 @@ declare module '@deepseek-ai/cordis' {
 export { OpencodeGoAdapter } from './host/llm/adapter.ts'
 
 export type { OpencodeGoAdapterOptions, OpencodeGoImageAccess } from './host/llm/adapter.ts'
-export type { GoAccountSettlement } from './host/accounts/index.ts'
+export type { GoAccountRouter, GoAccountSettlement, GoSessionRoute } from './host/accounts/index.ts'
 
 export {
   DEFAULT_BASE_URL,
@@ -66,8 +66,7 @@ export function apply(ctx: Context, raw?: OpencodeGoConfig | LiveConfig): void {
 
   const resolveApiKey = (cfg: OpencodeGoConfig) => resolveGoApiKey(ctx, cfg)
   registerGoRemotes(ctx)
-  const goAccountHealth = new GoAccountHealth()
-  const accountManager = new GoAccountManager(current, ctx.logger, goAccountHealth, id => adapter.closeSession(id))
+  const accountManager = new GoAccountManager(current, ctx.logger, new GoAccountHealth(), id => adapter.closeSession(id))
   const subagents = routeSubagentSteps(ctx)
   ctx.on('api-session/removed', sessionId => { accountManager.removeSession(String(sessionId)); adapter.closeSession(String(sessionId)) })
   ctx.plugin(GoAccountsService, { manager: accountManager })
@@ -103,51 +102,38 @@ export function apply(ctx: Context, raw?: OpencodeGoConfig | LiveConfig): void {
     },
   }
   const warnedModelSettings = new Set<string>()
-  let callSequence = 0
   const catalogs = new GoCatalogManager({
     transport, onFallback: logger.fallback, onOmitted: logger.omitted,
     onWarning: warning => { ctx.logger.warn(`llm-opencode-go: ${warning}`) },
     onRefresh: () => refreshPickers(),
   })
-  const adapterOptions = {
+  const adapter = new OpencodeGoAdapter({
     transport,
     config: current,
     resolveApiKey,
-    accountGeneration: () => accountManager.capture(),
-    sessionAccount: (sessionId: string, config: OpencodeGoConfig, options: import('@deepseek-ai/dsh-llm').GenerateOptions) => {
-      return subagents.isSubagentModelStep(options)
-        ? accountManager.bindSubagentSession(sessionId, config)
-        : accountManager.captureSession(sessionId, config)
-    },
-    canSettleSession: (sessionId: string, options: import('@deepseek-ai/dsh-llm').GenerateOptions) =>
-      !subagents.isFresh(sessionId)
-      || subagents.isSubagentModelStep(options)
-      || subagents.isModelStep(options) && accountManager.isSessionBound(sessionId),
-    isSessionCurrent: (sessionId: string, revision: number) => accountManager.isSessionCurrent(sessionId, revision),
-    nextCallSequence: () => ++callSequence,
-    onAccountSettled: (event: import('./host/accounts/index.ts').GoAccountSettlement) => { accountManager.settle(event) },
+    accountRouter: createGoAccountRouter(accountManager, subagents),
+    catalog: config => catalogs.forConfig(config),
     imageAccess: {
       resolveAttachments: () => ctx.get('attachments'),
-      resolveImageAccess: (attachments: import('@deepseek-ai/dsh-attachment').AttachmentStore, ref: import('@deepseek-ai/dsh-attachment').ImageAttachmentRef) => resolveImageAttachmentAccess(
+      resolveImageAccess: (attachments, ref) => resolveImageAttachmentAccess(
         attachments,
         hostPath => ctx.get('fs')?.processPathFromHostPath(hostPath),
         ref,
       ),
     },
-    onReplayDegrade: (reason: string) => {
+    onReplayDegrade: reason => {
       ctx.logger.warn(`llm-opencode-go: unusable replay state on assistant history; sending provider-neutral content (${reason})`)
     },
     onBadgeStale: () => { ctx.emit('llm/models-updated', PROVIDER_ID) },
-    onModelWarning: (detail: { model: string; reason: string }) => {
+    onModelWarning: detail => {
       const key = detail.model + '\u0000' + detail.reason
       if (warnedModelSettings.has(key)) return
       if (warnedModelSettings.size >= 64) warnedModelSettings.clear()
       warnedModelSettings.add(key)
       ctx.logger.warn(`llm-opencode-go: model "${detail.model}": ${detail.reason}`)
     },
-  }
-  const adapter = new OpencodeGoAdapter({ ...adapterOptions, goAccountHealth, catalog: config => catalogs.forConfig(config) })
-  const refreshPickers = installRouteSync(ctx, { current, adapter, accountManager, health: goAccountHealth, catalogs })
+  })
+  const refreshPickers = installRouteSync(ctx, { current, adapter, accountManager, catalogs })
   ctx.plugin(GoModelsService, {
     catalog: () => catalogs.forConfig(current()),
     config: current,

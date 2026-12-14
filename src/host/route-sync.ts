@@ -7,7 +7,6 @@ import {
 } from '@deepseek-ai/dsh-llm'
 import { accountRefOf, accountsOf, PROFILE_ENTRY_ID, type OpencodeGoConfig } from '../shared/contracts.ts'
 import { resolveActiveGoPlan } from '../shared/model-badge.ts'
-import type { GoAccountHealth } from './accounts/health.ts'
 import type { GoAccountManager } from './accounts/index.ts'
 import type { OpencodeGoAdapter } from './llm/adapter.ts'
 import { DEFAULT_BASE_URL, DISPLAY_NAME, PROVIDER_ID, discoverCatalogModels, type GoCatalogManager } from './llm/catalog.ts'
@@ -18,7 +17,6 @@ interface RouteOptions {
   current: () => OpencodeGoConfig
   adapter: OpencodeGoAdapter
   accountManager: GoAccountManager
-  health: GoAccountHealth
   catalogs: GoCatalogManager
 }
 
@@ -110,7 +108,8 @@ function providerSettingsKey(cfg: OpencodeGoConfig): string {
 }
 
 export function installRouteSync(ctx: Context, options: RouteOptions): () => void {
-  const { current, adapter, accountManager, health } = options
+  const { current, adapter, accountManager } = options
+  const { health } = accountManager
   const entry = current()
   installModelDirectory(ctx, options)
   let registration: AdapterRegistrationHandle | undefined

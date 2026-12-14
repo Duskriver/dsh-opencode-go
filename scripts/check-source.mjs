@@ -61,7 +61,8 @@ function inspectModule(path, text) {
         const target = posix.join(posix.dirname(path), name)
         const destination = target.split('/')[1]
         if (layer !== 'index.ts' && (destination !== layer && destination !== 'shared' || !target.startsWith('src/'))
-          || layer === 'index.ts' && destination === 'client') {
+          || layer === 'index.ts' && destination === 'client'
+          || path.startsWith('src/host/accounts/') && target.startsWith('src/host/llm/')) {
           problem(node, `disallowed dependency on ${target}`)
         }
       } else if ((layer === 'client' || layer === 'shared') && /^(?:node:|undici$|@opencode\/ai)/.test(name)) {

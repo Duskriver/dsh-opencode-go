@@ -55,7 +55,7 @@ import {
   DEFAULT_RATE_LIMIT_KEY_TTL_MS,
   gatewayKeyRejectionTtlMs,
   type GoSessionRoute,
-  type GoAccountSettlement,
+  type GoAccountRouter,
 } from '../accounts/index.ts'
 import { accountGateway, credentialFingerprint, GoAccountHealth, type GoCooldown } from '../accounts/health.ts'
 
@@ -339,14 +339,7 @@ export interface OpencodeGoAdapterOptions extends OpencodeGoRequestExecutorOptio
   onCatalogWarning?: (warning: string) => void
   onCatalogRefresh?: () => void
   onBadgeStale?: () => void
-  accountGeneration?: () => number
-  goAccountHealth?: GoAccountHealth
-  sessionAccount?: (sessionId: string, config: OpencodeGoConfig, options: GenerateOptions) => GoSessionRoute
-  isSessionCurrent?: (sessionId: string, revision: number) => boolean
-  canSettleSession?: (sessionId: string, options: GenerateOptions) => boolean
-  nextCallSequence?: () => number
-  onAccountSettled?: (event: GoAccountSettlement) => void
-  onAccountSwitch?: (notice: GoAccountSwitch | undefined, config: OpencodeGoConfig, seq: number) => void
+  accountRouter?: GoAccountRouter
 }
 
 interface OpencodeGoModelSnapshot {
@@ -386,11 +379,9 @@ export class OpencodeGoAdapter extends LlmAdapter {
   private badgeClock: ReturnType<typeof setTimeout> | undefined
   private badgeSchedules: readonly (readonly PriceMultiplier[] | undefined)[] = []
 
-  private nextCallSequence(): number { return this.options.nextCallSequence?.() ?? ++this.callSeq }
-
   constructor(private readonly options: OpencodeGoAdapterOptions) {
     super()
-    this.accountHealth = options.goAccountHealth ?? new GoAccountHealth()
+    this.accountHealth = options.accountRouter?.health ?? new GoAccountHealth()
     this.ownsTransport = options.transport === undefined
     this.transport = options.transport ?? new ProxyTransport()
     this.requestExecutor = new OpencodeGoRequestExecutor(options, this.transport)
@@ -508,7 +499,7 @@ export class OpencodeGoAdapter extends LlmAdapter {
     model: LlmResolvedModelInfo
     stream: (options: GenerateOptions) => AsyncIterable<StreamChunk>
   }> {
-    const generation = this.options.accountGeneration?.() ?? 0
+    const generation = this.options.accountRouter?.capture() ?? 0
     const snapshot = { generation, ...await this.modelSnapshot(model, signal) }
     return {
       model: this.modelInfo(snapshot.model, snapshot.config.modelLimits),
@@ -540,16 +531,16 @@ export class OpencodeGoAdapter extends LlmAdapter {
     if (options.stop !== undefined) {
       throw new LlmError('llm-opencode-go does not support GenerateOptions.stop', 'UNSUPPORTED_OPTION')
     }
-    yield* this.dispatch(options, this.nextCallSequence())
+    yield* this.dispatch(options, ++this.callSeq)
   }
 
   private async *streamWithSnapshot(options: GenerateOptions, snapshot: OpencodeGoCallSnapshot): AsyncIterable<StreamChunk> {
-    yield* this.dispatch(options, this.nextCallSequence(), snapshot)
+    yield* this.dispatch(options, ++this.callSeq, snapshot)
   }
 
   private async *dispatch(options: GenerateOptions, seq: number, prepared?: OpencodeGoCallSnapshot): AsyncIterable<StreamChunk> {
     if (options.provider === 'dsh-opencode-free') throw new LlmError('This historical provider is unavailable', 'NO_ADAPTER')
-    const captured = prepared ?? { generation: this.options.accountGeneration?.() ?? 0, config: structuredClone(this.options.config()) }
+    const captured = prepared ?? { generation: this.options.accountRouter?.capture() ?? 0, config: structuredClone(this.options.config()) }
     const routeSessionId = options.sessionId === undefined ? undefined : String(options.sessionId) || undefined
     const sessionId = opencodeSessionValue(routeSessionId)
     using whole = deadline(options.signal, captured.config.requestTimeoutMs ?? DEFAULT_REQUEST_TIMEOUT_MS, 'LLM_REQUEST_TIMEOUT')
@@ -557,9 +548,9 @@ export class OpencodeGoAdapter extends LlmAdapter {
       whole.signal.throwIfAborted()
       const routeConfig = structuredClone(this.options.config())
       assertGoNetwork(captured.config, routeConfig)
-      const generation = this.options.accountGeneration?.() ?? 0
+      const generation = this.options.accountRouter?.capture() ?? 0
       const sessionAccount = routeSessionId
-        ? this.options.sessionAccount?.(routeSessionId, routeConfig, options) : undefined
+        ? this.options.accountRouter?.session(routeSessionId, routeConfig, options) : undefined
       const snapshot = prepared ?? {
         generation: captured.generation,
         ...await this.modelSnapshot(options.model, whole.signal, captured.config),
@@ -567,7 +558,7 @@ export class OpencodeGoAdapter extends LlmAdapter {
       const call = { ...snapshot, generation, sessionId, routeSessionId, sessionAccount }
       const request = { ...options, signal: whole.signal }
       const stream = this.streamGoAccounts(request, call, routeConfig, seq,
-        !options.purpose && (!routeSessionId || this.options.canSettleSession?.(routeSessionId, options) !== false))
+        !options.purpose && (!routeSessionId || this.options.accountRouter?.canSettleSession(routeSessionId, options) !== false))
       for await (const chunk of stream) {
         yield chunk
       }
@@ -623,7 +614,7 @@ export class OpencodeGoAdapter extends LlmAdapter {
       options.signal?.throwIfAborted()
       const current = this.options.config()
       assertGoNetwork(snapshot.config, current)
-      if (session && routeSessionId && this.options.isSessionCurrent?.(routeSessionId, session.revision) === false) {
+      if (session && routeSessionId && this.options.accountRouter?.isSessionCurrent(routeSessionId, session.revision) === false) {
         throw new LlmError('OpenCode Go session account changed; prepare the model call again', 'INVALID_PREPARED_CALL')
       }
       if (preferred !== ref && (!routeConfig.autoSwitch || !current.autoSwitch
@@ -678,12 +669,11 @@ export class OpencodeGoAdapter extends LlmAdapter {
         if (!settle || announced || options.signal?.aborted) return
         announced = true
         const notice = trace && ref !== preferred ? { ...trace, toRef: ref, at: Date.now() } : undefined
-        observe(() => this.options.onAccountSettled?.({
+        observe(() => this.options.accountRouter?.settle({
           seq, generation: snapshot.generation, config: routeConfig, ref, notice,
           ...(session && routeSessionId ? { sessionId: routeSessionId, sessionRevision: session.revision } : {}),
-          ...(this.options.goAccountHealth && version !== undefined ? { credentialVersion: version } : {}),
+          credentialVersion: version,
         }))
-        observe(() => this.options.onAccountSwitch?.(notice, routeConfig, seq))
       }
       try {
         check(ref)
@@ -777,7 +767,7 @@ export class OpencodeGoAdapter extends LlmAdapter {
   }
 
   forgetRejectedKey(ref: string, credentialChanged = true): void {
-    if (!this.options.goAccountHealth) this.accountHealth.reconcile(this.options.config())
+    if (!this.options.accountRouter) this.accountHealth.reconcile(this.options.config())
     if (credentialChanged) this.closeAccount(ref)
     this.accountHealth.forget(ref, credentialChanged)
   }

@@ -1,4 +1,4 @@
-import { accountHarness, requestOf, drain, configOf } from '../support/host.ts'
+import { accountHarness, testAccountRouter, requestOf, drain, configOf } from '../support/host.ts'
 import {
   ACCOUNT_REF_PREFIX,
   MAX_ACCOUNTS,
@@ -13,7 +13,7 @@ import { createUserMessage, LlmError, type GenerateOptions, type StreamChunk } f
 import { Context } from '@deepseek-ai/cordis'
 import { Config, PlainConfig, type LiveConfig, type OpencodeGoConfig } from '../../src/host/config.ts'
 import { OpencodeGoAdapter, OpencodeGoRequestExecutor } from '../../src/host/llm/adapter.ts'
-import { accountFallback, gatewayKeyRejectionTtlMs, isGatewayKeyRejection } from '../../src/host/accounts/index.ts'
+import { createGoAccountRouter, accountFallback, gatewayKeyRejectionTtlMs, isGatewayKeyRejection } from '../../src/host/accounts/index.ts'
 import { accountGateway, credentialFingerprint, GoAccountHealth } from '../../src/host/accounts/health.ts'
 import { apply } from '../../src/index.ts'
 import { mockGateway, listingBody, textEvents, closeMockGateways } from '../support/gateway.ts'
@@ -88,7 +88,7 @@ describe("seamless account fallback", () => {
     const config = configOf(gateway.url, { accounts: [...accounts, { id: 'c', name: 'Third', apiKeyEnv: 'ACCOUNT_C' }], apiKeyEnv: 'ACCOUNT_A', autoSwitch: true })
     const blocked = Promise.withResolvers<string>()
     const resolveBackup = Promise.withResolvers<void>()
-    const adapter = new OpencodeGoAdapter({ config: () => config, goAccountHealth: health,
+    const adapter = new OpencodeGoAdapter({ config: () => config, accountRouter: testAccountRouter({ health }),
       resolveApiKey: async cfg => {
         if (cfg.apiKeyEnv !== 'ACCOUNT_B') return cfg.apiKeyEnv
         resolveBackup.resolve()
@@ -96,7 +96,7 @@ describe("seamless account fallback", () => {
       },
     })
     const concurrent = new OpencodeGoAdapter({ config: () => ({ ...config, apiKeyEnv: 'ACCOUNT_B', autoSwitch: false }),
-      goAccountHealth: health, resolveApiKey: async cfg => cfg.apiKeyEnv,
+      accountRouter: testAccountRouter({ health }), resolveApiKey: async cfg => cfg.apiKeyEnv,
     })
     const rejection = { status: 429, body: JSON.stringify({ error: { message: 'Too many requests' } }) }
     gateway.pushCompletions(rejection)
@@ -120,7 +120,7 @@ describe("seamless account fallback", () => {
     const old = Promise.withResolvers<string>()
     const waiting = Promise.withResolvers<void>()
     let rotated = false
-    const adapter = new OpencodeGoAdapter({ config: () => config, goAccountHealth: health, resolveApiKey: async () => {
+    const adapter = new OpencodeGoAdapter({ config: () => config, accountRouter: testAccountRouter({ health }), resolveApiKey: async () => {
       if (rotated) return 'new-fixture-key'
       waiting.resolve()
       return old.promise
@@ -180,7 +180,7 @@ describe("seamless account fallback", () => {
     health.publish('ACCOUNT_B', b, { key: 'second-key' })
     health.remember('ACCOUNT_A', a, url, 30_000, 'rate-limit')
     health.remember('ACCOUNT_B', b, url, 8_000, 'rate-limit')
-    const adapter = new OpencodeGoAdapter({ config: () => config, goAccountHealth: health,
+    const adapter = new OpencodeGoAdapter({ config: () => config, accountRouter: testAccountRouter({ health }),
       resolveApiKey: async cfg => cfg.apiKeyEnv })
     try {
       await expect(drain(adapter.stream(request()))).rejects.toMatchObject({
@@ -240,8 +240,8 @@ describe("seamless account fallback", () => {
     expect(route).toMatchObject({ revision: 0, source: 'subagent-pool',
       cooldowns: [{ ref: second.apiKeyEnv, cooldown: { reason: 'rate-limit' } }] })
     clock.mockReturnValue(now + 5_001)
-    const adapter = new OpencodeGoAdapter({ config: host.value, goAccountHealth: host.health,
-      sessionAccount: () => route, resolveApiKey: async cfg => cfg.apiKeyEnv })
+    const adapter = new OpencodeGoAdapter({ config: host.value,
+      accountRouter: testAccountRouter({ health: host.health, session: () => route }), resolveApiKey: async cfg => cfg.apiKeyEnv })
     try {
       await expect(drain(adapter.stream(request()))).rejects.toMatchObject({
         code: 'RATE_LIMIT', failure: { providerRetryAfterMs: 1 },
@@ -272,8 +272,8 @@ describe("seamless account fallback", () => {
         expect.objectContaining({ ref: 'ACCOUNT_C', cooldown: expect.objectContaining({ reason: 'quota' }) }),
       ]) })
     clock.mockReturnValue(now + 5_001)
-    const adapter = new OpencodeGoAdapter({ config: host.value, goAccountHealth: host.health,
-      sessionAccount: () => route, resolveApiKey: async cfg => cfg.apiKeyEnv })
+    const adapter = new OpencodeGoAdapter({ config: host.value,
+      accountRouter: testAccountRouter({ health: host.health, session: () => route }), resolveApiKey: async cfg => cfg.apiKeyEnv })
     try {
       await expect(drain(adapter.stream(request()))).rejects.toMatchObject({
         code: 'RATE_LIMIT', failure: { providerRetryAfterMs: 1 },
@@ -290,7 +290,7 @@ describe("seamless account fallback", () => {
     const version = health.version('ACCOUNT_A')
     health.publish('ACCOUNT_A', version, { key: 'quota-key' })
     health.remember('ACCOUNT_A', version, url, 60_000, 'quota')
-    const adapter = new OpencodeGoAdapter({ config: () => config, goAccountHealth: health,
+    const adapter = new OpencodeGoAdapter({ config: () => config, accountRouter: testAccountRouter({ health }),
       resolveApiKey: async cfg => {
         if (cfg.apiKeyEnv === 'ACCOUNT_B') throw new LlmError('missing', 'MISSING_CREDENTIAL')
         return cfg.apiKeyEnv
@@ -313,7 +313,7 @@ describe("seamless account fallback", () => {
     const version = health.version('ACCOUNT_A')
     health.publish('ACCOUNT_A', version, { key: 'cooling-key' })
     health.remember('ACCOUNT_A', version, url, 60_000, reason)
-    const adapter = new OpencodeGoAdapter({ config: () => config, goAccountHealth: health,
+    const adapter = new OpencodeGoAdapter({ config: () => config, accountRouter: testAccountRouter({ health }),
       resolveApiKey: async cfg => cfg.apiKeyEnv })
     try {
       await expect(drain(adapter.stream(request()))).rejects.toMatchObject({ code, message: expect.stringMatching(message) })
@@ -450,7 +450,7 @@ describe("seamless account fallback", () => {
     gateway.pushCompletions({ events: textEvents })
     const onAccountSettled = vi.fn()
     const adapter = new OpencodeGoAdapter({ config: () => configOf(gateway.url, { accounts, apiKeyEnv: 'ACCOUNT_A', autoSwitch: true }),
-      resolveApiKey: async config => config.apiKeyEnv, onAccountSettled })
+      resolveApiKey: async config => config.apiKeyEnv, accountRouter: testAccountRouter({ settle: onAccountSettled }) })
     expect((await drain(adapter.stream(request()))).at(-1)).toMatchObject({ reason: { kind: 'error', failure: {
       code: 'PERMISSION_DENIED', message: expect.stringContaining(error.message),
     } } })
@@ -480,7 +480,10 @@ describe("seamless account fallback", () => {
     gateway.pushCompletions({ events: textEvents })
     const config = configOf(gateway.url, { accounts, apiKeyEnv: 'ACCOUNT_A', autoSwitch: true })
     const switched = vi.fn()
-    const adapter = new OpencodeGoAdapter({ config: () => config, resolveApiKey: async config => `${config.apiKeyEnv}-secret`, onAccountSwitch: switched })
+    const adapter = new OpencodeGoAdapter({
+      config: () => config, resolveApiKey: async config => `${config.apiKeyEnv}-secret`,
+      accountRouter: testAccountRouter({ settle: switched }),
+    })
     const chunks = await drain(adapter.stream(request()))
     expect(chunks.filter(chunk => chunk.type === 'finish')).toEqual([expect.objectContaining({ reason: { kind: 'stop' } })])
     expect(chunks.filter(chunk => chunk.type === 'usage')).toHaveLength(1)
@@ -489,7 +492,10 @@ describe("seamless account fallback", () => {
     expect(headers.map(header => header['x-opencode-session'])).toEqual(['account-session', 'account-session'])
     expect(gateway.bodies[0]).toEqual(gateway.bodies[1])
     expect(config.apiKeyEnv).toBe('ACCOUNT_A')
-    expect(switched).toHaveBeenCalledWith({ fromRef: 'ACCOUNT_A', toRef: 'ACCOUNT_B', reason: failure.reason, at: expect.any(Number) }, expect.any(Object), expect.any(Number))
+    expect(switched).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      notice: { fromRef: 'ACCOUNT_A', toRef: 'ACCOUNT_B', reason: failure.reason, at: expect.any(Number) },
+      config: expect.any(Object), seq: expect.any(Number),
+    }))
     expect(JSON.stringify(switched.mock.calls)).not.toContain('secret')
   })
 
@@ -555,7 +561,10 @@ describe("seamless account fallback", () => {
     const gateway = await mockGateway({ status: 200, body: listingBody([request().model]) })
     const settled = vi.fn()
     const config = configOf(gateway.url, { accounts, apiKeyEnv: 'ACCOUNT_A', autoSwitch: true })
-    const adapter = new OpencodeGoAdapter({ config: () => config, resolveApiKey: async cfg => cfg.apiKeyEnv, onAccountSettled: settled })
+    const adapter = new OpencodeGoAdapter({
+      config: () => config, resolveApiKey: async cfg => cfg.apiKeyEnv,
+      accountRouter: testAccountRouter({ settle: settled }),
+    })
     const stream = vi.spyOn(OpencodeGoRequestExecutor.prototype, 'stream').mockImplementation(async function* (_options, snapshot): AsyncIterable<StreamChunk> {
       yield { type: 'block-start', index: 0, blockType: 'text' }
       if (snapshot.config.apiKeyEnv === 'ACCOUNT_A') {
@@ -597,9 +606,15 @@ describe("seamless account fallback", () => {
     const three = [...accounts, { id: 'c', name: 'Third', apiKeyEnv: 'ACCOUNT_C' }]
     const config = configOf(gateway.url, { accounts: three, apiKeyEnv: 'ACCOUNT_A', autoSwitch: true })
     const switched = vi.fn()
-    const adapter = new OpencodeGoAdapter({ config: () => config, resolveApiKey: async config => config.apiKeyEnv, onAccountSwitch: switched })
+    const adapter = new OpencodeGoAdapter({
+      config: () => config, resolveApiKey: async config => config.apiKeyEnv,
+      accountRouter: testAccountRouter({ settle: switched }),
+    })
     expect((await drain(adapter.stream(request()))).at(-1)).toMatchObject({ reason: { kind: 'stop' } })
-    expect(switched).toHaveBeenCalledWith({ fromRef: 'ACCOUNT_A', toRef: 'ACCOUNT_C', reason: 'quota', at: expect.any(Number) }, expect.any(Object), expect.any(Number))
+    expect(switched).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      notice: { fromRef: 'ACCOUNT_A', toRef: 'ACCOUNT_C', reason: 'quota', at: expect.any(Number) },
+      config: expect.any(Object), seq: expect.any(Number),
+    }))
   })
 
   it('skips a gateway-rejected key on later requests until the credential changes', async () => {
@@ -639,7 +654,7 @@ describe("seamless account fallback", () => {
       })
       let keyA = 'old-key', generation = 0
       const config = configOf(gateway.url, { accounts, apiKeyEnv: 'ACCOUNT_A', autoSwitch: true })
-      const adapter = new OpencodeGoAdapter({ config: () => config, accountGeneration: () => generation,
+      const adapter = new OpencodeGoAdapter({ config: () => config, accountRouter: testAccountRouter({ capture: () => generation }),
         resolveApiKey: async config => config.apiKeyEnv === 'ACCOUNT_A' ? keyA : 'backup-key' })
       const old = drain(adapter.stream(request()))
       try {
@@ -747,11 +762,12 @@ describe("seamless account fallback", () => {
     const config = configOf(gateway.url, { accounts, apiKeyEnv: 'ACCOUNT_A', autoSwitch: true })
     const settled = vi.fn()
     const adapter = new OpencodeGoAdapter({
-      config: () => config, accountGeneration: () => 7,
-      resolveApiKey: async config => config.apiKeyEnv, onAccountSettled: settled,
+      config: () => config, resolveApiKey: async config => config.apiKeyEnv,
+      accountRouter: testAccountRouter({ capture: () => 7, settle: settled }),
     })
     expect((await drain(adapter.stream(request()))).at(-1)).toMatchObject({ reason: { kind: 'stop' } })
     expect(settled).toHaveBeenCalledExactlyOnceWith({
+      sessionId: 'account-session', sessionRevision: 1, credentialVersion: expect.any(Number),
       seq: 1, generation: 7, config, ref: 'ACCOUNT_B',
       notice: { fromRef: 'ACCOUNT_A', toRef: 'ACCOUNT_B', reason: 'quota', at: expect.any(Number) },
     })
@@ -763,11 +779,12 @@ describe("seamless account fallback", () => {
     const config = configOf(gateway.url, { accounts, apiKeyEnv: 'ACCOUNT_A', autoSwitch: true })
     const settled = vi.fn()
     const adapter = new OpencodeGoAdapter({
-      config: () => config, accountGeneration: () => 7,
-      resolveApiKey: async config => config.apiKeyEnv, onAccountSettled: settled,
+      config: () => config, resolveApiKey: async config => config.apiKeyEnv,
+      accountRouter: testAccountRouter({ capture: () => 7, settle: settled }),
     })
     expect((await drain(adapter.stream(request()))).at(-1)).toMatchObject({ reason: { kind: 'stop' } })
     expect(settled).toHaveBeenCalledExactlyOnceWith({
+      sessionId: 'account-session', sessionRevision: 1, credentialVersion: expect.any(Number),
       seq: 1, generation: 7, config, ref: 'ACCOUNT_A', notice: undefined,
     })
   })
@@ -780,7 +797,7 @@ describe("seamless account fallback", () => {
     const settled = vi.fn()
     const adapter = new OpencodeGoAdapter({
       config: () => configOf(gateway.url, { accounts, apiKeyEnv: 'ACCOUNT_A', autoSwitch: true }),
-      resolveApiKey: async config => config.apiKeyEnv, onAccountSettled: settled,
+      resolveApiKey: async config => config.apiKeyEnv, accountRouter: testAccountRouter({ settle: settled }),
     })
     expect((await drain(adapter.stream(request()))).at(-1)).toMatchObject({ reason: { kind: 'error' } })
     expect(settled).not.toHaveBeenCalled()
@@ -792,13 +809,14 @@ describe("seamless account fallback", () => {
     const config = configOf(gateway.url, { accounts, apiKeyEnv: 'ACCOUNT_A', autoSwitch: true })
     const settled = vi.fn()
     const adapter = new OpencodeGoAdapter({
-      config: () => config, accountGeneration: () => 7,
-      resolveApiKey: async config => config.apiKeyEnv, onAccountSettled: settled,
+      config: () => config, resolveApiKey: async config => config.apiKeyEnv,
+      accountRouter: testAccountRouter({ capture: () => 7, settle: settled }),
     })
     const chunks = await drain(adapter.stream(request()))
     expect(chunks.some(chunk => chunk.type === 'text-delta')).toBe(true)
     expect(chunks.at(-1)).toMatchObject({ reason: { kind: 'error' } })
     expect(settled).toHaveBeenCalledExactlyOnceWith({
+      sessionId: 'account-session', sessionRevision: 1, credentialVersion: expect.any(Number),
       seq: 1, generation: 7, config, ref: 'ACCOUNT_A', notice: undefined,
     })
   })
@@ -810,11 +828,12 @@ describe("seamless account fallback", () => {
     const config = configOf(gateway.url, { accounts, apiKeyEnv: 'ACCOUNT_A', autoSwitch: true })
     const settled = vi.fn()
     const adapter = new OpencodeGoAdapter({
-      config: () => config, accountGeneration: () => 7,
-      resolveApiKey: async config => config.apiKeyEnv, onAccountSettled: settled,
+      config: () => config, resolveApiKey: async config => config.apiKeyEnv,
+      accountRouter: testAccountRouter({ capture: () => 7, settle: settled }),
     })
     expect((await drain(adapter.stream(request()))).at(-1)).toMatchObject({ reason: { kind: 'stop' } })
     expect(settled).toHaveBeenCalledExactlyOnceWith({
+      sessionId: 'account-session', sessionRevision: 1, credentialVersion: expect.any(Number),
       seq: 1, generation: 7, config, ref: 'ACCOUNT_B',
       notice: { fromRef: 'ACCOUNT_A', toRef: 'ACCOUNT_B', reason: 'credential', at: expect.any(Number) },
     })
@@ -822,6 +841,7 @@ describe("seamless account fallback", () => {
     gateway.pushCompletions({ events: textEvents })
     expect((await drain(adapter.stream(request()))).at(-1)).toMatchObject({ reason: { kind: 'stop' } })
     expect(settled).toHaveBeenCalledExactlyOnceWith({
+      sessionId: 'account-session', sessionRevision: 1, credentialVersion: expect.any(Number),
       seq: 2, generation: 7, config, ref: 'ACCOUNT_B',
       notice: { fromRef: 'ACCOUNT_A', toRef: 'ACCOUNT_B', reason: 'credential', at: expect.any(Number) },
     })
@@ -833,7 +853,7 @@ describe("seamless account fallback", () => {
     gateway.pushCompletions({ events: textEvents })
     const switched = vi.fn()
     const adapter = new OpencodeGoAdapter({ config: () => configOf(gateway.url, { accounts, apiKeyEnv: 'ACCOUNT_A', autoSwitch: true }),
-      resolveApiKey: async config => config.apiKeyEnv, onAccountSwitch: switched })
+      resolveApiKey: async config => config.apiKeyEnv, accountRouter: testAccountRouter({ settle: switched }) })
     expect((await drain(adapter.stream(request()))).at(-1)).toMatchObject({ reason: { kind: 'error', failure: { code: 'UNKNOWN_MODEL' } } })
     expect(gateway.bodies).toHaveLength(1)
     expect(switched).not.toHaveBeenCalled()
@@ -846,7 +866,7 @@ describe("seamless account fallback", () => {
     gateway.pushCompletions({ status: 500, body: JSON.stringify({ error: { message: 'Previous request had insufficient credits' } }) })
     const switched = vi.fn(), trace = vi.fn()
     const adapter = new OpencodeGoAdapter({ config: () => configOf(gateway.url, { accounts, apiKeyEnv: 'ACCOUNT_A', autoSwitch: true }),
-      resolveApiKey: async config => config.apiKeyEnv, onAccountSwitch: switched })
+      resolveApiKey: async config => config.apiKeyEnv, accountRouter: testAccountRouter({ settle: switched }) })
     expect((await drain(adapter.stream(request()))).at(-1)).toMatchObject({ reason: { kind: 'error', failure: { code: 'SERVER' } } })
     expect(gateway.bodies).toHaveLength(1)
     expect(switched).not.toHaveBeenCalled()
@@ -1266,8 +1286,10 @@ describe('serialized account commands and primary selection', () => {
     const host = accountHarness(configOf(gateway.url, { accounts: [primary, backup], apiKeyEnv: primary.apiKeyEnv }))
     const observed = vi.fn()
     const adapter = new OpencodeGoAdapter({ config: host.value, resolveApiKey: async config => config.apiKeyEnv,
-      accountGeneration: () => host.manager.capture(), sessionAccount: (id, config) => host.manager.captureSession(id, config),
-      onAccountSettled: event => { observed(event.seq); host.manager.settle(event) },
+      accountRouter: {
+        ...createGoAccountRouter(host.manager),
+        settle: event => { observed(event.seq); host.manager.settle(event) },
+      },
     })
     const options = requestOf({ sessionId: 'prepared-again' as never })
     try {
@@ -1323,9 +1345,7 @@ describe('serialized account commands and primary selection', () => {
     const host = accountHarness({ baseURL: gateway.url, accounts: [primary, backup, third], apiKeyEnv: primary.apiKeyEnv, autoSwitch: true })
     const adapter = new OpencodeGoAdapter({
       config: host.value, resolveApiKey: async config => config.apiKeyEnv,
-      accountGeneration: () => host.manager.capture(),
-      sessionAccount: (id, config) => host.manager.captureSession(id, config),
-      onAccountSettled: event => host.manager.settle(event),
+      accountRouter: createGoAccountRouter(host.manager),
     })
     const request = requestOf({ sessionId: 'session-a' as GenerateOptions['sessionId'] })
     try {
@@ -1371,8 +1391,7 @@ describe('serialized account commands and primary selection', () => {
     const host = accountHarness({ baseURL: gateway.url, accounts: [primary, backup], apiKeyEnv: primary.apiKeyEnv, autoSwitch: true })
     const adapter = new OpencodeGoAdapter({
       config: host.value, resolveApiKey: async config => config.apiKeyEnv,
-      accountGeneration: () => host.manager.capture(), onAccountSettled: event => host.manager.settle(event),
-      sessionAccount: (id, config) => host.manager.captureSession(id, config),
+      accountRouter: createGoAccountRouter(host.manager),
     })
     try {
       const chunks = await drain(adapter.stream(requestOf({ sessionId: 'session-a' as GenerateOptions['sessionId'] })))

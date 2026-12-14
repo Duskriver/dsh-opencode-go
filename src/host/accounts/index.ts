@@ -1,10 +1,38 @@
 import type { Context } from '@deepseek-ai/cordis'
 import { TypertRemoteService, RemoteError } from '@deepseek-ai/dsh-typert-protocol'
-import type { AccountCommand, GoAccountSwitch, GoSessionAccount } from '../../shared/contracts.ts'
-import { GoAccountManager, sessionStream } from './sessions.ts'
+import type { GenerateOptions } from '@deepseek-ai/dsh-llm'
+import type { AccountCommand, GoAccountSwitch, GoSessionAccount, OpencodeGoConfig } from '../../shared/contracts.ts'
+import type { GoAccountHealth } from './health.ts'
+import type { routeSubagentSteps } from './subagent-routing.ts'
+import { GoAccountManager, sessionStream, type GoAccountSettlement, type GoSessionRoute } from './sessions.ts'
 
 export { GoAccountManager, type GoAccountSettlement, type GoSessionRoute } from './sessions.ts'
 export type { AccountSettingsWriter } from './commands.ts'
+
+export interface GoAccountRouter {
+  readonly health: GoAccountHealth
+  capture(): number
+  session(sessionId: string, config: OpencodeGoConfig, options: GenerateOptions): GoSessionRoute
+  isSessionCurrent(sessionId: string, revision: number): boolean
+  canSettleSession(sessionId: string, options: GenerateOptions): boolean
+  settle(event: GoAccountSettlement): void
+}
+
+export function createGoAccountRouter(
+  manager: GoAccountManager, steps?: ReturnType<typeof routeSubagentSteps>,
+): GoAccountRouter {
+  return {
+    health: manager.health,
+    capture: () => manager.capture(),
+    session: (id, config, options) => steps?.isSubagentModelStep(options)
+      ? manager.bindSubagentSession(id, config)
+      : manager.captureSession(id, config),
+    isSessionCurrent: (id, revision) => manager.isSessionCurrent(id, revision),
+    canSettleSession: (id, options) => !steps?.isFresh(id) || steps.isSubagentModelStep(options)
+      || steps.isModelStep(options) && manager.isSessionBound(id),
+    settle: event => manager.settle(event),
+  }
+}
 
 export interface AttemptOutcome {
   failure?: { code: string }

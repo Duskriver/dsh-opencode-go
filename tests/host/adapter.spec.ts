@@ -14,7 +14,7 @@ import { OpencodeGoAdapter } from '../../src/host/llm/adapter.ts'
 import { discoverCatalogModels, discoverSettingsModels, OpencodeGoCatalog, PROVIDER_ID } from '../../src/host/llm/catalog.ts'
 import { PlainConfig } from '../../src/host/config.ts'
 import { type OpencodeGoConfig } from '../../src/shared/contracts.ts'
-import { configOf } from '../support/host.ts'
+import { configOf, testAccountRouter } from '../support/host.ts'
 import { closeMockGateways, listingBody, mockGateway, textEvents, fullLiveListing } from '../support/gateway.ts'
 import { modelsDocument, modelEntry, pricedGoEntry } from '../support/data.ts'
 import SessionStore from '@deepseek-ai/dsh-session'
@@ -519,8 +519,7 @@ describe("requests and deadlines", () => {
       const adapter = new OpencodeGoAdapter({
         config: () => configOf(gateway.url),
         resolveApiKey: () => Promise.resolve('test-key'),
-        onAccountSettled: thrower,
-        onAccountSwitch: thrower,
+        accountRouter: testAccountRouter({ settle: thrower }),
         onReplayDegrade: thrower,
       })
       const history = requestOf()

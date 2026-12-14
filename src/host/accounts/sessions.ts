@@ -54,7 +54,7 @@ export class GoAccountManager {
   constructor(
     private readonly config: () => OpencodeGoConfig,
     private readonly logger: { warn(message: string): void },
-    private readonly health = new GoAccountHealth(),
+    readonly health = new GoAccountHealth(),
     private readonly onSessionSwitch?: (sessionId: string) => void,
   ) {
     this.commands = new GoAccountCommands(logger, health, () => this.settingsChanged())
