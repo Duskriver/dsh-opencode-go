@@ -13,7 +13,8 @@ import {
   installHostSettings,
   validateGoConfig,
 } from './host/config.ts'
-import { GoUsageService, GoAccountManager, GoAccountsService } from './host/accounts/index.ts'
+import { GoUsageService } from './host/usage.ts'
+import { GoAccountManager, GoAccountsService } from './host/accounts/index.ts'
 import { GoAccountHealth } from './host/accounts/health.ts'
 import { routeSubagentSteps } from './host/accounts/subagent-routing.ts'
 import { GoAnalyticsService } from './host/analytics.ts'
