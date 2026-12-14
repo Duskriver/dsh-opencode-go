@@ -280,6 +280,9 @@ export class OpencodeGoAdapter extends LlmAdapter {
 
   private async *dispatch(options: GenerateOptions, seq: number, prepared?: OpencodeGoCallSnapshot): AsyncIterable<StreamChunk> {
     assertGoProvider(options.provider)
+    if (prepared && options.model !== prepared.model.id) {
+      throw new LlmError('OpenCode Go model changed; prepare the model call again', 'INVALID_PREPARED_CALL')
+    }
     const captured = prepared ?? { generation: this.options.accountRouter?.capture() ?? 0, config: structuredClone(this.options.config()) }
     const routeSessionId = options.sessionId === undefined ? undefined : String(options.sessionId) || undefined
     const sessionId = opencodeSessionValue(routeSessionId)

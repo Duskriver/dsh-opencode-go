@@ -284,6 +284,15 @@ describe('WebSocket lifecycle and policy', () => {
     },
   )
 
+  it('rejects a different requested model on a prepared call before dispatch', async () => {
+    const g = await gateway()
+    const prepared = await g.adapter.prepareCall(g.input.provider, g.input.model)
+    await expect(drain(prepared.stream({ ...g.input, model: 'another-model' })))
+      .rejects.toMatchObject({ code: 'INVALID_PREPARED_CALL' })
+    expect(g.history).toEqual([])
+    expect(g.handshakes).toEqual([])
+  })
+
   it('cancels a sent request without an HTTP or account replay', async () => {
     const g = await gateway()
     const controller = new AbortController()
