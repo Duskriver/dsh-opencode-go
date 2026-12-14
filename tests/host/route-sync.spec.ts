@@ -1,0 +1,77 @@
+import { setImmediate as flush } from 'node:timers/promises'
+import { describe, expect, it, vi } from 'vitest'
+import LlmRuntime from '@deepseek-ai/dsh-llm'
+import { apply, PROVIDER_ID } from '../../src/index.ts'
+import { configOf, context, invokeRemote, mountRemotes } from '../support/host.ts'
+
+const accounts = ['PRIMARY', 'BACKUP'].map(id => ({ id, name: id, apiKeyEnv: 'TEST_' + id }))
+type Credential = { value: string; source: string }
+
+async function host(resolve: (ref: string) => Promise<Credential | undefined>, count = 1) {
+  const ctx = context()
+  await ctx.plugin(LlmRuntime)
+  await mountRemotes(ctx, false)
+  ctx.provide('credentials', { describe: async () => ({ configured: true }), resolve } as never)
+  const plugin = await ctx.plugin({
+    inject: ['llm'],
+    apply: child => apply(child, configOf('https://gateway.invalid/v1', { accounts: accounts.slice(0, count) })),
+  })
+  const pool = () => invokeRemote(ctx, { namespace: 'opencodeGoAccounts', method: 'readSubagentPool', args: {} })
+  const active = () => ctx.llm.listProviders().some(row => row.id === PROVIDER_ID)
+  return { ctx, plugin, pool, active }
+}
+
+describe('credential probes and route lifetime', () => {
+  it('activates a usable backup while the primary is pending and retains it through a failed check', async () => {
+    const primary = Promise.withResolvers<Credential>()
+    const { active, pool } = await host(async ref => ref === 'TEST_PRIMARY'
+      ? primary.promise : { value: 'backup-key', source: 'test' }, 2)
+    await expect.poll(active).toBe(true)
+    expect(await pool()).toMatchObject({ accounts: [{ state: 'unknown' }, { state: 'configured' }] })
+    primary.reject(new Error('temporary failure'))
+    await flush()
+    expect(active()).toBe(true)
+  })
+
+  it('cannot register a route after the plugin has been disposed', async () => {
+    const pending = Promise.withResolvers<Credential>()
+    const resolve = vi.fn(async () => pending.promise)
+    const { plugin, active } = await host(resolve)
+    await expect.poll(() => resolve.mock.calls.length).toBeGreaterThan(0)
+    await plugin.dispose()
+    pending.resolve({ value: 'late-key', source: 'test' })
+    await flush()
+    expect(active()).toBe(false)
+  })
+
+  it('discards late completions from a replaced credentials provider', async () => {
+    const pending = Promise.withResolvers<Credential>()
+    const resolve = vi.fn(async () => pending.promise)
+    const { ctx, active, pool } = await host(resolve)
+    await expect.poll(() => resolve.mock.calls.length).toBeGreaterThan(0)
+    ctx.set('credentials', { describe: async () => ({ configured: false }) } as never)
+    ctx.emit('loader/volatile-update', [['appearanceTheme']])
+    await expect.poll(pool).toMatchObject({ accounts: [{ state: 'unavailable' }] })
+    pending.resolve({ value: 'previous-key', source: 'test' })
+    await flush()
+    expect(active()).toBe(false)
+    expect(await pool()).toMatchObject({ accounts: [{ state: 'unavailable' }] })
+  })
+
+  it('prevents superseded checks on the same ref from overwriting a newer confirmed result', async () => {
+    const pending = Promise.withResolvers<Credential>()
+    let missing = false
+    const resolve = vi.fn(async () => missing ? undefined : pending.promise)
+    const { ctx, active, pool } = await host(resolve)
+    await expect.poll(() => resolve.mock.calls.length).toBeGreaterThan(0)
+    missing = true
+    ctx.emit('loader/volatile-update', [['appearanceTheme']])
+    await expect.poll(pool).toMatchObject({ accounts: [{ state: 'unavailable' }] })
+    pending.resolve({ value: 'stale-key', source: 'test' })
+    await flush()
+    expect(await pool()).toMatchObject({ accounts: [{ state: 'unavailable' }] })
+    ctx.emit('loader/volatile-update', [['appearanceTheme']])
+    await flush()
+    expect(active()).toBe(false)
+  })
+})

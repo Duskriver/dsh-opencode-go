@@ -303,6 +303,9 @@ export function apply(ctx: Context, raw?: OpencodeGoConfig | LiveConfig): void {
       remaining++
       const version = goAccountHealth.version(ref)
       void checkCredential(ref).then(result => {
+        // Configuration refreshes can start two probes at the same credential version.
+        // Only the latest round may publish health, including after plugin disposal.
+        if (check !== routeCheck) return
         const current = goAccountHealth.isCurrent(ref, version)
         if (current) {
           goAccountHealth.publish(ref, version, result)
@@ -312,9 +315,9 @@ export function apply(ctx: Context, raw?: OpencodeGoConfig | LiveConfig): void {
         const state = goAccountHealth.credentialState(ref)
         if (state === 'configured') usable = true
         else if (!current && state === 'unknown') failed = true
-        if (check !== routeCheck) return
         if (config.enabled && usable) applyRoute(true)
       }).catch(() => {
+        if (check !== routeCheck) return
         failed = true
         if (goAccountHealth.credentialState(ref) === 'configured') usable = true
         ctx.logger.error('llm-opencode-go: credential check failed; keeping the previous route state')
