@@ -1,5 +1,6 @@
 import { describe, afterEach, beforeEach, expect, it, vi } from 'vitest'
 import css from '../../src/client/usage/UsagePill.module.css'
+import sidebar from '../../src/client/usage/SidebarQuota.module.css'
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { flushSync } from 'react-dom'
 import { createSnapshotStore } from '@deepseek-ai/dsh-client-store'
@@ -83,7 +84,7 @@ describe("conversation usage", () => {
 
   const mockFloatingGeometry = (naturalHeight: number | ((width: number) => number) = 220): void => {
     vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
-      if (this.classList.contains(css.sidebarFloatCard)) {
+      if (this.classList.contains(sidebar.sidebarFloatCard)) {
         const left = Number.parseFloat(this.style.left) || 12
         const desiredTop = Number.parseFloat(this.style.top) || 12
         const width = Number.parseFloat(this.style.width) || 320
@@ -94,11 +95,11 @@ describe("conversation usage", () => {
         const top = bottomRoom ? desiredTop + Math.min(0, window.innerHeight - Number(bottomRoom[1]) - height) : desiredTop
         return rectOf(left, top, width, height)
       }
-      if (this.classList.contains(css.sidebarFloatLayer)) return rectOf(0, 0, 1024, 768)
-      if (this.classList.contains(css.sidebarHead)) return rectOf(0, 0, 260, 22)
-      if (this.classList.contains(css.sidebarSetupText)) return rectOf(0, 0, 240, 18)
-      if (this.classList.contains(css.sidebarSetupAction)) return rectOf(0, 0, 110, 28)
-      if (this.classList.contains(css.sidebarSetupStatus)) return rectOf(0, 0, 220, 16)
+      if (this.classList.contains(sidebar.sidebarFloatLayer)) return rectOf(0, 0, 1024, 768)
+      if (this.classList.contains(sidebar.sidebarHead)) return rectOf(0, 0, 260, 22)
+      if (this.classList.contains(sidebar.sidebarSetupText)) return rectOf(0, 0, 240, 18)
+      if (this.classList.contains(sidebar.sidebarSetupAction)) return rectOf(0, 0, 110, 28)
+      if (this.classList.contains(sidebar.sidebarSetupStatus)) return rectOf(0, 0, 220, 16)
       return rectOf(0, 0, 320, 220)
     })
   }
@@ -393,7 +394,7 @@ describe("conversation usage", () => {
     fireEvent.click(screen.getByRole('button', { name: en.sidebarQuotaFloat }))
     await act(async () => { await vi.advanceTimersByTimeAsync(0) })
     const title = screen.getByText('OpenCode Go', { selector: 'strong' })
-    const header = title.closest<HTMLElement>(`.${css.sidebarHead}`)!
+    const header = title.closest<HTMLElement>(`.${sidebar.sidebarHead}`)!
     const refreshButton = screen.getByRole('button', { name: en.usageRefresh })
     const progressRow = screen.getByText(en.usage_rolling)
     const capture = vi.fn(), release = vi.fn()
@@ -607,7 +608,7 @@ describe("conversation usage", () => {
     fireEvent.click(screen.getByRole('button', { name: en.sidebarQuotaCollapse }))
     await act(async () => { await vi.advanceTimersByTimeAsync(0) })
     const pill = screen.getByRole('group', { name: /OpenCode Go quota/i })
-    expect(pill.classList.contains(css.sidebarCompactPill)).toBe(true)
+    expect(pill.classList.contains(sidebar.sidebarCompactPill)).toBe(true)
     expect(pill.textContent).toContain('0%')
     expect(pill.textContent).toContain('10%')
     expect(pill.textContent).toContain('Primary')
@@ -677,12 +678,12 @@ describe("conversation usage", () => {
     const host = usageSettings({ showSidebarQuota: true, accounts: [twoAccounts[0]!], apiKeyEnv: 'ACCOUNT_A' })
     let failQuota!: (error: Error) => void
     const quota = new Promise<GoUsage>((_resolve, reject) => { failQuota = reject })
-    mockFloatingGeometry(() => document.querySelector(`.${css.sidebarStatus}`) ? 155.25 : 132.25)
+    mockFloatingGeometry(() => document.querySelector(`.${sidebar.sidebarStatus}`) ? 155.25 : 132.25)
     await act(async () => {
       render(<SidebarQuotaOverlay settings={host.form} placement={placement} usageStore={testUsageStore(() => quota)} t={t}
         describeCredentials={async () => ({ ACCOUNT_A: { configured: true } })} />)
     })
-    const card = sidebarQuota().closest<HTMLElement>(`.${css.sidebarFloatCard}`)!
+    const card = sidebarQuota().closest<HTMLElement>(`.${sidebar.sidebarFloatCard}`)!
     expect(card.getBoundingClientRect().bottom).toBeLessThanOrEqual(488)
     await act(async () => { failQuota(usageError()) })
     expect(within(card).getByText(en.usageUnavailable)).toBeTruthy()
@@ -712,7 +713,7 @@ describe("conversation usage", () => {
         await act(async () => {
           render(<><SidebarQuota {...props} wide /><SidebarQuotaOverlay {...props} /></>)
         })
-        const getFloat = () => sidebarQuota().closest<HTMLElement>(`.${css.sidebarFloatCard}`)
+        const getFloat = () => sidebarQuota().closest<HTMLElement>(`.${sidebar.sidebarFloatCard}`)
         expect(getFloat()).not.toBeNull()
 
         viewportWidth.mockReturnValue(width)
@@ -760,7 +761,7 @@ describe("conversation usage", () => {
     await act(async () => {})
     expect(screen.getByRole('group', { name: /OpenCode Go quota/i }).closest('[class*="sidebarFloatCard"]')).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: en.sidebarQuotaCollapse }))
-    expect(sidebarQuota().classList.contains(css.sidebarCompactPill)).toBe(true)
+    expect(sidebarQuota().classList.contains(sidebar.sidebarCompactPill)).toBe(true)
     expect(screen.getByRole('button', { name: en.sidebarQuotaConfigure })).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: en.sidebarQuotaExpand }))
 
@@ -796,7 +797,7 @@ describe("conversation usage", () => {
     await act(async () => { await vi.advanceTimersByTimeAsync(0) })
 
     const floatingCard = sidebarQuota()
-    expect(floatingCard.querySelector(`.${css.sidebarCardBody}`)).toBeTruthy()
+    expect(floatingCard.querySelector(`.${sidebar.sidebarCardBody}`)).toBeTruthy()
 
     fireEvent.click(within(floatingCard).getByRole('button', { name: new RegExp(en.sidebarChooseAccount) }))
     const menu = within(floatingCard).getByRole('group', { name: en.sidebarChooseAccount })
@@ -810,7 +811,7 @@ describe("conversation usage", () => {
     expect(placement.getSnapshot()).toEqual(before)
     expect(placement.getSnapshot().collapsed).toBeUndefined()
 
-    const wrapper = floatingCard.closest<HTMLElement>(`.${css.sidebarFloatCard}`)!
+    const wrapper = floatingCard.closest<HTMLElement>(`.${sidebar.sidebarFloatCard}`)!
     const east = screen.getAllByRole('separator', { name: en.sidebarQuotaResizeHandle })
       .find(element => element.dataset.resize === 'e')!
     Object.assign(east, { setPointerCapture: vi.fn(), releasePointerCapture: vi.fn() })
@@ -823,10 +824,10 @@ describe("conversation usage", () => {
     await act(async () => { props.usageStore.invalidate() })
     await act(async () => {})
     fireEvent.click(screen.getByRole('button', { name: en.sidebarQuotaCollapse }))
-    expect(sidebarQuota().classList.contains(css.sidebarCompactPill)).toBe(true)
+    expect(sidebarQuota().classList.contains(sidebar.sidebarCompactPill)).toBe(true)
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: en.sidebarQuotaConfigure })) })
     expect(openSettings).toHaveBeenCalledOnce()
-    expect(sidebarQuota().classList.contains(css.sidebarCompactPill)).toBe(false)
+    expect(sidebarQuota().classList.contains(sidebar.sidebarCompactPill)).toBe(false)
     expect(within(sidebarQuota()).getByText(en.settingsNavigationUnavailable)).toBeTruthy()
   })
 
@@ -878,8 +879,8 @@ describe("conversation usage", () => {
     const focus = vi.spyOn(HTMLElement.prototype, 'focus')
     const boundingRect = HTMLElement.prototype.getBoundingClientRect
     vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
-      if (this.classList.contains(css.sidebarPicker)) return rectOf(100, 130, 60, 22)
-      if (this.classList.contains(css.sidebarPickerMenu)) return rectOf(0, 0, 245, 160)
+      if (this.classList.contains(sidebar.sidebarPicker)) return rectOf(100, 130, 60, 22)
+      if (this.classList.contains(sidebar.sidebarPickerMenu)) return rectOf(0, 0, 245, 160)
       return boundingRect.call(this)
     })
     try {
@@ -955,6 +956,18 @@ describe("conversation usage", () => {
     expect(selectAccount).not.toHaveBeenCalled()
   })
 
+  it('marks sidebar bars using the raw percentage or an explicit limit status', async () => {
+    const host = usageSettings({ usageDisplay: 'off', showSidebarQuota: true })
+    const read = vi.fn().mockResolvedValue({
+      rolling: { ...usageWindow, percent: 79.9 },
+      weekly: { ...usageWindow, percent: 80 },
+      monthly: { ...usageWindow, percent: 60, status: 'rate-limited' },
+    })
+    await act(async () => { render(<SidebarQuota settings={host.form} usageStore={testUsageStore(read)} t={t} wide />) })
+    expect(within(sidebarQuota()).getAllByRole('progressbar').map(bar => bar.getAttribute('data-level')))
+      .toEqual(['normal', 'high', 'limited'])
+  })
+
   it('keeps sidebar quota bars passive and leaves the collapsed icon passive when no history reader is available', async () => {
     const host = usageSettings({ usageDisplay: 'off', showSidebarQuota: true, accounts: twoAccounts, apiKeyEnv: 'ACCOUNT_B' })
     const refreshed = { ...updated, monthly: { ...usageWindow, percent: 45 } }
@@ -962,7 +975,7 @@ describe("conversation usage", () => {
     const props = { settings: host.form, usageStore: testUsageStore(read), t }
     let view!: ReturnType<typeof render>
     await act(async () => { view = render(<SidebarQuota {...props} wide />) })
-    expect(sidebarQuota().classList.contains(css.sidebarCard)).toBe(true)
+    expect(sidebarQuota().classList.contains(sidebar.sidebarCard)).toBe(true)
     expect(within(sidebarQuota()).getByText('OpenCode Go')).toBeTruthy()
     expect(within(sidebarQuota()).getByText('Backup')).toBeTruthy()
     expect(within(sidebarQuota()).getAllByRole('progressbar')).toHaveLength(3)
@@ -987,7 +1000,7 @@ describe("conversation usage", () => {
     expect(within(sidebarQuota()).getByRole('progressbar', { name: en.usage_monthly }).getAttribute('value')).toBe('45')
     expect(sidebarQuota().getAttribute('aria-label')).toContain(`${en.usage_monthly} 45%`)
     await act(async () => { view.rerender(<SidebarQuota {...props} wide={false} />) })
-    expect(sidebarQuota().classList.contains(css.sidebarIcon)).toBe(true)
+    expect(sidebarQuota().classList.contains(sidebar.sidebarIcon)).toBe(true)
     expect(sidebarQuota().querySelector('svg')).toBeTruthy()
     expect(sidebarQuota().textContent).toBe('')
     expect(sidebarQuota().getAttribute('title')).toContain(`${en.usage_monthly} 45%`)
@@ -1186,7 +1199,7 @@ describe("conversation usage", () => {
     })
     expect(selectAccount).not.toHaveBeenCalled()
     expect(within(sidebarQuota()).queryByRole('button', { name: en.sidebarReturnToMain })).toBeNull()
-    expect(within(sidebarQuota()).getByText(en.accountSessionMain, { selector: `.${css.sidebarBadgeTag}` })).toBeTruthy()
+    expect(within(sidebarQuota()).getByText(en.accountSessionMain, { selector: `.${sidebar.sidebarBadgeTag}` })).toBeTruthy()
     expect(within(sidebarQuota()).queryByText(en.sidebarFollowingAccount)).toBeNull()
     const callsBefore = readAccountUsage.mock.calls.length
     await act(async () => {

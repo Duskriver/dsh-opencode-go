@@ -1,4 +1,4 @@
-import css from './UsagePill.module.css'
+import css from './SidebarQuota.module.css'
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type {
   CSSProperties,

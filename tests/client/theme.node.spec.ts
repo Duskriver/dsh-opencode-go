@@ -227,12 +227,14 @@ describe('quota bar tracks', () => {
   const tracks: ReadonlyArray<readonly [string, readonly string[]]> = [
     ['settings/Accounts.module.css', ['.accountBar', '.accountUsage progress']],
     ['usage/AnalyticsDialog.module.css', ['.quotaWindow progress', '.rankTrack']],
-    ['usage/UsagePill.module.css', ['.win progress', '.sidebarWindow progress', '.miniProgress']],
+    ['usage/UsagePill.module.css', ['.win progress', '.miniProgress']],
+    ['usage/SidebarQuota.module.css', ['.sidebarWindow progress']],
   ]
   const clearedPseudoBars: ReadonlyArray<readonly [string, readonly string[]]> = [
     ['settings/Accounts.module.css', ['.accountUsage progress::-webkit-progress-bar']],
     ['usage/AnalyticsDialog.module.css', ['.quotaWindow progress::-webkit-progress-bar']],
-    ['usage/UsagePill.module.css', ['.win progress::-webkit-progress-bar', '.sidebarWindow progress::-webkit-progress-bar', '.miniProgress::-webkit-progress-bar']],
+    ['usage/UsagePill.module.css', ['.win progress::-webkit-progress-bar', '.miniProgress::-webkit-progress-bar']],
+    ['usage/SidebarQuota.module.css', ['.sidebarWindow progress::-webkit-progress-bar']],
   ]
 
   function ruleBody(css: string, selector: string): string | null {
