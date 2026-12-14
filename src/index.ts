@@ -33,6 +33,7 @@ declare module '@deepseek-ai/cordis' {
   }
 }
 
+export { GoAccountHealth } from './host/accounts/health.ts'
 export { OpencodeGoAdapter } from './host/llm/adapter.ts'
 
 export type { OpencodeGoAdapterOptions } from './host/llm/adapter.ts'

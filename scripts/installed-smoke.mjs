@@ -54,9 +54,14 @@ try {
   ctx.baseUrl = pathToFileURL(resolve(consumer, 'package.json')).href
   await ctx.plugin(Loader)
   await ctx.loader.create({ name: '@deepseek-ai/dsh-llm' })
+  const { GoAccountHealth } = await import(pathToFileURL(entry).href)
+  const accounts = [{ id: 'smoke', name: 'Smoke', apiKeyEnv: 'OPENCODE_GO_INSTALL_TEST_KEY' }]
+  const health = new GoAccountHealth()
+  health.reconcile({ accounts })
+  assert.equal(health.pool({ accounts }).configuredCount, 0)
   const adapterId = await ctx.loader.create({
     name: 'dsh-opencode-go',
-    config: { accounts: [{ id: 'smoke', name: 'Smoke', apiKeyEnv: 'OPENCODE_GO_INSTALL_TEST_KEY' }], baseURL: `http://127.0.0.1:${server.address().port}`, streamIdleTimeoutMs: 5000 },
+    config: { accounts, baseURL: `http://127.0.0.1:${server.address().port}`, streamIdleTimeoutMs: 5000 },
   })
   await ctx.loader.await()
   const adapterEntry = ctx.loader.resolve(adapterId)
