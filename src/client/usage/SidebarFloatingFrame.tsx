@@ -9,7 +9,8 @@ import type {
   RefObject,
 } from 'react'
 import type { OpencodeGoTheme } from '../../shared/contracts.ts'
-import { themeStyle, useGoThemeTokens } from '../presentation.ts'
+import { themeStyle } from '../theme/tokens.ts'
+import { useGoThemeTokens } from '../theme/host-scheme.ts'
 import { ChevronDown, CollapseIcon, DockIcon, FloatIcon } from './usage-shared.tsx'
 import {
   clampSidebarQuotaPosition,

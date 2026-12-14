@@ -1,6 +1,7 @@
 import css from './Section.module.css'
 import { Button, Tag } from '@deepseek-ai/dsh-client-ui-primitives'
-import { type Translate, formatTokenCount } from '../presentation.ts'
+import type { Translate } from '../i18n/index.ts'
+import { formatTokenCount } from '../format.ts'
 import { useRef, useState } from 'react'
 import type { TextField, EditableField, OpencodeGoSectionState } from './controller.ts'
 import { STAGED_TEXT_FIELDS, type StagedTextField, NUMERIC_FIELD_LIMITS } from './controller.ts'

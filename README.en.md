@@ -220,10 +220,10 @@ The host and browser communicate through DSH Typert RPC using the interfaces in 
 | `src/host/dsh-go/` | Native DSH Go console and usage panels |
 | `src/host/config.ts`, `analytics.ts`, `transport.ts` | Settings, historical usage and network transport |
 | `src/shared/` | RPC contracts, shared types, pricing, quota estimates and model badges |
-| `src/client/index.ts`, `presentation.ts` | Browser registration, localized copy, themes and formatting |
+| `src/client/index.ts`, `i18n/`, `theme/`, `format.ts` | Browser registration, localized copy, themes and formatting |
 | `src/client/pages/` | Console navigation, overview, usage and about pages |
 | `src/client/settings/` | Account, model, appearance and advanced settings shared by the console and settings UI |
-| `src/client/models/`, `usage/` | Model catalog and labels, quota pill, sidebar and dashboard |
+| `src/client/models/`, `usage/` | Model catalog, quota estimates, quota pill, sidebar and dashboard |
 
 The `x-opencode-session` header carries a stable form of the conversation ID for gateway prompt-cache affinity (printable ASCII IDs pass through verbatim; non-printable or reserved-prefix IDs are hashed with `sha256 + base64url`, containing no message content).
 

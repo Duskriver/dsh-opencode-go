@@ -5,7 +5,7 @@ import { isModelEnabled, USAGE_WINDOWS, type AnalyticsReport } from '../../share
 import { quotaLevel, resetCountdown, useUsageRevision, useUsageSnapshot } from '../usage/usage-shared.tsx'
 import { dayText, useAnalyticsReady } from '../usage/AnalyticsDialog.tsx'
 import { cacheHitRateOf, historyMoney, historyNumber, percentOf } from '../../shared/formatters.ts'
-import { formatDateTime } from '../presentation.ts'
+import { formatDateTime } from '../format.ts'
 import { subagentPoolBlocker, subagentPoolCooling, subagentPoolProblem } from '../settings/account-status.ts'
 import type { PageViewProps } from './types.ts'
 

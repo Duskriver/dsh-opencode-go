@@ -3,7 +3,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { Button, Tag } from '@deepseek-ai/dsh-client-ui-primitives'
 import { CLIENT_BUILD_INFO } from '../build-info.ts'
 import { GoRowIcon } from '../GoMark.tsx'
-import { formatDateTime } from '../presentation.ts'
+import { formatDateTime } from '../format.ts'
 import type { PageViewProps } from './types.ts'
 
 const REPO_URL = 'https://github.com/Duskriver/dsh-opencode-go'

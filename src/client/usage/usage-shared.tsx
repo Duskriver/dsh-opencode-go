@@ -13,7 +13,8 @@ import {
 import type { OpencodeGoSettings } from '../settings/controller.ts'
 import type { SharedUsageStore } from './usage-store.ts'
 import type { SharedModelCatalog } from '../models/model-catalog-store.ts'
-import { formatDateTime, type Translate } from '../presentation.ts'
+import { formatDateTime } from '../format.ts'
+import type { Translate } from '../i18n/index.ts'
 import type { SidebarQuotaPlacement } from './sidebar-quota-placement.ts'
 
 export type SidebarCredentialReader = (
@@ -21,6 +22,7 @@ export type SidebarCredentialReader = (
 ) => Promise<Readonly<Record<string, { configured?: boolean } | undefined>>>
 
 export interface QuotaSurfaceSharedProps {
+  hostScheme?: import('../theme/host-scheme.ts').HostScheme
   settings: ConfigForm<OpencodeGoSettings>
   usageStore: SharedUsageStore
   catalog?: SharedModelCatalog

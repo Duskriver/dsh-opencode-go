@@ -10,13 +10,10 @@ import { createSharedModelCatalog } from '../../src/client/models/model-catalog-
 import { UsagePill } from '../../src/client/usage/UsagePill.tsx'
 import { SidebarQuota, SidebarQuotaOverlay } from '../../src/client/usage/SidebarQuota.tsx'
 import { createSidebarQuotaPlacement } from '../../src/client/usage/sidebar-quota-placement.ts'
-import {
-  en,
-  GO_THEME_TOKENS,
-  themeStyle,
-  useGoThemeTokens,
-} from '../../src/client/presentation.ts'
-import { testUsageStore, createAnalyticsReport, createConfigForm, defaultClientSettings } from '../support/client.ts'
+import { en } from '../../src/client/i18n/index.ts'
+import { GO_THEME_TOKENS, themeStyle } from '../../src/client/theme/tokens.ts'
+import { hostSchemeOf, HostSchemeProvider, useGoThemeTokens } from '../../src/client/theme/host-scheme.ts'
+import { testHostTheme, testUsageStore, createAnalyticsReport, createConfigForm, defaultClientSettings } from '../support/client.ts'
 import type { OpencodeGoSettings } from '../../src/client/settings/controller.ts'
 import type { ConfigForm } from '@deepseek-ai/dsh-client-ui-settings/client'
 
@@ -1900,10 +1897,10 @@ describe("conversation usage", () => {
   })
 
   it('uses the Native Host-following palette by default in the pill and its popover', async () => {
-    document.body.removeAttribute('data-ds-dark-theme')
+    const theme = testHostTheme()
     const host = usageSettings({ usageDisplay: 'always' })
     await act(async () => {
-      render(<UsagePill settings={host.form} directory={directory('dsh-opencode-go')}
+      render(<UsagePill hostScheme={hostSchemeOf(theme as never)} settings={host.form} directory={directory('dsh-opencode-go')}
         usageStore={testUsageStore(vi.fn().mockResolvedValue(usage))} t={t} />)
     })
     const root = trigger().parentElement as HTMLElement
@@ -1911,17 +1908,15 @@ describe("conversation usage", () => {
     showDetails()
     expect(within(openPanel()).queryByRole('group', { name: /^(Theme|主题)$/ })).toBeNull()
     expect(openPanel().querySelector('[data-theme]')).toBeNull()
-    await act(async () => {
-      document.body.setAttribute('data-ds-dark-theme', '')
-      await Promise.resolve()
-    })
+    await act(async () => theme.setScheme('dark'))
     expect(root.style.getPropertyValue('--go-bg')).toBe(GO_THEME_TOKENS.native.dark.bg)
     expect(openPanel()).toBeTruthy()
-    document.body.removeAttribute('data-ds-dark-theme')
+    expect(theme.themeListenerCount()).toBe(1)
+    cleanup()
+    expect(theme.themeListenerCount()).toBe(0)
   })
 
   it('uses the saved Classic selection in the pill instead of the Native default', async () => {
-    document.body.removeAttribute('data-ds-dark-theme')
     const host = usageSettings({ usageDisplay: 'always', appearanceTheme: 'classic' })
     await act(async () => {
       render(<UsagePill settings={host.form} directory={directory('dsh-opencode-go')}
@@ -2005,9 +2000,9 @@ describe("conversation usage", () => {
 })
 
 describe('Native and Classic presentation', () => {
-  beforeEach(() => { localStorage.clear(); document.body.removeAttribute('data-ds-dark-theme') })
+  beforeEach(() => { localStorage.clear() })
 
-  afterEach(() => { cleanup(); localStorage.clear(); document.body.removeAttribute('data-ds-dark-theme') })
+  afterEach(() => { cleanup(); localStorage.clear() })
 
   it('exposes two visual themes in two Host schemes and carries every token into the style', () => {
     expect(Object.keys(GO_THEME_TOKENS).sort()).toEqual(['classic', 'native'])
@@ -2028,36 +2023,44 @@ describe('Native and Classic presentation', () => {
     return <span data-testid="probe" data-bg={tokens.bg} data-accent={tokens.accent} data-display-font={tokens.displayFont} />
   }
 
-  it('ignores a legacy skin preference and follows the Host light/dark attribute in both directions', async () => {
+  it('reads the initial theme snapshot independently for each plugin context', async () => {
+    const dark = testHostTheme('dark')
+    const light = testHostTheme()
+    render(<>
+      <HostSchemeProvider source={hostSchemeOf(dark as never)}><Probe /></HostSchemeProvider>
+      <HostSchemeProvider source={hostSchemeOf(light as never)}><Probe /></HostSchemeProvider>
+    </>)
+    const [first, second] = screen.getAllByTestId('probe')
+    expect(first.getAttribute('data-bg')).toBe(GO_THEME_TOKENS.native.dark.bg)
+    expect(second.getAttribute('data-bg')).toBe(GO_THEME_TOKENS.native.light.bg)
+    await act(async () => light.setScheme('dark'))
+    expect(second.getAttribute('data-bg')).toBe(GO_THEME_TOKENS.native.dark.bg)
+    expect(dark.on).toHaveBeenCalledExactlyOnceWith('theme/change', expect.any(Function))
+  })
+
+  it('ignores a legacy skin preference and follows the resolved Host scheme in both directions', async () => {
     localStorage.setItem('dsh-opencode-go.theme', 'warm-sand')
     const write = vi.spyOn(Storage.prototype, 'setItem')
-    render(<Probe />)
+    const theme = testHostTheme()
+    render(<HostSchemeProvider source={hostSchemeOf(theme as never)}><Probe /></HostSchemeProvider>)
     const probe = screen.getByTestId('probe')
     expect(probe.getAttribute('data-bg')).toBe(GO_THEME_TOKENS.native.light.bg)
-    await act(async () => {
-      document.body.setAttribute('data-ds-dark-theme', '')
-      await Promise.resolve()
-    })
+    await act(async () => theme.setScheme('dark'))
     expect(probe.getAttribute('data-bg')).toBe(GO_THEME_TOKENS.native.dark.bg)
     expect(probe.getAttribute('data-accent')).toBe(GO_THEME_TOKENS.native.dark.accent)
-    await act(async () => {
-      document.body.removeAttribute('data-ds-dark-theme')
-      await Promise.resolve()
-    })
+    await act(async () => theme.setScheme('light'))
     expect(probe.getAttribute('data-bg')).toBe(GO_THEME_TOKENS.native.light.bg)
     expect(write).not.toHaveBeenCalled()
     write.mockRestore()
   })
 
   it('selects Classic explicitly without reading or writing a legacy local preference', async () => {
-    render(<Probe theme="classic" />)
+    const theme = testHostTheme()
+    render(<HostSchemeProvider source={hostSchemeOf(theme as never)}><Probe theme="classic" /></HostSchemeProvider>)
     const probe = screen.getByTestId('probe')
     expect(probe.getAttribute('data-bg')).toBe(GO_THEME_TOKENS.classic.light.bg)
     expect(probe.getAttribute('data-display-font')).toContain('Anthropic Serif')
-    await act(async () => {
-      document.body.setAttribute('data-ds-dark-theme', '')
-      await Promise.resolve()
-    })
+    await act(async () => theme.setScheme('dark'))
     expect(probe.getAttribute('data-bg')).toBe(GO_THEME_TOKENS.classic.dark.bg)
     expect(probe.getAttribute('data-accent')).toBe(GO_THEME_TOKENS.classic.dark.accent)
   })

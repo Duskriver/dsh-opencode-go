@@ -12,7 +12,7 @@ import type { RemoteResult } from '@deepseek-ai/dsh-typert-protocol'
 import type { AnalyticsQuery, AnalyticsReport, AnalyticsTotals, GoModel, GoModelCatalog, GoUsage, OpencodeGoSettings } from '../../src/shared/contracts.ts'
 import type { GoAccountView, GoAccountsState, OpencodeGoModels, OpencodeGoSectionState } from '../../src/client/settings/controller.ts'
 import type { PageActions, PageReaders, PageShellProps, PageViewProps } from '../../src/client/pages/types.ts'
-import { en, zh } from '../../src/client/presentation.ts'
+import { en, zh } from '../../src/client/i18n/index.ts'
 
 beforeEach(() => {
   vi.stubGlobal('ResizeObserver', class {
@@ -27,6 +27,25 @@ beforeEach(() => {
   })
 })
 afterEach(() => { cleanup(); localStorage.clear() })
+
+export function testHostTheme(initial: 'dark' | 'light' = 'light') {
+  let active = { id: 'custom-theme', colorScheme: initial }
+  const listeners = new Set<() => void>()
+  const theme = { getTheme: () => ({ preference: 'system', active }) }
+  return {
+    theme,
+    on: vi.fn((event: string, listener: () => void) => {
+      if (event !== 'theme/change') throw new Error('Unexpected Host event ' + event)
+      listeners.add(listener)
+      return () => { listeners.delete(listener) }
+    }),
+    setScheme(colorScheme: 'dark' | 'light') {
+      active = { ...active, colorScheme }
+      for (const listener of listeners) listener()
+    },
+    themeListenerCount: () => listeners.size,
+  }
+}
 
 export function bindSnapshotSelector<T>(source: HostObservable<T>): SnapshotSelectorHook<T> {
   return function useSnapshotSelector<R>(selector: (snapshot: T) => R): R {

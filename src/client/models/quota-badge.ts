@@ -6,7 +6,8 @@ import {
 } from '../../shared/contracts.ts'
 import { nextCatalogMultiplierTransitionMs } from '../../shared/pricing.ts'
 import { estimateModelQuota, formatQuotaMultiplier } from '../../shared/quota-estimate.ts'
-import { formatTokenCount, type Translate } from '../presentation.ts'
+import { formatTokenCount } from '../format.ts'
+import type { Translate } from '../i18n/index.ts'
 
 export { resolveActiveGoPlan } from '../../shared/model-badge.ts'
 

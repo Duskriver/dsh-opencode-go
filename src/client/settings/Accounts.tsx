@@ -4,7 +4,8 @@ import {
   Switch,
   IconChevronDownOutlineRegular as ChevronDown,
 } from '@deepseek-ai/dsh-client-ui-primitives'
-import { type Translate, formatDateTime } from '../presentation.ts'
+import type { Translate } from '../i18n/index.ts'
+import { formatDateTime } from '../format.ts'
 import { Fragment, useEffect, useState } from 'react'
 import type { GoAccountsActions, GoAccountsState, GoAccountView } from './controller.ts'
 import { subagentPoolBlocker, subagentPoolCooling, subagentPoolProblem } from './account-status.ts'

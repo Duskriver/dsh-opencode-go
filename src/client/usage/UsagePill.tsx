@@ -24,7 +24,9 @@ import {
   type UsageWindow,
 } from '../../shared/contracts.ts'
 import { AnalyticsDialog } from './AnalyticsDialog.tsx'
-import { formatDateTime, formatTokenCount, themeStyle, useGoThemeTokens } from '../presentation.ts'
+import { formatDateTime, formatTokenCount } from '../format.ts'
+import { themeStyle } from '../theme/tokens.ts'
+import { HostSchemeProvider, useGoThemeTokens } from '../theme/host-scheme.ts'
 import { estimateModelQuota } from '../../shared/quota-estimate.ts'
 import {
   ChartIcon,
@@ -279,7 +281,7 @@ export function UsagePill({
     callingRef === defaultRef ? resolveGoPlan(config.value?.goPlan) : DEFAULT_GO_PLAN)
 
   if (!visible) return null
-  return <>
+  return <HostSchemeProvider source={props.hostScheme}>
     <ComposerUsagePill
       key={JSON.stringify([callingRef, config.value?.baseURL, config.value?.proxyURL, credentialRevision, accounts.map(a => [a.id, a.apiKeyEnv])])}
       usageStore={usageStore} usageRef={explicitRef}
@@ -305,7 +307,7 @@ export function UsagePill({
       accounts={accounts} activeRef={callingRef}
       contextKey={JSON.stringify([credentialRevision, config.value?.baseURL, config.value?.proxyURL])}
       theme={appearanceTheme} t={props.t} getLocale={props.getLocale} /> : null}
-  </>
+  </HostSchemeProvider>
 }
 
 function AccountQuota({ usageStore, accountRef, current, t }: Pick<QuotaSurfaceSharedProps, 'usageStore' | 't'> & {

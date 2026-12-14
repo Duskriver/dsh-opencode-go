@@ -6,7 +6,8 @@ import {
   Tag,
   IconChevronDownOutlineRegular as ChevronDown,
 } from '@deepseek-ai/dsh-client-ui-primitives'
-import { type en, type Translate, formatDateTime, formatTokenCount, formatTokenPrice } from '../presentation.ts'
+import { type en, type Translate } from '../i18n/index.ts'
+import { formatDateTime, formatTokenCount, formatTokenPrice } from '../format.ts'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type {
   OpencodeGoModelLimit,

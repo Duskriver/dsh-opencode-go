@@ -1,6 +1,8 @@
 import css from './Section.module.css'
 import { Button, Switch } from '@deepseek-ai/dsh-client-ui-primitives'
-import { type Translate, useGoThemeTokens, themeStyle } from '../presentation.ts'
+import type { Translate } from '../i18n/index.ts'
+import { type HostScheme, HostSchemeProvider, useGoThemeTokens } from '../theme/host-scheme.ts'
+import { themeStyle } from '../theme/tokens.ts'
 import { useEffect, useRef, useState } from 'react'
 import type { OpencodeGoSectionFace, OpencodeGoSectionState } from './controller.ts'
 import { STAGED_TEXT_FIELDS } from './controller.ts'
@@ -18,6 +20,7 @@ export type { OpencodeGoSectionState } from './controller.ts'
 
 export interface OpencodeGoSectionInjected extends OpencodeGoSectionFace {
   t: Translate
+  hostScheme?: HostScheme
   getLocale?: () => string
   openPage?: () => void
   probeConnection?: (input: ConnectionProbeInput) => Promise<ProbeEndpointResult>
@@ -72,7 +75,8 @@ export function SettingsContent({ tab, state, actions, locale, surface }: {
 }
 
 export function OpencodeGoSection(props: OpencodeGoSectionProps) {
-  return hasSectionProps(props) ? <Loaded {...props} /> : null
+  if (!hasSectionProps(props)) return null
+  return <HostSchemeProvider source={props.hostScheme}><Loaded {...props} /></HostSchemeProvider>
 }
 
 function Loaded(props: SectionProps) {

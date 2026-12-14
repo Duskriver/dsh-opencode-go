@@ -3,13 +3,13 @@ import { apply, inject as clientInject, PAGE_PANEL_ID, PAGE_SIDEBAR_ORDER } from
 import { pageTabStore, resetPageTab } from '../../src/client/pages/nav.ts'
 import { GoPage } from '../../src/client/pages/Page.tsx'
 import { GoRowIcon } from '../../src/client/GoMark.tsx'
-import { createAnalyticsReport, createConfigForm, defaultClientSettings } from '../support/client.ts'
+import { testHostTheme, createAnalyticsReport, createConfigForm, defaultClientSettings } from '../support/client.ts'
 import { createSnapshotStore } from '@deepseek-ai/dsh-client-store'
 import type { ModelDirectoryState } from '@deepseek-ai/dsh-client-ui-model-selection/client'
 import type { AnalyticsQuery } from '../../src/shared/contracts.ts'
 import type { OpencodeGoSettings } from '../../src/client/settings/controller.ts'
 import type { UsagePillProps } from '../../src/client/usage/UsagePill.tsx'
-import { en } from '../../src/client/presentation.ts'
+import { en } from '../../src/client/i18n/index.ts'
 
 afterEach(() => { resetPageTab() })
 
@@ -78,6 +78,7 @@ function harness(options: { installSidebar?: boolean; sidebarEntry?: boolean; us
   const window = { status: 'ok' as const, percent: 0, resetsAt: '2026-11-13T08:00:00Z' }
   const usage = { rolling: window, weekly: window, monthly: window }
   const ctx: AnyContext = {
+    ...testHostTheme(),
     layout,
     configForms: { get: vi.fn(() => settings.form) },
     inject: (services: string[], install: (ready: unknown) => void) => {
@@ -140,7 +141,7 @@ function sectionFace(host: Harness): { openPage?: (tab?: 'overview' | 'models' |
 
 describe('console page slot contract', () => {
   it('keeps the top-level client inject list unchanged', () => {
-    expect(clientInject).toEqual(['slots', 'locale', 'remote', 'remote.credentials'])
+    expect(clientInject).toEqual(['slots', 'locale', 'remote', 'remote.credentials', 'theme'])
   })
 
   it('registers the sidebar row and the main panel as one pair under the same id', async () => {

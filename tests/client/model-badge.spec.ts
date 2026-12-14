@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { resolveModelMultiplierBadge } from '../../src/client/models/quota-badge.ts'
 import { resolveModelCatalogBadge } from '../../src/shared/model-badge.ts'
-import { en as enCopy, zh as zhCopy } from '../../src/client/presentation.ts'
+import { en as enCopy, zh as zhCopy } from '../../src/client/i18n/index.ts'
 import { translator } from '../support/client.ts'
 import type { GoModel } from '../../src/shared/contracts.ts'
 

@@ -2,7 +2,9 @@ import css from './Section.module.css'
 import usageCss from '../usage/UsagePill.module.css'
 import { UsageTriggerPreview } from '../usage/UsagePill.tsx'
 import { Switch } from '@deepseek-ai/dsh-client-ui-primitives'
-import { type Translate, GO_THEME_TOKENS, useHostScheme, themeStyle } from '../presentation.ts'
+import type { Translate } from '../i18n/index.ts'
+import { GO_THEME_TOKENS, themeStyle } from '../theme/tokens.ts'
+import { useHostScheme } from '../theme/host-scheme.ts'
 import type { TextField, EditableField, OpencodeGoSectionState } from './controller.ts'
 import {
   USAGE_DISPLAY_MODES,

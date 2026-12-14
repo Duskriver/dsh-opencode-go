@@ -15,7 +15,9 @@ import {
   type OpencodeGoTheme,
 } from '../../shared/contracts.ts'
 import { AnalyticsDialog } from './AnalyticsDialog.tsx'
-import { formatDateTime, themeStyle, useGoThemeTokens, type GoThemeTokens } from '../presentation.ts'
+import { formatDateTime } from '../format.ts'
+import { themeStyle, type GoThemeTokens } from '../theme/tokens.ts'
+import { HostSchemeProvider, useGoThemeTokens } from '../theme/host-scheme.ts'
 import {
   fitsFloatingChrome,
   isSidebarQuotaFloating,
@@ -661,16 +663,15 @@ function SidebarQuotaBoard({
   </SidebarFloatingFrame>
 }
 
-export function SidebarQuota({ wide, activeConversation, ...props }: SidebarQuotaProps) {
+export function SidebarQuota({ wide, surface = 'docked', activeConversation, ...props }: SidebarQuotaProps) {
   const active = useSyncExternalStore(activeConversation?.subscribe ?? noSubscription,
     activeConversation?.getSnapshot ?? noConversation, activeConversation?.getSnapshot ?? noConversation)
-  return <SidebarQuotaBoard {...props} sessionId={active?.id} sessionAccount={active?.account}
-    variant={wide ? 'sidebar' : 'sidebar-icon'} surface="docked" />
+  return <HostSchemeProvider source={props.hostScheme}>
+    <SidebarQuotaBoard {...props} sessionId={active?.id} sessionAccount={active?.account}
+      variant={wide ? 'sidebar' : 'sidebar-icon'} surface={surface} />
+  </HostSchemeProvider>
 }
 
-export function SidebarQuotaOverlay({ activeConversation, ...props }: SidebarQuotaOverlayProps) {
-  const active = useSyncExternalStore(activeConversation?.subscribe ?? noSubscription,
-    activeConversation?.getSnapshot ?? noConversation, activeConversation?.getSnapshot ?? noConversation)
-  return <SidebarQuotaBoard {...props} sessionId={active?.id} sessionAccount={active?.account}
-    variant="sidebar" surface="overlay" />
+export function SidebarQuotaOverlay(props: SidebarQuotaOverlayProps) {
+  return <SidebarQuota {...props} wide surface="overlay" />
 }

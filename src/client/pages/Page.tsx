@@ -1,7 +1,9 @@
 import css from './Page.module.css'
 import { Component, useEffect, useRef, type ReactNode } from 'react'
 import { Button } from '@deepseek-ai/dsh-client-ui-primitives'
-import { themeStyle, useGoThemeTokens, type Translate } from '../presentation.ts'
+import { themeStyle } from '../theme/tokens.ts'
+import { HostSchemeProvider, useGoThemeTokens } from '../theme/host-scheme.ts'
+import type { Translate } from '../i18n/index.ts'
 import { GoRowIcon } from '../GoMark.tsx'
 import { setPageTab, usePageTab } from './nav.ts'
 import {
@@ -18,7 +20,7 @@ import { UsagePage } from './UsagePage.tsx'
 
 export function GoPage(props: PageShellProps): ReactNode {
   if (!hasSectionProps(props)) return null
-  return <Loaded seats={props} />
+  return <HostSchemeProvider source={props.hostScheme}><Loaded seats={props} /></HostSchemeProvider>
 }
 
 function Loaded({ seats }: { seats: PageShellProps & SectionProps }): ReactNode {

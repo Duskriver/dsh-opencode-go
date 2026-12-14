@@ -1,15 +1,6 @@
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
-import {
-  CHART_BAR_OPACITY,
-  GO_THEME_FALLBACKS,
-  GO_THEME_TOKENS,
-  NATIVE_THEME_FALLBACKS,
-  QUOTA_TRACK_PERCENT,
-  themeStyle,
-  type GoThemeScheme,
-  type GoThemeTokens,
-} from '../../src/client/presentation.ts'
+import { CHART_BAR_OPACITY, GO_THEME_FALLBACKS, GO_THEME_TOKENS, NATIVE_THEME_FALLBACKS, QUOTA_TRACK_PERCENT, themeStyle, type GoThemeScheme, type GoThemeTokens } from '../../src/client/theme/tokens.ts'
 
 function luminance(hex: string): number {
   const channel = (offset: number): number => {

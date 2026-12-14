@@ -6,7 +6,7 @@ import type {
 } from '../../shared/contracts.ts'
 import type { SharedUsageStore } from '../usage/usage-store.ts'
 import type { OpencodeGoSectionState } from '../settings/controller.ts'
-import type { en } from '../presentation.ts'
+import type { en } from '../i18n/index.ts'
 import type { OpencodeGoSectionInjected } from '../settings/Section.tsx'
 
 export const PAGE_TABS = ['overview', 'usage', 'accounts', 'models', 'appearance', 'advanced', 'about'] as const

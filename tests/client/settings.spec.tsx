@@ -5,7 +5,7 @@ import { act, cleanup, fireEvent, render, screen, within } from '@testing-librar
 import { afterEach, describe, expect, it, vi, beforeEach } from 'vitest'
 import {
   createAnalyticsReport,
-  testUsageStore, sectionController, acceptFormWrites, bindSnapshotSelector, createConfigForm, defaultClientSettings, field, modelsOf as listing,
+  testHostTheme, testUsageStore, sectionController, acceptFormWrites, bindSnapshotSelector, createConfigForm, defaultClientSettings, field, modelsOf as listing,
   openBatchMenu, openFilterSortMenu, sectionActions as actions, sectionStateOf as stateOf, translator,
 } from '../support/client.ts'
 import * as store from '@deepseek-ai/dsh-client-store'
@@ -22,7 +22,7 @@ import {
   type StagedTextField,
   type TextField,
 } from '../../src/client/settings/controller.ts'
-import { en, zh, type OpencodeGoKey } from '../../src/client/presentation.ts'
+import { en, zh, type OpencodeGoKey } from '../../src/client/i18n/index.ts'
 import { DEFAULT_BASE_URL, MAX_THINKING_BUDGET_TOKENS, type AnalyticsQuery } from '../../src/shared/contracts.ts'
 import { readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
@@ -32,6 +32,8 @@ import * as React from 'react'
 import * as jsx from 'react/jsx-runtime'
 import { Context } from '@deepseek-ai/cordis'
 import * as primitives from '@deepseek-ai/dsh-client-ui-primitives'
+import { hostSchemeOf } from '../../src/client/theme/host-scheme.ts'
+import type { ThemeRuntime as HostThemeRuntime, ThemeSettings } from '@deepseek-ai/dsh-client-ui-theme/client'
 import type { LocaleRuntime as HostLocaleRuntime, LocaleSettings } from '@deepseek-ai/dsh-client-locale/client'
 import type { ModelDirectoryState } from '@deepseek-ai/dsh-client-ui-model-selection/client'
 import { UsagePill, type UsagePillProps } from '../../src/client/usage/UsagePill.tsx'
@@ -1413,11 +1415,9 @@ describe("advanced settings reset", () => {
   })
 })
 
-describe("installed Host localization", () => {
+describe("installed Host locale and theme services", () => {
 
   const require = createRequire(import.meta.url)
-
-  const localeBundle = readFileSync(require.resolve('@deepseek-ai/dsh-client-locale/client'), 'utf8')
 
   const namespace = 'settings.opencode-go'
 
@@ -1438,24 +1438,52 @@ describe("installed Host localization", () => {
     vi.useRealTimers()
   })
 
-  function createLocale(languages: string[], preference?: string) {
-    vi.stubGlobal('navigator', { languages, language: languages[0] ?? '' })
+  function loadBundle<Exports>(path: string): Exports {
     const table = new Map<string, unknown>([
       ['react', React], ['react/jsx-runtime', jsx],
       ['@deepseek-ai/dsh-client-store', store],
       ['@deepseek-ai/dsh-client-ui-primitives', primitives],
     ])
-    type Exports = { LocaleRuntime: typeof HostLocaleRuntime }
     let registration: { factory: (require: (id: string) => unknown) => Exports } | undefined
-    runInNewContext(localeBundle, {
+    runInNewContext(readFileSync(require.resolve(path), 'utf8'), {
       document, navigator, console,
       window: { __ModuleLoader__: { load: (entry: typeof registration) => { registration = entry } } },
     })
-    if (!registration) throw new Error('installed locale bundle did not register')
-    const { LocaleRuntime } = registration.factory(id => {
-      if (!table.has(id)) throw new Error(`Unprovided locale dependency: ${id}`)
+    if (!registration) throw new Error('installed client bundle did not register')
+    return registration.factory(id => {
+      if (!table.has(id)) throw new Error(`Unprovided client dependency: ${id}`)
       return table.get(id)
     })
+  }
+
+  it('subscribes to real Cordis theme changes, including a custom theme id, then releases the listener', () => {
+    const { ThemeRuntime } = loadBundle<{ ThemeRuntime: typeof HostThemeRuntime }>('@deepseek-ai/dsh-client-ui-theme/client')
+    const ctx = new Context()
+    cleanups.push(() => ctx.fiber.dispose())
+    const settings = createConfigForm<ThemeSettings>({
+      preference: 'light', fontSize: 14, codeFontSize: 13, terminalFontSize: 12,
+      textFontFamily: '', codeFontFamily: '', terminalFontFamily: '',
+    })
+    acceptFormWrites(settings)
+    const theme = new ThemeRuntime(ctx, settings.form)
+    ctx.provide('theme', theme)
+    const scheme = hostSchemeOf(ctx)
+    const changed = vi.fn(() => scheme.getSnapshot())
+    const unregister = theme.register({ id: 'evening', colorScheme: 'dark', tokens: {} })
+    expect(scheme.getSnapshot()).toBe('light')
+    const stop = scheme.subscribe(changed)
+    theme.setTheme('evening')
+    expect(changed).toHaveLastReturnedWith('dark')
+    stop()
+    theme.setTheme('light')
+    expect(scheme.getSnapshot()).toBe('light')
+    expect(changed).toHaveBeenCalledTimes(1)
+    unregister()
+  })
+
+  function createLocale(languages: string[], preference?: string) {
+    vi.stubGlobal('navigator', { languages, language: languages[0] ?? '' })
+    const { LocaleRuntime } = loadBundle<{ LocaleRuntime: typeof HostLocaleRuntime }>('@deepseek-ai/dsh-client-locale/client')
     const host = createConfigForm<LocaleSettings>()
     host.publish({ status: 'ready', writable: true, value: preference ? { preference } : {}, base: {}, user: {} })
     const ctx = new Context()
@@ -2053,6 +2081,7 @@ describe('client registration and remote lifecycle', () => {
     const configForms = { get: vi.fn(() => settings.form) }
     const serviceRequests: string[][] = []
     const ctx = {
+      ...testHostTheme(),
       configForms,
       inject: (services: string[], install: (ready: unknown) => void) => {
         serviceRequests.push([...services])
@@ -2138,7 +2167,7 @@ describe('client registration and remote lifecycle', () => {
   it('declares only the client services the browser half actually uses', async () => {
     const harness = conversationHarness()
     try {
-      expect(clientInject).toEqual(['slots', 'locale', 'remote', 'remote.credentials'])
+      expect(clientInject).toEqual(['slots', 'locale', 'remote', 'remote.credentials', 'theme'])
       const nested = [...new Set(harness.serviceRequests.map(services => [...services].sort().join(',')))].sort()
       expect(nested).toEqual([
         'configForms,remote.opencodeGoAccounts,remote.opencodeGoModels,remote.opencodeGoUsage',
@@ -2147,7 +2176,7 @@ describe('client registration and remote lifecycle', () => {
         'remote.opencodeGoAnalytics',
       ].sort())
       const declared = new Set<string>([...clientInject, ...harness.serviceRequests.flat()])
-      const sources = ['index.ts', 'remotes.ts', 'usage/ConversationUsage.tsx', 'settings/controller.ts', 'settings/Section.tsx', 'usage/UsagePill.tsx', 'usage/AnalyticsDialog.tsx', 'presentation.ts']
+      const sources = ['index.ts', 'remotes.ts', 'usage/ConversationUsage.tsx', 'settings/controller.ts', 'settings/Section.tsx', 'usage/UsagePill.tsx', 'usage/AnalyticsDialog.tsx', 'theme/host-scheme.ts']
         .map(name => readFileSync(resolve('src/client', name), 'utf8'))
         .map(text => text.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/[^\n]*/g, ''))
         .join('\n')

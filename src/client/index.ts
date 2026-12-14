@@ -5,6 +5,7 @@ import type {} from '@deepseek-ai/dsh-client-ui-conversation/client'
 import type { Context } from '@deepseek-ai/cordis'
 import type { ConfigForm } from '@deepseek-ai/dsh-client-ui-settings/client'
 import { createConversationUsage } from './usage/ConversationUsage.tsx'
+import { hostSchemeOf } from './theme/host-scheme.ts'
 import { createGoRemotes } from './remotes.ts'
 import { PROFILE_ENTRY_ID, goRemote } from '../shared/contracts.ts'
 import type { SessionId } from '@deepseek-ai/dsh-api-remotes/client'
@@ -23,7 +24,7 @@ import {
   OpencodeGoSectionController,
   type OpencodeGoSettings,
 } from './settings/controller.ts'
-import { en, zh, type OpencodeGoKey } from './presentation.ts'
+import { en, zh, type OpencodeGoKey } from './i18n/index.ts'
 import type { UsagePillProps } from './usage/UsagePill.tsx'
 import { SidebarQuota, SidebarQuotaOverlay, type SidebarQuotaProps } from './usage/SidebarQuota.tsx'
 
@@ -41,7 +42,7 @@ export type { OpencodeGoSectionState, OpencodeGoSettings } from './settings/cont
 
 export { OPENCODE_GO_NS } from './settings/controller.ts'
 
-export type { OpencodeGoKey } from './presentation.ts'
+export type { OpencodeGoKey } from './i18n/index.ts'
 
 export { PAGE_PANEL_ID, PAGE_SIDEBAR_ORDER } from './host-slots.ts'
 
@@ -49,7 +50,7 @@ export type { PageTab } from './pages/types.ts'
 
 export { setPageTab } from './pages/nav.ts'
 
-export const inject = ['slots', 'locale', 'remote', 'remote.credentials']
+export const inject = ['slots', 'locale', 'remote', 'remote.credentials', 'theme']
 
 export function apply(ctx: Context): void {
   ctx.effect(() => ctx.locale.register(NS, { zh, en }), 'llm-opencode-go: copy dictionaries')
@@ -81,12 +82,13 @@ function mountWeb(ctx: Context, settings: ConfigForm<OpencodeGoSettings>, mounte
   }
   const t = ctx.locale.bind(NS) as OpencodeGoSectionInjected['t']
   const getLocale = () => ctx.locale.getLocale().active
-  const face = () => ({ ...controller.inject(), t, getLocale, probeConnection })
+  const hostScheme = hostSchemeOf(ctx)
+  const face = () => ({ ...controller.inject(), hostScheme, t, getLocale, probeConnection })
   const page = registerSidebarPage(ctx, () => ({ ...face(), readers, openPage }), () => layout, settings)
   const placement = createSidebarQuotaPlacement()
   const { activeConversation, ConversationUsage } = createConversationUsage(remote.sessions, settings)
   const usageProps: Omit<UsagePillProps, 'directory'> = {
-    ...readers, catalog, settings, getLocale,
+    ...readers, catalog, settings, getLocale, hostScheme,
     openUsagePage: accountRef => openPage('usage', accountRef),
     t: (key, params) => t(key as OpencodeGoKey, params),
   }

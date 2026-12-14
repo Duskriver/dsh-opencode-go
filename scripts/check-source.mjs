@@ -112,7 +112,7 @@ for (const path of files) {
     }
     if (path.startsWith('src/client/') && path.endsWith('.css')) {
       if (line.includes('!important')) problems.push(`${path}:${position}: important CSS declaration is not allowed`)
-      if (line.includes('--dsw-alias-')) problems.push(`${path}:${position}: Host colors belong in presentation.ts; consume internal --go-* tokens`)
+      if (line.includes('--dsw-alias-')) problems.push(`${path}:${position}: Define Host colors in theme/tokens.ts and consume --go-* tokens`)
       if (/:global\(.*(?:\[class\*=|:has\(>)/.test(line)) {
         problems.push(`${path}:${position}: global selector must not target Host hash classes or parent structures`)
       }

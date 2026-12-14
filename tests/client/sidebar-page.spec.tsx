@@ -9,7 +9,8 @@ import { AboutPage } from '../../src/client/pages/AboutPage.tsx'
 import { pageTabStore, resetPageTab, setPageTab } from '../../src/client/pages/nav.ts'
 import { PAGE_TABS, TAB_COPY } from '../../src/client/pages/types.ts'
 import { CLIENT_BUILD_INFO } from '../../src/client/build-info.ts'
-import { en, GO_THEME_TOKENS } from '../../src/client/presentation.ts'
+import { en } from '../../src/client/i18n/index.ts'
+import { GO_THEME_TOKENS } from '../../src/client/theme/tokens.ts'
 import {
   createAnalyticsReport,
   accountsStateOf,
