@@ -137,11 +137,11 @@ describe("model availability and picker visibility", () => {
       expect(within(screen.getByRole('group', { name: en.modelsLabel })).getAllByRole('switch')).toHaveLength(3)
 
       await flip('Beta')
-      expect(host.set).toHaveBeenLastCalledWith('modelVisibility', { beta: false })
+      expect(host.mutate).toHaveBeenLastCalledWith([{ op: 'set', path: ['modelVisibility', 'beta'], value: false }], 0)
       expect(checked('Beta')).toBe(false)
       expect(within(screen.getByRole('region', { name: en.modelDetails })).getByRole('heading').textContent).toBe('Alpha')
       await flip('Old')
-      expect(host.set).toHaveBeenLastCalledWith('modelVisibility', { beta: false, old: true })
+      expect(host.mutate).toHaveBeenLastCalledWith([{ op: 'set', path: ['modelVisibility', 'old'], value: true }], 1)
       expect(checked('Old')).toBe(true)
       expect(snapshot().dirty).toBe(false)
       expect(screen.queryByRole('button', { name: en.save })).toBeNull()
@@ -288,7 +288,7 @@ describe("model availability and picker visibility", () => {
       await openModels()
       await flip('Old')
       expect(snapshot().dirty).toBe(true)
-      host.set.mockRejectedValueOnce(new Error('write refused'))
+      host.mutate.mockRejectedValueOnce(new Error('write refused'))
       await flip('Old')
       expect(checked('Old')).toBe(true)
       expect(screen.getByRole('alert').textContent).toBe(en.pickerFailed)
@@ -315,7 +315,7 @@ describe("model availability and picker visibility", () => {
     it('disables switches while a write is pending and for a read-only profile', async () => {
       const { host } = await mountOpen()
       let finish!: (accepted: boolean) => void
-      host.set.mockImplementationOnce(() => new Promise<boolean>(resolve => { finish = resolve }))
+      host.mutate.mockImplementationOnce(() => new Promise<boolean>(resolve => { finish = resolve }))
       await act(async () => { fireEvent.click(toggle('Alpha')) })
       expect(toggle('Alpha').disabled).toBe(true)
       expect(toggle('Old').disabled).toBe(true)
@@ -411,6 +411,21 @@ describe("model availability and picker visibility", () => {
       expect(screen.getByText('request timed out')).toBeTruthy()
     })
 
+    it('does not offer undo for a rejected batch or lose an undo after a rejected restore', async () => {
+      const { host } = await mountOpen()
+      host.mutate.mockResolvedValueOnce(false)
+      openBatchMenu()
+      await act(async () => { fireEvent.click(screen.getByRole('button', { name: en.modelsDisableAll })) })
+      expect(screen.queryByRole('button', { name: en.modelsBatchUndo })).toBeNull()
+      expect(checked('Alpha')).toBe(true)
+      openBatchMenu()
+      await act(async () => { fireEvent.click(screen.getByRole('button', { name: en.modelsDisableAll })) })
+      host.mutate.mockResolvedValueOnce(false)
+      await act(async () => { fireEvent.click(screen.getByRole('button', { name: en.modelsBatchUndo })) })
+      expect(screen.getByRole('button', { name: en.modelsBatchUndo })).toBeTruthy()
+      expect(checked('Alpha')).toBe(false)
+    })
+
     it('enables and disables all configurable models in the current view (including deprecated) in one write', async () => {
       const missing = { id: 'missing-model', name: 'Missing', configurationMissing: true }
       const { host } = await mountOpen({ catalog: { models: [missing, ...models], stale: false } })
@@ -427,8 +442,8 @@ describe("model availability and picker visibility", () => {
 
       const firstEnable = batchButtons().enableAll
       await act(async () => { fireEvent.click(firstEnable) })
-      expect(host.set).toHaveBeenCalledTimes(1)
-      expect(host.set).toHaveBeenLastCalledWith('modelVisibility', { alpha: true, beta: true, old: true })
+      expect(host.mutate).toHaveBeenCalledTimes(1)
+      expect(host.mutate).toHaveBeenLastCalledWith([{ op: 'set', path: ['modelVisibility', 'old'], value: true }], 0)
       expect(checked('Alpha')).toBe(true)
       expect(checked('Beta')).toBe(true)
       expect(checked('Old')).toBe(true)
@@ -438,8 +453,8 @@ describe("model availability and picker visibility", () => {
 
       const firstDisable = batchButtons().disableAll
       await act(async () => { fireEvent.click(firstDisable) })
-      expect(host.set).toHaveBeenCalledTimes(2)
-      expect(host.set).toHaveBeenLastCalledWith('modelVisibility', { alpha: false, beta: false, old: false })
+      expect(host.mutate).toHaveBeenCalledTimes(2)
+      expect(host.mutate).toHaveBeenLastCalledWith([{ op: 'set', path: ['modelVisibility', 'alpha'], value: false }, { op: 'set', path: ['modelVisibility', 'beta'], value: false }, { op: 'set', path: ['modelVisibility', 'old'], value: false }], 1)
       expect(checked('Alpha')).toBe(false)
       expect(checked('Beta')).toBe(false)
       expect(checked('Old')).toBe(false)
@@ -469,7 +484,7 @@ describe("model availability and picker visibility", () => {
       expect(batchButtons().disableAll.disabled).toBe(true)
       const betaEnable = batchButtons().enableAll
       await act(async () => { fireEvent.click(betaEnable) })
-      expect(host.set).toHaveBeenLastCalledWith('modelVisibility', { alpha: true, beta: true, old: false })
+      expect(host.mutate).toHaveBeenLastCalledWith([{ op: 'set', path: ['modelVisibility', 'beta'], value: true }], 0)
 
       fireEvent.change(screen.getByLabelText(en.limitsFilterLabel), { target: { value: '' } })
       openFilterSortMenu()
@@ -478,7 +493,7 @@ describe("model availability and picker visibility", () => {
       expect(batchButtons().disableAll.disabled).toBe(true)
       const oldEnable = batchButtons().enableAll
       await act(async () => { fireEvent.click(oldEnable) })
-      expect(host.set).toHaveBeenLastCalledWith('modelVisibility', { alpha: true, beta: true, old: true })
+      expect(host.mutate).toHaveBeenLastCalledWith([{ op: 'set', path: ['modelVisibility', 'old'], value: true }], 1)
 
       fireEvent.change(screen.getByLabelText(en.limitsFilterLabel), { target: { value: 'does-not-exist' } })
       expect(batchButtons().enableAll.disabled).toBe(true)
@@ -494,9 +509,9 @@ describe("model availability and picker visibility", () => {
 
       cleanup()
       const next = await mountOpen()
-      const applySet = next.host.set.getMockImplementation()!
+      const applySet = next.host.mutate.getMockImplementation()!
       let finish!: (accepted: boolean) => void
-      next.host.set.mockImplementationOnce((field, value) => new Promise<boolean>(resolve => {
+      next.host.mutate.mockImplementationOnce((field, value) => new Promise<boolean>(resolve => {
         finish = accepted => {
           if (accepted) void applySet(field, value).then(resolve)
           else resolve(false)
@@ -547,7 +562,7 @@ describe("model availability and picker visibility", () => {
       await act(async () => { fireEvent.click(screen.getByRole('button', { name: en.modelsEnableAll })) })
       expect(screen.getByText(t('modelsBatchEnabled', { count: 1 }))).toBeTruthy()
       await act(async () => { fireEvent.click(screen.getByRole('button', { name: en.modelsBatchUndo })) })
-      expect(host.set).toHaveBeenLastCalledWith('modelVisibility', { 'small-fast': true, 'big-pro': true, old: false })
+      expect(host.mutate).toHaveBeenLastCalledWith([{ op: 'set', path: ['modelVisibility', 'old'], value: false }], 1)
 
       fireEvent.click(within(screen.getByRole('group', { name: en.modelsLabel })).getByRole('button', { name: /Small Fast/ }))
       const details = screen.getByRole('region', { name: en.modelDetails })

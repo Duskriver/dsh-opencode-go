@@ -6,7 +6,6 @@ import type { GoAccountManager, GoUsageService } from '../accounts/index.ts'
 import type { GoModelsService } from '../llm/catalog.ts'
 import type { OpencodeGoConfig } from '../config.ts'
 import {
-  ACCOUNT_REF_PREFIX,
   accountPlanOf,
   accountRefOf,
   accountsOf,
@@ -15,6 +14,7 @@ import {
   isGoPlan,
   isModelEnabled,
   modelSettingsKey,
+  PROFILE_ENTRY_ID,
   type GoAccount,
   type GoModel,
   type GoModelCatalog,
@@ -396,12 +396,13 @@ export function installDshGoConsole(ctx: Context, options: DshGoConsoleOptions):
       const { filtered, page, pageCount, pageModels } = modelPage(state)
       state.modelPage = page
       const modelOptions: SelectOption[] = pageModels.map(model => {
+        const enabled = isModelEnabled(model, cfg.modelVisibility)
         const estimate = estimateModelQuota({ model, plan, nowMs: now() })
         const multiplier = estimate?.kind === 'free' ? t.modelFree
           : estimate?.kind === 'go' ? formatQuotaMultiplier(estimate.quotaMultiplier) : ''
         return {
-          label: modelName(model),
-          value: modelSettingsKey(model),
+          label: (enabled ? '✓ ' : '○ ') + modelName(model),
+          value: (enabled ? 'off:' : 'on:') + modelSettingsKey(model),
           description: [
             model.id,
             'Go',
@@ -410,9 +411,6 @@ export function installDshGoConsole(ctx: Context, options: DshGoConsoleOptions):
           ].filter(Boolean).join(' · '),
         }
       })
-      const modelSelected = pageModels
-        .filter(model => isModelEnabled(model, cfg.modelVisibility))
-        .map(model => modelSettingsKey(model))
       const legacyModels: ListRow[] = filtered.slice(0, MODEL_ROWS).map(model => ({
         title: modelName(model),
         subtitle: [model.name?.trim() ? model.id : '', 'Go'].filter(Boolean).join(' · ') || undefined,
@@ -425,7 +423,6 @@ export function installDshGoConsole(ctx: Context, options: DshGoConsoleOptions):
           : t.modelCount(filtered.length)
       return {
         modelOptions,
-        modelSelected,
         modelPageLabel: filtered.length === 0 ? '—' : t.pageLabel(page + 1, pageCount),
         modelQuery: state.modelQuery,
         models: legacyModels,
@@ -796,7 +793,7 @@ export function installDshGoConsole(ctx: Context, options: DshGoConsoleOptions):
       children: [tabBody([
         card([
           { type: 'textField', label: t.searchModels, bind: 'data.modelQuery', onChange: 'model-search', placeholder: t.searchPlaceholder },
-          { type: 'options', id: 'models-toggle', multi: true, options: { $: 'data.modelOptions' }, selected: { $: 'data.modelSelected' } },
+          { type: 'options', id: 'models-toggle', multi: false, options: { $: 'data.modelOptions' }, selected: [] },
           { type: 'text', text: { $: 'data.modelPageLabel' }, tone: 'muted', style: { size: 'caption' } },
           { type: 'actions', items: [
             { label: t.prevPage, action: 'models-prev' },
@@ -868,37 +865,6 @@ export function installDshGoConsole(ctx: Context, options: DshGoConsoleOptions):
     ) => (scope: unknown, caps?: Caps) => {
       const session = isScope(scope) && typeof scope.sessionId === 'string' && scope.sessionId.length > 0
       return canV2(caps) ? v2(caps, session, accountsOf(config()).length) : v1(caps)
-    }
-
-    const writePool = async (ids: readonly string[]): Promise<'applied' | 'rejected' | 'unknown'> => {
-      const cfg = config()
-      const stored = cfg.accounts
-      if (!stored || stored.length === 0) return 'rejected'
-      const selected = new Set(ids)
-      const pool = poolStatus()
-      const duplicate = pool.accounts.some(row => {
-        if (row.duplicateOf === undefined) return false
-        const account = stored.find(entry => entry.apiKeyEnv === row.ref)
-        return account !== undefined && selected.has(account.id)
-      })
-      if (duplicate) return 'rejected'
-      const next = stored.map(account => ({
-        ...account,
-        participateInSubagentPool: selected.has(account.id),
-      }))
-      return options.accountManager.updateProfile({ accounts: next })
-    }
-
-    const poolEligibleIds = (): string[] => {
-      const cfg = config()
-      const pool = poolStatus()
-      const accounts = accountsOf(cfg)
-      return pool.accounts
-        .filter(row => row.state === 'configured' && row.duplicateOf === undefined
-          && !(cfg.excludeDefaultFromSubagentPool === true && row.ref === accountRefOf(cfg)))
-        .map(row => accounts.find(account => account.apiKeyEnv === row.ref))
-        .filter((account): account is NonNullable<typeof account> => account !== undefined)
-        .map(account => account.id)
     }
 
     const removeFocused = (scope: Scope, event: Event, locale: Locale) => {
@@ -975,18 +941,30 @@ export function installDshGoConsole(ctx: Context, options: DshGoConsoleOptions):
       notify(scope)
     }
 
-    const setModelVisibility = async (scope: Scope, event: Event, selection: boolean | ReadonlySet<string>) => {
+    const setModelVisibility = async (scope: Scope, event: Event, selection: boolean | string) => {
       const t = COPY[language(event.locale)]
       const { filtered, pageModels } = modelPage(stateFor(scope))
-      const modelVisibility = { ...config().modelVisibility }
+      const settings = ready.get('settings')
+      const row = settings?.describe().find(row => row.ns === PROFILE_ENTRY_ID)
+      if (!settings || !row) return { toast: t.toggleFailed }
+      const visibility = (row.value as OpencodeGoConfig).modelVisibility
       const bulk = typeof selection === 'boolean'
-      for (const model of bulk ? filtered : pageModels) {
-        const key = modelSettingsKey(model)
-        modelVisibility[key] = bulk ? selection : selection.has(key)
+      // A tap identifies one specific change. Never interpret a stale page as a new set of unchecked rows.
+      const next = bulk ? selection : selection.startsWith('on:')
+      const targets = bulk ? filtered : pageModels.filter(model => {
+        const prefix = isModelEnabled(model, visibility) ? 'off:' : 'on:'
+        return selection === prefix + model.id
+      })
+      if (!targets.length) return { toast: t.toggleFailed }
+      const ops = targets.map(model => ({ op: 'set' as const, path: ['modelVisibility', model.id], value: next }))
+      try {
+        await settings.mutate(row.ns, ops, row.revision)
+        notify()
+        return { toast: bulk ? t.allUpdated : t.toggled }
+      } catch {
+        notify()
+        return { toast: t.toggleFailed }
       }
-      const status = await options.accountManager.updateProfile({ modelVisibility })
-      notify()
-      return { toast: status !== 'applied' ? t.toggleFailed : bulk ? t.allUpdated : t.toggled }
     }
 
     const moveAccount = async (scope: Scope, event: Event, direction: -1 | 1) => {
@@ -1005,9 +983,9 @@ export function installDshGoConsole(ctx: Context, options: DshGoConsoleOptions):
       return { toast }
     }
 
-    const selectPool = async (scope: Scope, event: Event, ids: string[]) => {
+    const selectPool = async (scope: Scope, event: Event, kind: 'select-eligible-subagent-pool' | 'clear-subagent-pool') => {
       const t = COPY[language(event.locale)]
-      const status = await writePool(ids)
+      const status = await options.accountManager.execute({ kind })
       const toast = status === 'applied' ? t.poolChanged : t.poolChangeFailed
       setNotice(scope, 'pool', toast, status === 'applied' ? 'good' : 'bad')
       notify()
@@ -1131,10 +1109,6 @@ export function installDshGoConsole(ctx: Context, options: DshGoConsoleOptions):
           const pool = poolStatus()
           let message = ''
           if (pool.configuredCount < 2) message = t.poolStatusNeedsAccounts
-          else if (pool.eligibleRefs.length === 0) {
-            const ids = poolEligibleIds()
-            if (ids.length === 0 || await writePool(ids) !== 'applied') message = t.poolStatusNeedsSelection
-          }
           if (message) {
             setNotice(scope, 'pool', message, 'warn')
             notify()
@@ -1173,11 +1147,12 @@ export function installDshGoConsole(ctx: Context, options: DshGoConsoleOptions):
       'set-pool-participation': async (scope, event) => {
         const t = COPY[language(event.locale)]
         const ids = eventStrings(event)
-        const status = await writePool(ids)
+        if (!ids || ids.some(id => !accountForId(id))) return patchNotice(scope, 'pool', t.poolChangeFailed, 'bad')
+        const status = await options.accountManager.execute({ kind: 'set-subagent-pool', ids })
         return publishNotice(scope, 'pool', status === 'applied' ? t.poolChanged : t.poolChangeFailed, status === 'applied' ? 'good' : 'bad')
       },
-      'pool-select-all': (scope, event) => selectPool(scope, event, poolEligibleIds()),
-      'pool-clear': (scope, event) => selectPool(scope, event, []),
+      'pool-select-all': (scope, event) => selectPool(scope, event, 'select-eligible-subagent-pool'),
+      'pool-clear': (scope, event) => selectPool(scope, event, 'clear-subagent-pool'),
       'model-search': (scope, event) => {
         const state = stateFor(scope)
         state.modelQuery = eventString(event, 'value')
@@ -1188,9 +1163,10 @@ export function installDshGoConsole(ctx: Context, options: DshGoConsoleOptions):
       'models-prev': scope => turnModelPage(scope, -1),
       'models-next': scope => turnModelPage(scope, 1),
       'models-toggle': (scope, event) => {
-        const payload = event.value as { values?: unknown } | undefined
-        const values = Array.isArray(payload?.values) ? payload.values : []
-        return setModelVisibility(scope, event, new Set(values.filter(value => typeof value === 'string')))
+        const ids = eventStrings(event)
+        const selection = ids ? (ids.length === 1 ? ids[0] : '') : eventString(event, 'value')
+        if (!selection) return undefined
+        return setModelVisibility(scope, event, selection)
       },
       'models-all-on': (scope, event) => setModelVisibility(scope, event, true),
       'models-all-off': (scope, event) => setModelVisibility(scope, event, false),
@@ -1273,15 +1249,8 @@ export function installDshGoConsole(ctx: Context, options: DshGoConsoleOptions):
               }
             }
             const id = randomUUID().replaceAll('-', '')
-            const status = await options.accountManager.execute({ kind: 'add', id, name: name.trim(), key: key.trim(), plan })
+            const status = await options.accountManager.execute({ kind: 'add', id, name: name.trim(), key: key.trim(), plan, participate })
             if (status === 'applied') {
-              if (participate) {
-                await options.accountManager.execute({
-                  kind: 'set-subagent-pool-participation',
-                  ref: ACCOUNT_REF_PREFIX + id.toUpperCase(),
-                  value: true,
-                }).catch(() => 'unknown')
-              }
               state.form.add = { name: '', key: '', plan: DEFAULT_GO_PLAN, participate: false }
               const message = before === 0 ? t.addedRefresh : before === 1 ? t.addedRefreshMulti : t.addedSelect
               setNotice(scope, 'accounts', message, 'good')

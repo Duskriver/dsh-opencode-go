@@ -253,6 +253,7 @@ export interface GoAccountsActions {
   setAutoSwitch: (next: boolean) => Promise<boolean>
   setAutoAssignSubagents?: (next: boolean) => Promise<boolean>
   setExcludeDefaultFromSubagentPool?: (next: boolean) => Promise<boolean>
+  selectEligibleSubagentPool?: () => Promise<boolean>
   setSubagentPoolParticipation?: (ref: string, next: boolean) => Promise<boolean>
   replaceAccountKey: (ref: string, key: string) => Promise<boolean>
   moveAccount: (ref: string, toIndex: number) => Promise<boolean>
@@ -301,7 +302,7 @@ export interface OpencodeGoSectionFace extends FormActions, GoAccountsActions {
   loadModels(): void
   setEnabled(next: boolean): void
   setSidebarEntry(next: boolean): void
-  setModelEnabled(id: string | readonly string[], next: boolean): void
+  setModelEnabled(id: string | readonly string[], next: boolean): Promise<boolean>
 }
 
 export class OpencodeGoSectionController {
@@ -646,36 +647,41 @@ export class OpencodeGoSectionController {
 
   async setEnabled(next: boolean): Promise<void> { await this.writePickerSetting('enabled', next) }
   async setSidebarEntry(next: boolean): Promise<void> { await this.writePickerSetting('sidebarEntry', next) }
-  async setModelEnabled(id: string | readonly string[], next: boolean): Promise<void> {
+  async setModelEnabled(id: string | readonly string[], next: boolean): Promise<boolean> {
     const ids = typeof id === 'string' ? [id] : id
     const missing = new Set(
       this.models.status === 'ready'
         ? this.models.entries.filter(model => model.configurationMissing).map(modelSettingsKey)
         : [],
     )
-    const validIds = ids.filter(key => key.length > 0 && !missing.has(key))
-    if (validIds.length === 0) return
-    const updates: Record<string, boolean> = { ...this.scope.getSnapshot().value?.modelVisibility }
-    for (const key of validIds) updates[key] = next
-    await this.writePickerSetting('modelVisibility', updates)
+    const validIds = [...new Set(ids.filter(key => key.length > 0 && !missing.has(key)))]
+    if (validIds.length === 0) return false
+    return this.writePickerSetting('modelVisibility', next, validIds)
   }
 
-  private async writePickerSetting(field: 'enabled' | 'sidebarEntry' | 'modelVisibility', value: boolean | Record<string, boolean>): Promise<void> {
-    if (this.blocked() || this.accountBusy || !this.scope.getSnapshot().writable) return
+  private async writePickerSetting(
+    field: 'enabled' | 'sidebarEntry' | 'modelVisibility', value: boolean, ids: readonly string[] = [],
+  ): Promise<boolean> {
+    const { writable, revision } = this.scope.getSnapshot()
+    if (this.blocked() || this.accountBusy || !writable) return false
     this.pickerSaving = true
     if (field === 'enabled') this.enabledFailed = false
     else if (field === 'sidebarEntry') this.sidebarEntryFailed = false
     else this.pickerFailed = false
     this.publish()
     try {
-      const accepted = await this.scope.set(field, value)
+      const accepted = field === 'modelVisibility'
+        ? revision !== undefined && await this.scope.mutate(ids.map(id => ({ op: 'set', path: ['modelVisibility', id], value })), revision)
+        : await this.scope.set(field, value)
       if (field === 'enabled') this.enabledFailed = !accepted
       else if (field === 'sidebarEntry') this.sidebarEntryFailed = !accepted
       else this.pickerFailed = !accepted
+      return accepted
     } catch {
       if (field === 'enabled') this.enabledFailed = true
       else if (field === 'sidebarEntry') this.sidebarEntryFailed = true
       else this.pickerFailed = true
+      return false
     } finally { this.pickerSaving = false; this.publish() }
   }
 
@@ -685,7 +691,7 @@ export class OpencodeGoSectionController {
       loadModels: () => this.loadModels(),
       setEnabled: next => { void this.setEnabled(next) },
       setSidebarEntry: next => { void this.setSidebarEntry(next) },
-      setModelEnabled: (id, next) => { void this.setModelEnabled(id, next) },
+      setModelEnabled: (id, next) => this.setModelEnabled(id, next),
       edit: (field, text) => this.edit(field, text),
       editModelLimits: value => this.editModelLimits(value),
       resetField: field => this.resetField(field), save: () => { void this.save() },
@@ -926,21 +932,8 @@ export class OpencodeGoSectionController {
       }),
       selectAccount: ref => this.runAccountAction(() => command({ kind: 'select', ref })),
       setAutoSwitch: value => this.runAccountAction(() => command({ kind: 'auto-switch', value })),
-      setAutoAssignSubagents: value => this.runAccountAction(async () => {
-        if (value && this.poolStatus && this.poolStatus.configuredCount >= 2 && this.poolStatus.eligibleRefs.length === 0) {
-          const config = this.scope.getSnapshot().value ?? {}
-          const accounts = accountsOf(config)
-          const excluded = config.excludeDefaultFromSubagentPool ? accountRefOf(config) : undefined
-          const autoJoinRefs = this.poolStatus.accounts
-            .filter(row => row.state === 'configured' && row.duplicateOf === undefined && row.ref !== excluded)
-            .map(row => row.ref)
-            .filter(ref => !accounts.find(account => account.apiKeyEnv === ref)?.participateInSubagentPool)
-          for (const ref of autoJoinRefs) {
-            if (!(await command({ kind: 'set-subagent-pool-participation', ref, value: true }))) return false
-          }
-        }
-        return command({ kind: 'set-auto-assign-subagents', value })
-      }),
+      setAutoAssignSubagents: value => this.runAccountAction(() => command({ kind: 'set-auto-assign-subagents', value })),
+      selectEligibleSubagentPool: () => this.runAccountAction(() => command({ kind: 'select-eligible-subagent-pool' })),
       setExcludeDefaultFromSubagentPool: value => this.runAccountAction(() => command({ kind: 'set-exclude-default-from-subagent-pool', value })),
       setSubagentPoolParticipation: (ref, value) => this.runAccountAction(() => command({ kind: 'set-subagent-pool-participation', ref, value })),
       replaceAccountKey: (ref, key) => this.runAccountAction(async () => {

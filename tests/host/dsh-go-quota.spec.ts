@@ -52,7 +52,7 @@ async function fixture(overrides: Partial<OpencodeGoConfig> = {}, clock: () => n
   const readModels = vi.fn<() => Promise<GoModelCatalog>>().mockResolvedValue(catalog)
   const execute = vi.fn<(command: Record<string, unknown>) => Promise<string>>().mockResolvedValue('applied')
   const selectSession = vi.fn<(sessionId: string, ref: string) => unknown>().mockImplementation((_sessionId, ref) => ({ ref }))
-  const updateProfile = vi.fn<(patch: Record<string, unknown>) => Promise<string>>().mockResolvedValue('applied')
+  const mutate = vi.fn(async () => {})
   const sessionAccount = vi.fn<(sessionId: string) => { ref: string }>().mockReturnValue({ ref: REF_B })
   const subagentPool = vi.fn().mockReturnValue({
     accounts: [
@@ -62,12 +62,13 @@ async function fixture(overrides: Partial<OpencodeGoConfig> = {}, clock: () => n
     eligibleRefs: [REF_A, REF_B], configuredCount: 2, ready: true,
   })
   const current = { ...baseConfig(), ...overrides }
+  context.provide('settings', { describe: () => [{ ns: 'opencode-go', revision: 7, value: current }], mutate } as never)
   context.provide('dshGo', { panel, strip })
   context.provide('opencodeGoUsage', { readAccount })
   context.provide('opencodeGoModels', { read: readModels })
   installDshGoConsole(context, {
     current: () => current,
-    accountManager: { execute, selectSession, updateProfile, sessionAccount, subagentPool } as never,
+    accountManager: { execute, selectSession, sessionAccount, subagentPool } as never,
     now: clock,
   })
   await vi.waitFor(() => expect(panels.has('go-console')).toBe(true))
@@ -78,7 +79,7 @@ async function fixture(overrides: Partial<OpencodeGoConfig> = {}, clock: () => n
     consolePanel: panels.get('go-console'),
     accountsPanel: panels.get('go-accounts'),
     strip: strip.mock.calls[0][1],
-    readAccount, readModels, execute, selectSession, updateProfile, sessionAccount, subagentPool,
+    readAccount, readModels, execute, selectSession, mutate, sessionAccount, subagentPool,
   }
 }
 
@@ -194,8 +195,7 @@ describe('DSH Go native console', () => {
     expect(data.previewPlanLabel).toBe('Go ($10)')
     expect(data.pool.selected).toEqual([ID_A])
     expect(data.pool.status).toBe('已开启 · 2 个账号参与轮换')
-    expect(data.modelOptions.map((option: any) => option.value)).toContain('go-a')
-    expect(data.modelSelected).toContain('go-a')
+    expect(data.modelOptions.map((option: any) => option.value)).toContain('off:go-a')
     expect(JSON.stringify(data)).not.toMatch(/DSH_OPENCODE_GO_ACCOUNT|source-1|API Key/)
     expect(data.form.add).toEqual({ name: '', key: '', plan: 'go', participate: false })
     close()
@@ -215,7 +215,7 @@ describe('DSH Go native console', () => {
   })
 
   it('switches accounts by stable id and returns inline notices instead of toasts', async () => {
-    const { consolePanel, execute, selectSession, updateProfile } = await fixture()
+    const { consolePanel, execute, selectSession, mutate } = await fixture()
     const { emit, close } = await consoleData(consolePanel, { sessionId: 's1' })
 
     const switched = await consolePanel.actions['switch-account']({ sessionId: 's1' }, { value: { value: ID_A }, locale: 'zh-CN' })
@@ -229,15 +229,13 @@ describe('DSH Go native console', () => {
     expect(auto).toMatchObject({ patch: { accountsNoticeColor: 'green' } })
     expect(execute).toHaveBeenCalledWith({ kind: 'auto-switch', value: true })
 
-    await consolePanel.actions['models-toggle']({}, { value: { values: ['go-a'] }, locale: 'zh-CN' })
-    expect(updateProfile).toHaveBeenCalledWith({
-      modelVisibility: expect.objectContaining({ 'go-a': true, 'claude-sonnet-4-5': false }),
-    })
+    await consolePanel.actions['models-toggle']({}, { value: { values: ['off:go-a'] }, locale: 'zh-CN' })
+    expect(mutate).toHaveBeenCalledWith('opencode-go', [{ op: 'set', path: ['modelVisibility', 'go-a'], value: false }], 7)
     close()
   })
 
   it('limits model selection to the current page and bulk changes to the filtered list', async () => {
-    const { consolePanel, readModels, updateProfile } = await fixture()
+    const { consolePanel, readModels, mutate } = await fixture()
     const models = Array.from({ length: 10 }, (_, i) => ({ id: 'item-' + i }))
     readModels.mockResolvedValue({ stale: false, models })
     const { emit, close } = await consoleData(consolePanel)
@@ -246,21 +244,23 @@ describe('DSH Go native console', () => {
     await vi.waitFor(() => expect(page()).toHaveLength(8))
     actions['models-next']({}, {})
     actions['models-next']({}, {})
-    expect(page()).toEqual(['item-8', 'item-9'])
-    await actions['models-toggle']({}, { value: { values: ['item-9'] } })
-    expect(updateProfile).toHaveBeenLastCalledWith({
-      modelVisibility: { 'gpt-5-codex': false, 'item-8': false, 'item-9': true },
-    })
+    expect(page()).toEqual(['off:item-8', 'off:item-9'])
+    for (const values of [undefined, [], [null], ['off:item-1'], ['off:item-1', 'off:item-8'], ['on:item-8']]) {
+      await actions['models-toggle']({}, { value: { values } })
+    }
+    expect(mutate).not.toHaveBeenCalled()
+    await actions['models-toggle']({}, { value: { value: 'off:item-9' } })
+    expect(mutate).toHaveBeenLastCalledWith('opencode-go', [{ op: 'set', path: ['modelVisibility', 'item-9'], value: false }], 7)
     await actions['models-all-on']({}, {})
-    expect(updateProfile).toHaveBeenLastCalledWith({
-      modelVisibility: { 'gpt-5-codex': false, ...Object.fromEntries(models.map(({ id }) => [id, true])) },
-    })
+    expect(mutate).toHaveBeenLastCalledWith('opencode-go', models.map(({ id }) => ({
+      op: 'set', path: ['modelVisibility', id], value: true,
+    })), 7)
     actions['models-prev']({}, {})
     actions['models-prev']({}, {})
-    expect(page()).toEqual(models.slice(0, 8).map(({ id }) => id))
+    expect(page()).toEqual(models.slice(0, 8).map(({ id }) => 'off:' + id))
     actions['model-search']({}, { value: { value: 'item-1' } })
     await actions['models-all-off']({}, {})
-    expect(updateProfile).toHaveBeenLastCalledWith({ modelVisibility: { 'gpt-5-codex': false, 'item-1': false } })
+    expect(mutate).toHaveBeenLastCalledWith('opencode-go', [{ op: 'set', path: ['modelVisibility', 'item-1'], value: false }], 7)
     close()
   })
 
@@ -317,19 +317,30 @@ describe('DSH Go native console', () => {
     }) as { result: () => Promise<unknown> }
     const result = await pending.result()
     expect(execute).toHaveBeenCalledWith(expect.objectContaining({ kind: 'add', name: 'new', key: 'secret-key' }))
-    const add = execute.mock.calls.find(call => call[0].kind === 'add')?.[0] as any
-    expect(execute).toHaveBeenCalledWith(expect.objectContaining({
-      kind: 'set-subagent-pool-participation',
-      ref: 'DSH_OPENCODE_GO_ACCOUNT_' + String(add.id).toUpperCase(),
-      value: true,
-    }))
+    expect(execute).toHaveBeenCalledOnce()
+    expect(execute).toHaveBeenCalledWith(expect.objectContaining({ kind: 'add', participate: true }))
     expect(JSON.stringify(result)).toContain('"key":""')
     expect(emit.mock.lastCall?.[0].form.add).toEqual({ name: '', key: '', plan: 'go', participate: false })
     close()
   })
 
+  it('ignores malformed pool events but accepts intentional empty selections and bulk actions', async () => {
+    const { consolePanel, execute } = await fixture()
+    const set = consolePanel.actions['set-pool-participation']
+    for (const value of [null, 'x', {}, { value: 'x' }, { values: [ID_A, null] }, { value: [ID_A, ID_A] }, { value: ['unknown'] }]) {
+      await set({}, { value })
+    }
+    expect(execute).not.toHaveBeenCalled()
+    await set({}, { value: { values: [] } })
+    await consolePanel.actions['pool-select-all']({}, {})
+    await consolePanel.actions['pool-clear']({}, {})
+    expect(execute.mock.calls.map(([command]) => command)).toEqual([
+      { kind: 'set-subagent-pool', ids: [] }, { kind: 'select-eligible-subagent-pool' }, { kind: 'clear-subagent-pool' },
+    ])
+  })
+
   it('defers account removal and keeps the pool write atomic', async () => {
-    const { consolePanel, execute, updateProfile } = await fixture()
+    const { consolePanel, execute, mutate } = await fixture()
     const { close } = await consoleData(consolePanel)
     consolePanel.actions['focus-account']({}, { value: { id: ID_B }, locale: 'zh-CN' })
     const pending = consolePanel.actions['remove-account']({}, { value: { confirmed: true }, locale: 'zh-CN' }) as { result: () => Promise<unknown> }
@@ -337,12 +348,8 @@ describe('DSH Go native console', () => {
     expect(execute).toHaveBeenCalledWith({ kind: 'remove', ref: REF_B })
 
     await consolePanel.actions['set-pool-participation']({}, { value: { value: [ID_B] }, locale: 'zh-CN' })
-    expect(updateProfile).toHaveBeenLastCalledWith({
-      accounts: [
-        expect.objectContaining({ id: ID_A, participateInSubagentPool: false }),
-        expect.objectContaining({ id: ID_B, participateInSubagentPool: true }),
-      ],
-    })
+    expect(execute).toHaveBeenLastCalledWith({ kind: 'set-subagent-pool', ids: [ID_B] })
+    expect(mutate).not.toHaveBeenCalled()
     close()
   })
 
@@ -568,19 +575,15 @@ describe('DSH Go native console', () => {
   })
 
   it('turns the pool on and selects every eligible account in one step', async () => {
-    const { consolePanel, execute, updateProfile, subagentPool } = await fixture({ autoAssignSubagents: false })
+    const { consolePanel, execute, mutate, subagentPool } = await fixture({ autoAssignSubagents: false })
     subagentPool.mockReturnValue({
       accounts: [{ ref: REF_A, state: 'configured' }, { ref: REF_B, state: 'configured' }],
       eligibleRefs: [], configuredCount: 2, ready: false,
     })
     const { close } = await consoleData(consolePanel)
     const result = await consolePanel.actions['set-auto-assign']({}, { value: { value: true }, locale: 'zh-CN' })
-    expect(updateProfile).toHaveBeenCalledWith({
-      accounts: [
-        expect.objectContaining({ id: ID_A, participateInSubagentPool: true }),
-        expect.objectContaining({ id: ID_B, participateInSubagentPool: true }),
-      ],
-    })
+    expect(execute).toHaveBeenCalledOnce()
+    expect(mutate).not.toHaveBeenCalled()
     expect(execute).toHaveBeenCalledWith({ kind: 'set-auto-assign-subagents', value: true })
     expect(result).toMatchObject({ patch: { poolNotice: '分配池已更新' } })
     close()

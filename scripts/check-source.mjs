@@ -50,6 +50,20 @@ function inspectModule(path, text) {
         problem(node, `host dependency in browser code: ${name}`)
       }
     }
+    if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression)) {
+      const method = node.expression.name.text
+      const first = node.arguments[0]
+      if (method === 'updateProfile') problem(node, 'Use an account command or a versioned settings path edit')
+      if (method === 'set' && first && ts.isStringLiteralLike(first) && ['accounts', 'modelVisibility'].includes(first.text)) {
+        problem(node, 'Use an account command or a nested modelVisibility path')
+      }
+    }
+    if (ts.isPropertyAssignment(node) && node.name.getText(source) === 'path' && ts.isArrayLiteralExpression(node.initializer)) {
+      const keys = node.initializer.elements
+      if (keys.length === 1 && ts.isStringLiteralLike(keys[0]) && keys[0].text === 'modelVisibility') {
+        problem(node, 'Write visibility by model ID')
+      }
+    }
     if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name)) {
       const name = node.name.text
       if (name === 'CLIENT_BUILD_INFO') buildInfo = objectOf(node.initializer)

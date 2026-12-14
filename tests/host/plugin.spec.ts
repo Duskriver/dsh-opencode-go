@@ -1323,6 +1323,17 @@ describe('profile forms and live configuration', () => {
     return { ctx, entry, fiber, view, secrets }
   }
 
+  it('atomically updates individual model paths and rejects a stale revision in SettingsForms', async () => {
+    const { ctx, view } = await profile('https://gateway.invalid/v1', { modelVisibility: { untouched: true } })
+    const { revision } = view()
+    const ops = ['provider/model', 'model.with.dots'].map(id => ({ op: 'set' as const, path: ['modelVisibility', id], value: false }))
+    await ctx.settings.mutate('opencode-go', ops, revision)
+    expect(view().value).toMatchObject({ modelVisibility: { untouched: true, 'provider/model': false, 'model.with.dots': false } })
+    await expect(ctx.settings.mutate('opencode-go', [{ op: 'set', path: ['modelVisibility', 'untouched'], value: false }], revision))
+      .rejects.toMatchObject({ code: 'SETTINGS_CONFLICT' })
+    expect(view().value).toMatchObject({ modelVisibility: { untouched: true } })
+  })
+
   it('exposes one custom form and changes activation, model visibility and capacities without remounting', async () => {
     const gateway = await mockGateway({ status: 200, body: listingBody(['deepseek-v4.1-flash']) })
     const { ctx, entry, fiber, view } = await profile(gateway.url)

@@ -124,7 +124,6 @@ export interface ConsoleData {
   autoSwitch: boolean
   pool: PoolView
   modelOptions: SelectOption[]
-  modelSelected: string[]
   modelPageLabel: string
   models: ListRow[]
   modelQuery: string
@@ -612,15 +611,14 @@ export function eventBoolean(event: Event): boolean | undefined {
   return typeof record.value === 'boolean' ? record.value : undefined
 }
 
-export function eventStrings(event: Event): string[] {
-  const value = event.value
-  if (!value || typeof value !== 'object') return []
-  const record = value as Record<string, unknown>
-  const raw = Array.isArray(record.values) ? record.values
-    : Array.isArray(record.value) ? record.value
-      : typeof record.value === 'string' ? [record.value]
-        : []
-  return raw.filter((entry): entry is string => typeof entry === 'string')
+export function eventStrings(event: Event): string[] | undefined {
+  const payload = event.value
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return
+  const record = payload as Record<string, unknown>
+  const raw = Object.hasOwn(record, 'values') ? record.values : record.value
+  if (!Array.isArray(raw) || new Set(raw).size !== raw.length
+    || !Array.from(raw).every(id => typeof id === 'string' && id.length > 0)) return
+  return raw
 }
 
 export function formValue(values: unknown, path: string): unknown {

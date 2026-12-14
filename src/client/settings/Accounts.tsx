@@ -5,7 +5,7 @@ import {
   IconChevronDownOutlineRegular as ChevronDown,
 } from '@deepseek-ai/dsh-client-ui-primitives'
 import { type Translate, formatDateTime } from '../presentation.ts'
-import { Fragment, useEffect, useMemo, useState } from 'react'
+import { Fragment, useEffect, useState } from 'react'
 import type { GoAccountsActions, GoAccountsState, GoAccountView } from './controller.ts'
 import { subagentPoolBlocker, subagentPoolCooling, subagentPoolProblem } from './controller.ts'
 import {
@@ -91,28 +91,11 @@ export function AccountsCard({ state, actions, writable, t, locale, fallbackPlan
   const [showKey, setShowKey] = useState(false)
   const [addPlan, setAddPlan] = useState<GoPlan>(DEFAULT_GO_PLAN)
   const disabled = state.busy || state.blocked || !writable
-  const { setAutoAssignSubagents, setExcludeDefaultFromSubagentPool, setSubagentPoolParticipation } = actions
+  const { setAutoAssignSubagents, setExcludeDefaultFromSubagentPool, setSubagentPoolParticipation, selectEligibleSubagentPool } = actions
   const poolBlocker = subagentPoolBlocker(state, writable)
   const poolProblem = subagentPoolProblem(state, writable)
   const poolPaused = state.autoAssignSubagents && state.subagentPool?.ready === false
   const poolCooling = subagentPoolCooling(state)
-  const selectablePoolRefs = useMemo(() => {
-    const pool = state.subagentPool
-    if (!pool) return [] as string[]
-    return pool.accounts
-      .filter(row => row.state === 'configured' && row.duplicateOf === undefined
-        && (!state.excludeDefaultFromSubagentPool || row.ref !== state.activeRef))
-      .map(row => row.ref)
-  }, [state.subagentPool, state.excludeDefaultFromSubagentPool, state.activeRef])
-  const selectAllEligible = async (): Promise<void> => {
-    if (!setSubagentPoolParticipation) return
-    const currentByRef = new Map(state.entries.map(entry => [entry.apiKeyEnv, entry]))
-    for (const ref of selectablePoolRefs) {
-      if (currentByRef.get(ref)?.participateInSubagentPool === true) continue
-      const accepted = await setSubagentPoolParticipation(ref, true)
-      if (!accepted) break
-    }
-  }
   const total = state.entries.length
   const ready = state.entries.filter(entry => entry.configured === true).length
   const unreadable = state.entries.filter(entry => entry.failed === true).length
@@ -513,9 +496,9 @@ export function AccountsCard({ state, actions, writable, t, locale, fallbackPlan
                 role="region" aria-label={t('subagentPoolPanelTitle')} data-account-pool-panel="">
                 <div className={css.accountPoolHeader}>
                   <span className={css.accountPoolLabel}>{t('subagentPoolQuickLabel')}</span>
-                  {poolBlocker === undefined && state.subagentPool && state.subagentPool.eligibleRefs.length === 0 && selectablePoolRefs.length > 0 && setSubagentPoolParticipation
+                  {poolBlocker === undefined && state.subagentPool && state.subagentPool.eligibleRefs.length === 0 && selectEligibleSubagentPool
                     ? <button type="button" className={css.accountPoolSelectAll} disabled={disabled}
-                        onClick={() => { void selectAllEligible() }}>
+                        onClick={() => { void selectEligibleSubagentPool() }}>
                         {t('subagentPoolSelectAll')}
                       </button>
                     : state.subagentPool ? <span className={css.accountPoolCount} data-account-pool-count="">

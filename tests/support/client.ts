@@ -65,7 +65,11 @@ export function acceptFormWrites<T>(host: ReturnType<typeof createConfigForm<T>>
     const user = { ...snapshot.user as object } as Record<string, unknown>
     for (const op of ops) {
       const field = op.path[0]!
-      if (op.path.length !== 1) throw new Error('This form fixture supports top-level field batches')
+      if (op.path.length === 2 && op.op === 'set') {
+        for (const doc of [value, user]) doc[field] = { ...doc[field] as object, [op.path[1]!]: structuredClone(op.value) }
+        continue
+      }
+      if (op.path.length !== 1) throw new Error('Unsupported fixture path')
       if (op.op === 'set') { value[field] = structuredClone(op.value); user[field] = structuredClone(op.value) }
       else { delete user[field]; value[field] = (snapshot.base as Record<string, unknown> | undefined)?.[field] }
     }

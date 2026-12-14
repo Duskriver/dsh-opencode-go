@@ -141,7 +141,7 @@ function ModelEditor({ draft, modelVisibility, t, locale, disabled, visibilitySa
   disabled: boolean
   visibilitySaving: boolean
   onEdit: (next: OpencodeGoModelLimits) => void
-  onModelEnabled: (id: string | readonly string[], enabled: boolean) => void
+  onModelEnabled: (id: string | readonly string[], enabled: boolean) => Promise<boolean>
   plan: GoPlan
   view: ModelViewState
 }) {
@@ -249,7 +249,7 @@ function ModelEditor({ draft, modelVisibility, t, locale, disabled, visibilitySa
         <span>{t(batchUndo.action === 'enable' ? 'modelsBatchEnabled' : 'modelsBatchDisabled', { count: batchUndo.count })}</span>
         <div className={css.batchUndoActions}>
           <button type="button" className={css.batchUndoBtn} disabled={visibilityDisabled}
-            onClick={() => { onModelEnabled(batchUndo.keys, batchUndo.restoreTo); setBatchUndo(null) }}>
+            onClick={async () => { if (await onModelEnabled(batchUndo.keys, batchUndo.restoreTo)) setBatchUndo(null) }}>
             {t('modelsBatchUndo')}
           </button>
           <button type="button" className={css.batchDismissBtn} aria-label={t('modelsBatchDismiss')}
@@ -642,7 +642,7 @@ export function ModelsSettings({ state, t, locale, disabled, onEdit, setModelEna
   locale?: string
   disabled: boolean
   onEdit: (value: OpencodeGoModelLimits) => void
-  setModelEnabled: (id: string | readonly string[], next: boolean) => void
+  setModelEnabled: (id: string | readonly string[], next: boolean) => Promise<boolean>
   loadModels: () => void
   surface?: 'settings' | 'page'
 }) {
@@ -676,6 +676,13 @@ export function ModelsSettings({ state, t, locale, disabled, onEdit, setModelEna
   const canEnableAll = !visibilityDisabled && enableTargets.length > 0
   const canDisableAll = !visibilityDisabled && disableTargets.length > 0
   const canResetAll = !disabled && ownOverrideCount > 0
+  const applyBatch = async (enable: boolean) => {
+    const changed = (enable ? enableTargets : disableTargets).map(modelSettingsKey)
+    setBatchMenuOpen(false)
+    if (changed.length && await setModelEnabled(changed, enable)) {
+      setBatchUndo({ keys: changed, restoreTo: !enable, action: enable ? 'enable' : 'disable', count: changed.length })
+    }
+  }
   const viewState: ModelViewState = {
     all, entries: filteredEntries, now, query, filter, sortMode, batchUndo, setQuery, setFilter, setSortMode, setBatchUndo,
   }
@@ -705,22 +712,12 @@ export function ModelsSettings({ state, t, locale, disabled, onEdit, setModelEna
             </button>
             {batchMenuOpen ? <div id="opencode-go-model-batch-menu" className={css.modelPopover} role="group" aria-label={t('modelsBatchMenuLabel')}>
               <button type="button" className={css.popoverItem} aria-label={t('modelsEnableAll')} disabled={!canEnableAll}
-                onClick={() => {
-                  const changed = enableTargets.map(modelSettingsKey)
-                  setModelEnabled(toggleable.map(modelSettingsKey), true)
-                  if (changed.length > 0) setBatchUndo({ keys: changed, restoreTo: false, action: 'enable', count: changed.length })
-                  setBatchMenuOpen(false)
-                }}>
+                onClick={() => { void applyBatch(true) }}>
                 <span>{t('modelsEnableAll')}</span>
                 <span className={css.popoverCount} aria-hidden="true">{enableTargets.length}</span>
               </button>
               <button type="button" className={css.popoverItem} aria-label={t('modelsDisableAll')} disabled={!canDisableAll}
-                onClick={() => {
-                  const changed = disableTargets.map(modelSettingsKey)
-                  setModelEnabled(toggleable.map(modelSettingsKey), false)
-                  if (changed.length > 0) setBatchUndo({ keys: changed, restoreTo: true, action: 'disable', count: changed.length })
-                  setBatchMenuOpen(false)
-                }}>
+                onClick={() => { void applyBatch(false) }}>
                 <span>{t('modelsDisableAll')}</span>
                 <span className={css.popoverCount} aria-hidden="true">{disableTargets.length}</span>
               </button>
