@@ -990,7 +990,7 @@ describe("route lifecycle", () => {
       return expect(Promise.resolve().then(async () => {
         await ctx.plugin(LlmRuntime)
         apply(ctx, configOf('not-a-url'))
-      })).rejects.toThrow(/baseURL "not-a-url" is not a valid URL/)
+      })).rejects.toThrow(/baseURL "\[redacted URL\]" is not a valid URL/)
     })
 
     it.each([

@@ -5,7 +5,7 @@ import { dts } from 'rollup-plugin-dts'
 import ts from 'typescript'
 import { readFile, mkdir, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { basename, isAbsolute, join, relative, resolve, sep } from 'node:path'
+import { isAbsolute, join, relative, resolve, sep } from 'node:path'
 
 const args = process.argv.slice(2)
 if (args.length > 1 || (args.length === 1 && args[0] !== '--check')) {
@@ -96,7 +96,7 @@ async function compile(output) {
             return item.name
           })].join(' '),
         ]))
-        return { loader: 'js', contents: `const id = ${JSON.stringify(pkg.name + '/' + basename(args.path))}; if (!document.querySelector('style[data-plugin-css=' + JSON.stringify(id) + ']')) { const style = document.createElement('style'); style.dataset.plugin = ${JSON.stringify(pkg.name)}; style.dataset.pluginCss = id; style.textContent = ${JSON.stringify(result.code.toString())}; document.head.appendChild(style); } export default ${JSON.stringify(classes)};` }
+        return { loader: 'js', contents: `const id = ${JSON.stringify(pkg.name + '/' + args.path)}; if (!document.querySelector('style[data-plugin-css=' + JSON.stringify(id) + ']')) { const style = document.createElement('style'); style.dataset.plugin = ${JSON.stringify(pkg.name)}; style.dataset.pluginCss = id; style.textContent = ${JSON.stringify(result.code.toString())}; document.head.appendChild(style); } export default ${JSON.stringify(classes)};` }
       })
     },
   }
@@ -107,6 +107,12 @@ async function compile(output) {
     banner: { js: `window.__ModuleLoader__.load({ id: ${JSON.stringify(pkg.name)}, factory: (require) => { var module = { exports: {} }; var exports = module.exports;` },
     footer: { js: 'return module.exports; } });' },
   })
+  const bundle = await readFile(join(output, 'client.js'), 'utf8')
+  for (const input of Object.keys(result.metafile.inputs)) {
+    if (!input.startsWith('plugin-css:')) continue
+    const path = input.slice('plugin-css:'.length)
+    if (!bundle.includes(pkg.name + '/' + path)) throw new Error('Missing path-scoped CSS injection ID for ' + path)
+  }
   for (const output of Object.values(result.metafile.outputs)) {
     for (const item of output.imports) {
       if (item.external && !external.includes(item.path)) throw new Error(`Unsupported DSH client external: ${item.path}`)
