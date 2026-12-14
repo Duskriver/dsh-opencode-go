@@ -391,7 +391,8 @@ export class OpencodeGoAdapter extends LlmAdapter {
         version = this.accountHealth.version(ref)
         const candidateVersion = version
         for await (const chunk of this.requestExecutor.stream(options, {
-          config: { ...snapshot.config, apiKeyEnv: ref },
+          // Model limits are prepared, but credential lookup must use the roster that selected this ref.
+          config: { ...snapshot.config, accounts: routeConfig.accounts, apiKeyEnv: ref },
           model: snapshot.model, credentialVersion: candidateVersion, sessionId: snapshot.sessionId,
           checkApiKey: key => {
             fingerprint = credentialFingerprint(key)

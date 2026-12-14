@@ -35,6 +35,7 @@ import {
 } from '@deepseek-ai/dsh-attachment'
 import { Config, DEFAULT_CONFIG, normalizeConfig, type LiveConfig, type OpencodeGoConfig } from '../../src/host/config.ts'
 import { OpencodeGoCatalog } from '../../src/host/llm/catalog.ts'
+import { resolveGoApiKey } from '../../src/host/route-sync.ts'
 import { ProxyTransport } from '../../src/host/transport.ts'
 import { modelsDocument, modelEntry, pricedGoEntry, protocolEntry } from '../support/data.ts'
 import { tmpdir } from 'node:os'
@@ -1476,6 +1477,29 @@ describe('profile forms and live configuration', () => {
     await expect(call('readSession', { sessionId: 'first' })).resolves.toEqual({ ref })
     await expect(call('readSession', { sessionId: 'new-chat' })).resolves.toEqual({ ref: 'OPENCODE_API_KEY' })
     expect(view()).toMatchObject({ value: initial.value, revision: initial.revision })
+  })
+
+  it('sends a prepared call with the new default credential when the account was added after preparation', async () => {
+    const gateway = await mockGateway({ status: 200, body: listingBody(['deepseek-v4.1-flash']) })
+    const { ctx, view } = await profile(gateway.url)
+    const adapter = new OpencodeGo.OpencodeGoAdapter({
+      config: () => OpencodeGo.PlainConfig(view().value),
+      resolveApiKey: config => resolveGoApiKey(ctx, config),
+    })
+    try {
+      const request = requestOf()
+      const prepared = await adapter.prepareCall(request.provider, request.model)
+      const execute = (command: unknown) =>
+        invokeRemote(ctx, { namespace: 'opencodeGoAccounts', method: 'execute', args: { command } })
+      const ref = 'DSH_OPENCODE_GO_ACCOUNT_' + 'B'.repeat(32)
+      await expect(execute({ kind: 'add', id: 'b'.repeat(32), name: 'New default', key: 'new-account-fixture' }))
+        .resolves.toBe('applied')
+      await expect(execute({ kind: 'select', ref })).resolves.toBe('applied')
+      gateway.pushCompletions({ events: textEvents })
+      await Array.fromAsync(prepared.stream(request))
+      expect(gateway.headers.filter(row => row.authorization).map(row => row.authorization))
+        .toEqual(['Bearer new-account-fixture'])
+    } finally { await adapter.dispose() }
   })
 
   it('preserves prepared model capacities on the same gateway and rejects dispatch across a gateway change', async () => {
