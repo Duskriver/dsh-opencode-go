@@ -363,6 +363,16 @@ describe('bounded and cancellable official history requests', () => {
     expect(h.fetcher.mock.calls.every(call => call[1]?.redirect === 'error')).toBe(true)
   })
 
+  it('cancels a non-CSV response before reading its body', async () => {
+    const h = harness()
+    const cancel = vi.fn()
+    const body = new ReadableStream({ cancel })
+    h.fetcher.mockResolvedValueOnce(new Response(body, { headers: { 'content-type': 'text/html' } }))
+    await expect(h.service.read(QUERY)).rejects.toMatchObject({ details: { reason: 'invalid-response' } })
+    expect(cancel).toHaveBeenCalledOnce()
+    expect(body.locked).toBe(false)
+  })
+
   it('rejects wrong content type, invalid UTF-8, and actual oversized streamed bytes', async () => {
     for (const result of [
       new Response('<html>sign in</html>', { headers: { 'content-type': 'text/html' } }),

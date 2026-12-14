@@ -10,10 +10,11 @@ import {
   createSystemMessage,
   createUserMessage,
   createToolResultMessage,
+  LlmError,
   ToolCallId,
   type ContentBlock,
 } from '@deepseek-ai/dsh-llm'
-import { Message, type StreamEvent, type Usage } from '@opencode/ai'
+import { AIError, Message, type StreamEvent, type Usage } from '@opencode/ai'
 import { mapUsage, toContext, toStreamChunks, type ImageRequestContext } from '../../src/host/llm/conversion.ts'
 import { contextBudget } from '../../src/host/llm/replay.ts'
 import { requestOf } from '../support/host.ts'
@@ -46,6 +47,17 @@ describe('OpenCode stream outcomes', () => {
       expect(JSON.stringify(result)).not.toContain('private')
     },
   )
+
+  it.each([
+    [new LlmError('received HTTP 429', 'AMBIGUOUS_DELIVERY'), 'AMBIGUOUS_DELIVERY'],
+    [new AIError({ reason: new AIError.RateLimit({ message: 'HTTP 401' }) }), 'RATE_LIMIT'],
+    [new Error('HTTP 401'), 'AUTH'],
+    [new Error('socket terminated'), 'TRANSPORT'],
+  ] as const)('prefers typed stream failures to message heuristics for %s', async (error, code) => {
+    async function* failed(): AsyncGenerator<StreamEvent> { throw error }
+    const events = await Array.fromAsync(toStreamChunks(failed(), 'openai-completions', 'test', 'dsh-opencode-go'))
+    expect(events).toMatchObject([{ type: 'finish', reason: { kind: 'error', failure: { code } } }])
+  })
 
   it('maps an unterminated stream to a failure', async () => {
     expect((await chunks()).at(-1)).toMatchObject({ reason: { kind: 'error', failure: { code: 'STREAM_CLOSED' } } })

@@ -7,7 +7,7 @@ import {
   type AnalyticsQuery, type AnalyticsRange, type AnalyticsTotals, type AnalyticsReport,
   type AnalyticsExport, type AnalyticsFailureReason,
 } from '../shared/contracts.ts'
-import { ProxyTransport, readUsageError, transportFailure, waitWithSignal } from './transport.ts'
+import { ProxyTransport, readBoundedBody, readUsageError, transportFailure, waitWithSignal } from './transport.ts'
 
 export const ANALYTICS_MAX_BYTES = 16 * 1024 * 1024
 const CACHE_MS = 30_000
@@ -379,23 +379,13 @@ export class GoAnalyticsService extends TypertRemoteService {
         throw this.failure(response.status === 401 || response.status === 403 ? 'permission-denied' : 'upstream',
           'Official usage history unavailable (HTTP ' + response.status + ')' + (reason ? ': ' + reason : ''), retryable, identity.source)
       }
-      if (!/^text\/csv(?:\s*;|$)/i.test(response.headers.get('content-type') ?? '')) throw new SyntaxError('Expected CSV')
-      const bytes: Uint8Array[] = []
-      let size = 0
-      const reader = response.body?.getReader()
-      if (!reader) throw new SyntaxError('Missing CSV')
-      try {
-        while (true) {
-          const part = await waitWithSignal(() => reader.read(), signal)
-          signal.throwIfAborted()
-          if (part.done) break
-          if (part.value.byteLength > ANALYTICS_MAX_BYTES - size) throw new RangeError('CSV response too large')
-          size += part.value.byteLength
-          bytes.push(part.value)
-        }
-      } catch (error) { void reader.cancel(error).catch(() => {}); throw error }
-      finally { reader.releaseLock() }
-      const csv = new TextDecoder('utf-8', { fatal: true }).decode(Buffer.concat(bytes, size))
+      if (!/^text\/csv(?:\s*;|$)/i.test(response.headers.get('content-type') ?? '')) {
+        void response.body?.cancel().catch(() => {})
+        throw new SyntaxError('Expected CSV')
+      }
+      if (!response.body) throw new SyntaxError('Missing CSV')
+      const bytes = await readBoundedBody(response, ANALYTICS_MAX_BYTES, signal)
+      const csv = new TextDecoder('utf-8', { fatal: true }).decode(bytes)
       const parsed = parseCsv(csv)
       signal.throwIfAborted()
       return { ...parsed, generatedAt: now, day: utcDay(now), source: identity.source }

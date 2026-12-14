@@ -144,7 +144,7 @@ function observeFrame(attempt: Attempt, frame: string): void {
     attempt.rejected = 'fallback'
     return
   }
-  const code = classifyGatewayError(Number(data.status ?? error.status ?? 0), JSON.stringify(error), 'AI_ERROR')
+  const code = classifyGatewayError(Number(data.status ?? error.status ?? 0), JSON.stringify(error))
   attempt.rejected = new LlmError(String(error.message ?? 'WebSocket request rejected'), code)
 }
 

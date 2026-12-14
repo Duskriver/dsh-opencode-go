@@ -303,6 +303,21 @@ describe("safe upstream reasons", () => {
     }
   })
 
+  it('stops at the exact byte cap even when the response never ends and releases the reader', async () => {
+    const cancel = vi.fn()
+    const extraRead = vi.fn()
+    const response = new Response(new ReadableStream({
+      start(controller) { controller.enqueue(Buffer.from(' '.repeat(16 * 1024 - 5) + 'priva')) },
+      pull: extraRead,
+      cancel,
+    }, { highWaterMark: 0 }))
+    const reason = await readUsageError(response, options())
+    expect(reason).toBe('[REDACTED]…')
+    expect(extraRead).not.toHaveBeenCalled()
+    expect(cancel).toHaveBeenCalledOnce()
+    expect(response.body?.locked).toBe(false)
+  })
+
   it('cancels an oversized body and redacts a key crossing the byte limit', async () => {
     const cancel = vi.fn()
     let reads = 0

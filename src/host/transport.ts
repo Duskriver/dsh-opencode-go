@@ -1,3 +1,4 @@
+import { redact } from './redaction.ts'
 import { ProxyAgent, Socks5ProxyAgent, buildConnector, type Dispatcher } from 'undici'
 import { assertProxyURL } from '../shared/contracts.ts'
 import { setTimeout as delay } from 'node:timers/promises'
@@ -119,17 +120,6 @@ export function transportFailure(error: unknown): string {
   return 'network request failed'
 }
 
-export function diagnosticURL(raw: string): string {
-  let url: URL
-  try { url = new URL(raw) } catch { return '[redacted URL]' }
-  if (!url.host || !['http:', 'https:', 'socks5:'].includes(url.protocol)) return '[redacted URL]'
-  url.username = ''
-  url.password = ''
-  url.search = ''
-  url.hash = ''
-  return url.href
-}
-
 export async function fetchJsonResponse(
   url: string, init: RequestInit, maxBytes: number, encoding: 'identity' | 'gzip' = 'identity',
   fetcher: typeof globalThis.fetch = globalThis.fetch,
@@ -181,7 +171,7 @@ function cancelResponse(response: Response, reason?: unknown): void {
   void response.body?.cancel(reason).catch(() => {})
 }
 
-async function readBoundedBody(response: Response, maxBytes: number, signal?: AbortSignal): Promise<Buffer> {
+export async function readBoundedBody(response: Response, maxBytes: number, signal?: AbortSignal): Promise<Buffer> {
   if (signal?.aborted) { cancelResponse(response, signal.reason); signal.throwIfAborted() }
   if (response.body === null) return Buffer.alloc(0)
   const reader = response.body.getReader()
@@ -255,7 +245,7 @@ interface GatewayContextBudget {
   estimatedContextTokens?: number
 }
 
-export function classifyGatewayError(status: number, body: string, fallback: string, budget: GatewayContextBudget = {}): string {
+export function classifyGatewayError(status: number, body: string, budget: GatewayContextBudget = {}): string {
   let error: { type?: unknown; code?: unknown; message?: unknown } | undefined
   let modelOnly = false
   try {
@@ -289,13 +279,20 @@ export function classifyGatewayError(status: number, body: string, fallback: str
       && estimatedContextTokens !== undefined && Number.isFinite(estimatedContextTokens) && estimatedContextTokens >= 0
       && Number.isFinite(maxTokens) && maxTokens >= 0
       && estimatedContextTokens + maxTokens >= contextWindow * 0.8) return 'CONTEXT_WINDOW_EXCEEDED'
-    return fallback === 'CONTEXT_WINDOW_EXCEEDED' ? fallback : 'INVALID_REQUEST'
+    return 'INVALID_REQUEST'
   }
-  return fallback
+  return 'AI_ERROR'
+}
+
+// A concrete gateway response supersedes message heuristics. A generic 4xx
+// must not erase the SDK's more precise context-overflow diagnosis.
+function mergeGatewayFailure(gateway: string | undefined, sdk: string): string {
+  if (!gateway || gateway === 'AI_ERROR') return sdk
+  if (gateway === 'INVALID_REQUEST' && sdk === 'CONTEXT_WINDOW_EXCEEDED') return sdk
+  return gateway
 }
 
 const MAX_BODY_BYTES = 16 * 1024
-
 const BODY_READ_TIMEOUT_MS = 1000
 
 interface BodyPreview {
@@ -305,46 +302,53 @@ interface BodyPreview {
   readFailed?: boolean
 }
 
-async function previewBody(response: Response, callerSignal?: AbortSignal | null): Promise<BodyPreview> {
+// The SDK still needs the original inference response. For usage we own the
+// body, so stop at the cap without waiting for another possibly stalled read.
+async function readBodyPreview(
+  response: Response, mode: 'clone' | 'consume', callerSignal?: AbortSignal | null,
+): Promise<BodyPreview> {
+  const timeout = AbortSignal.timeout(BODY_READ_TIMEOUT_MS)
+  const signal = callerSignal ? AbortSignal.any([callerSignal, timeout]) : timeout
   const chunks: Uint8Array[] = []
   let bytes = 0
   let truncated = false
   let readFailed = false
   let reader: ReadableStreamDefaultReader<Uint8Array> | undefined
-  const signal = callerSignal
-    ? AbortSignal.any([callerSignal, AbortSignal.timeout(BODY_READ_TIMEOUT_MS)])
-    : AbortSignal.timeout(BODY_READ_TIMEOUT_MS)
-  const abort = Promise.withResolvers<never>()
-  const onAbort = (): void => { abort.reject(signal.reason) }
   try {
-    signal.throwIfAborted()
-    reader = response.clone().body?.getReader()
+    if (mode === 'clone') signal.throwIfAborted()
+    reader = (mode === 'clone' ? response.clone() : response).body?.getReader()
     if (reader) {
-      signal.addEventListener('abort', onAbort, { once: true })
+      const current = reader
       while (true) {
-        const part = await Promise.race([reader.read(), abort.promise])
-        if (part.done) break
+        const { done, value } = await waitWithSignal(() => current.read(), signal)
+        if (done) break
         const remaining = MAX_BODY_BYTES - bytes
-        chunks.push(part.value.slice(0, remaining))
-        bytes += Math.min(part.value.byteLength, remaining)
-        if (part.value.byteLength > remaining) { truncated = true; break }
+        const count = Math.min(value.byteLength, remaining)
+        if (count) chunks.push(value.slice(0, count))
+        bytes += count
+        if (value.byteLength > remaining || mode === 'consume' && bytes === MAX_BODY_BYTES) {
+          truncated = true
+          break
+        }
       }
     }
   } catch {
     readFailed = true
   } finally {
-    signal.removeEventListener('abort', onAbort)
-    if (reader) void reader.cancel().catch(() => {})
+    // Cancelling a cloned branch may wait for its peer to finish.
+    if (reader) {
+      void reader.cancel().catch(() => {})
+      reader.releaseLock()
+    }
   }
-  return { text: Buffer.concat(chunks, bytes).toString('utf8'), bytes, truncated,
-    ...readFailed ? { readFailed: true } : {} }
+  const text = Buffer.concat(chunks, bytes).toString('utf8').replace(/\uFFFD$/, '')
+  return { text, bytes, truncated, ...readFailed ? { readFailed } : {} }
 }
 
 export class GatewayDiagnostics {
   private retryAt: number | undefined
   private transportFailed = false
-  private evidence: Promise<{ status: number; body: BodyPreview }> | undefined
-  private code: Promise<string> | undefined
+  private evidence: Promise<{ status: number; code: string; body: BodyPreview }> | undefined
   constructor(private readonly options: GatewayContextBudget & {
     provider: string
     model: string
@@ -360,19 +364,18 @@ export class GatewayDiagnostics {
     if (!response.ok) {
       this.retryAt = retryAfterDeadline(response.headers.get('retry-after'), Date.now(), response.headers.get('date'))
       const signal = init?.signal ?? (input instanceof Request ? input.signal : undefined)
-      const preview = previewBody(response, signal)
-      this.code = preview.then(body => classifyGatewayError(response.status, body.text, 'AI_ERROR', this.options))
-      this.evidence = preview.then(body => ({ status: response.status,
-        body: { ...body, text: redact(body.text, this.options, !!(body.truncated || body.readFailed)) } }))
+      this.evidence = readBodyPreview(response, 'clone', signal).then(body => ({
+        status: response.status,
+        code: classifyGatewayError(response.status, body.text, this.options),
+        body: { ...body, text: redact(body.text, this.options, !!(body.truncated || body.readFailed)) },
+      }))
     }
     return response
   }
 
   async failureCode(fallback: string): Promise<string> {
     if (this.transportFailed) return 'NETWORK'
-    const code = await this.code
-    return code === undefined || code === 'AI_ERROR'
-      || code === 'INVALID_REQUEST' && fallback === 'CONTEXT_WINDOW_EXCEEDED' ? fallback : code
+    return mergeGatewayFailure((await this.evidence)?.code, fallback)
   }
 
   retryDeadline(): number | undefined { return this.retryAt }
@@ -395,10 +398,6 @@ export class GatewayDiagnostics {
   }
 }
 
-const MAX_ERROR_BYTES = 16 * 1024
-
-const ERROR_READ_TIMEOUT_MS = 1000
-
 const MAX_REASON_CHARS = 256
 
 interface UsageErrorOptions {
@@ -419,68 +418,10 @@ function errorMessage(value: unknown): string | undefined {
     : typeof error.code === 'string' ? error.code : undefined)
 }
 
-function redact(text: string, options: { apiKey: string; baseURL?: string; proxyURL?: string }, incomplete = false): string {
-  const secrets = [options.apiKey]
-  for (const endpoint of [options.baseURL, options.proxyURL]) {
-    if (!endpoint) continue
-    let url: URL
-    try { url = new URL(endpoint) } catch { return '[REDACTED]' }
-    try {
-      for (const credential of [url.username, url.password]) {
-        if (credential) secrets.push(credential, decodeURIComponent(credential))
-      }
-      if (url.username || url.password) secrets.push(Buffer.from(`${decodeURIComponent(url.username)}:${decodeURIComponent(url.password)}`).toString('base64'))
-    } catch { return '[REDACTED]' }
-  }
-  const variants = [...new Set(secrets.filter(Boolean).flatMap(secret =>
-    [secret, JSON.stringify(secret).slice(1, -1), encodeURIComponent(secret)]))]
-    .sort((left, right) => right.length - left.length)
-  for (const secret of variants) {
-    text = text.replaceAll(secret, '[REDACTED]')
-    if (incomplete) for (let length = Math.min(secret.length - 1, text.length); length > 0; length--) {
-      if (text.endsWith(secret.slice(0, length))) {
-        text = text.slice(0, -length) + '[REDACTED]'
-        break
-      }
-    }
-  }
-  return text
-    .replace(/\b(Bearer|Basic)\s+[\w.~+/=-]+/gi, '$1 [REDACTED]')
-    .replace(/\b(authorization|proxy-authorization|cookie|set-cookie)\b(["']?\s*:\s*)("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[^\r\n]+)/gi,
-      '$1$2[REDACTED]')
-    .replace(/\b(api[_ -]?key|access[_ -]?token|refresh[_ -]?token|client[_ -]?secret|token|password|secret|authorization|cookie)\b(["']?\s*[:=]\s*)("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[^\s,;<>]+)/gi,
-      '$1$2[REDACTED]')
-    .replace(/(?:https?|socks5):\/\/[^\s<>"']+/gi, diagnosticURL)
-}
-
 export async function readUsageError(response: Response, options: UsageErrorOptions): Promise<string | undefined> {
-  const reader = response.body?.getReader()
-  if (!reader) return undefined
-  const signal = AbortSignal.any([options.signal, AbortSignal.timeout(ERROR_READ_TIMEOUT_MS)])
-  const abort = Promise.withResolvers<never>()
-  const onAbort = (): void => { abort.reject(signal.reason) }
-  const chunks: Uint8Array[] = []
-  let bytes = 0
-  let incomplete = false
-  try {
-    signal.throwIfAborted()
-    signal.addEventListener('abort', onAbort, { once: true })
-    while (true) {
-      const part = await Promise.race([reader.read(), abort.promise])
-      if (part.done) break
-      const remaining = MAX_ERROR_BYTES - bytes
-      chunks.push(part.value.slice(0, remaining))
-      bytes += Math.min(part.value.byteLength, remaining)
-      if (bytes === MAX_ERROR_BYTES) { incomplete = true; break }
-    }
-  } catch {
-    incomplete = true
-  } finally {
-    signal.removeEventListener('abort', onAbort)
-    void reader.cancel().catch(() => {})
-    reader.releaseLock()
-  }
-  let text = Buffer.concat(chunks, bytes).toString('utf8').replace(/\uFFFD$/, '')
+  const preview = await readBodyPreview(response, 'consume', options.signal)
+  const incomplete = !!(preview.readFailed || preview.truncated)
+  let text = preview.text
   try {
     const body: unknown = JSON.parse(text)
     text = errorMessage(body && typeof body === 'object' && 'error' in body ? body.error : undefined)

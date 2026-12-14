@@ -4,9 +4,9 @@ import { once } from 'node:events'
 import { Socket } from 'node:net'
 import { setTimeout as delay } from 'node:timers/promises'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { diagnosticURL } from '../../src/host/redaction.ts'
 import {
   bareHostConnector,
-  diagnosticURL,
   fetchJsonResponse,
   readJsonResponse,
   transportFailure,
@@ -412,6 +412,34 @@ describe("bounded HTTP", () => {
       expect(diagnosticURL('https://user:password@example.invalid/v1/models?key=secret#private'))
         .toBe('https://example.invalid/v1/models')
     })
+  })
+})
+
+describe('gateway evidence', () => {
+  it.each([0, 1])('preserves the SDK body, distinguishing an exact 16 KiB preview from %d extra bytes', async extra => {
+    const text = 'x'.repeat(16 * 1024 + extra)
+    const diagnostics = new GatewayDiagnostics({ provider: 'test', model: 'test', apiKey: 'fixture-key',
+      fetch: async () => new Response(text, { status: 500 }) })
+    const response = await diagnostics.fetch('https://gateway.example/')
+    const detail = await diagnostics.failureMessage('status code (no body)')
+    expect(detail.includes('truncated')).toBe(extra > 0)
+    expect(detail).toContain('response body: nonempty')
+    expect(await response.text()).toBe(text)
+  })
+
+  it('falls back to SDK errors without gateway evidence and prioritizes a failed fetch', async () => {
+    const diagnostics = new GatewayDiagnostics({ provider: 'test', model: 'test', apiKey: 'fixture-key',
+      fetch: async () => { throw new Error('network request failed') } })
+    expect(await diagnostics.failureCode('STREAM_PROTOCOL_ERROR')).toBe('STREAM_PROTOCOL_ERROR')
+    await expect(diagnostics.fetch('https://gateway.example/')).rejects.toThrow('network request failed')
+    expect(await diagnostics.failureCode('AUTH')).toBe('NETWORK')
+  })
+
+  it('handles malformed Unicode in a credential without throwing during error reporting', async () => {
+    const apiKey = 'bad-key-\ud800'
+    const diagnostics = new GatewayDiagnostics({ provider: 'test', model: 'test', apiKey })
+    const message = apiKey + ' ' + JSON.stringify(apiKey) + ' ' + encodeURIComponent(apiKey.toWellFormed())
+    await expect(diagnostics.failureMessage(message)).resolves.not.toContain('bad-key')
   })
 })
 

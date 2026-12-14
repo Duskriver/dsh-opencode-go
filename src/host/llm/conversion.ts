@@ -375,6 +375,10 @@ export function mapUsage(usage: Usage): TokenUsage {
 }
 
 function classifyError(error: unknown, message: string): string {
+  return structuredErrorCode(error) ?? messageErrorCode(message)
+}
+
+function structuredErrorCode(error: unknown): string | undefined {
   if (error instanceof LlmError) return error.code
   if (error instanceof AIError) {
     switch (error.reason._tag) {
@@ -389,6 +393,9 @@ function classifyError(error: unknown, message: string): string {
       case 'MediaLimit': return 'INVALID_REQUEST'
     }
   }
+}
+
+function messageErrorCode(message: string): string {
   if (isContextWindowExceededError(message)) return CONTEXT_WINDOW_EXCEEDED_CODE
   if (isQuotaExceededError(message)) return QUOTA_EXCEEDED_CODE
   if (/\b(?:401|403)\b/.test(message)) return 'AUTH'

@@ -26,8 +26,8 @@ import type { Context } from '@deepseek-ai/cordis'
 import { TypertRemoteService, RemoteError } from '@deepseek-ai/dsh-typert-protocol'
 import { randomUUID } from 'node:crypto'
 import { attributionHeaders, normalizeApiKey } from '@deepseek-ai/dsh-llm'
+import { diagnosticURL } from '../redaction.ts'
 import {
-  diagnosticURL,
   fetchJsonResponse,
   transportFailure,
   ProxyTransport,

@@ -1,4 +1,4 @@
-import { diagnosticURL } from './transport.ts'
+import { diagnosticURL } from './redaction.ts'
 import z from '@deepseek-ai/schemastery'
 import { installProfileMigrations, migrateGatewayBaseURL, removeRetiredSettings } from './migrations.ts'
 import { RetryPolicySchema, resolveRetryPolicy } from '@deepseek-ai/dsh-llm'
