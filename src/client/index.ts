@@ -66,7 +66,7 @@ function mountWeb(ctx: Context, settings: ConfigForm<OpencodeGoSettings>, mounte
   const controller = new OpencodeGoSectionController(settings, remote)
   ctx.effect(() => () => controller.dispose())
 
-  ctx.effect(() => ctx.remote.$on('credentials/reference-updated', ref => controller.refreshCredential(ref)))
+  ctx.effect(() => ctx.remote.$on('credentials/reference-updated', ref => controller.accounts.refreshCredential(ref)))
 
   let layout: Context['layout'] | undefined
   ctx.inject(['layout'], child => {

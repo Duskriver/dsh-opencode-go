@@ -1,21 +1,20 @@
 import type { OpencodeGoModels, SharedModelCatalog } from '../models/model-catalog-store.ts'
-import type { SharedUsageStore } from '../usage/usage-store.ts'
 import type {} from '@deepseek-ai/dsh-api-settings-controller/remote'
-import type { Context as ClientContext } from '@deepseek-ai/cordis'
-import type { RemoteResult } from '@deepseek-ai/dsh-typert-protocol'
 import { createSnapshotStore, type SnapshotStore } from '@deepseek-ai/dsh-client-store'
 import type { ConfigForm } from '@deepseek-ai/dsh-client-ui-settings/client'
 import {
-  DEFAULT_OPENCODE_GO_THEME, SETTINGS_NAMESPACE, accountsOf, accountRefOf,
-  type AccountCommand, type GoAccount, type GoPlan, type GoUsage, type OpencodeGoConfig,
+  DEFAULT_OPENCODE_GO_THEME, SETTINGS_NAMESPACE, type OpencodeGoConfig,
   type OpencodeGoModelLimits, type OpencodeGoSettings, type OpencodeGoTheme,
-  type SettingsWriteResult, type SubagentPoolStatus,
 } from '../../shared/contracts.ts'
 import {
-  editDraft, isImmediateTextField, parseField, planDraft, sameList,
+  editDraft, isImmediateTextField, parseField, planDraft,
   type Draft, type EditableField, type FieldState, type FieldWrite, type ImmediateField, type StagedTextField, type TextField,
 } from './advanced-draft.ts'
+import { SectionAccounts, type AccountServices, type GoAccountsState } from './account-status.ts'
+import type { GoAccountsActions } from './account-actions.ts'
 
+export type { GoAccountsActions } from './account-actions.ts'
+export type { GoAccountsState, GoAccountView } from './account-status.ts'
 export {
   IMMEDIATE_TEXT_FIELDS, NUMERIC_FIELD_LIMITS, STAGED_TEXT_FIELDS, TEXT_FIELDS, editableKeys,
   type EditableField, type FieldState, type ImmediateField, type ImmediateTextField, type StagedTextField, type TextField,
@@ -45,113 +44,21 @@ interface FormShell {
 
 export type { OpencodeGoModels } from '../models/model-catalog-store.ts'
 
-export interface SectionServices {
+export interface SectionServices extends AccountServices {
   catalog: SharedModelCatalog
-  usage: SharedUsageStore
-  describeCredentials: ClientContext['remote']['credentials']['describe']
-  execute: ExecuteAccountCommand
-  readSubagentPool: () => Promise<RemoteResult<SubagentPoolStatus>>
 }
 
-export type ExecuteAccountCommand = (command: AccountCommand) => Promise<SettingsWriteResult>
-
-export interface GoAccountView extends GoAccount {
-  configured?: boolean
-  writable?: boolean
-  usage?: GoUsage
-  updatedAt?: number
-  stale?: boolean
-  loading?: boolean
-  failed?: boolean
-  problem?: string
-}
-
-export interface GoAccountsState {
-  entries: readonly GoAccountView[]
-  activeRef: string
-  autoSwitch: boolean
-  autoAssignSubagents: boolean
-  excludeDefaultFromSubagentPool: boolean
-  subagentPool?: SubagentPoolStatus
-  busy: boolean
-  blocked: boolean
-  refreshing: boolean
-  failure?: 'write' | 'cleanup' | 'remove' | 'read'
-}
-
-export function subagentPoolBlocker(state: GoAccountsState, writable: boolean) {
-  if (!writable) return 'subagentPoolReadOnly' as const
-  const pool = state.subagentPool
-  if (!pool || pool.accounts.some(account => account.state === 'unknown')) return 'subagentPoolPending' as const
-  if (pool.configuredCount < 2) return 'subagentPoolNeedsAccounts' as const
-  return undefined
-}
-
-export function subagentPoolProblem(state: GoAccountsState, writable: boolean) {
-  const blocker = subagentPoolBlocker(state, writable)
-  if (blocker !== undefined) return blocker
-  if (state.subagentPool!.ready) return undefined
-  return 'subagentPoolNeedsSelection' as const
-}
-
-export function subagentPoolCooling(state: GoAccountsState): boolean {
-  const pool = state.subagentPool
-  return state.autoAssignSubagents && pool?.ready === true && pool.coolingRefs?.length === pool.eligibleRefs.length
-}
-
-function operationId(): string {
-  return Array.from(crypto.getRandomValues(new Uint8Array(16)), byte => byte.toString(16).padStart(2, '0')).join('')
-}
-
-export interface GoAccountsActions {
-  loadAccounts: () => void
-  addAccount: (name: string, key: string, plan?: GoPlan) => Promise<boolean>
-  resetAddition?: () => void
-  renameAccount: (ref: string, name: string) => Promise<boolean>
-  removeAccount: (ref: string) => Promise<boolean>
-  selectAccount: (ref: string) => Promise<boolean>
-  setAutoSwitch: (next: boolean) => Promise<boolean>
-  setAutoAssignSubagents?: (next: boolean) => Promise<boolean>
-  setExcludeDefaultFromSubagentPool?: (next: boolean) => Promise<boolean>
-  selectEligibleSubagentPool?: () => Promise<boolean>
-  setSubagentPoolParticipation?: (ref: string, next: boolean) => Promise<boolean>
-  replaceAccountKey: (ref: string, key: string) => Promise<boolean>
-  moveAccount: (ref: string, toIndex: number) => Promise<boolean>
-  setAccountPlan?: (ref: string, plan: GoPlan) => Promise<boolean>
-}
-
-export interface OpencodeGoSectionState extends FormShell {
+export interface OpencodeGoSectionState extends FormShell, Record<TextField, FieldState> {
   accounts: GoAccountsState
   enabled: boolean
   sidebarEntry: boolean
   sidebarEntryFailed: boolean
   writeFailed?: ImmediateField
-  usageDisplay: FieldState
-  showSidebarQuota: FieldState
-  showModelMultiplier: FieldState
-  usagePillStyle: FieldState
-  usagePillBorder: FieldState
-  appearanceTheme: FieldState
-  goPlan: FieldState
   appliedAppearanceTheme: OpencodeGoTheme
   modelVisibility: Readonly<Record<string, boolean>>
   pickerSaving: boolean
   pickerFailed: boolean
   enabledFailed: boolean
-  baseURL: FieldState
-  transport: FieldState
-  proxyURL: FieldState
-  refreshMinutes: FieldState
-  streamIdleTimeoutMs: FieldState
-  requestPreparationTimeoutMs: FieldState
-  requestTimeoutMs: FieldState
-  retryMode: FieldState
-  retryMaxRetries: FieldState
-  retryMaxDelayMs: FieldState
-  maxImages: FieldState
-  maxRequestImageBytes: FieldState
-  requestImagePixelBudget: FieldState
-  requestImageMaxBytes: FieldState
   models: OpencodeGoModels
   modelLimits: Omit<FieldState, 'text'>
   modelLimitDraft: OpencodeGoModelLimits
@@ -179,25 +86,14 @@ export class OpencodeGoSectionController {
   private immediateSaving = 0
   private face: OpencodeGoSectionFace | undefined
   private syncing = false
-  private accountRows = new Map<string, Pick<GoAccountView, 'configured' | 'writable' | 'failed' | 'problem'>>()
-  private accountBusy = false
-  private accountRefreshing = false
-  private accountFailure: GoAccountsState['failure']
-  private accountEpoch = 0
-  private accountsIdentity = ''
-  private accountsLoaded = false
-  private poolRequest = 0
-  private poolIdentity = ''
-  private poolStatus: SubagentPoolStatus | undefined
-  private poolRetry: ReturnType<typeof setTimeout> | undefined
   private disposed = false
-  private addition: { name: string; id: string } | undefined
+  readonly accounts: SectionAccounts
 
   constructor(
     private readonly scope: ConfigForm<OpencodeGoSettings>,
     private readonly services: SectionServices,
   ) {
-    this.syncAccounts()
+    this.accounts = new SectionAccounts(scope, services, () => this.blocked(), () => this.publish())
     this.store = createSnapshotStore(this.projection())
     const stopCatalog = services.catalog.subscribe(() => this.publish())
     const stopUsage = services.usage.subscribe(() => this.publish())
@@ -206,7 +102,7 @@ export class OpencodeGoSectionController {
       try {
         services.catalog.syncEndpoint()
         services.usage.syncSettings()
-        this.syncAccounts()
+        this.accounts.sync()
       } finally { this.syncing = false }
       this.publish()
     })
@@ -215,10 +111,9 @@ export class OpencodeGoSectionController {
 
   dispose(): void {
     this.disposed = true
-    this.accountEpoch++
+    this.accounts.dispose()
     this.services.catalog.dispose()
     this.services.usage.dispose()
-    this.cancelPoolRetry()
     this.unsubscribe()
   }
 
@@ -230,8 +125,8 @@ export class OpencodeGoSectionController {
     return {
       status: snapshot.status, writable: snapshot.writable,
       dirty: plan.dirty, invalid: plan.invalid,
-      saving: this.saving || this.accountBusy || this.immediateSaving > 0, failed: this.failed,
-      accounts: this.accountState(), enabled: snapshot.value?.enabled ?? true,
+      saving: this.saving || this.accounts.busy || this.immediateSaving > 0, failed: this.failed,
+      accounts: this.accounts.state(), enabled: snapshot.value?.enabled ?? true,
       sidebarEntry: snapshot.value?.sidebarEntry === true, sidebarEntryFailed: this.sidebarEntryFailed,
       ...this.writeFailed === undefined ? {} : { writeFailed: this.writeFailed },
       ...plan.fields,
@@ -296,7 +191,7 @@ export class OpencodeGoSectionController {
 
   async save(): Promise<void> {
     const snapshot = this.scope.getSnapshot()
-    if (this.blocked() || this.accountBusy || !snapshot.writable) return
+    if (this.blocked() || this.accounts.busy || !snapshot.writable) return
     const plan = planDraft(snapshot, this.drafts)
     if (!plan.dirty || plan.invalid) return
     this.saving = true
@@ -331,7 +226,7 @@ export class OpencodeGoSectionController {
     field: 'enabled' | 'sidebarEntry' | 'modelVisibility', value: boolean, ids: readonly string[] = [],
   ): Promise<boolean> {
     const { writable, revision } = this.scope.getSnapshot()
-    if (this.blocked() || this.accountBusy || !writable) return false
+    if (this.blocked() || this.accounts.busy || !writable) return false
     this.pickerSaving = true
     if (field === 'enabled') this.enabledFailed = false
     else if (field === 'sidebarEntry') this.sidebarEntryFailed = false
@@ -364,220 +259,10 @@ export class OpencodeGoSectionController {
       editModelLimits: value => this.editModelLimits(value),
       resetField: field => this.resetField(field), save: () => { void this.save() },
       discard: () => { this.drafts.clear(); this.failed = false; this.publish() },
-      ...this.accountActions(),
+      ...this.accounts.actions,
     }
     return this.face
   }
 
   loadModels(): void { void this.services.catalog.refresh() }
-
-  accountState(): GoAccountsState {
-    const config = this.scope.getSnapshot().value ?? {}
-    return {
-      entries: accountsOf(config).map(account => {
-        const meta = this.accountRows.get(account.apiKeyEnv)
-        if (!meta?.configured) return { ...account, ...meta }
-        const { reading, failure, stale, refreshing } = this.services.usage.getSnapshot(account.apiKeyEnv)
-        const failed = Boolean(failure || stale)
-        return {
-          ...account, ...meta, ...reading, loading: refreshing, failed,
-          ...(failed && reading ? { stale: true } : {}),
-          ...(failure?.message ? { problem: failure.message } : {}),
-        }
-      }),
-      activeRef: accountRefOf(config), autoSwitch: config.autoSwitch === true,
-      autoAssignSubagents: config.autoAssignSubagents === true,
-      excludeDefaultFromSubagentPool: config.excludeDefaultFromSubagentPool === true,
-      ...(this.poolStatus ? { subagentPool: this.poolStatus } : {}),
-      busy: this.accountBusy, blocked: this.blocked(), refreshing: this.accountRefreshing, failure: this.accountFailure,
-    }
-  }
-
-  syncAccounts(): void {
-    const config = this.scope.getSnapshot().value ?? {}
-    const accounts = accountsOf(config)
-    const poolIdentity = JSON.stringify([accounts.map(account => [account.id, account.apiKeyEnv, account.participateInSubagentPool === true]),
-      config.excludeDefaultFromSubagentPool === true, config.autoAssignSubagents === true])
-    const poolChanged = poolIdentity !== this.poolIdentity
-    if (poolChanged) {
-      this.poolIdentity = poolIdentity
-      if (this.poolStatus) {
-        const excluded = config.excludeDefaultFromSubagentPool ? accountRefOf(config) : undefined
-        const byRef = new Map(this.poolStatus.accounts.map(row => [row.ref, row]))
-        if (accounts.length === this.poolStatus.accounts.length && accounts.every(account => byRef.has(account.apiKeyEnv))) {
-          const rows = accounts.map(account => byRef.get(account.apiKeyEnv)!)
-          const eligibleRefs = rows.flatMap((row, index) => row.state === 'configured'
-            && row.duplicateOf === undefined && row.ref !== excluded && accounts[index]?.participateInSubagentPool ? [row.ref] : [])
-          const coolingRefs = this.poolStatus.coolingRefs?.filter(ref => eligibleRefs.includes(ref))
-          const { coolingRefs: _droppedCooling, ...restPool } = this.poolStatus
-          this.poolStatus = {
-            ...restPool,
-            accounts: rows,
-            eligibleRefs,
-            ready: this.poolStatus.configuredCount >= 2 && eligibleRefs.length > 0,
-            ...(coolingRefs?.length ? { coolingRefs } : {}),
-          }
-        } else {
-          this.poolStatus = undefined
-        }
-      }
-    }
-    const identity = JSON.stringify([
-      accounts.map(account => [account.id, account.apiKeyEnv])
-        .sort((left, right) => left[1]! < right[1]! ? -1 : left[1]! > right[1]! ? 1 : 0),
-      config.baseURL,
-      config.proxyURL,
-    ])
-    if (identity === this.accountsIdentity) {
-      if (poolChanged && this.accountsLoaded) this.refreshSubagentPool()
-      return
-    }
-    this.accountsIdentity = identity
-    this.accountEpoch++
-    this.accountRows.clear()
-    this.accountRefreshing = false
-    if (this.accountsLoaded) void this.refreshAccounts(false)
-  }
-
-  refreshCredential(ref: string): void {
-    if (!accountsOf(this.scope.getSnapshot().value ?? {}).some(account => account.apiKeyEnv === ref)) return
-    this.accountEpoch++
-    this.accountRows.delete(ref)
-    this.services.usage.invalidate(ref)
-    this.poolStatus = undefined
-    this.publish()
-    if (this.accountsLoaded) void this.refreshAccounts(false)
-  }
-
-  notifySubagentPoolAvailable(): void {
-    if (!this.disposed && this.accountsLoaded && this.poolStatus === undefined) this.refreshSubagentPool()
-  }
-
-  async refreshAccounts(force = true): Promise<void> {
-    this.accountsLoaded = true
-    this.refreshSubagentPool()
-    const epoch = ++this.accountEpoch
-    const accounts = [...accountsOf(this.scope.getSnapshot().value ?? {})]
-    this.accountRefreshing = true
-    this.publish()
-    try {
-      const described = await this.services.describeCredentials(accounts.map(account => account.apiKeyEnv))
-      if (this.disposed || epoch !== this.accountEpoch) return
-      if (!described.ok) {
-        this.accountFailure = 'read'
-        this.markUnreadable(accounts, described.error instanceof Error ? described.error.message : String(described.error))
-        return
-      }
-      this.accountFailure = undefined
-      const reads: Promise<GoUsage>[] = []
-      for (const { apiKeyEnv: ref } of accounts) {
-        const info = described.value[ref]
-        this.accountRows.set(ref, { configured: !!info?.configured, writable: info?.writable ?? true })
-        if (info?.configured) reads.push(this.services.usage.readAccount(ref, force))
-        else if (this.services.usage.getSnapshot(ref).reading) this.services.usage.invalidate(ref)
-      }
-      this.publish()
-      await Promise.allSettled(reads)
-    } catch (error) {
-      if (epoch === this.accountEpoch) {
-        this.accountFailure = 'read'
-        this.markUnreadable(accounts, error instanceof Error ? error.message : String(error))
-      }
-    }
-    finally { if (!this.disposed && epoch === this.accountEpoch) { this.accountRefreshing = false; this.publish() } }
-  }
-
-  private cancelPoolRetry(): void {
-    if (this.poolRetry !== undefined) clearTimeout(this.poolRetry)
-    this.poolRetry = undefined
-  }
-
-  private refreshSubagentPool(): void {
-    const request = ++this.poolRequest
-    this.cancelPoolRetry()
-    const config = this.scope.getSnapshot().value ?? {}
-    const accounts = accountsOf(config)
-    const excluded = config.excludeDefaultFromSubagentPool ? accountRefOf(config) : undefined
-    const delays = [150, 500, 1200]
-    const read = async (attempt: number): Promise<void> => {
-      try {
-        const result = await this.services.readSubagentPool()
-        if (this.disposed || request !== this.poolRequest) return
-        const delay = delays[attempt]
-        if (!result?.ok) {
-          this.poolStatus = undefined
-          this.publish()
-          if (result === undefined && delay !== undefined) this.poolRetry = setTimeout(() => { void read(attempt + 1) }, delay)
-          return
-        }
-        const pool = result.value
-        const matchingRows = sameList(pool.accounts.map(row => row.ref), accounts.map(account => account.apiKeyEnv))
-        const expectedEligible = matchingRows ? pool.accounts.flatMap((row, index) => row.state === 'configured'
-          && row.duplicateOf === undefined && row.ref !== excluded && accounts[index]?.participateInSubagentPool ? [row.ref] : []) : []
-        const matching = matchingRows && sameList(pool.eligibleRefs, expectedEligible)
-        this.poolStatus = matching ? pool : undefined
-        this.publish()
-        if (delay !== undefined && (!matching || pool.accounts.some(row => row.state === 'unknown'))) {
-          this.poolRetry = setTimeout(() => { void read(attempt + 1) }, delay)
-        }
-      } catch {
-        if (!this.disposed && request === this.poolRequest) { this.poolStatus = undefined; this.publish() }
-      }
-    }
-    void read(0)
-  }
-
-  private markUnreadable(accounts: readonly GoAccount[], message: string): void {
-    const problem = message.length > 200 ? message.slice(0, 200) + '…' : message
-    for (const account of accounts) this.accountRows.set(account.apiKeyEnv, { failed: true, problem })
-    this.publish()
-  }
-
-  accountActions(): GoAccountsActions {
-    const command = (request: AccountCommand) => this.services.execute(request).then(status => status === 'applied')
-    return {
-      loadAccounts: () => { void this.refreshAccounts(this.accountsLoaded) },
-      resetAddition: () => { this.addition = undefined },
-      addAccount: (name, key, plan) => this.runAccountAction(async () => {
-        if (!name.trim() || name.trim().length > 80 || !key.trim()) return false
-        if (this.addition?.name !== name.trim()) this.addition = { name: name.trim(), id: operationId() }
-        const accepted = await command({ kind: 'add', id: this.addition.id, name, key, ...(plan ? { plan } : {}) })
-        if (accepted) this.addition = undefined
-        return accepted
-      }),
-      renameAccount: (ref, name) => this.runAccountAction(() => command({ kind: 'rename', ref, name })),
-      removeAccount: ref => this.runAccountAction(async () => {
-        const accepted = await command({ kind: 'remove', ref })
-        if (!accepted) this.accountFailure = 'remove'
-        return accepted
-      }),
-      selectAccount: ref => this.runAccountAction(() => command({ kind: 'select', ref })),
-      setAutoSwitch: value => this.runAccountAction(() => command({ kind: 'auto-switch', value })),
-      setAutoAssignSubagents: value => this.runAccountAction(() => command({ kind: 'set-auto-assign-subagents', value })),
-      selectEligibleSubagentPool: () => this.runAccountAction(() => command({ kind: 'select-eligible-subagent-pool' })),
-      setExcludeDefaultFromSubagentPool: value => this.runAccountAction(() => command({ kind: 'set-exclude-default-from-subagent-pool', value })),
-      setSubagentPoolParticipation: (ref, value) => this.runAccountAction(() => command({ kind: 'set-subagent-pool-participation', ref, value })),
-      replaceAccountKey: (ref, key) => this.runAccountAction(async () => {
-        if (!key.trim() || this.accountRows.get(ref)?.writable === false) return false
-        const accepted = await command({ kind: 'replace-key', ref, key })
-        if (accepted) this.refreshCredential(ref)
-        return accepted
-      }, false),
-      moveAccount: (ref, toIndex) => this.runAccountAction(() => command({ kind: 'move', ref, toIndex })),
-      setAccountPlan: (ref, plan) => this.runAccountAction(() => command({ kind: 'set-plan', ref, plan })),
-    }
-  }
-
-  private async runAccountAction(action: () => Promise<boolean>, requiresSettings = true): Promise<boolean> {
-    if (this.accountBusy || this.blocked() || requiresSettings && !this.scope.getSnapshot().writable) return false
-    this.accountBusy = true
-    this.accountFailure = undefined
-    this.publish()
-    try {
-      const accepted = await action()
-      if (!accepted && !this.accountFailure) this.accountFailure = 'write'
-      return accepted
-    } catch { this.accountFailure ??= 'write'; return false }
-    finally { this.accountBusy = false; this.publish() }
-  }
 }

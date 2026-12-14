@@ -7,7 +7,7 @@ import {
   type AnalyticsQuery, type ConnectionProbeInput, type GoSessionAccount, type OpencodeGoSettings,
 } from '../shared/contracts.ts'
 import type { PageReaders } from './pages/types.ts'
-import type { ExecuteAccountCommand } from './settings/controller.ts'
+import type { ExecuteAccountCommand } from './settings/account-actions.ts'
 import { createSharedModelCatalog, endpointKeyOf } from './models/model-catalog-store.ts'
 import { createSharedUsageStore } from './usage/usage-store.ts'
 

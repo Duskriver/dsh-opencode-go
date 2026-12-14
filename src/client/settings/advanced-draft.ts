@@ -1,3 +1,4 @@
+import { sameList } from './same-list.ts'
 import type { SettingsPathOpView } from '@deepseek-ai/dsh-api-remotes/client'
 import { SETTING_LIMITS, type NumericFieldLimit } from '../../shared/setting-limits.ts'
 import { MAX_TIMER_DELAY_MS } from '@deepseek-ai/dsh-timeout'
@@ -121,10 +122,6 @@ export function parseField(field: TextField, text: string, retryInitialDelayMs =
 
 export function isImmediateTextField(field: TextField): field is ImmediateTextField {
   return (IMMEDIATE_TEXT_FIELDS as readonly string[]).includes(field)
-}
-
-export function sameList(left: readonly string[], right: readonly string[]): boolean {
-  return left.length === right.length && left.every((item, index) => item === right[index])
 }
 
 function overridden(snapshot: Snapshot, field: keyof OpencodeGoSettings): boolean {

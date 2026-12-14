@@ -7,7 +7,7 @@ import {
 import { type Translate, formatDateTime } from '../presentation.ts'
 import { Fragment, useEffect, useState } from 'react'
 import type { GoAccountsActions, GoAccountsState, GoAccountView } from './controller.ts'
-import { subagentPoolBlocker, subagentPoolCooling, subagentPoolProblem } from './controller.ts'
+import { subagentPoolBlocker, subagentPoolCooling, subagentPoolProblem } from './account-status.ts'
 import {
   MAX_ACCOUNTS,
   DEFAULT_GO_PLAN,

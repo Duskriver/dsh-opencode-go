@@ -6,7 +6,7 @@ import { quotaLevel, resetCountdown, useUsageRevision, useUsageSnapshot } from '
 import { dayText, useAnalyticsReady } from '../usage/AnalyticsDialog.tsx'
 import { cacheHitRateOf, historyMoney, historyNumber, percentOf } from '../../shared/formatters.ts'
 import { formatDateTime } from '../presentation.ts'
-import { subagentPoolBlocker, subagentPoolCooling, subagentPoolProblem } from '../settings/controller.ts'
+import { subagentPoolBlocker, subagentPoolCooling, subagentPoolProblem } from '../settings/account-status.ts'
 import type { PageViewProps } from './types.ts'
 
 function Kpi({ label, value, foot, title }: {
