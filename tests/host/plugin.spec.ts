@@ -549,7 +549,9 @@ describe("route lifecycle", () => {
       await ctx.plugin(LlmRuntime)
       apply(ctx, configOf(gateway.url))
 
-      const models = await ctx.llm.discoverModels('llm-opencode-go', { provider: 'dsh-opencode-go' })
+      const directory = ctx.llm.listConfigurableProviders().find(item => item.provider === 'dsh-opencode-go')!
+      expect(directory.settingsNs).toBe('opencode-go')
+      const models = await ctx.llm.discoverModels(directory.settingsNs, { provider: directory.provider })
 
       expect(models.map(model => model.id)).toContain('deepseek-v4.1-flash')
     })
@@ -559,9 +561,9 @@ describe("route lifecycle", () => {
       await ctx.plugin(LlmRuntime)
       apply(ctx, configOf('https://opencode.ai/zen/go/v1'))
 
-      await expect(ctx.llm.discoverModels('llm-opencode-go', { baseURL: 'https://gateway.example/v1' }))
+      await expect(ctx.llm.discoverModels('opencode-go', { baseURL: 'https://gateway.example/v1' }))
         .rejects.toMatchObject({ code: 'DISCOVERY_UNSUPPORTED' })
-      await expect(ctx.llm.discoverModels('llm-opencode-go', { provider: 'someone-else' }))
+      await expect(ctx.llm.discoverModels('opencode-go', { provider: 'someone-else' }))
         .rejects.toMatchObject({ code: 'DISCOVERY_UNSUPPORTED' })
     })
 
@@ -574,7 +576,7 @@ describe("route lifecycle", () => {
 
       apply(ctx, configOf(gateway.url))
 
-      const models = await ctx.llm.discoverModels('llm-opencode-go', { provider: 'dsh-opencode-go' })
+      const models = await ctx.llm.discoverModels('opencode-go', { provider: 'dsh-opencode-go' })
       expect(models.map(model => model.id)).toContain('deepseek-v4.1-flash')
     })
 
@@ -590,7 +592,7 @@ describe("route lifecycle", () => {
       apply(ctx, configOf(gateway.url))
 
       expect(errors.some(message => message.includes('not registering model discovery'))).toBe(true)
-      const models = await ctx.llm.discoverModels('llm-opencode-go', { provider: 'dsh-opencode-go' })
+      const models = await ctx.llm.discoverModels('opencode-go', { provider: 'dsh-opencode-go' })
       expect(models.map(model => model.id)).toContain('deepseek-v4.1-flash')
     })
 
@@ -741,7 +743,7 @@ describe("route lifecycle", () => {
       await ctx.plugin(LlmRuntime)
       apply(ctx, configOf(gateway.url))
 
-      const models = await ctx.llm.discoverModels('llm-opencode-go', { provider: 'dsh-opencode-go' })
+      const models = await ctx.llm.discoverModels('opencode-go', { provider: 'dsh-opencode-go' })
       expect(models.find(model => model.id === 'mystery-model')?.name).toContain('configuration unavailable')
       expect(models.map(model => model.id)).toContain('deepseek-v4.1-flash')
     })
@@ -792,7 +794,7 @@ describe("route lifecycle", () => {
       await ctx.plugin(LlmRuntime)
       apply(ctx, configOf(gateway.url))
 
-      const models = await ctx.llm.discoverModels('llm-opencode-go', { baseURL: 'https://opencode.ai/zen/go/v1' })
+      const models = await ctx.llm.discoverModels('opencode-go', { baseURL: 'https://opencode.ai/zen/go/v1' })
 
       expect(models.map(model => model.id)).toContain('deepseek-v4.1-flash')
     })
@@ -814,7 +816,7 @@ describe("route lifecycle", () => {
       try {
         const controller = new AbortController()
         const reason = new Error('caller cancelled discovery')
-        const discovery = ctx.llm.discoverModels('llm-opencode-go', { provider: 'dsh-opencode-go' }, controller.signal)
+        const discovery = ctx.llm.discoverModels('opencode-go', { provider: 'dsh-opencode-go' }, controller.signal)
         await vi.waitFor(() => expect(modelsRequests).toBe(1))
         controller.abort(reason)
         const cancelled = await discovery.catch(error => error)
@@ -824,12 +826,12 @@ describe("route lifecycle", () => {
 
         const preAborted = new AbortController()
         preAborted.abort(new Error('already cancelled discovery'))
-        await expect(ctx.llm.discoverModels('llm-opencode-go', { provider: 'dsh-opencode-go' }, preAborted.signal))
+        await expect(ctx.llm.discoverModels('opencode-go', { provider: 'dsh-opencode-go' }, preAborted.signal))
           .rejects.toMatchObject({ code: 'ABORTED', message: expect.stringContaining('aborted by caller') })
         expect(modelsRequests).toBe(1)
 
         metadata.resolve(Response.json(listingBody(fullLiveListing())))
-        await expect.poll(async () => (await ctx.llm.discoverModels('llm-opencode-go', { provider: 'dsh-opencode-go' })).length)
+        await expect.poll(async () => (await ctx.llm.discoverModels('opencode-go', { provider: 'dsh-opencode-go' })).length)
           .toBeGreaterThan(0)
       } finally {
         await ctx.fiber.dispose()

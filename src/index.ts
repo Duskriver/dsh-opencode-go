@@ -347,7 +347,7 @@ export function apply(ctx: Context, raw?: OpencodeGoConfig | LiveConfig): void {
   syncRoute()
   let undiscover: () => void = () => {}
   try {
-    undiscover = ctx.llm.registerModelDiscovery(name, async (request: LlmModelDiscoveryRequest, signal?: AbortSignal) => {
+    undiscover = ctx.llm.registerModelDiscovery(PROFILE_ENTRY_ID, async (request: LlmModelDiscoveryRequest, signal?: AbortSignal) => {
       if (request.provider !== PROVIDER_ID
         && !isOfficialEndpoint(request.baseURL)) {
         throw new LlmError(
@@ -358,7 +358,7 @@ export function apply(ctx: Context, raw?: OpencodeGoConfig | LiveConfig): void {
       return discoverCatalogModels(catalogs.forConfig(current()), signal)
     })
   } catch (error: unknown) {
-    ctx.logger.error(`llm-opencode-go: not registering model discovery for "${name}" (${String(error)})`)
+    ctx.logger.error(`llm-opencode-go: not registering model discovery for "${PROFILE_ENTRY_ID}" (${String(error)})`)
   }
   ctx.effect(() => () => {
     routeCheck++
