@@ -1,3 +1,4 @@
+import { resetInterval, windowTone } from '../../shared/formatters.ts'
 import css from './UsagePill.module.css'
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import type { SnapshotStore } from '@deepseek-ai/dsh-client-store'
@@ -188,39 +189,19 @@ export function panelClock(value: string | number, locale?: string): string {
 }
 
 export function resetCountdown(resetsAt: string, t: Translate, compact = false): string {
-  const remaining = Date.parse(resetsAt) - Date.now()
-  if (!Number.isFinite(remaining)) return t(compact ? 'usageResetCompactUnknown' : 'usageResetUnknown')
-  if (remaining <= 0) return t(compact ? 'usageResetCompactDue' : 'usageResetDue')
-  const minutes = Math.max(1, Math.round(remaining / 60_000))
-  if (minutes < 60) return t(compact ? 'usageResetCompactMinutes' : 'usageResetMinutes', { minutes })
-  const hours = Math.round(minutes / 60)
-  if (hours < 24) return t(compact ? 'usageResetCompactHours' : 'usageResetHours', { hours })
-  return t(compact ? 'usageResetCompactDays' : 'usageResetDays', { days: Math.round(hours / 24) })
-}
-
-export function clampPercent(value: number): number {
-  return Math.min(100, Math.max(0, value))
-}
-
-export function windowTone(window: UsageWindow): 'normal' | 'high' | 'limited' {
-  if (window.status === 'rate-limited' || window.percent >= 100) return 'limited'
-  return window.percent >= 80 ? 'high' : 'normal'
+  const { unit, value } = resetInterval(resetsAt, Date.now())
+  switch (unit) {
+    case 'unknown': return t(compact ? 'usageResetCompactUnknown' : 'usageResetUnknown')
+    case 'due': return t(compact ? 'usageResetCompactDue' : 'usageResetDue')
+    case 'minutes': return t(compact ? 'usageResetCompactMinutes' : 'usageResetMinutes', { minutes: value })
+    case 'hours': return t(compact ? 'usageResetCompactHours' : 'usageResetHours', { hours: value })
+    case 'days': return t(compact ? 'usageResetCompactDays' : 'usageResetDays', { days: value })
+  }
 }
 
 export function quotaLevel(window: UsageWindow): 'ok' | 'high' | 'limited' {
   const tone = windowTone(window)
   return tone === 'normal' ? 'ok' : tone
-}
-
-export function worstTone(...windows: (UsageWindow | undefined)[]): 'normal' | 'high' | 'limited' {
-  let worst = 0
-  for (const window of windows) {
-    if (window === undefined) continue
-    const tone = windowTone(window)
-    const rank = tone === 'limited' ? 2 : tone === 'high' ? 1 : 0
-    if (rank > worst) worst = rank
-  }
-  return worst === 2 ? 'limited' : worst === 1 ? 'high' : 'normal'
 }
 
 export function usageLevel(window: UsageWindow): string | undefined {

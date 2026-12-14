@@ -1,3 +1,4 @@
+import { cacheHitRateOf } from '../../shared/formatters.ts'
 import type { Context } from '@deepseek-ai/cordis'
 import { remoteErrorOf } from '@deepseek-ai/dsh-typert-protocol'
 import type { GoAccountManager } from '../accounts/index.ts'
@@ -14,7 +15,6 @@ import {
 } from '../../shared/contracts.ts'
 import {
   COPY,
-  cacheHitRate,
   clockLabel,
   dayLabel,
   eventString,
@@ -225,7 +225,7 @@ export function installDshGoUsage(ctx: Context, options: DshGoUsageOptions): voi
       const totals = report ? {
         requests: formatNumber(report.totals.requests, locale),
         tokens: formatNumber(report.totals.tokens, locale, true),
-        cacheHit: `${cacheHitRate(report.totals).toFixed(1)}%`,
+        cacheHit: `${cacheHitRateOf(report.totals).toFixed(1)}%`,
         cost: formatMoney(report.totals.costMicroCents, locale),
       } : { requests: '—', tokens: '—', cacheHit: '—', cost: '—' }
       const chart = report

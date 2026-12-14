@@ -1,7 +1,6 @@
 import { diagnosticURL } from './transport.ts'
 import z from '@deepseek-ai/schemastery'
-import type {} from '@deepseek-ai/dsh-settings'
-import type {} from '@deepseek-ai/dsh-config-editor'
+import { installProfileMigrations, migrateGatewayBaseURL, removeRetiredSettings } from './migrations.ts'
 import { RetryPolicySchema, resolveRetryPolicy } from '@deepseek-ai/dsh-llm'
 import { MAX_TIMER_DELAY_MS } from '@deepseek-ai/dsh-timeout'
 import {
@@ -14,7 +13,6 @@ import {
   DEFAULT_STREAM_IDLE_TIMEOUT_MS,
   DEFAULT_REQUEST_PREPARATION_TIMEOUT_MS,
   DEFAULT_REQUEST_TIMEOUT_MS,
-  migrateGatewayBaseURL,
   DEFAULT_USAGE_DISPLAY,
   USAGE_DISPLAY_MODES,
   DEFAULT_USAGE_PILL_STYLE,
@@ -22,9 +20,6 @@ import {
   DEFAULT_USAGE_PILL_BORDER,
   DEFAULT_SHOW_MODEL_MULTIPLIER,
   DEFAULT_SHOW_SIDEBAR_QUOTA,
-  LEGACY_USAGE_PILL_STYLE,
-  resolveUsagePillAppearance,
-  type UsagePillStyle,
   DEFAULT_OPENCODE_GO_THEME,
   OPENCODE_GO_THEMES,
   DEFAULT_GO_PLAN,
@@ -35,7 +30,6 @@ import {
   MAX_THINKING_BUDGET_TOKENS,
   defaultGoRetryPolicy,
   type OpencodeGoConfig,
-  PROFILE_ENTRY_ID,
   assertProxyURL,
   assertAccounts,
 } from '../shared/contracts.ts'
@@ -53,8 +47,8 @@ const fields = {
   showComposerQuota: z.boolean().default(true)
     .description({ zh: '额度在输入框常驻显示', en: 'Keep the Go quota above the composer' } as never),
   showModelMultiplier: z.boolean().default(DEFAULT_SHOW_MODEL_MULTIPLIER),
-  usagePillStyle: z.union([...USAGE_PILL_STYLES, LEGACY_USAGE_PILL_STYLE].map(style => z.const(style)))
-    .default(DEFAULT_USAGE_PILL_STYLE) as unknown as z<UsagePillStyle>,
+  usagePillStyle: z.union(USAGE_PILL_STYLES.map(style => z.const(style)))
+    .default(DEFAULT_USAGE_PILL_STYLE),
   usagePillBorder: z.boolean().default(DEFAULT_USAGE_PILL_BORDER),
   appearanceTheme: z.union(OPENCODE_GO_THEMES.map(theme => z.const(theme))).default(DEFAULT_OPENCODE_GO_THEME),
   goPlan: z.union(GO_PLANS.map(plan => z.const(plan))).default(DEFAULT_GO_PLAN),
@@ -91,36 +85,11 @@ export const PlainConfig: z<OpencodeGoConfig> = z.object(fields)
 
 export const DEFAULT_CONFIG: Readonly<OpencodeGoConfig> = PlainConfig()
 
-function removeRetiredSettings<T extends Record<string, unknown>>(raw: T): T {
-  let clean = raw
-  for (const key of ['freeEnabled', 'freeBaseURL']) {
-    if (!Object.hasOwn(raw, key)) continue
-    if (clean === raw) clean = { ...raw }
-    delete clean[key]
-  }
-  for (const field of ['modelVisibility', 'modelLimits']) {
-    const map = raw[field]
-    if (!map || typeof map !== 'object' || Array.isArray(map)) continue
-    const keys = Object.keys(map).filter(id => id.startsWith('dsh-opencode-free/'))
-    if (keys.length === 0) continue
-    const filtered = { ...map } as Record<string, unknown>
-    for (const key of keys) delete filtered[key]
-    clean = { ...clean, [field]: filtered }
-  }
-  return clean
-}
-
 export function normalizeConfig(value: Partial<OpencodeGoConfig> = {}): OpencodeGoConfig {
   const config = PlainConfig(removeRetiredSettings({ ...DEFAULT_CONFIG, ...value }))
-  const rawStyle = (value as { usagePillStyle?: unknown }).usagePillStyle
-  const pill = rawStyle === LEGACY_USAGE_PILL_STYLE
-    ? resolveUsagePillAppearance(rawStyle, value.usagePillBorder, Object.hasOwn(value, 'usagePillBorder'))
-    : { style: config.usagePillStyle, border: config.usagePillBorder }
   return {
     ...config,
     baseURL: migrateGatewayBaseURL(config.baseURL),
-    usagePillStyle: pill.style,
-    usagePillBorder: pill.border,
   }
 }
 
@@ -140,16 +109,11 @@ export const Config = z.object(Object.fromEntries(
 )) as z<Partial<OpencodeGoConfig>, LiveConfig>
 
 export function readConfig(config: LiveConfig): OpencodeGoConfig {
-  const value = Object.fromEntries((Object.keys(fields) as Array<keyof OpencodeGoConfig>)
-    .map(key => [key, config[key].get()])) as unknown as OpencodeGoConfig
-  const pill = (value.usagePillStyle as string) === LEGACY_USAGE_PILL_STYLE
-    ? resolveUsagePillAppearance(value.usagePillStyle, value.usagePillBorder, false)
-    : { style: value.usagePillStyle, border: value.usagePillBorder }
+  const keys = Object.keys(fields) as Array<keyof OpencodeGoConfig>
+  const value = Object.assign({ ...DEFAULT_CONFIG }, Object.fromEntries(keys.map(key => [key, config[key].get()])))
   return {
-    ...removeRetiredSettings({ ...value }),
+    ...removeRetiredSettings(value),
     baseURL: migrateGatewayBaseURL(value.baseURL),
-    usagePillStyle: pill.style,
-    usagePillBorder: pill.border,
   }
 }
 
@@ -191,59 +155,17 @@ export function validateGoConfig(value: OpencodeGoConfig): void {
 }
 
 export function installHostSettings(ctx: Context): void {
-  ctx.inject(['settings'], settingsCtx => {
-    settingsCtx.effect(() => settingsCtx.settings.configure({ auto: false }, ctx.fiber))
-    let migrating = false
-    const migrateSavedProfile = (cleanRetired = true): void => {
-      if (migrating || !settingsCtx.settings.writable) return
-      const row = settingsCtx.settings.describe().find(row => row.ns === PROFILE_ENTRY_ID)
-      // The settings form omits fields absent from the schema. Read the raw
-      // override and derive the edit from the live profile to preserve unrelated changes.
-      const editor = settingsCtx.get('configEditor')
-      const saved = editor?.configuration?.().find(({ entry }) => entry.options.id === PROFILE_ENTRY_ID)
-      if (cleanRetired && saved && removeRetiredSettings(saved.override) !== saved.override) {
-        migrating = true
-        void editor!.edit(saved.entry, removeRetiredSettings)
-          .then(() => { migrating = false; migrateSavedProfile(false) })
-          .catch(() => { migrating = false; ctx.logger.warn('llm-opencode-go: could not remove retired provider settings') })
-        return
-      }
-      const user = row?.user as { baseURL?: unknown; usagePillStyle?: unknown; usagePillBorder?: unknown } | undefined
-      if (!user) return
-      const ops: Array<{ op: 'set'; path: string[]; value: unknown } | { op: 'unset'; path: string[] }> = []
-      if (typeof user.baseURL === 'string' && migrateGatewayBaseURL(user.baseURL) !== user.baseURL) {
-        ops.push({ op: 'set', path: ['baseURL'], value: migrateGatewayBaseURL(user.baseURL) })
-      }
-      if (user.usagePillStyle === LEGACY_USAGE_PILL_STYLE) {
-        const pill = resolveUsagePillAppearance(user.usagePillStyle, user.usagePillBorder, Object.hasOwn(user, 'usagePillBorder'))
-        ops.push({ op: 'set', path: ['usagePillStyle'], value: pill.style })
-        if (!Object.hasOwn(user, 'usagePillBorder')) {
-          ops.push({ op: 'set', path: ['usagePillBorder'], value: pill.border })
-        }
-      }
-      if (!ops.length) return
-      migrating = true
-      void settingsCtx.settings.mutate(PROFILE_ENTRY_ID, ops, row!.revision)
-        .catch(() => { ctx.logger.warn('llm-opencode-go: could not save migrated profile settings') })
-        .finally(() => { migrating = false })
-    }
-    settingsCtx.on('settings/document-updated', ns => { if (ns === PROFILE_ENTRY_ID) migrateSavedProfile() })
-    migrateSavedProfile()
-  })
+  installProfileMigrations(ctx)
   ctx.on('internal/config', function (_raw, next) {
     const value = next()
     if (this !== ctx.fiber) return value
-    const raw = value as { apiKeyEnv?: unknown; baseURL?: unknown; usagePillStyle?: unknown; usagePillBorder?: unknown }
+    const raw = value as { apiKeyEnv?: unknown; baseURL?: unknown }
     if (typeof raw.apiKeyEnv === 'string') assertApiKeyEnv(raw.apiKeyEnv)
     validateGoConfig(PlainConfig(value))
     let migrated = removeRetiredSettings(value as Record<string, unknown>)
     if (typeof raw.baseURL === 'string') {
       const nextBase = migrateGatewayBaseURL(raw.baseURL)
       if (nextBase !== raw.baseURL) migrated = { ...migrated, baseURL: nextBase }
-    }
-    if (raw.usagePillStyle === LEGACY_USAGE_PILL_STYLE) {
-      const pill = resolveUsagePillAppearance(raw.usagePillStyle, raw.usagePillBorder, Object.hasOwn(raw, 'usagePillBorder'))
-      migrated = { ...migrated, usagePillStyle: pill.style, usagePillBorder: pill.border }
     }
     return migrated
   })

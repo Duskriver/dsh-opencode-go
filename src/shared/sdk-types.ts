@@ -1,5 +1,4 @@
 import type { PriceMultiplier } from './pricing.ts'
-import type { ModelSource } from './contracts.ts'
 
 /** Gateway declarations remain authoritative even for models unknown to the SDK. */
 export type Api = 'openai-completions' | 'openai-responses' | 'anthropic-messages' | 'google-generative-ai'
@@ -14,7 +13,6 @@ export interface Model<TApi extends Api = Api> {
   name: string
   baseUrl: string
   api: TApi
-  source?: ModelSource
   contextWindow: number
   maxTokens: number
   input: ('text' | 'image')[]

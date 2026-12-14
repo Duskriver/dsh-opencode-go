@@ -22,7 +22,6 @@ const usageOf = (rolling: number, weekly: number, monthly: number, limited = fal
 const deepseekPro: GoModel = {
   id: 'deepseek-v4-pro',
   name: 'DeepSeek V4 Pro',
-  source: 'go',
   price: { input: 0.66, output: 1.98, cacheRead: 0.022, cacheWrite: 0, multipliers: true },
   goMonthlyUsage: { go: 15, 'go-plus': 60, 'go-teams': 20 },
   pricingMultipliers: peakMultipliers,
@@ -107,7 +106,7 @@ describe('estimateModelQuota', () => {
 
   it('returns free for zero-cost Go models', () => {
     expect(estimateModelQuota({
-      model: { id: 'hy4-flash-free', source: 'go', price: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 } },
+      model: { id: 'hy4-flash-free', price: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 } },
       plan: 'go',
     })).toEqual({ kind: 'free' })
   })
@@ -127,7 +126,6 @@ describe('estimateModelQuota', () => {
 
     const argonLike: GoModel = {
       id: 'gemini-4-argon',
-      source: 'go',
       price: {
         input: 2,
         output: 12,
@@ -173,7 +171,6 @@ describe('estimateModelQuota', () => {
 
     const tieredModel: GoModel = {
       id: 'tiered-agent',
-      source: 'go',
       price: {
         input: 2,
         output: 10,

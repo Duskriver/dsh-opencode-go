@@ -22,7 +22,7 @@ const catalog: GoModelCatalog = {
   stale: false,
   models: [
     { id: 'claude-sonnet-4-5', name: 'Claude Sonnet 4.5' },
-    { id: 'go-a', name: 'Go A', source: 'go' },
+    { id: 'go-a', name: 'Go A' },
     { id: 'gpt-5-codex', deprecated: true },
   ],
 }

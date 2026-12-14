@@ -98,14 +98,14 @@ describe('appearance theme immediate writes', () => {
     expect(form.getSnapshot().value?.appearanceTheme).toBe('classic')
   })
 
-  it('projects legacy plain pill style as borderless badge until overridden', async () => {
+  it('tracks the explicit border independently from the style', async () => {
     const { actions, set, snapshot } = setup({
-      value: { usagePillStyle: 'plain' as never },
-      user: { usagePillStyle: 'plain' as never },
+      value: { usagePillStyle: 'badge', usagePillBorder: false },
+      user: { usagePillStyle: 'badge', usagePillBorder: false },
     })
     expect(snapshot()).toMatchObject({
       usagePillStyle: { text: 'badge', overridden: true, invalid: false },
-      usagePillBorder: { text: 'false', overridden: false, invalid: false },
+      usagePillBorder: { text: 'false', overridden: true, invalid: false },
     })
     actions.edit('usagePillBorder', 'true')
     expect(set).toHaveBeenCalledWith('usagePillBorder', true)

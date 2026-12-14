@@ -29,7 +29,6 @@ export function resolveModelMultiplierBadge(input: {
   nowMs?: number
 }): ModelMultiplierBadge | undefined {
   const { model, plan, t, locale, nowMs = Date.now() } = input
-  if ((model.source ?? 'go') !== 'go') return undefined
   const estimate = estimateModelQuota({ model, plan, nowMs })
   if (!estimate) return undefined
   if (estimate.kind === 'free') {

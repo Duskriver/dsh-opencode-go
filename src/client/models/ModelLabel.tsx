@@ -100,7 +100,7 @@ export function ModelLabel({ provider, model, placement, settings, catalog, t, g
   }, [catalog, activeOption, endpointKey, ttlMs])
 
   const entry = useMemo(
-    () => (activeOption && entries ? entries.find(item => item.id === model.id && (item.source ?? 'go') === 'go') : undefined),
+    () => (activeOption && entries ? entries.find(item => item.id === model.id) : undefined),
     [activeOption, entries, model.id],
   )
   const schedules = useMemo(

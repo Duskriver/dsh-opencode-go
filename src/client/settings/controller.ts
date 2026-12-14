@@ -6,7 +6,6 @@ import { createSnapshotStore, type SnapshotStore } from '@deepseek-ai/dsh-client
 import { MAX_TIMER_DELAY_MS } from '@deepseek-ai/dsh-timeout'
 import type { ConfigForm } from '@deepseek-ai/dsh-client-ui-settings/client'
 import {
-  modelSettingsKey,
   DEFAULT_TRANSPORT,
   DEFAULT_USAGE_DISPLAY,
   USAGE_DISPLAY_MODES,
@@ -15,7 +14,6 @@ import {
   DEFAULT_USAGE_PILL_BORDER,
   DEFAULT_SHOW_MODEL_MULTIPLIER,
   DEFAULT_SHOW_SIDEBAR_QUOTA,
-  LEGACY_USAGE_PILL_STYLE,
   type UsagePillStyle,
   DEFAULT_OPENCODE_GO_THEME,
   OPENCODE_GO_THEMES,
@@ -189,9 +187,10 @@ export type OpencodeGoModels =
     readonly stale?: boolean
     readonly message?: string
     readonly refreshing?: boolean
-    readonly sources?: GoModelCatalog['sources']
+    readonly updatedAt?: number
+    readonly warning?: string
   }
-  | { readonly status: 'failed'; readonly message?: string; readonly sources?: GoModelCatalog['sources'] }
+  | { readonly status: 'failed'; readonly message?: string; readonly updatedAt?: number }
 
 export type ExecuteAccountCommand = (command: AccountCommand) => Promise<SettingsWriteResult>
 
@@ -524,10 +523,7 @@ export class OpencodeGoSectionController {
     if (isRetryUiField(field)) return this.retrySnapshotPlan().fields[field]
     const draft = this.drafts.get(field)
     const snapshot = this.scope.getSnapshot()
-    const legacyPlainBorder = field === 'usagePillBorder' && !draft && !this.stored('usagePillBorder')
-      && (snapshot.value?.usagePillStyle as string | undefined) === LEGACY_USAGE_PILL_STYLE
-    const text = draft?.kind === 'text' ? draft.text
-      : legacyPlainBorder ? 'false' : formatField(field, this.value(field))
+    const text = draft?.kind === 'text' ? draft.text : formatField(field, this.value(field))
     const write = draft?.kind === 'clear' ? { kind: 'clear' as const } : parseField(field, text)
     const changed = draft?.kind === 'text' && text !== formatField(field, snapshot.value?.[field])
     return { text, overridden: draft?.kind === 'clear' ? false : changed ? write?.kind === 'set' : this.stored(field), invalid: !!draft && !write }
@@ -651,7 +647,7 @@ export class OpencodeGoSectionController {
     const ids = typeof id === 'string' ? [id] : id
     const missing = new Set(
       this.models.status === 'ready'
-        ? this.models.entries.filter(model => model.configurationMissing).map(modelSettingsKey)
+        ? this.models.entries.filter(model => model.configurationMissing).map(model => model.id)
         : [],
     )
     const validIds = [...new Set(ids.filter(key => key.length > 0 && !missing.has(key)))]
@@ -708,7 +704,7 @@ export class OpencodeGoSectionController {
     this.publish()
     const failed = (message: string): void => {
       this.models = previous
-        ? { ...previous, refreshing: false, stale: true, message, sources: undefined }
+        ? { ...previous, refreshing: false, stale: true, message, warning: undefined }
         : { status: 'failed', message }
     }
     void this.readModels()
@@ -717,7 +713,7 @@ export class OpencodeGoSectionController {
         if (!response.ok) failed(response.error.message)
         else if (response.value.stale && response.value.models.length === 0) {
           this.models = { status: 'failed', ...(response.value.error ? { message: response.value.error } : {}),
-            ...(response.value.sources ? { sources: response.value.sources } : {}) }
+            updatedAt: response.value.updatedAt }
         } else {
           this.models = {
             status: 'ready',
@@ -725,7 +721,7 @@ export class OpencodeGoSectionController {
             preview: response.value.models.map(model => model.name ?? model.id),
             entries: response.value.models,
             stale: response.value.stale,
-            ...(response.value.sources ? { sources: response.value.sources } : {}),
+            updatedAt: response.value.updatedAt, warning: response.value.warning,
             ...(response.value.error ? { message: response.value.error } : {}),
           }
         }

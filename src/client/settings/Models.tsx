@@ -16,7 +16,6 @@ import type {
 } from './controller.ts'
 import {
   MAX_THINKING_BUDGET_TOKENS,
-  modelSettingsKey,
   INPUT_MODALITIES,
   isModelEnabled,
   isNewModel,
@@ -88,13 +87,13 @@ function filterAndSortModels(input: {
       || filter === 'enabled' && isModelEnabled(model, modelVisibility)
       || filter === 'disabled' && !isModelEnabled(model, modelVisibility)
       || filter === 'new' && isNewModel(model, now)
-      || filter === 'custom' && hasCapacityOverride(draft[modelSettingsKey(model)])
+      || filter === 'custom' && hasCapacityOverride(draft[model.id])
       || filter === 'deprecated' && model.deprecated))
   if (sortMode === 'default') return filtered
   if (sortMode === 'context') {
     return filtered.sort((a, b) => {
-      const ca = draft[modelSettingsKey(a)]?.contextWindow ?? a.contextWindow ?? 0
-      const cb = draft[modelSettingsKey(b)]?.contextWindow ?? b.contextWindow ?? 0
+      const ca = draft[a.id]?.contextWindow ?? a.contextWindow ?? 0
+      const cb = draft[b.id]?.contextWindow ?? b.contextWindow ?? 0
       return cb - ca
     })
   }
@@ -150,7 +149,7 @@ function ModelEditor({ draft, modelVisibility, t, locale, disabled, visibilitySa
   const [selected, setSelected] = useState<string>()
   const filterPopover = useDisclosurePopover(filterMenuOpen, () => { setFilterMenuOpen(false) })
   const normalized = query.trim().toLocaleLowerCase()
-  const customized = useMemo(() => all.filter(entry => hasCapacityOverride(draft[modelSettingsKey(entry)])).length, [all, draft])
+  const customized = useMemo(() => all.filter(entry => hasCapacityOverride(draft[entry.id])).length, [all, draft])
   const enabledCount = useMemo(() => all.filter(entry => isModelEnabled(entry, modelVisibility)).length, [all, modelVisibility])
   const quickFilters = useMemo(() => [
     ['all', 'filterAll', all.length],
@@ -261,7 +260,7 @@ function ModelEditor({ draft, modelVisibility, t, locale, disabled, visibilitySa
           <div ref={listRef} className={css.modelList} role="group" aria-label={t('modelsLabel')}>
             {entries.map(entry => {
               const multiplierBadge = resolveModelMultiplierBadge({ model: entry, plan, t, locale, nowMs: now })
-              const overridden = hasCapacityOverride(draft[modelSettingsKey(entry)])
+              const overridden = hasCapacityOverride(draft[entry.id])
               const hasBadges = Boolean(entry.configurationMissing || isNewModel(entry, now) || entry.deprecated)
               const hasRowMeta = Boolean(multiplierBadge || hasBadges || overridden)
               return <div key={entry.id}
@@ -281,7 +280,7 @@ function ModelEditor({ draft, modelVisibility, t, locale, disabled, visibilitySa
                 </button>
                 <Switch label={t('modelVisibleLabel', { name: entry.name ?? entry.id })}
                   checked={isModelEnabled(entry, modelVisibility)} disabled={visibilityDisabled || entry.configurationMissing}
-                  onChange={enabled => { onModelEnabled(modelSettingsKey(entry), enabled) }} />
+                  onChange={enabled => { onModelEnabled(entry.id, enabled) }} />
               </div>
             })}
           </div>
@@ -300,8 +299,8 @@ function ModelEditor({ draft, modelVisibility, t, locale, disabled, visibilitySa
               {model.deprecated ? <p className={css.hint}>{t('deprecatedHint')}</p> : null}
               <div className={css.stats}>
                 <div className={css.capacityGrid}>
-                  <Capacity model={model} field="contextWindow" limit={draft[modelSettingsKey(model)]} t={t} locale={locale} disabled={disabled} onChange={write} />
-                  <Capacity model={model} field="maxTokens" limit={draft[modelSettingsKey(model)]} t={t} locale={locale} disabled={disabled} onChange={write} />
+                  <Capacity model={model} field="contextWindow" limit={draft[model.id]} t={t} locale={locale} disabled={disabled} onChange={write} />
+                  <Capacity model={model} field="maxTokens" limit={draft[model.id]} t={t} locale={locale} disabled={disabled} onChange={write} />
                 </div>
                 <div className={css.stat}>
                   <span className={css.statLabel}>{t('modalityLabel')}</span>
@@ -315,10 +314,10 @@ function ModelEditor({ draft, modelVisibility, t, locale, disabled, visibilitySa
                   <PriceDetails price={model.price} t={t} locale={locale} />
                 </div>
               </div>
-              {model.reasoningBudget ? <BudgetPresets key={model.id} model={model} limit={draft[modelSettingsKey(model)]}
-                t={t} locale={locale} disabled={disabled} onChange={values => { write(modelSettingsKey(model), 'thinkingBudgets', values) }} /> : null}
-              {hasCapacityOverride(draft[modelSettingsKey(model)]) ? <button type="button" className={css.reset} disabled={disabled}
-                onClick={() => { onEdit({ ...draft, [modelSettingsKey(model)]: null }) }}>{t('limitsResetModel')}</button> : null}
+              {model.reasoningBudget ? <BudgetPresets key={model.id} model={model} limit={draft[model.id]}
+                t={t} locale={locale} disabled={disabled} onChange={values => { write(model.id, 'thinkingBudgets', values) }} /> : null}
+              {hasCapacityOverride(draft[model.id]) ? <button type="button" className={css.reset} disabled={disabled}
+                onClick={() => { onEdit({ ...draft, [model.id]: null }) }}>{t('limitsResetModel')}</button> : null}
             </>}
           </section>
         </div>
@@ -497,7 +496,7 @@ function Capacity({ model, field, limit, disabled, t, locale, onChange }: {
     const raw = text.trim()
     if (raw === '') {
       if (saved != null) {
-        onChange(modelSettingsKey(model), field, undefined)
+        onChange(model.id, field, undefined)
         flashSaved()
       }
       return
@@ -505,7 +504,7 @@ function Capacity({ model, field, limit, disabled, t, locale, onChange }: {
     const value = Number(raw)
     if (!Number.isSafeInteger(value) || value <= 0) return
     if (value === saved) { setText(String(value)); return }
-    onChange(modelSettingsKey(model), field, value)
+    onChange(model.id, field, value)
     flashSaved()
   }
   return <div className={css.stat}>
@@ -587,12 +586,12 @@ function BudgetPresets({ model, limit, disabled, t, locale, onChange }: {
   </details>
 }
 
-function ModelSourceStatus({ models, t, locale }: {
+function ModelSyncStatus({ models, t, locale }: {
   models: OpencodeGoModels
   t: Translate
   locale?: string
 }) {
-  const status = models.status === 'ready' || models.status === 'failed' ? models.sources?.go : undefined
+  const status = models.status === 'ready' || models.status === 'failed' ? models : undefined
   const busy = models.status === 'idle' || models.status === 'loading' || models.status === 'ready' && models.refreshing
   const failed = models.status === 'failed' || models.status === 'ready' && models.stale
   const label = busy ? t('modelsRefreshingShort') : failed ? t('modelsSourceFailed')
@@ -631,7 +630,7 @@ function ModelsBody({ models, t }: {
     <p className={css.failedNote} role="alert">{t('modelsStale')}</p>
     {models.message ? <p className={css.hint}>{models.message}</p> : null}
   </>
-  const warning = models.sources?.go?.warning
+  const warning = models.warning
   return <>{progress}{warning ? <p className={css.failedNote} role="alert">{warning}</p> : null}
     {models.count === 0 ? <p className={css.hint}>{t('modelsEmpty')}</p> : null}</>
 }
@@ -677,7 +676,7 @@ export function ModelsSettings({ state, t, locale, disabled, onEdit, setModelEna
   const canDisableAll = !visibilityDisabled && disableTargets.length > 0
   const canResetAll = !disabled && ownOverrideCount > 0
   const applyBatch = async (enable: boolean) => {
-    const changed = (enable ? enableTargets : disableTargets).map(modelSettingsKey)
+    const changed = (enable ? enableTargets : disableTargets).map(model => model.id)
     setBatchMenuOpen(false)
     if (changed.length && await setModelEnabled(changed, enable)) {
       setBatchUndo({ keys: changed, restoreTo: !enable, action: enable ? 'enable' : 'disable', count: changed.length })
@@ -698,7 +697,7 @@ export function ModelsSettings({ state, t, locale, disabled, onEdit, setModelEna
       <div className={css.modelToolbar}>
         <strong>{t('modelsGoTab')}{models.status === 'ready' ? " · " + models.count : ""}</strong>
         <div className={css.modelTools}>
-          <ModelSourceStatus models={models} t={t} locale={locale} />
+          <ModelSyncStatus models={models} t={t} locale={locale} />
           <Button variant="outline" size="sm"
             disabled={state.models.status === 'loading' || state.models.status === 'ready' && state.models.refreshing}
             onClick={loadModels}>{t('modelsRefresh')}</Button>

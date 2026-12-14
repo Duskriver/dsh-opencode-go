@@ -1,3 +1,4 @@
+import { cacheHitRateOf, historyMoney, historyNumber, percentOf } from '../../shared/formatters.ts'
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent } from 'react'
 import type { SnapshotStore } from '@deepseek-ai/dsh-client-store'
 import { Modal } from '@deepseek-ai/dsh-client-ui-primitives'
@@ -17,51 +18,6 @@ const LABELS = {
   inputTokens: 'analyticsInput', outputTokens: 'analyticsOutput',
   cacheReadTokens: 'analyticsCacheRead', cacheWriteTokens: 'analyticsCacheWrite',
 } as const satisfies Record<TokenPart, keyof typeof en>
-
-const numberFormatters = new Map<string, Intl.NumberFormat>()
-
-function getNumberFormat(locale?: string, compact = false): Intl.NumberFormat {
-  const key = `${locale ?? ''}:${compact ? 'compact' : 'standard'}`
-  let fmt = numberFormatters.get(key)
-  if (!fmt) {
-    fmt = new Intl.NumberFormat(locale, compact ? { notation: 'compact', maximumFractionDigits: 1 } : {})
-    numberFormatters.set(key, fmt)
-  }
-  return fmt
-}
-
-function getMoneyFormat(locale?: string, digits = 2): Intl.NumberFormat {
-  const key = `${locale ?? ''}:money:${digits}`
-  let fmt = numberFormatters.get(key)
-  if (!fmt) {
-    fmt = new Intl.NumberFormat(locale, { style: 'currency', currency: 'USD', minimumFractionDigits: digits, maximumFractionDigits: digits })
-    numberFormatters.set(key, fmt)
-  }
-  return fmt
-}
-
-export function historyNumber(value: string, locale?: string, compact = false): string {
-  return getNumberFormat(locale, compact).format(BigInt(value))
-}
-
-export function historyMoney(value: string, locale?: string): string {
-  const raw = BigInt(value), digits = raw < 10_000_000n ? 4 : 2
-  const unit = 10n ** BigInt(8 - digits), base = 10n ** BigInt(digits)
-  const rounded = (raw + unit / 2n) / unit
-  const fraction = String(rounded % base).padStart(digits, '0')
-  return getMoneyFormat(locale, digits)
-    .formatToParts(rounded / base).map(part => part.type === 'fraction' ? fraction : part.value).join('')
-}
-
-export function percentOf(part: bigint | string, total: bigint | string): number {
-  const denominator = BigInt(total)
-  return denominator === 0n ? 0 : Number(BigInt(part) * 100_000n / denominator) / 1000
-}
-
-export function cacheHitRateOf(row: AnalyticsTotals): number {
-  const input = BigInt(row.inputTokens) + BigInt(row.cacheReadTokens) + BigInt(row.cacheWriteTokens)
-  return percentOf(row.cacheReadTokens, input)
-}
 
 function metricText(row: AnalyticsTotals, metric: Metric, locale?: string): string { return metric === 'costMicroCents' ? historyMoney(row[metric], locale) : historyNumber(row[metric], locale, true) }
 

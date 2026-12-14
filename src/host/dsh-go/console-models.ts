@@ -1,4 +1,4 @@
-import { isModelEnabled, modelSettingsKey, type GoModel, type GoModelCatalog, type GoPlan, type OpencodeGoConfig } from '../../shared/contracts.ts'
+import { isModelEnabled, type GoModel, type GoModelCatalog, type GoPlan, type OpencodeGoConfig } from '../../shared/contracts.ts'
 import { estimateModelQuota, formatQuotaMultiplier } from '../../shared/quota-estimate.ts'
 import { COPY, type ListRow, type Locale, type SelectOption } from './shared.ts'
 
@@ -48,7 +48,7 @@ export const modelData = (
       : estimate?.kind === 'go' ? formatQuotaMultiplier(estimate.quotaMultiplier) : ''
     return {
       label: (enabled ? '✓ ' : '○ ') + modelName(model),
-      value: (enabled ? 'off:' : 'on:') + modelSettingsKey(model),
+      value: (enabled ? 'off:' : 'on:') + model.id,
       description: [
         model.id,
         'Go',

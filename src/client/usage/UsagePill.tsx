@@ -1,3 +1,4 @@
+import { clampPercent, windowTone, worstTone } from '../../shared/formatters.ts'
 import css from './UsagePill.module.css'
 import { Fragment, useCallback, useEffect, useId, useRef, useState, useSyncExternalStore } from 'react'
 import type { SnapshotStore } from '@deepseek-ai/dsh-client-store'
@@ -12,7 +13,8 @@ import {
   resolveGoPlan,
   USAGE_WINDOWS,
   PROVIDER_ID,
-  resolveUsagePillAppearance,
+  DEFAULT_USAGE_PILL_STYLE,
+  DEFAULT_USAGE_PILL_BORDER,
   type GoAccount,
   type GoAccountSwitch,
   type GoModel,
@@ -30,7 +32,6 @@ import {
   ChartIcon,
   ChevronDown,
   ChevronLeft,
-  clampPercent,
   formatTranslated,
   panelClock,
   panelDateTime,
@@ -40,8 +41,6 @@ import {
   useCredentialRevision,
   useQuotaPolling,
   useSettingsSnapshot,
-  windowTone,
-  worstTone,
   type QuotaSurfaceSharedProps,
 } from './usage-shared.tsx'
 
@@ -236,7 +235,7 @@ export function UsageTriggerPreview({
   accountName?: string
   className?: string
 }) {
-  return <span className={[css.trigger, !border ? css.plain : undefined, className].filter(Boolean).join(' ')}
+  return <span className={[css.trigger, !border ? css.borderless : undefined, className].filter(Boolean).join(' ')}
     data-pill-style={style} data-pill-border={String(border)}>
     <UsageTriggerContent
       style={style}
@@ -286,14 +285,6 @@ export function UsagePill({
     return Promise.reject(new Error('Quota is unavailable for the selected account'))
   }, [readAccountUsage, defaultRef, props.readUsage])
 
-  const hasExplicitBorder = config.user
-    ? Object.hasOwn(config.user, 'usagePillBorder')
-    : config.value?.usagePillBorder !== undefined
-  const pillAppearance = resolveUsagePillAppearance(
-    config.value?.usagePillStyle,
-    config.value?.usagePillBorder,
-    hasExplicitBorder,
-  )
   const goPlan = accountPlanOf(accounts.find(account => account.apiKeyEnv === callingRef),
     callingRef === defaultRef ? resolveGoPlan(config.value?.goPlan) : DEFAULT_GO_PLAN)
   const endpointKey = endpointKeyOf(config.value)
@@ -315,8 +306,8 @@ export function UsagePill({
       writable={config.writable}
       selectAccount={props.selectAccount}
       sessionNotice={sessionAccount?.notice}
-      pillStyle={pillAppearance.style}
-      pillBorder={pillAppearance.border}
+      pillStyle={config.value?.usagePillStyle ?? DEFAULT_USAGE_PILL_STYLE}
+      pillBorder={config.value?.usagePillBorder ?? DEFAULT_USAGE_PILL_BORDER}
       appearanceTheme={appearanceTheme}
       onAnalyticsOpenChange={openAnalytics}
       goPlan={goPlan}
@@ -507,7 +498,7 @@ function ComposerUsagePill({
 
   return <span className={css.root} ref={root} style={themeStyle(tokens)}>
     <button type="button" ref={triggerRef}
-      className={[css.trigger, !pillBorder ? css.plain : undefined].filter(Boolean).join(' ')}
+      className={[css.trigger, !pillBorder ? css.borderless : undefined].filter(Boolean).join(' ')}
       data-pill-style={pillStyle} data-pill-border={String(pillBorder)}
       aria-expanded={open} aria-controls={panelId} aria-haspopup="dialog"
       data-fallback={notice ? '' : undefined} data-stale={failure || stale ? '' : undefined}
@@ -621,7 +612,7 @@ function ComposerUsagePill({
             </div>)}
           </div> : failure ? null : <p className={css.hint}>{t('usageLoading')}</p>}
           {usage && catalogModels && activeModelId ? (() => {
-            const activeEntry = catalogModels.find(entry => entry.id === activeModelId && (entry.source ?? 'go') === 'go')
+            const activeEntry = catalogModels.find(entry => entry.id === activeModelId)
             if (!activeEntry) return null
             const estimate = estimateModelQuota({ model: activeEntry, plan: goPlan, usage, nowMs: Date.now() })
             if (estimate?.kind !== 'go' || estimate.remainingRequests === undefined) return null

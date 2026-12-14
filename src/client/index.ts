@@ -11,7 +11,7 @@ import {
   DEFAULT_SHOW_MODEL_MULTIPLIER,
   PROFILE_ENTRY_ID,
   type ConnectionProbeInput,
-  type ConnectionProbeResult,
+  type ProbeEndpointResult,
   type GoModelCatalog,
   type GoUsage,
   type AnalyticsReport,
@@ -118,10 +118,10 @@ function mountSettings(ctx: ClientContext, scope: ConfigForm<OpencodeGoSettings>
     if (!result.ok) throw result.error
     return result.value
   }
-  const probeConnection = async (input: ConnectionProbeInput): Promise<ConnectionProbeResult> => {
+  const probeConnection = async (input: ConnectionProbeInput): Promise<ProbeEndpointResult> => {
     await modelsReady
     const probe = (ctx.remote.opencodeGoModels as {
-      probe?: (arg: ConnectionProbeInput) => Promise<import('@deepseek-ai/dsh-typert-protocol').RemoteResult<ConnectionProbeResult>>
+      probe?: (arg: ConnectionProbeInput) => Promise<import('@deepseek-ai/dsh-typert-protocol').RemoteResult<ProbeEndpointResult>>
     }).probe
     if (typeof probe !== 'function') throw new Error('Connection probe is unavailable in this session')
     const result = await probe(input)

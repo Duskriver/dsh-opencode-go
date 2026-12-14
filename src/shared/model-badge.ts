@@ -27,7 +27,6 @@ export function resolveModelCatalogBadge(input: {
   nowMs?: number
 }): CatalogBadge | undefined {
   const { model, plan, nowMs = Date.now() } = input
-  if ((model.source ?? 'go') !== 'go') return undefined
   const estimate = estimateModelQuota({ model, plan, nowMs })
   if (!estimate) return undefined
   if (estimate.kind === 'free') return { text: FREE_BADGE_TEXT, tone: 'success' }

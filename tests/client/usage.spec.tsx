@@ -124,30 +124,30 @@ describe("conversation usage", () => {
     await act(async () => { render(<UsagePill settings={host.form} directory={directory()} readUsage={read} t={t} />) })
     expect(trigger().getAttribute('data-pill-style')).toBe(usagePillStyle ?? 'badge')
     expect(trigger().getAttribute('data-pill-border')).toBe('true')
-    expect(trigger().classList.contains(css.plain)).toBe(false)
+    expect(trigger().classList.contains(css.borderless)).toBe(false)
     showDetails()
     const next = usagePillStyle === 'concentric' ? 'rings' : 'concentric'
     await act(async () => { host.publish({ value: { ...host.form.getSnapshot().value, usageDisplay: 'always', usagePillStyle: next, usagePillBorder: false } }) })
     expect(trigger().getAttribute('data-pill-style')).toBe(next)
     expect(trigger().getAttribute('data-pill-border')).toBe('false')
-    expect(trigger().classList.contains(css.plain)).toBe(true)
+    expect(trigger().classList.contains(css.borderless)).toBe(true)
     expect(screen.getByRole('dialog')).toBeTruthy()
     expect(read).toHaveBeenCalledOnce()
   })
 
-  it('migrates legacy plain style to borderless badge and renders each visual geometry accurately', async () => {
-    const legacy = usageSettings({ usageDisplay: 'always', usagePillStyle: 'plain' as never })
+  it('renders a borderless badge and each visual geometry accurately', async () => {
+    const pill = usageSettings({ usageDisplay: 'always', usagePillStyle: 'badge', usagePillBorder: false })
     const read = vi.fn().mockResolvedValue({
       ...usage,
       rolling: { ...usageWindow, percent: 85 },
       weekly: { ...usageWindow, status: 'rate-limited' as const, percent: 100 },
     })
-    await act(async () => { render(<UsagePill settings={legacy.form} directory={directory()} readUsage={read} t={t} />) })
+    await act(async () => { render(<UsagePill settings={pill.form} directory={directory()} readUsage={read} t={t} />) })
     expect(trigger().getAttribute('data-pill-style')).toBe('badge')
     expect(trigger().getAttribute('data-pill-border')).toBe('false')
-    expect(trigger().classList.contains(css.plain)).toBe(true)
+    expect(trigger().classList.contains(css.borderless)).toBe(true)
 
-    await act(async () => { legacy.publish({ value: { usageDisplay: 'always', usagePillStyle: 'concentric', usagePillBorder: true } }) })
+    await act(async () => { pill.publish({ value: { usageDisplay: 'always', usagePillStyle: 'concentric', usagePillBorder: true } }) })
     expect(trigger().querySelectorAll('svg')).toHaveLength(1)
     expect(trigger().querySelectorAll('circle')).toHaveLength(4)
     expect(trigger().querySelector(`.${css.ringArc}[data-role="rolling"]`)?.getAttribute('data-level')).toBe('high')
@@ -155,14 +155,14 @@ describe("conversation usage", () => {
     expect(trigger().querySelector(`.${css.valTone}[data-level="high"]`)?.textContent).toBe('85%')
     expect(trigger().querySelector(`.${css.valTone}[data-level="limited"]`)?.textContent).toBe('100%!')
 
-    await act(async () => { legacy.publish({ value: { usageDisplay: 'always', usagePillStyle: 'rings', usagePillBorder: false } }) })
+    await act(async () => { pill.publish({ value: { usageDisplay: 'always', usagePillStyle: 'rings', usagePillBorder: false } }) })
     expect(trigger().querySelectorAll('svg')).toHaveLength(2)
-    expect(trigger().classList.contains(css.plain)).toBe(true)
+    expect(trigger().classList.contains(css.borderless)).toBe(true)
 
-    await act(async () => { legacy.publish({ value: { usageDisplay: 'always', usagePillStyle: 'bars', usagePillBorder: true } }) })
+    await act(async () => { pill.publish({ value: { usageDisplay: 'always', usagePillStyle: 'bars', usagePillBorder: true } }) })
     expect(trigger().querySelectorAll('progress')).toHaveLength(2)
 
-    await act(async () => { legacy.publish({ value: { usageDisplay: 'always', usagePillStyle: 'fill', usagePillBorder: true } }) })
+    await act(async () => { pill.publish({ value: { usageDisplay: 'always', usagePillStyle: 'fill', usagePillBorder: true } }) })
     expect((trigger().querySelector(`.${css.fillBar}`) as HTMLElement).style.width).toBe('85%')
     expect((trigger().querySelector(`.${css.fillBottom}`) as HTMLElement).style.width).toBe('100%')
   })
@@ -1927,12 +1927,12 @@ describe("conversation usage", () => {
       stale: false,
       models: [
         {
-          id: 'kimi-k3', name: 'Kimi K3', source: 'go',
+          id: 'kimi-k3', name: 'Kimi K3',
           price: { input: 3, output: 15, cacheRead: 0.3, cacheWrite: 3 },
           goMonthlyUsage: { go: 15, 'go-plus': 60, 'go-teams': 20 },
         },
         {
-          id: 'deepseek-v4-pro', name: 'DeepSeek V4 Pro', source: 'go',
+          id: 'deepseek-v4-pro', name: 'DeepSeek V4 Pro',
           price: { input: 0.66, output: 1.98, cacheRead: 0.022, cacheWrite: 0 },
           goMonthlyUsage: { go: 15, 'go-plus': 60, 'go-teams': 20 },
           pricingMultipliers: [{

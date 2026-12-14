@@ -3,12 +3,12 @@
   padding: 6px 10px; border: 1px solid var(--go-border); border-radius: var(--go-radius-pill); background: var(--go-surface);
   color: var(--go-text); font: inherit; font-size: var(--go-fs-xs); line-height: 1.5; white-space: nowrap; cursor: pointer; }
 .trigger:hover, .trigger:focus-visible { border-color: color-mix(in srgb, var(--go-accent) 65%, var(--go-border)); background: var(--go-surface-2); }
-.trigger.plain { padding: 4px 6px; border-color: transparent; background: transparent; color: inherit; }
-.trigger.plain:hover, .trigger.plain:focus-visible { background: color-mix(in srgb, var(--go-accent) 7%, transparent); }
+.trigger.borderless { padding: 4px 6px; border-color: transparent; background: transparent; color: inherit; }
+.trigger.borderless:hover, .trigger.borderless:focus-visible { background: color-mix(in srgb, var(--go-accent) 7%, transparent); }
 .trigger[data-pill-style='fill'] { position: relative; overflow: hidden; }
-.trigger[data-pill-style='fill'].plain { padding: 5px 8px; }
+.trigger[data-pill-style='fill'].borderless { padding: 5px 8px; }
 .trigger[data-pill-style='bars'] { padding: 5px 10px; }
-.trigger[data-pill-style='bars'].plain { padding: 4px 7px; }
+.trigger[data-pill-style='bars'].borderless { padding: 4px 7px; }
 .trigger:focus-visible { outline: var(--go-focus-width) solid var(--go-accent); outline-offset: 2px; }
 .pillStatus { flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--go-success); }
 .pillStatus[data-warning] { background: var(--go-warning); }

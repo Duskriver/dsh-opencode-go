@@ -1,3 +1,4 @@
+import { windowTone, worstTone } from '../../shared/formatters.ts'
 import css from './UsagePill.module.css'
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
 import type { RefObject } from 'react'
@@ -41,8 +42,6 @@ import {
   useCredentialRevision,
   useQuotaPolling,
   useSettingsSnapshot,
-  windowTone,
-  worstTone,
   type QuotaSurfaceSharedProps,
   type SidebarCredentialReader,
 } from './usage-shared.tsx'

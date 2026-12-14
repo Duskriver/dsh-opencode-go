@@ -27,7 +27,6 @@ describe('composer model-label slot and multiplier rendering', () => {
   const deepseekFlash: GoModel = {
     id: 'deepseek-v4.1-flash',
     name: 'DeepSeek V4.1 Flash',
-    source: 'go',
     price: { input: 0.27, output: 1.08, cacheRead: 0.027, cacheWrite: 0, multipliers: true },
     goMonthlyUsage: { go: 100, 'go-plus': 200, 'go-teams': 105 },
     pricingMultipliers: [{
@@ -39,7 +38,6 @@ describe('composer model-label slot and multiplier rendering', () => {
   const deepseekPro: GoModel = {
     id: 'deepseek-v4-pro',
     name: 'DeepSeek V4 Pro',
-    source: 'go',
     price: { input: 0.66, output: 1.98, cacheRead: 0.022, cacheWrite: 0, multipliers: true },
     goMonthlyUsage: { go: 15, 'go-plus': 60, 'go-teams': 20 },
     pricingMultipliers: [{
@@ -51,14 +49,12 @@ describe('composer model-label slot and multiplier rendering', () => {
   const goFree: GoModel = {
     id: 'beam-free',
     name: 'Beam Free',
-    source: 'go',
     price: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
   }
 
   const unpriced: GoModel = {
     id: 'unpriced',
     name: 'Unpriced Model',
-    source: 'go',
   }
 
   function harness(options: {

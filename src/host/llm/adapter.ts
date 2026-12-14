@@ -8,8 +8,6 @@ import {
   accountRefOf,
   assertProxyURL,
   type GoAccountSwitch,
-  type ModelSource,
-  modelSettingsKey,
   defaultGoRetryPolicy,
 } from '../../shared/contracts.ts'
 import { nextCatalogMultiplierTransitionMs, type PriceMultiplier } from '../../shared/pricing.ts'
@@ -71,11 +69,11 @@ function observe(observer: (() => void) | undefined): void {
 
 
 export function requestMaxTokens(
-  model: { id: string; maxTokens: number; source?: ModelSource },
+  model: { id: string; maxTokens: number },
   limits: OpencodeGoModelLimits,
   requested?: number,
 ): number | undefined {
-  const configured = limits[modelSettingsKey(model)]?.maxTokens ?? undefined
+  const configured = limits[model.id]?.maxTokens ?? undefined
   const allowance = configured === undefined ? requested : Math.min(requested ?? configured, configured)
   return allowance ?? (model.maxTokens > DEFAULT_MAX_TOKENS ? DEFAULT_MAX_TOKENS : undefined)
 }
@@ -325,7 +323,7 @@ export class OpencodeGoRequestExecutor {
 }
 
 function withModelLimit(model: Model<Api>, limits: OpencodeGoModelLimits): Model<Api> {
-  const limit = limits[modelSettingsKey(model)]
+  const limit = limits[model.id]
   if (limit == null) return model
   return {
     ...model,
@@ -463,7 +461,7 @@ export class OpencodeGoAdapter extends LlmAdapter {
     const config = this.options.config()
     const snapshot = await this.catalogOf(config).snapshot()
     const listed = [...snapshot.models.values()]
-      .filter(model => isModelEnabled({ id: model.id, source: 'go', ...snapshot.details.get(model.id) }, config.modelVisibility))
+      .filter(model => isModelEnabled({ id: model.id, ...snapshot.details.get(model.id) }, config.modelVisibility))
     const badgeOf = this.badgePublisherOf(config, snapshot)
     this.armBadgeClock(badgeOf === undefined ? [] : listed.map(model => snapshot.details.get(model.id)?.pricingMultipliers))
     return listed.map(model => ({

@@ -14,14 +14,11 @@ import {
   parseGoMonthlyUsage,
   DEFAULT_BASE_URL,
   type OpencodeGoConfig,
-  type ModelSource,
-  type GoCatalogSourceStatus,
   sortModels,
   type GoModelCatalog,
   MAX_THINKING_BUDGET_TOKENS,
   assertProxyURL,
   type ConnectionProbeInput,
-  type ConnectionProbeResult,
   type ProbeEndpointResult,
 } from '../../shared/contracts.ts'
 import { randomUUID } from 'node:crypto'
@@ -310,7 +307,7 @@ export function readLiveModelIds(body: unknown, onInvalidRows?: (warning: string
   return [...new Set(listingRows(body, onInvalidRows).filter(row => row.type === 'chat').map(row => row.id as string))]
 }
 
-export function readModelDirectory(body: unknown, baseURL: string, source: ModelSource = 'go'): ModelDirectory {
+export function readModelDirectory(body: unknown, baseURL: string): ModelDirectory {
   const models = new Map<string, Model<Api>>(), details = new Map<string, ModelDetails>(), errors = new Map<string, string>()
   let warning: string | undefined
   for (const data of listingRows(body, value => { warning = value })) {
@@ -340,7 +337,7 @@ export function readModelDirectory(body: unknown, baseURL: string, source: Model
       const controls = reasoningControls(api, merged, compat)
       if (controls.reasoningBudget && controls.reasoningBudget.max < controls.reasoningBudget.min) throw new Error('invalid reasoning budget range')
       models.set(id, {
-        id, source, name: typeof data.name === 'string' && data.name.length > 0 ? data.name : id,
+        id, name: typeof data.name === 'string' && data.name.length > 0 ? data.name : id,
         api,
         baseUrl: modelBaseURL(api, baseURL, endpoint.base_url), compat,
         ...controls, input: input.filter((modality): modality is 'text' | 'image' => modality === 'text' || modality === 'image'),
@@ -361,8 +358,8 @@ const STALE_WHILE_REVALIDATE_MS = 5 * 60_000
 
 export interface CachedDirectory { readonly body: unknown; readonly etag?: string; readonly savedAtMs: number }
 
-export function catalogCachePath(source: ModelSource = 'go'): string {
-  return resolve(process.env.DSH_HOME?.trim() || join(homedir(), '.dsh'), 'cache', 'dsh-opencode-go', `${source}.models.json`)
+export function catalogCachePath(): string {
+  return resolve(process.env.DSH_HOME?.trim() || join(homedir(), '.dsh'), 'cache', 'dsh-opencode-go', 'go.models.json')
 }
 
 export function catalogETag(value: unknown): string | undefined {
@@ -403,7 +400,6 @@ export async function writeCatalogCache(path: string, sourceURL: string, value: 
 export { PROVIDER_ID, DISPLAY_NAME, DEFAULT_BASE_URL } from '../../shared/contracts.ts'
 
 export interface CatalogSnapshot {
-  readonly source: ModelSource
   readonly details: ModelDirectory['details']
   readonly models: ReadonlyMap<string, Model<Api>>
   readonly unavailable: ReadonlyMap<string, string>
@@ -443,11 +439,10 @@ export class OpencodeGoCatalog {
     private readonly onRefresh: () => void = () => {},
     private readonly fetcher?: typeof globalThis.fetch,
     private readonly onWarning?: (warning: string) => void,
-    readonly source: ModelSource = 'go',
   ) {
     this.baseURL = assertBaseURL(baseURL)
     this.url = `${this.baseURL}/models`
-    this.cachePath = catalogCachePath(source)
+    this.cachePath = catalogCachePath()
   }
 
   async snapshot(force = false, signal?: AbortSignal): Promise<CatalogSnapshot> {
@@ -461,12 +456,12 @@ export class OpencodeGoCatalog {
   }
 
   private empty(): CatalogSnapshot {
-    return { source: this.source, details: new Map(), models: new Map(), unavailable: new Map(),
+    return { details: new Map(), models: new Map(), unavailable: new Map(),
       live: false, fetchedAtMs: Date.now() }
   }
 
   private build(directory: ModelDirectory, live: boolean, updatedAtMs: number): CatalogSnapshot {
-    return { source: this.source, details: directory.details, models: directory.models, unavailable: directory.errors,
+    return { details: directory.details, models: directory.models, unavailable: directory.errors,
       live,
       updatedAtMs, fetchedAtMs: Date.now(), ...directory.warning === undefined ? {} : { warning: directory.warning } }
   }
@@ -475,7 +470,7 @@ export class OpencodeGoCatalog {
     const cached = await readCatalogCache(this.cachePath, this.url)
     if (!cached) return
     try {
-      this.served = this.build(readModelDirectory(cached.body, this.baseURL, this.source), false, cached.savedAtMs)
+      this.served = this.build(readModelDirectory(cached.body, this.baseURL), false, cached.savedAtMs)
       this.startupCache = this.served
       this.cached = cached
     } catch {}
@@ -494,7 +489,7 @@ export class OpencodeGoCatalog {
       if (!notModified && !response.ok) throw new LlmError(`HTTP ${response.status}`, 'DISCOVERY_FAILED')
       const document = notModified ? this.cached!.body : body
       let directory: ModelDirectory
-      try { directory = readModelDirectory(document, this.baseURL, this.source) }
+      try { directory = readModelDirectory(document, this.baseURL) }
       catch (error) { throw new LlmError(`invalid model listing: ${error instanceof Error ? error.message : 'invalid data'}`, 'DISCOVERY_FAILED', { cause: error }) }
       this.cached = { body: document, savedAtMs: Date.now(),
         etag: catalogETag(response.headers.get('etag')) ?? (notModified ? this.cached?.etag : undefined) }
@@ -543,7 +538,7 @@ function listingError(snapshot: CatalogSnapshot): LlmError {
 
 export function catalogGoModel(snapshot: CatalogSnapshot, model: Model<Api>): GoModel {
   const price = publishedPrice(model, snapshot.details.get(model.id))
-  return { id: model.id, name: model.name, ...price === undefined ? {} : { price }, source: snapshot.source,
+  return { id: model.id, name: model.name, ...price === undefined ? {} : { price },
     ...snapshot.details.get(model.id) }
 }
 
@@ -555,7 +550,7 @@ function describeCatalog(snapshot: CatalogSnapshot): GoModel[] {
         ...budget === undefined ? {} : { reasoningBudget: budget } }
     }),
     ...[...snapshot.unavailable.keys()].map(id => ({ id, name: id, configurationMissing: true })),
-  ].map(model => ({ ...model, source: snapshot.source, ...snapshot.details.get(model.id) })))
+  ].map(model => ({ ...model, ...snapshot.details.get(model.id) })))
 }
 
 function publishedPrice(model: Model<Api>, details: ModelDetails | undefined): GoModelPrice | undefined {
@@ -578,12 +573,12 @@ export async function discoverCatalogModels(catalog: OpencodeGoCatalog, signal?:
 export async function discoverSettingsModels(catalog: OpencodeGoCatalog): Promise<GoModelCatalog> {
   const snapshot = await catalog.snapshot(true)
   const error = snapshot.live ? undefined : listingError(snapshot).message
-  const go: GoCatalogSourceStatus = {
+  return {
+    models: describeCatalog(snapshot), stale: !snapshot.live,
     ...snapshot.updatedAtMs === undefined ? {} : { updatedAt: snapshot.updatedAtMs },
     ...(error && { error }),
     ...snapshot.warning === undefined ? {} : { warning: snapshot.warning },
   }
-  return { models: describeCatalog(snapshot), stale: !snapshot.live, sources: { go }, ...(error && { error }) }
 }
 
 export class GoCatalogManager {
@@ -613,7 +608,6 @@ const PROBE_TIMEOUT_MS = 10_000
 
 export async function probeGatewayEndpoint(
   rawBaseURL: string,
-  source: ModelSource,
   fetcher?: typeof globalThis.fetch,
 ): Promise<ProbeEndpointResult> {
   const started = Date.now()
@@ -638,7 +632,7 @@ export async function probeGatewayEndpoint(
       return { ok: false, url: safeUrl, status: response.status, latencyMs, error: `HTTP ${response.status}` }
     }
     try {
-      const directory = readModelDirectory(body, baseURL, source)
+      const directory = readModelDirectory(body, baseURL)
       return { ok: true, url: safeUrl, status: response.status, latencyMs, modelCount: directory.models.size }
     } catch (error) {
       return {
@@ -672,7 +666,7 @@ export class GoModelsService extends TypertRemoteService {
     finally { this.options.onRefresh?.() }
   }
 
-  async probe(input: ConnectionProbeInput = {}): Promise<ConnectionProbeResult> {
+  async probe(input: ConnectionProbeInput = {}): Promise<ProbeEndpointResult> {
     const live = this.options.config?.()
     const rawProxy = input.proxyURL !== undefined ? input.proxyURL.trim() : (live?.proxyURL ?? '')
     let fetcher: typeof globalThis.fetch | undefined
@@ -681,9 +675,9 @@ export class GoModelsService extends TypertRemoteService {
       fetcher = this.options.transport?.forProxy(proxy)
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error)
-      return { go: { ok: false, latencyMs: 0, error: message.slice(0, 1024) } }
+      return { ok: false, latencyMs: 0, error: message.slice(0, 1024) }
     }
-    const goBase = input.baseURL?.trim() || live?.baseURL || DEFAULT_BASE_URL
-    return { go: await probeGatewayEndpoint(goBase, 'go', fetcher) }
+    const baseURL = input.baseURL?.trim() || live?.baseURL || DEFAULT_BASE_URL
+    return probeGatewayEndpoint(baseURL, fetcher)
   }
 }

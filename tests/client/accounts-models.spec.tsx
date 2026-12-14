@@ -57,7 +57,7 @@ describe("model availability and picker visibility", () => {
   it('shows a mixed-listing warning while keeping valid models usable', async () => {
     const warning = 'Model listing ignored 1 of 3 rows with invalid model ids; the listing may be incomplete'
     const { snapshot } = await mountOpen({ catalog: { models, stale: false,
-      sources: { go: { warning } } } })
+      warning } })
     expect(screen.getByRole('alert').textContent).toContain(warning)
     expect(toggle('Alpha').disabled).toBe(false)
     expect(snapshot().models).toMatchObject({ stale: false, count: 3 })
@@ -76,7 +76,6 @@ describe("model availability and picker visibility", () => {
       const id = 'future-model', missing = { id, configurationMissing: true }
       const { read, host } = await mountOpen({ catalog: {
         models: [missing, ...models], stale: true, error: 'Go answered HTTP 503',
-        sources: { go: { error: 'Go answered HTTP 503' } },
       } })
       expect(screen.getByRole('alert').textContent).toBe(en.modelsStale)
       expect(screen.getAllByText(en.configurationMissing).length).toBeGreaterThan(0)
@@ -91,13 +90,13 @@ describe("model availability and picker visibility", () => {
       expect(screen.getByRole('alert').textContent).toBe(en.modelsStale)
       expect(screen.getByText('Go answered HTTP 503')).toBeTruthy()
       await act(async () => { pending.resolve({ ok: true, value: {
-        models: [missing, ...models], stale: false, sources: { go: { updatedAt: Date.now() } },
+        models: [missing, ...models], stale: false, updatedAt: Date.now(),
       } }) })
       expect(screen.queryByRole('alert')).toBeNull()
       expect(toggle(id).disabled).toBe(true)
       read.mockResolvedValueOnce({ ok: true, value: {
         models: [{ id, name: 'Future Model' }, ...models], stale: false,
-        sources: { go: { updatedAt: Date.now() } },
+        updatedAt: Date.now(),
       } })
       await refresh()
       expect(screen.queryByText(en.configurationMissing)).toBeNull()
@@ -109,7 +108,7 @@ describe("model availability and picker visibility", () => {
       const { host, snapshot } = await mountOpen({ value: { modelLimits: {
         same: { contextWindow: 10000, maxTokens: 1000 },
       } }, catalog: { stale: false, models: [
-        { id: 'same', name: 'Same Go', source: 'go', contextWindow: 100000, maxTokens: 10000 },
+        { id: 'same', name: 'Same Go', contextWindow: 100000, maxTokens: 10000 },
       ] } })
       expect(screen.getByRole<HTMLInputElement>('spinbutton', { name: t('limitsContextLabel', { name: 'Same Go' }) }).value).toBe('10000')
       const input = screen.getByRole('spinbutton', { name: t('limitsContextLabel', { name: 'Same Go' }) })
@@ -154,7 +153,7 @@ describe("model availability and picker visibility", () => {
       const tier = { inputTokensAbove: 200000, input: 2, output: 8, cacheRead: 0.2, cacheWrite: 0 }
       const priced: GoModel = { id: 'priced', name: 'Priced', price: {
         input: 1, output: 4, cacheRead: 0.1, cacheWrite: 0, multipliers: true, tiers: [tier] } }
-      const free: GoModel = { id: 'free-model', name: 'Free Model', source: 'go',
+      const free: GoModel = { id: 'free-model', name: 'Free Model',
         price: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 } }
       await mountOpen({ catalog: { models: [priced, free, { id: 'bare', name: 'Bare' }], stale: false } })
 
@@ -179,7 +178,6 @@ describe("model availability and picker visibility", () => {
       const deepseek: GoModel = {
         id: 'deepseek-v4-pro',
         name: 'DeepSeek V4 Pro',
-        source: 'go',
         price: { input: 0.66, output: 1.98, cacheRead: 0.022, cacheWrite: 0, multipliers: true },
         goMonthlyUsage: { go: 15, 'go-plus': 60, 'go-teams': 20 },
         pricingMultipliers: [{
@@ -241,7 +239,6 @@ describe("model availability and picker visibility", () => {
         const paidPeak: GoModel = {
           id: 'deepseek-v4-pro',
           name: 'DeepSeek V4 Pro',
-          source: 'go',
           price: { input: 0.66, output: 1.98, cacheRead: 0.022, cacheWrite: 0, multipliers: true },
           goMonthlyUsage: { go: 15, 'go-plus': 60, 'go-teams': 20 },
           pricingMultipliers: [{
@@ -252,13 +249,11 @@ describe("model availability and picker visibility", () => {
         const goFree: GoModel = {
           id: 'beam-free',
           name: 'Beam Free',
-          source: 'go',
           price: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
         }
         const noUsage: GoModel = {
           id: 'unmetered',
           name: 'Unmetered',
-          source: 'go',
           price: { input: 1, output: 2, cacheRead: 0.1, cacheWrite: 0 },
         }
         await mountOpen({ catalog: { models: [paidPeak, goFree, noUsage], stale: false } })

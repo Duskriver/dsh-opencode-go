@@ -13,13 +13,13 @@ import {
 import { OpencodeGoAdapter } from '../../src/host/llm/adapter.ts'
 import { ProxyTransport } from '../../src/host/transport.ts'
 import { PlainConfig, validateGoConfig } from '../../src/host/config.ts'
-import { DEFAULT_BASE_URL, isModelEnabled, isNewModel, sortModels, parseGoModelCatalog, modelSettingsKey } from '../../src/shared/contracts.ts'
+import { DEFAULT_BASE_URL, isModelEnabled, isNewModel, sortModels, parseGoModelCatalog } from '../../src/shared/contracts.ts'
 import { listingBody, mockGateway, textEvents } from '../support/gateway.ts'
 import { modelsDocument, modelEntry, peakMultipliers, protocolEntry, zeroCost } from '../support/data.ts'
 import { configOf, context, mountRemotes, invokeRemote } from '../support/host.ts'
 
-const catalog = (url: string, options: { fetcher?: typeof fetch; source?: 'go'; onRefresh?: () => void; onFallback?: ReturnType<typeof vi.fn>; onWarning?: ReturnType<typeof vi.fn> } = {}) =>
-  new OpencodeGoCatalog(url, 60_000, options.onFallback, undefined, options.onRefresh, options.fetcher, options.onWarning, options.source)
+const catalog = (url: string, options: { fetcher?: typeof fetch; onRefresh?: () => void; onFallback?: ReturnType<typeof vi.fn>; onWarning?: ReturnType<typeof vi.fn> } = {}) =>
+  new OpencodeGoCatalog(url, 60_000, options.onFallback, undefined, options.onRefresh, options.fetcher, options.onWarning)
 const url = 'https://gateway.example/v1'
 const model = (id: string, entry: Record<string, unknown> = modelEntry()) => readModelDirectory(modelsDocument({ [id]: entry }), url).models.get(id)!
 
@@ -283,12 +283,12 @@ describe('cache freshness and degradation', () => {
     const gateway = await mockGateway({ status: 503, body: {} })
     const instance = catalog(gateway.url)
     const failed = await discoverSettingsModels(instance)
-    expect(failed).toMatchObject({ stale: true, models: [], sources: { go: { error: expect.stringContaining('HTTP 503') } } })
+    expect(failed).toMatchObject({ stale: true, models: [], error: expect.stringContaining('HTTP 503') })
     expect(failed.error).toContain(`${gateway.url}/models`)
     gateway.setModelListing(200, listingBody(['recovered']))
-    expect(await discoverSettingsModels(instance)).toMatchObject({ stale: false, sources: { go: { updatedAt: expect.any(Number) } } })
+    expect(await discoverSettingsModels(instance)).toMatchObject({ stale: false, updatedAt: expect.any(Number) })
   })
-  it('backs off failed sources independently and caps retries at one minute', async () => {
+  it('backs off failed refreshes and caps retries at one minute', async () => {
     const gateway = await mockGateway({ status: 503, body: {} })
     const instance = catalog(gateway.url)
     await instance.snapshot()
@@ -311,10 +311,10 @@ describe('cache freshness and degradation', () => {
     const body = modelsDocument({ valid: modelEntry() }); body.data.push(null as never)
     const gateway = await mockGateway({ status: 200, body })
     const onWarning = vi.fn(), instance = catalog(gateway.url, { onWarning })
-    expect((await discoverSettingsModels(instance)).sources?.go.warning).toContain('1 of 2')
+    expect((await discoverSettingsModels(instance)).warning).toContain('1 of 2')
     expect(onWarning).toHaveBeenCalledOnce()
     gateway.setModelListing(200, listingBody(['valid']))
-    expect((await discoverSettingsModels(instance)).sources?.go.warning).toBeUndefined()
+    expect((await discoverSettingsModels(instance)).warning).toBeUndefined()
   })
   it('cancels one waiter without aborting the shared transport or other waiter', async () => {
     const release = Promise.withResolvers<Response>(), started = Promise.withResolvers<void>()
@@ -515,16 +515,17 @@ describe('settings RPC and lifecycle', () => {
     await ctx.plugin(GoModelsService, { catalog: () => first })
     const read = () => invokeRemote(ctx, { namespace: 'opencodeGoModels', method: 'read', args: {} })
     const result = parseGoModelCatalog(await read())
-    expect(result.models.map(model => [model.source, model.id, model.configurationMissing])).toEqual([['go', 'same', undefined], ['go', 'bad', true]])
-    expect(result.sources).toEqual({ go: { updatedAt: expect.any(Number) } })
+    expect(result.models.map(model => [model.id, model.configurationMissing])).toEqual([['same', undefined], ['bad', true]])
+    expect(result.updatedAt).toEqual(expect.any(Number))
+    expect(result.models[0]).not.toHaveProperty('source')
   })
-  it('validates source status timestamps and modality/reasoning fields in the wire contract', () => {
-    const value = { models: [{ id: 'same', source: 'go', inputModalities: ['application/pdf', 'image/png', 'text'], reasoningBudget: { min: 1024, max: 8192 } }], stale: false,
-      sources: { go: { updatedAt: Date.now(), warning: 'partial' } } }
-    expect(parseGoModelCatalog(value)).toMatchObject({ models: [{ source: 'go', inputModalities: ['text', 'image', 'pdf'], reasoningBudget: { min: 1024, max: 8192 } }], sources: value.sources })
-    for (const updatedAt of [-1, NaN, Infinity, 1.5, '1', 8_640_000_000_000_001]) expect(() => parseGoModelCatalog({ ...value, sources: { go: { updatedAt } } })).toThrow(/timestamp/)
-    expect(() => parseGoModelCatalog({ ...value, models: [{ id: 'same', source: 'other' }] })).toThrow(/source/)
-    expect(() => parseGoModelCatalog({ ...value, sources: { go: { warning: 3 } } })).toThrow(/warning/)
+  it('validates catalog timestamps and modality/reasoning fields in the wire contract', () => {
+    const value = { models: [{ id: 'same', inputModalities: ['application/pdf', 'image/png', 'text'], reasoningBudget: { min: 1024, max: 8192 } }], stale: false,
+      updatedAt: Date.now(), warning: 'partial' }
+    expect(parseGoModelCatalog(value)).toMatchObject({ models: [{ inputModalities: ['text', 'image', 'pdf'], reasoningBudget: { min: 1024, max: 8192 } }], updatedAt: value.updatedAt, warning: value.warning })
+    for (const updatedAt of [-1, NaN, Infinity, 1.5, '1', 8_640_000_000_000_001]) expect(() => parseGoModelCatalog({ ...value, updatedAt })).toThrow(/timestamp/)
+    expect(() => parseGoModelCatalog({ ...value, error: 1 })).toThrow(/status/)
+    expect(() => parseGoModelCatalog({ ...value, warning: 3 })).toThrow(/warning/)
     const price = { input: 1, output: 4, cacheRead: 0.1, cacheWrite: 1.25, multipliers: true,
       tiers: [{ inputTokensAbove: 200000, input: 2, output: 8, cacheRead: 0.1, cacheWrite: 1.25 }] }
     expect(parseGoModelCatalog({ ...value, models: [{ id: 'same', price }] }).models[0]?.price).toEqual(price)
@@ -580,12 +581,12 @@ describe('settings RPC and lifecycle', () => {
   })
   it('probes the Go endpoint safely without leaking proxy credentials', async () => {
     const gateway = await mockGateway({ status: 200, body: modelsDocument({ alpha: modelEntry(), beta: modelEntry() }) })
-    const ok = await probeGatewayEndpoint(gateway.url, 'go')
+    const ok = await probeGatewayEndpoint(gateway.url)
     expect(ok).toMatchObject({ ok: true, status: 200, modelCount: 2 })
     expect(ok.latencyMs).toBeGreaterThanOrEqual(0)
 
     const badStatus = await mockGateway({ status: 502, body: { error: 'bad gateway' } })
-    const failed = await probeGatewayEndpoint(badStatus.url, 'go')
+    const failed = await probeGatewayEndpoint(badStatus.url)
     expect(failed).toMatchObject({ ok: false, status: 502, error: 'HTTP 502' })
 
     const ctx = context()
@@ -597,28 +598,28 @@ describe('settings RPC and lifecycle', () => {
       config: () => config,
       transport,
     })
-    const both = await invokeRemote(ctx, {
+    const probe = await invokeRemote(ctx, {
       namespace: 'opencodeGoModels',
       method: 'probe',
       args: { input: { baseURL: gateway.url } },
-    }) as { go: { ok: boolean; modelCount?: number } }
-    expect(both.go.ok).toBe(true)
-    expect(both.go.modelCount).toBe(2)
+    }) as { ok: boolean; modelCount?: number }
+    expect(probe.ok).toBe(true)
+    expect(probe.modelCount).toBe(2)
 
     for (const baseURL of ['invalid?tenant=private', 'ftp://example.test/' + 'x'.repeat(1800) + '?tenant=private']) {
-      const invalid = await invokeRemote(ctx, { namespace: 'opencodeGoModels', method: 'probe', args: { input: { baseURL } } }) as { go: { ok: boolean; error: string } }
-      expect(invalid.go.ok).toBe(false)
-      expect(invalid.go.error.length).toBeLessThanOrEqual(1024)
-      expect(invalid.go.error).not.toContain('private')
+      const invalid = await invokeRemote(ctx, { namespace: 'opencodeGoModels', method: 'probe', args: { input: { baseURL } } }) as { ok: boolean; error: string }
+      expect(invalid.ok).toBe(false)
+      expect(invalid.error.length).toBeLessThanOrEqual(1024)
+      expect(invalid.error).not.toContain('private')
     }
     const badProxy = await invokeRemote(ctx, {
       namespace: 'opencodeGoModels',
       method: 'probe',
       args: { input: { baseURL: gateway.url, proxyURL: 'ftp://secretUser:secretPass@proxy.test:8080' } },
-    }) as { go: { ok: boolean; error?: string } }
-    expect(badProxy.go.ok).toBe(false)
-    expect(badProxy.go.error).not.toContain('secretUser')
-    expect(badProxy.go.error).not.toContain('secretPass')
+    }) as { ok: boolean; error?: string }
+    expect(badProxy.ok).toBe(false)
+    expect(badProxy.error).not.toContain('secretUser')
+    expect(badProxy.error).not.toContain('secretPass')
     await transport.dispose()
   })
 })

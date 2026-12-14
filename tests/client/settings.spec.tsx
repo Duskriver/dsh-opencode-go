@@ -1382,7 +1382,7 @@ describe("advanced settings reset", () => {
   it('shows human-readable unit conversions, per-field reset, specific invalid details and runs the connection probe', async () => {
     const t = translator()
     const probe = vi.fn().mockResolvedValue({
-      go: { ok: true, status: 200, latencyMs: 128, modelCount: 9 },
+      ok: true, status: 200, latencyMs: 128, modelCount: 9,
     })
     const host = createConfigForm<OpencodeGoSettings>()
     acceptFormWrites(host)

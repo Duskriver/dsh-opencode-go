@@ -8,12 +8,12 @@ const MONDAY_PEAK = Date.parse('2026-11-16T01:00:00Z')
 const SUNDAY = Date.parse('2026-11-22T12:00:00Z')
 
 const priced: GoModel = {
-  id: 'priced', name: 'Priced', source: 'go',
+  id: 'priced', name: 'Priced',
   price: { input: 0.66, output: 1.98, cacheRead: 0.022, cacheWrite: 0, multipliers: true },
   goMonthlyUsage: { go: 15, 'go-plus': 60, 'go-teams': 20 },
   pricingMultipliers: peakMultipliers,
 }
-const free: GoModel = { id: 'free', name: 'Free', source: 'go', price: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 } }
+const free: GoModel = { id: 'free', name: 'Free', price: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 } }
 
 describe('resolveModelCatalogBadge', () => {
   it('states the live quota fact in the four tones the host ships', () => {
@@ -27,7 +27,7 @@ describe('resolveModelCatalogBadge', () => {
 
   it('carries no badge for unpriced models, models without a Go allowance', () => {
     expect(resolveModelCatalogBadge({ model: { ...priced, goMonthlyUsage: undefined }, plan: 'go' })).toBeUndefined()
-    expect(resolveModelCatalogBadge({ model: { id: 'bare', source: 'go' }, plan: 'go' })).toBeUndefined()
+    expect(resolveModelCatalogBadge({ model: { id: 'bare' }, plan: 'go' })).toBeUndefined()
   })
 })
 

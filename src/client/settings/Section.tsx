@@ -4,7 +4,7 @@ import { type Translate, useGoThemeTokens, themeStyle } from '../presentation.ts
 import { useEffect, useRef, useState } from 'react'
 import type { OpencodeGoSectionFace, OpencodeGoSectionState } from './controller.ts'
 import { STAGED_TEXT_FIELDS } from './controller.ts'
-import { type ConnectionProbeInput, type ConnectionProbeResult, resolveGoPlan } from '../../shared/contracts.ts'
+import { type ConnectionProbeInput, type ProbeEndpointResult, resolveGoPlan } from '../../shared/contracts.ts'
 import type { InjectFace } from '@deepseek-ai/dsh-client-ui-slots'
 import { AccountsCard } from './Accounts.tsx'
 import { AdvancedSettings } from './Advanced.tsx'
@@ -20,7 +20,7 @@ export interface OpencodeGoSectionInjected extends OpencodeGoSectionFace {
   t: Translate
   getLocale?: () => string
   openPage?: () => void
-  probeConnection?: (input: ConnectionProbeInput) => Promise<ConnectionProbeResult>
+  probeConnection?: (input: ConnectionProbeInput) => Promise<ProbeEndpointResult>
 }
 
 export type SectionProps = InjectFace<OpencodeGoSectionInjected>

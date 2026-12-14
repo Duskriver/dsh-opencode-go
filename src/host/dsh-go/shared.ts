@@ -1,3 +1,4 @@
+import { clampPercent, historyMoney, historyNumber, resetInterval, windowTone, worstTone } from '../../shared/formatters.ts'
 import type { Context } from '@deepseek-ai/cordis'
 import { accountsOf, PROFILE_ENTRY_ID, type GoPlan, type GoUsage } from '../../shared/contracts.ts'
 
@@ -465,14 +466,14 @@ export function planLabel(plan: GoPlan): string {
 
 export function resetText(resetsAt: string, locale: Locale, now: number): string {
   const t = COPY[locale]
-  const remaining = Date.parse(resetsAt) - now
-  if (!Number.isFinite(remaining)) return t.resetUnknown
-  if (remaining <= 0) return t.resetDue
-  const minutes = Math.max(1, Math.round(remaining / 60_000))
-  if (minutes < 60) return t.resetMinutes(minutes)
-  const hours = Math.round(minutes / 60)
-  if (hours < 24) return t.resetHours(hours)
-  return t.resetDays(Math.round(hours / 24))
+  const { unit, value } = resetInterval(resetsAt, now)
+  switch (unit) {
+    case 'unknown': return t.resetUnknown
+    case 'due': return t.resetDue
+    case 'minutes': return t.resetMinutes(value)
+    case 'hours': return t.resetHours(value)
+    case 'days': return t.resetDays(value)
+  }
 }
 
 export function updatedText(at: number, locale: Locale, now: number): string {
@@ -497,7 +498,7 @@ const STRIP_TEXT_MAX = 24
 
 export function stripText(usage: GoUsage, locale: Locale, accountName: string): string {
   const t = COPY[locale]
-  const percent = (value: number): number => Math.max(0, Math.min(100, Math.round(value)))
+  const percent = (value: number): number => Math.round(clampPercent(value))
   const account = cleanAccountName(accountName) || t.defaultAccount
   const rolling = percent(usage.rolling.percent)
   const weekly = percent(usage.weekly.percent)
@@ -530,7 +531,7 @@ export function quotaRows(usage: GoUsage | undefined, locale: Locale, now: numbe
   ] as const
   return keys.map(([key, label]) => {
     const window = usage?.[key]
-    const percent = window ? Math.max(0, Math.min(100, Math.round(window.percent))) : 0
+    const percent = window ? Math.round(clampPercent(window.percent)) : 0
     const limited = window?.status === 'rate-limited'
     const exhausted = window ? window.percent >= 100 : false
     const status = limited ? t.limited : exhausted ? t.exhausted : ''
@@ -538,38 +539,25 @@ export function quotaRows(usage: GoUsage | undefined, locale: Locale, now: numbe
     const caption = !window
       ? (error ?? t.loading)
       : `${percent}% ${t.used}${status ? ` · ${status}` : ''}${reset ? ` · ${reset}` : ''}`
-    const tone = limited || exhausted ? 'bad' : percent >= 80 ? 'warn' : undefined
+    const tone = window && progressTone(windowTone(window))
     return { label, title: label, percent, caption, ...(tone ? { tone } : {}) }
   })
 }
 
+function progressTone(tone: ReturnType<typeof windowTone>): 'warn' | 'bad' | undefined {
+  return tone === 'limited' ? 'bad' : tone === 'high' ? 'warn' : undefined
+}
+
 export function quotaTone(usage: GoUsage): StripTone | undefined {
-  const windows = [usage.rolling, usage.weekly, usage.monthly]
-  if (windows.some(window => window.status === 'rate-limited' || window.percent >= 100)) return 'bad'
-  return windows.some(window => window.percent >= 80) ? 'warn' : undefined
+  return progressTone(worstTone(usage.rolling, usage.weekly, usage.monthly))
 }
 
-export function formatNumber(value: string | number, locale: Locale, compact = false): string {
-  const number = typeof value === 'string' ? Number(value) : value
-  if (!Number.isFinite(number)) return '—'
-  return new Intl.NumberFormat(locale === 'zh' ? 'zh-CN' : 'en-US', compact
-    ? { notation: 'compact', maximumFractionDigits: 1 }
-    : {}).format(number)
+export function formatNumber(value: string, locale: Locale, compact = false): string {
+  return historyNumber(value, locale === 'zh' ? 'zh-CN' : 'en-US', compact)
 }
 
-export function formatMoney(microCents: string | number, locale: Locale): string {
-  const number = typeof microCents === 'string' ? Number(microCents) : microCents
-  if (!Number.isFinite(number)) return '—'
-  const usd = number / 100_000_000
-  const digits = usd !== 0 && Math.abs(usd) < 0.01 ? 4 : 2
-  return new Intl.NumberFormat(locale === 'zh' ? 'zh-CN' : 'en-US', {
-    style: 'currency', currency: 'USD', minimumFractionDigits: digits, maximumFractionDigits: digits,
-  }).format(usd)
-}
-
-export function cacheHitRate(totals: { inputTokens: string; cacheReadTokens: string; cacheWriteTokens: string }): number {
-  const input = BigInt(totals.inputTokens) + BigInt(totals.cacheReadTokens) + BigInt(totals.cacheWriteTokens)
-  return input === 0n ? 0 : Number(BigInt(totals.cacheReadTokens) * 100_000n / input) / 1000
+export function formatMoney(microCents: string, locale: Locale): string {
+  return historyMoney(microCents, locale === 'zh' ? 'zh-CN' : 'en-US')
 }
 
 export function dayLabel(day: string): string {

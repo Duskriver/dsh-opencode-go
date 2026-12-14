@@ -19,7 +19,6 @@ import {
   DEFAULT_REQUEST_IMAGE_PIXEL_BUDGET,
   DEFAULT_REQUEST_IMAGE_MAX_BYTES,
   type ConnectionProbeInput,
-  type ConnectionProbeResult,
   type ProbeEndpointResult,
   RETRY_MODES,
 } from '../../shared/contracts.ts'
@@ -158,11 +157,11 @@ export function AdvancedSettings({ state, t, locale, disabled, saving, invalidLa
   invalidLabel: string
   edit: (field: TextField, text: string) => void
   resetField: (field: EditableField) => void
-  probeConnection?: (input: ConnectionProbeInput) => Promise<ConnectionProbeResult>
+  probeConnection?: (input: ConnectionProbeInput) => Promise<ProbeEndpointResult>
   surface?: 'settings' | 'page'
 }) {
   const [probing, setProbing] = useState(false)
-  const [probeResult, setProbeResult] = useState<ConnectionProbeResult | null>(null)
+  const [probeResult, setProbeResult] = useState<ProbeEndpointResult | null>(null)
   const [probeError, setProbeError] = useState<string | null>(null)
   const probeEpoch = useRef(0)
   const advancedOverridden = STAGED_TEXT_FIELDS.some(field => state[field].overridden)
@@ -253,7 +252,7 @@ export function AdvancedSettings({ state, t, locale, disabled, saving, invalidLa
           </div>
           {probeError ? <p className={css.failedNote} role="alert">{t('probeFailed', { error: probeError })}</p> : null}
           {probeResult ? <div className={css.probeResults} role="status">
-            <ProbeRow label={t('probeGoLabel')} result={probeResult.go} t={t} />
+            <ProbeRow label={t('probeGoLabel')} result={probeResult} t={t} />
           </div> : null}
         </div> : null}
         <div className={css.groupHead}>{t('groupCacheTimeouts')}</div>
