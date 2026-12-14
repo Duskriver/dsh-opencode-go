@@ -342,6 +342,17 @@ describe('DSH Go native console', () => {
     ])
   })
 
+  it('distinguishes a pending pool check from an insufficient number of accounts', async () => {
+    const { consolePanel, subagentPool } = await fixture({ autoAssignSubagents: true })
+    subagentPool.mockReturnValue({
+      accounts: [{ ref: REF_A, state: 'configured' }, { ref: REF_B, state: 'unknown' }],
+      eligibleRefs: [REF_A], configuredCount: 1, ready: false,
+    })
+    const { emit, close } = await consoleData(consolePanel)
+    expect(emit.mock.lastCall?.[0].pool.status).toBe('正在等待宿主确认账号凭据')
+    close()
+  })
+
   it('explains the actual credential ownership before removing the focused account', async () => {
     const { accountsPanel } = await fixture({ accounts: [
       ...baseConfig().accounts, { id: 'external', name: 'shared', apiKeyEnv: 'KEY_SHARED' },

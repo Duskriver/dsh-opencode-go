@@ -62,7 +62,8 @@ export const poolView = (cfg: OpencodeGoConfig, pool: PoolStatus, rows: AccountR
     status = t.poolStatusOff
     tone = 'info'
   } else if (!pool.ready) {
-    status = pool.configuredCount < 2 ? t.poolStatusNeedsAccounts : t.poolStatusNeedsSelection
+    status = pool.accounts.some(account => account.state === 'unknown') ? t.poolStatusPending
+      : pool.configuredCount < 2 ? t.poolStatusNeedsAccounts : t.poolStatusNeedsSelection
     tone = 'warn'
     paused = true
   } else if (eligible === 0) {
