@@ -10,18 +10,14 @@ import {
   accountRefOf,
   accountsOf,
   DEFAULT_GO_PLAN,
-  GO_PLANS,
   isGoPlan,
   isModelEnabled,
-  modelSettingsKey,
   PROFILE_ENTRY_ID,
-  type GoAccount,
-  type GoModel,
-  type GoModelCatalog,
-  type GoPlan,
-  type GoUsage,
 } from '../../shared/contracts.ts'
-import { estimateModelQuota, formatQuotaMultiplier } from '../../shared/quota-estimate.ts'
+import { modelPage, modelData, type ModelCache, type ModelState } from './console-models.ts'
+import { accountRows, poolView } from './console-pool.ts'
+import { stripPayload, type QuotaCache } from './strip.ts'
+import { consoleViews } from './console-views.ts'
 import {
   COPY,
   cleanAccountName,
@@ -29,31 +25,23 @@ import {
   eventString,
   eventStrings,
   formValue,
-  hasComponents,
   isScope,
   language,
   noticeStyle,
   panelActions,
   planLabel,
   quotaRows,
-  quotaTone,
   scopeKey,
-  stripStatus,
-  stripText,
   updatedText,
   watchPanelInputs,
   type AccountFormState,
-  type AccountRow,
   type Caps,
   type ConsoleData,
-  type Copy,
   type DshGoBridge,
   type DshGoConsoleOptions,
   type Event,
   type ListRow,
   type Locale,
-  type PoolRow,
-  type PoolView,
   type Scope,
   type SelectOption,
   type StripData,
@@ -62,22 +50,13 @@ import {
 const QUOTA_TTL_MS = 30_000
 const QUOTA_REFRESH_MS = 60_000
 const MODEL_TTL_MS = 5 * 60_000
-const MODEL_ROWS = 50
-const MODEL_PAGE_SIZE = 8
-const V2_COMPONENTS = [
-  'tabs', 'keyValue', 'progress', 'text', 'actions', 'select', 'toggle',
-  'collapsible', 'form', 'textField', 'options', 'confirm', 'chips', 'callout',
-] as const
-
 type PoolStatus = ReturnType<GoAccountManager['subagentPool']>
 
 type NoticeDomain = 'quota' | 'accounts' | 'pool'
 type NoticeTone = 'good' | 'warn' | 'bad' | 'info'
 
-interface ConsoleState {
+interface ConsoleState extends ModelState {
   notices: Record<NoticeDomain, { text: string; tone: NoticeTone }>
-  modelQuery: string
-  modelPage: number
   accountId?: string
   previewId?: string
   form: AccountFormState
@@ -94,40 +73,11 @@ const freshState = (): ConsoleState => ({
   form: { add: { name: '', key: '', plan: DEFAULT_GO_PLAN, participate: false }, rename: '', key: '' },
 })
 
-interface QuotaCache {
-  usage?: GoUsage
-  at: number
-  failure?: 'missing' | 'unavailable'
-}
-interface ModelCache {
-  catalog?: GoModelCatalog
-  at: number
-  error?: boolean
-  loading?: boolean
-}
 interface Listener { scope: Scope; emit: (data: ConsoleData) => void; locale: Locale }
 interface StripListener { scope: Scope; emit: (data: StripData) => void; locale: Locale }
 
-const planOptions = (): SelectOption[] =>
-  GO_PLANS.map(plan => ({ label: planLabel(plan), value: plan }))
-
 const toneColor = (tone: NoticeTone): 'green' | 'amber' | 'red' | 'gray' =>
   tone === 'good' ? 'green' : tone === 'bad' ? 'red' : tone === 'warn' ? 'amber' : 'gray'
-
-function modelName(model: GoModel): string {
-  return model.name?.trim() || model.id
-}
-
-function filteredModels(
-  catalog: GoModelCatalog | undefined,
-  query: string,
-): GoModel[] {
-  const all = (catalog?.models ?? []).filter(model => !model.configurationMissing)
-  const needle = query.trim().toLowerCase()
-  return needle
-    ? all.filter(model => model.id.toLowerCase().includes(needle) || modelName(model).toLowerCase().includes(needle))
-    : all
-}
 
 export function installDshGoConsole(ctx: Context, options: DshGoConsoleOptions): void {
   ctx.inject(['dshGo', 'opencodeGoUsage', 'opencodeGoModels'], ready => {
@@ -164,22 +114,9 @@ export function installDshGoConsole(ctx: Context, options: DshGoConsoleOptions):
       }
     }
 
-    const stripPayload = (scope: Scope, locale: Locale): StripData => {
-      const t = COPY[locale]
-      const cfg = config()
-      if (!cfg.showComposerQuota) return { text: null }
-      const accounts = accountsOf(cfg)
-      if (accounts.length === 0) return { text: t.stripNoKey, tone: 'warn' }
-      const ref = sessionFor(scope)?.ref ?? accountRefOf(cfg)
-      const account = accounts.find(entry => entry.apiKeyEnv === ref)?.name?.trim() || t.defaultAccount
-      const cached = quotaCache.get(ref)
-      if (cached?.usage) {
-        const tone = cached.failure ? 'warn' : quotaTone(cached.usage)
-        return { text: stripText(cached.usage, locale, account), ...(tone ? { tone } : {}) }
-      }
-      if (cached?.failure === 'missing') return { text: stripStatus(account, t.stripNoKey), tone: 'warn' }
-      if (cached?.failure === 'unavailable') return { text: stripStatus(account, t.stripUnavailable), tone: 'warn' }
-      return { text: stripStatus(account, t.stripLoading) }
+    const stripFor = (scope: Scope, locale: Locale) => {
+      const ref = activeRef(scope)
+      return stripPayload(config(), ref, quotaCache.get(ref), locale)
     }
 
     const previewRef = (scope: Scope): string => {
@@ -199,7 +136,7 @@ export function installDshGoConsole(ctx: Context, options: DshGoConsoleOptions):
       }
       for (const listener of stripListeners) {
         if (key !== undefined && scopeKey(listener.scope) !== key) continue
-        try { listener.emit(stripPayload(listener.scope, listener.locale)) } catch {}
+        try { listener.emit(stripFor(listener.scope, listener.locale)) } catch {}
       }
     }
 
@@ -277,158 +214,6 @@ export function installDshGoConsole(ctx: Context, options: DshGoConsoleOptions):
     ready.effect(() => () => {
       if (quotaTimer !== undefined) { clearInterval(quotaTimer); quotaTimer = undefined }
     })
-
-    const accountRows = (
-      accounts: readonly GoAccount[], cfg: OpencodeGoConfig, active: string, pool: PoolStatus, t: Copy,
-    ): AccountRow[] => {
-      const preferred = accountRefOf(cfg)
-      return accounts.map((account, index) => {
-        const ref = account.apiKeyEnv
-        const health = pool.accounts.find(row => row.ref === ref)
-        const credentialState = health?.state ?? 'unknown'
-        const duplicate = health?.duplicateOf !== undefined
-        const participate = account.participateInSubagentPool === true
-        const excludedDefault = cfg.excludeDefaultFromSubagentPool === true && ref === preferred
-        const label = cleanAccountName(account.name) || t.defaultAccount
-        const stateLabel = credentialState === 'configured' ? t.accountConfigured
-          : credentialState === 'unavailable' ? t.accountMissing : t.accountUnknown
-        const poolLabel = duplicate ? t.accountPoolDuplicate
-          : excludedDefault ? t.accountPoolDefaultExcluded
-            : participate ? t.accountPoolIncluded : t.accountPoolExcluded
-        const stateTone: AccountRow['stateTone'] = credentialState === 'configured' ? 'good'
-          : credentialState === 'unavailable' ? 'bad' : 'muted'
-        const poolTone: AccountRow['poolTone'] = duplicate ? 'warn'
-          : excludedDefault ? 'muted'
-            : participate ? 'good' : 'muted'
-        const rankLabel = t.accountRank(index + 1)
-        const activeLabel = ref === active ? t.previewActive : ref === preferred ? t.scopeDefault : t.previewOther
-        return {
-          id: account.id,
-          label,
-          plan: planLabel(accountPlanOf(account, cfg.goPlan)),
-          rank: index + 1,
-          active: ref === active,
-          isDefault: ref === preferred,
-          state: credentialState,
-          stateLabel,
-          rankLabel,
-          roleLabel: `${rankLabel} · ${activeLabel}`,
-          poolLabel,
-          activeLabel,
-          statusLabel: `${stateLabel} · ${poolLabel}`,
-          stateTone,
-          poolTone,
-          note: t.accountHint,
-          removeHint: t.accountRemoveHint(label),
-          duplicate,
-          participate,
-          excludedDefault,
-          cooling: pool.coolingRefs?.includes(ref) === true,
-        }
-      })
-    }
-
-    const poolView = (cfg: OpencodeGoConfig, pool: PoolStatus, rows: AccountRow[], t: Copy): PoolView => {
-      const eligible = pool.eligibleRefs.length
-      const cooling = eligible > 0 && pool.coolingRefs?.length === eligible
-      let status: string
-      let tone: NoticeTone
-      let paused = false
-      if (cfg.autoAssignSubagents !== true) {
-        status = t.poolStatusOff
-        tone = 'info'
-      } else if (!pool.ready) {
-        status = pool.configuredCount < 2 ? t.poolStatusNeedsAccounts : t.poolStatusNeedsSelection
-        tone = 'warn'
-        paused = true
-      } else if (eligible === 0) {
-        status = t.poolStatusNeedsSelection
-        tone = 'warn'
-      } else if (cooling) {
-        status = t.poolStatusCooling
-        tone = 'warn'
-      } else {
-        status = t.poolStatusOn(eligible)
-        tone = 'good'
-      }
-      const poolRows: PoolRow[] = rows.map(row => ({
-        id: row.id,
-        label: row.label,
-        state: row.state,
-        duplicate: row.duplicate,
-        participate: row.participate,
-        excludedDefault: row.excludedDefault,
-        cooling: row.cooling,
-      }))
-      const options = poolRows.map(row => {
-        const suffix = row.duplicate ? ` · ${t.poolDuplicate}`
-          : row.state === 'unavailable' ? ` · ${t.poolMissing}`
-            : row.state === 'unknown' ? ` · ${t.accountUnknown}`
-              : row.excludedDefault ? ` · ${t.poolDefaultExcluded}` : ''
-        return { label: row.label + suffix, value: row.id }
-      })
-      return {
-        enabled: cfg.autoAssignSubagents === true,
-        excludeDefault: cfg.excludeDefaultFromSubagentPool === true,
-        ready: pool.ready,
-        configuredCount: pool.configuredCount,
-        eligibleCount: eligible,
-        cooling,
-        paused,
-        status,
-        tone,
-        options,
-        selected: poolRows.filter(row => row.participate).map(row => row.id),
-        rows: poolRows,
-      }
-    }
-
-    const modelPage = (state: ConsoleState, offset = 0) => {
-      const filtered = filteredModels(modelCache.catalog, state.modelQuery)
-      const pageCount = Math.max(1, Math.ceil(filtered.length / MODEL_PAGE_SIZE))
-      const page = Math.min(Math.max(0, state.modelPage + offset), pageCount - 1)
-      const pageModels = filtered.slice(page * MODEL_PAGE_SIZE, (page + 1) * MODEL_PAGE_SIZE)
-      return { filtered, pageCount, page, pageModels }
-    }
-
-    const modelData = (state: ConsoleState, locale: Locale, cfg: OpencodeGoConfig, plan: GoPlan) => {
-      const t = COPY[locale]
-      const { filtered, page, pageCount, pageModels } = modelPage(state)
-      state.modelPage = page
-      const modelOptions: SelectOption[] = pageModels.map(model => {
-        const enabled = isModelEnabled(model, cfg.modelVisibility)
-        const estimate = estimateModelQuota({ model, plan, nowMs: now() })
-        const multiplier = estimate?.kind === 'free' ? t.modelFree
-          : estimate?.kind === 'go' ? formatQuotaMultiplier(estimate.quotaMultiplier) : ''
-        return {
-          label: (enabled ? '✓ ' : '○ ') + modelName(model),
-          value: (enabled ? 'off:' : 'on:') + modelSettingsKey(model),
-          description: [
-            model.id,
-            'Go',
-            model.deprecated ? t.modelDeprecated : '',
-            multiplier,
-          ].filter(Boolean).join(' · '),
-        }
-      })
-      const legacyModels: ListRow[] = filtered.slice(0, MODEL_ROWS).map(model => ({
-        title: modelName(model),
-        subtitle: [model.name?.trim() ? model.id : '', 'Go'].filter(Boolean).join(' · ') || undefined,
-        trailing: isModelEnabled(model, cfg.modelVisibility) ? (locale === 'zh' ? '开' : 'On') : (locale === 'zh' ? '关' : 'Off'),
-      }))
-      const modelsNote = !modelCache.catalog
-        ? (modelCache.error ? t.unavailable : t.loading)
-        : filtered.length === 0
-          ? t.noModels
-          : t.modelCount(filtered.length)
-      return {
-        modelOptions,
-        modelPageLabel: filtered.length === 0 ? '—' : t.pageLabel(page + 1, pageCount),
-        modelQuery: state.modelQuery,
-        models: legacyModels,
-        modelsNote,
-      }
-    }
 
     function build(scope: Scope, locale: Locale): ConsoleData {
       const t = COPY[locale]
@@ -512,7 +297,7 @@ export function installDshGoConsole(ctx: Context, options: DshGoConsoleOptions):
         currentPlan,
         autoSwitch: cfg.autoSwitch === true,
         pool: poolView(cfg, pool, rows, t),
-        ...modelData(state, locale, cfg, currentPlan),
+        ...modelData(state, locale, cfg, currentPlan, modelCache, now()),
         form: {
           add: { ...state.form.add },
           rename: renameValue,
@@ -551,320 +336,6 @@ export function installDshGoConsole(ctx: Context, options: DshGoConsoleOptions):
       const result = patchNotice(scope, domain, text, tone)
       notify()
       return result
-    }
-
-    const tabBody = (children: object[]): object => ({ type: 'stack', style: { gap: 'S' }, children })
-    const card = (children: object[], kind: 'tinted' | 'surface' = 'surface'): object => ({
-      type: 'stack',
-      style: { card: kind, padding: 'M', gap: 'S' },
-      children,
-    })
-    const has = (caps: Caps | undefined, name: string): boolean => hasComponents(caps, [name])
-    const noticeLine = (field: string, styleField: string): object =>
-      ({ type: 'text', text: { $: field }, tone: 'muted', style: { $: styleField } })
-    const scopeLine = (): object => ({
-      type: 'text',
-      text: { $: 'data.scopeLine' },
-      spans: [
-        { text: { $: 'data.scopeLabel' }, color: 'accent', weight: 'medium' },
-        { text: ' · ' },
-        { text: { $: 'data.scopeHint' } },
-      ],
-      tone: 'muted',
-      style: { size: 'caption' },
-    })
-
-    const quotaTab = (t: Copy, caps: Caps | undefined, session: boolean, count: number): object => {
-      if (count === 0) {
-        return {
-          label: t.quotaTab,
-          children: [tabBody([
-            ...has(caps, 'emptyState')
-              ? [{
-                  type: 'emptyState',
-                  icon: 'wallet',
-                  title: t.quotaEmptyTitle,
-                  message: t.quotaEmptyMessage,
-                  action: { label: t.refreshView, action: 'refresh-view', icon: 'refresh' },
-                }]
-              : [
-                  { type: 'callout', text: `${t.quotaEmptyTitle} · ${t.quotaEmptyMessage}`, tone: 'info' },
-                  { type: 'actions', items: [{ label: t.refreshView, action: 'refresh-view', icon: 'refresh' }] },
-                ],
-          ])],
-        }
-      }
-      return {
-        label: t.quotaTab,
-        children: [tabBody([
-          card([
-            {
-              type: 'text',
-              text: { $: 'data.accountSummary' },
-              spans: [
-                { text: { $: 'data.accountLabel' }, weight: 'semibold' },
-                { text: '  ' },
-                { text: { $: 'data.planLabel' }, color: 'accent', mono: true, background: 'accent' },
-              ],
-              style: { size: 'body' },
-            },
-            scopeLine(),
-          ], 'tinted'),
-          ...count > 1
-            ? [{ type: 'select', label: t.previewLabel, bind: 'data.previewAccountId', options: { $: 'data.previewOptions' }, onChange: 'preview-account' }]
-            : [],
-          card([
-            noticeLine('data.quotaNotice', 'data.quotaNoticeStyle'),
-            { type: 'progress', label: t.fiveHour, value: { $: 'data.quota.0.percent' }, caption: { $: 'data.quota.0.caption' }, tone: { $: 'data.quota.0.tone' } },
-            { type: 'progress', label: t.weekly, value: { $: 'data.quota.1.percent' }, caption: { $: 'data.quota.1.caption' }, tone: { $: 'data.quota.1.tone' } },
-            { type: 'progress', label: t.monthly, value: { $: 'data.quota.2.percent' }, caption: { $: 'data.quota.2.caption' }, tone: { $: 'data.quota.2.tone' } },
-          ]),
-          {
-            type: 'actions',
-            items: [
-              { label: t.refreshQuota, action: 'refresh-quota', icon: 'refresh' },
-              ...count > 1
-                ? [{ label: session ? t.accountSetSession : t.switchToDefault, action: 'switch-preview', icon: 'account' }]
-                : [],
-            ],
-          },
-        ])],
-      }
-    }
-
-    const accountGroups = (t: Copy): object[] => [
-      {
-        label: t.accountRename,
-        children: [{
-          type: 'form', label: t.accountRename, submit: 'rename-account', submitLabel: t.accountRename, children: [
-            { type: 'textField', label: t.accountFormName, bind: 'data.form.rename', required: true, maxLength: 80 },
-          ],
-        }],
-      },
-      {
-        label: t.accountReplaceKey,
-        children: [
-          {
-            type: 'form', label: t.accountReplaceKey, submit: 'replace-key', submitLabel: t.accountReplaceKey, children: [
-              { type: 'textField', label: t.accountFormKey, bind: 'data.form.key', required: true, maxLength: 400, placeholder: t.keyPlaceholder },
-            ],
-          },
-          { type: 'text', text: t.keyWarning, tone: 'muted', style: { size: 'caption' } },
-        ],
-      },
-      {
-        label: t.accountRemoveTitle,
-        children: [
-          { type: 'text', text: { $: 'data.focusedAccount.removeHint' }, tone: 'muted', style: { size: 'caption' } },
-          { type: 'confirm', id: 'remove-account', confirmLabel: t.accountRemoveConfirm, cancelLabel: t.cancel },
-        ],
-      },
-    ]
-
-    const accountDetail = (
-      t: Copy,
-      caps: Caps | undefined,
-      session: boolean,
-      count: number,
-    ): object[] => {
-      const identity = has(caps, 'tag')
-        ? {
-            type: 'row',
-            style: { gap: 'S' },
-            children: [
-              { type: 'tag', text: { $: 'data.focusedAccount.rankLabel' }, tone: 'info' },
-              { type: 'tag', text: { $: 'data.focusedAccount.stateLabel' }, tone: { $: 'data.focusedAccount.stateTone' } },
-              { type: 'tag', text: { $: 'data.focusedAccount.poolLabel' }, tone: { $: 'data.focusedAccount.poolTone' } },
-            ],
-          }
-        : {
-            type: 'keyValue',
-            items: [
-              [t.role, { $: 'data.focusedAccount.roleLabel' }],
-              [t.state, { $: 'data.focusedAccount.statusLabel' }],
-            ],
-          }
-      return [
-        { type: 'text', text: t.accountDetails, style: { size: 'subtitle', weight: 'semibold' } },
-        identity,
-        { type: 'select', label: t.plan, bind: 'data.focusedPlan', options: planOptions(), onChange: 'set-plan' },
-        { type: 'text', text: { $: 'data.focusedAccount.note' }, tone: 'muted', style: { size: 'caption' } },
-        {
-          type: 'actions',
-          items: [
-            { label: t.accountSetDefault, action: 'set-default-account', icon: 'star' },
-            ...session ? [{ label: t.accountSetSession, action: 'set-session-account', icon: 'account' }] : [],
-          ],
-        },
-        ...count > 1
-          ? [{
-              type: 'actions',
-              items: [
-                { label: t.accountMoveUp, action: 'move-account-up' },
-                { label: t.accountMoveDown, action: 'move-account-down' },
-              ],
-            }]
-          : [],
-        ...has(caps, 'accordion')
-          ? [{ type: 'accordion', items: accountGroups(t) }]
-          : accountGroups(t).map(group => ({ type: 'collapsible', ...group })),
-      ]
-    }
-
-    const addAccountForm = (t: Copy, expanded: boolean): object => ({
-      type: 'collapsible',
-      label: t.addAccount,
-      ...(expanded ? { expanded: true } : {}),
-      children: [
-        {
-          type: 'form', label: t.addAccount, submit: 'add-account', submitLabel: t.accountFormSubmit, children: [
-            { type: 'textField', label: t.accountFormName, bind: 'data.form.add.name', required: true, maxLength: 80 },
-            { type: 'textField', label: t.accountFormKey, bind: 'data.form.add.key', required: true, maxLength: 400, placeholder: t.keyPlaceholder },
-            { type: 'select', label: t.accountFormPlan, bind: 'data.form.add.plan', options: planOptions() },
-            { type: 'toggle', label: t.accountAddParticipate, bind: 'data.form.add.participate' },
-          ],
-        },
-        { type: 'text', text: t.keyWarning, tone: 'muted', style: { size: 'caption' } },
-      ],
-    })
-
-    const accountsTab = (
-      t: Copy,
-      caps: Caps | undefined,
-      session: boolean,
-      count: number,
-    ): object => {
-      const summary = { type: 'text', text: { $: 'data.accountsSummary' }, style: { size: 'body', weight: 'semibold' } }
-      const scope = scopeLine()
-      const notice = noticeLine('data.accountsNotice', 'data.accountsNoticeStyle')
-      if (count === 0) {
-        return {
-          label: t.accountsTab,
-          children: [tabBody([
-            summary,
-            scope,
-            notice,
-            addAccountForm(t, true),
-            { type: 'actions', items: [{ label: t.refreshView, action: 'refresh-view', icon: 'refresh' }] },
-          ])],
-        }
-      }
-      return {
-        label: t.accountsTab,
-        children: [tabBody([
-          card([
-            summary,
-            scope,
-            notice,
-            { type: 'toggle', label: t.autoSwitch, bind: 'data.autoSwitch', onChange: 'auto-switch' },
-            addAccountForm(t, false),
-          ]),
-          ...has(caps, 'divider') ? [{ type: 'divider' }] : [],
-          card([
-            { type: 'select', label: t.editAccount, bind: 'data.focusedAccountId', options: { $: 'data.accountOptions' }, onChange: 'focus-account' },
-            ...accountDetail(t, caps, session, count),
-          ]),
-        ])],
-      }
-    }
-
-    const poolTab = (t: Copy): object => ({
-      label: t.poolTab,
-      children: [tabBody([
-        card([
-          { type: 'toggle', label: t.poolEnabled, bind: 'data.pool.enabled', onChange: 'set-auto-assign' },
-          { type: 'toggle', label: t.poolExcludeDefault, bind: 'data.pool.excludeDefault', onChange: 'set-exclude-default' },
-          { type: 'callout', text: { $: 'data.pool.status' }, tone: { $: 'data.pool.tone' } },
-        ]),
-        card([
-          { type: 'chips', label: t.poolParticipate, bind: 'data.pool.selected', multi: true,
-            options: { $: 'data.pool.options' }, onChange: 'set-pool-participation' },
-          { type: 'actions', items: [
-            { label: t.poolSelectAll, action: 'pool-select-all' },
-            { label: t.poolClear, action: 'pool-clear' },
-          ] },
-          noticeLine('data.poolNotice', 'data.poolNoticeStyle'),
-        ]),
-      ])],
-    })
-
-    const modelsTab = (t: Copy): object => ({
-      label: t.modelsTab,
-      children: [tabBody([
-        card([
-          { type: 'textField', label: t.searchModels, bind: 'data.modelQuery', onChange: 'model-search', placeholder: t.searchPlaceholder },
-          { type: 'options', id: 'models-toggle', multi: false, options: { $: 'data.modelOptions' }, selected: [] },
-          { type: 'text', text: { $: 'data.modelPageLabel' }, tone: 'muted', style: { size: 'caption' } },
-          { type: 'actions', items: [
-            { label: t.prevPage, action: 'models-prev' },
-            { label: t.nextPage, action: 'models-next' },
-          ] },
-          { type: 'text', text: { $: 'data.modelsNote' }, tone: 'muted', style: { size: 'caption' } },
-        ]),
-        { type: 'actions', items: [
-          { label: t.enableFiltered, action: 'models-all-on' },
-          { label: t.disableFiltered, action: 'models-all-off' },
-          { label: t.refreshModels, action: 'refresh-models', icon: 'refresh' },
-        ] },
-      ])],
-    })
-
-    const consoleV2 = (caps: Caps | undefined, session: boolean, count: number): object => {
-      const t = COPY[language(caps?.locale)]
-      return {
-        v: 2, type: 'tabs', accent: 'app',
-        items: [quotaTab(t, caps, session, count), accountsTab(t, caps, session, count), poolTab(t), modelsTab(t)],
-      }
-    }
-
-    const accountsV2 = (caps: Caps | undefined, session: boolean, count: number): object => {
-      const t = COPY[language(caps?.locale)]
-      return { v: 2, type: 'tabs', accent: 'app', items: [accountsTab(t, caps, session, count), poolTab(t)] }
-    }
-
-    const consoleV1 = (caps?: Caps): object => {
-      const t = COPY[language(caps?.locale)]
-      return {
-        type: 'stack',
-        children: [
-          { type: 'keyValue', items: [
-            [t.accounts, { $: 'data.accountLabel' }],
-            [t.plan, { $: 'data.planLabel' }],
-            [t.currentAccount, { $: 'data.scopeLabel' }],
-            [t.updated, { $: 'data.updated' }],
-          ] },
-          { type: 'list', items: { $: 'data.quotaRows' } },
-          { type: 'text', text: { $: 'data.quotaNotice' }, tone: 'muted' },
-          { type: 'text', text: t.accounts, tone: 'muted' },
-          { type: 'list', items: { $: 'data.accounts' } },
-          { type: 'text', text: t.models, tone: 'muted' },
-          { type: 'list', items: { $: 'data.models' } },
-          { type: 'actions', items: [{ label: t.refreshQuota, action: 'refresh-quota', icon: 'refresh' }] },
-        ],
-      }
-    }
-
-    const accountsV1 = (caps?: Caps): object => {
-      const t = COPY[language(caps?.locale)]
-      return {
-        type: 'stack',
-        children: [
-          { type: 'text', text: t.accounts, tone: 'muted' },
-          { type: 'list', items: { $: 'data.accounts' } },
-          { type: 'text', text: t.poolTitle, tone: 'muted' },
-          { type: 'text', text: { $: 'data.pool.status' } },
-          { type: 'text', text: { $: 'data.accountsNotice' }, tone: 'muted' },
-        ],
-      }
-    }
-
-    const canV2 = (caps?: Caps): boolean => hasComponents(caps, V2_COMPONENTS)
-    const viewFor = (
-      v2: (caps: Caps | undefined, session: boolean, count: number) => object,
-      v1: (caps?: Caps) => object,
-    ) => (scope: unknown, caps?: Caps) => {
-      const session = isScope(scope) && typeof scope.sessionId === 'string' && scope.sessionId.length > 0
-      return canV2(caps) ? v2(caps, session, accountsOf(config()).length) : v1(caps)
     }
 
     const removeFocused = (scope: Scope, event: Event, locale: Locale) => {
@@ -937,13 +408,13 @@ export function installDshGoConsole(ctx: Context, options: DshGoConsoleOptions):
 
     const turnModelPage = (scope: Scope, offset: -1 | 1) => {
       const state = stateFor(scope)
-      state.modelPage = modelPage(state, offset).page
+      state.modelPage = modelPage(state, modelCache, offset).page
       notify(scope)
     }
 
     const setModelVisibility = async (scope: Scope, event: Event, selection: boolean | string) => {
       const t = COPY[language(event.locale)]
-      const { filtered, pageModels } = modelPage(stateFor(scope))
+      const { filtered, pageModels } = modelPage(stateFor(scope), modelCache)
       const settings = ready.get('settings')
       const row = settings?.describe().find(row => row.ns === PROFILE_ENTRY_ID)
       if (!settings || !row) return { toast: t.toggleFailed }
@@ -1321,13 +792,14 @@ export function installDshGoConsole(ctx: Context, options: DshGoConsoleOptions):
       }
     }
 
+    const { consoleView, accountsView } = consoleViews(() => accountsOf(config()).length)
     bridge.panel('go-console', {
-      view: viewFor(consoleV2, consoleV1),
+      view: consoleView,
       data,
       actions,
     })
     bridge.panel('go-accounts', {
-      view: viewFor(accountsV2, accountsV1),
+      view: accountsView,
       data,
       actions,
     })
@@ -1338,7 +810,7 @@ export function installDshGoConsole(ctx: Context, options: DshGoConsoleOptions):
         const locale = language(caps?.locale)
         const listener: StripListener = { scope: normalized, emit, locale }
         stripListeners.add(listener)
-        try { emit(stripPayload(normalized, locale)) } catch {}
+        try { emit(stripFor(normalized, locale)) } catch {}
         syncQuotaTimer()
         if (config().showComposerQuota && accountsOf(config()).length > 0) void readQuota(activeRef(normalized), false)
         return () => { stripListeners.delete(listener); syncQuotaTimer() }
