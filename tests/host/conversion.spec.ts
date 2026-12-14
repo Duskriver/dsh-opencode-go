@@ -34,6 +34,18 @@ describe('OpenCode stream outcomes', () => {
       .toEqual({ inputTokens: 6, outputTokens: 5, totalTokens: 16, cacheReadTokens: 4, cacheWriteTokens: 1, reasoningTokens: 3 })
   })
 
+  it.each([
+    [{ totalTokens: 0, outputTokens: 5 }, { outputTokens: 5 }],
+    [{ cacheReadInputTokens: 7 }, { cacheReadTokens: 7 }],
+    [{ cacheWriteInputTokens: 3 }, { cacheWriteTokens: 3 }],
+    [{ reasoningTokens: 2 }, { reasoningTokens: 2 }],
+  ])('retains positive token components on an error even without a positive total (%j)', async (usage, expected) => {
+    expect(await chunks({ type: 'finish', reason: 'stop', usage, message: Message.assistant([]) })).toMatchObject([
+      { type: 'usage', usage: expected },
+      { type: 'finish', reason: { kind: 'error' } },
+    ])
+  })
+
   it.each([['stop', 'EMPTY_RESPONSE'], ['length', 'INVALID_REQUEST']])('does not report empty %s as success', async (reason, code) => {
     expect(await chunks({ type: 'finish', reason, usage: { totalTokens: 0 }, message: Message.assistant([]) }))
       .toEqual([{ type: 'finish', reason: { kind: 'error', failure: { code, message: expect.any(String) } }, replayState: expect.any(Object) }])

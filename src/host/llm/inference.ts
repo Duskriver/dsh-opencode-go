@@ -130,14 +130,27 @@ const HTTP_FALLBACK_CODES = new Set([
   'websocket_not_supported', 'unsupported_transport', 'unsupported_protocol', 'unsupported_model',
 ])
 
+// A rejected raw frame may only report cache or reasoning counts under
+// token details. Inspect those before allowing any transport replay.
+function hasReportedUsage(usage: unknown): boolean {
+  const pending = [usage]
+  while (pending.length) {
+    const value = pending.pop()
+    if ((typeof value === 'number' || typeof value === 'string') && Number(value) > 0) return true
+    if (value && typeof value === 'object') {
+      for (const child of Object.values(value)) pending.push(child)
+    }
+  }
+  return false
+}
+
 function observeFrame(attempt: Attempt, frame: string): void {
   if (attempt.observed) return
   let data
   try { data = JSON.parse(frame) } catch { attempt.observed = true; return }
   const error = data?.error ?? data?.response?.error ?? data
-  const usage = data?.usage ?? data?.response?.usage
   if ((data?.type !== 'error' && data?.type !== 'response.failed') || data?.output?.length || data?.response?.output?.length
-    || usage && Object.values(usage).some(value => typeof value === 'number' && value > 0)) {
+    || hasReportedUsage(data.usage) || hasReportedUsage(data.response?.usage) || hasReportedUsage(error?.usage)) {
     attempt.observed = true
     return
   }

@@ -12,6 +12,7 @@ import {
 } from '../../shared/contracts.ts'
 import { nextCatalogMultiplierTransitionMs, type PriceMultiplier } from '../../shared/pricing.ts'
 import { resolveActiveGoPlan, resolveModelCatalogBadge, type CatalogBadge } from '../../shared/model-badge.ts'
+import { hasPositiveUsage } from './failover.ts'
 import { contextBudget } from './replay.ts'
 import { ambiguousDelivery, Inference, type SocketSettings } from './inference.ts'
 import {
@@ -653,8 +654,7 @@ export class OpencodeGoAdapter extends LlmAdapter {
         })) {
           options.signal?.throwIfAborted()
           if (chunk.type === 'usage') {
-            const { inputTokens, outputTokens, totalTokens, cacheReadTokens, cacheWriteTokens, reasoningTokens } = chunk.usage
-            const positive = [inputTokens, outputTokens, totalTokens, cacheReadTokens, cacheWriteTokens, reasoningTokens].some(tokens => (tokens ?? 0) > 0)
+            const positive = hasPositiveUsage(chunk.usage)
             if (positive || !billed) usage = chunk
             billed ||= positive
             continue

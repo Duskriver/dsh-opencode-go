@@ -35,7 +35,7 @@ function events(n: number, tool = false) {
 
 type Action = 'normal' | 'handshake' | 'first_frame_timeout' | 'previous_response_not_found' | 'invalid_api_key' |
   'websocket_connection_limit_reached' | 'unsupported_transport' | 'unsupported_protocol' | 'unsupported_model' | 'websocket_not_supported' |
-  'insufficient_quota' | 'drop' | 'partial' | 'accepted' | 'usage' | 'hang' | 'tool' | 'other'
+  'insufficient_quota' | 'drop' | 'partial' | 'accepted' | 'usage' | 'nested-usage' | 'hang' | 'tool' | 'other'
 
 async function gateway(protocol = 'chat-completions', settings: SocketSettings = {}) {
   const config = configOf(DEFAULT_BASE_URL, { apiKeyEnv: 'A', autoSwitch: true,
@@ -80,8 +80,9 @@ async function gateway(protocol = 'chat-completions', settings: SocketSettings =
       if (action === 'drop') { socket.terminate(); return }
       if (action === 'accepted' || action === 'partial') result.slice(0, action === 'accepted' ? 1 : 3).forEach(send)
       const code = action === 'first_frame_timeout' ? 'websocket_connection_limit_reached'
-        : ['partial', 'usage', 'accepted'].includes(action) ? 'previous_response_not_found' : action
+        : ['partial', 'usage', 'nested-usage', 'accepted'].includes(action) ? 'previous_response_not_found' : action
       send({ type: 'error', status: 400, ...(action === 'usage' && { usage: { total_tokens: 1 } }),
+        ...(action === 'nested-usage' && { usage: { total_tokens: 0, output_tokens_details: { reasoning_tokens: 2 } } }),
         error: { type: 'invalid_request_error', code, param: action, message: 'gateway rejection A-fixture' } })
     })
   })
@@ -168,7 +169,7 @@ describe('Go WebSocket transport', () => {
     expect(g.handshakes).toHaveLength(2)
   })
 
-  it.each(['drop', 'accepted', 'partial', 'usage', 'other'] as const)('does not replay after %s', async action => {
+  it.each(['drop', 'accepted', 'partial', 'usage', 'nested-usage', 'other'] as const)('does not replay after %s', async action => {
     const g = await gateway()
     g.actions.push(action)
     const chunks = await g.run()

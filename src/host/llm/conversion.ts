@@ -1,3 +1,4 @@
+import { hasPositiveUsage } from './failover.ts'
 import { GeminiSegments, contentKey, usageKey, record, type Segment } from './replay.ts'
 import {
   LlmError,
@@ -392,7 +393,7 @@ export async function* toStreamChunks(
         case 'finish': {
           const reason = mapStopReason(event, model, contextWindow, reservedMaxTokens)
           const usage = event.usage && mapUsage(event.usage)
-          if (usage && (reason.kind !== 'error' || usage.totalTokens)) yield { type: 'usage', usage }
+          if (usage && (reason.kind !== 'error' || hasPositiveUsage(usage))) yield { type: 'usage', usage }
           yield { type: 'finish', reason, replayState: event.message && replayState(event.message, api, model, provider, segments, key, output, usage) }
           return
         }
