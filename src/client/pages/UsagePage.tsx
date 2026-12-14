@@ -1,6 +1,7 @@
 import type { GoAccount } from '../../shared/contracts.ts'
 import { useEffect } from 'react'
-import { AnalyticsDashboard, useAnalyticsReady } from '../usage/AnalyticsDialog.tsx'
+import { AnalyticsDashboard } from '../usage/AnalyticsDialog.tsx'
+import { useAnalyticsReady } from '../usage/analytics-data.ts'
 import { consumeUsageAccount, useUsageNavigation } from './nav.ts'
 import type { PageViewProps } from './types.ts'
 import css from './Page.module.css'

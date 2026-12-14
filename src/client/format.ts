@@ -41,3 +41,7 @@ export function formatDateTime(
   }
   return fmt.format(date)
 }
+
+export function dayText(day: string, locale?: string): string {
+  return formatDateTime(day + 'T00:00:00Z', locale, { month: 'short', day: 'numeric', timeZone: 'UTC' })
+}

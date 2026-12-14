@@ -253,6 +253,25 @@ describe('official history dashboard', () => {
     expect(within(table).getByRole('columnheader', { name: /Requests/ }).getAttribute('aria-sort')).toBe('descending')
   })
 
+  it.each(['account', 'range', 'close'] as const)('cancels an in-progress CSV export on %s changes', async change => {
+    const pending = Promise.withResolvers<{ filename: string; csv: string }>()
+    const exporter = vi.fn((_query: AnalyticsQuery, _signal?: AbortSignal) => pending.promise)
+    const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
+    const p = props({ exportAnalytics: exporter })
+    const view = render(<AnalyticsDialog {...p} />)
+    await screen.findAllByText('deepseek-v4.1-flash')
+    fireEvent.click(screen.getByRole('button', { name: en.analyticsExport }))
+    const signal = exporter.mock.calls[0]![1]!
+    expect(signal.aborted).toBe(false)
+    if (change === 'close') view.rerender(<AnalyticsDialog {...p} open={false} />)
+    if (change === 'range') fireEvent.click(screen.getByRole('button', { name: en.analyticsRange7d }))
+    if (change === 'account') fireEvent.change(screen.getByRole('combobox', { name: en.analyticsAccount }), { target: { value: 'ACCOUNT_B' } })
+    expect(signal.aborted).toBe(true)
+    await act(async () => pending.resolve({ filename: 'obsolete.csv', csv: 'obsolete' }))
+    expect(click).not.toHaveBeenCalled()
+    expect(screen.queryByRole('button', { name: en.analyticsExported })).toBeNull()
+  })
+
   it('exports only the selected account and period and releases the download URL', async () => {
     const createUrl = vi.fn(() => 'blob:fixture'), revoke = vi.fn()
     Object.defineProperty(URL, 'createObjectURL', { configurable: true, value: createUrl })
