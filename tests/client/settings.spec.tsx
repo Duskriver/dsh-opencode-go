@@ -1411,6 +1411,14 @@ describe("advanced settings reset", () => {
         proxyURL: '',
       })
       expect(screen.getByText(t('probeOk', { latency: 128, count: 9 }))).toBeTruthy()
+      const pending = Promise.withResolvers<{ ok: true; latencyMs: number; modelCount: number }>()
+      probe.mockReturnValueOnce(pending.promise)
+      fireEvent.click(screen.getByRole('button', { name: en.probeConnection }))
+      fireEvent.change(screen.getByLabelText(en.baseURLLabel), { target: { value: 'https://another.gateway/v1' } })
+      expect(screen.queryByText(t('probeOk', { latency: 128, count: 9 }))).toBeNull()
+      await act(async () => pending.resolve({ ok: true, latencyMs: 10, modelCount: 2 }))
+      expect(screen.queryByText(t('probeOk', { latency: 10, count: 2 }))).toBeNull()
+      expect(screen.getByRole<HTMLButtonElement>('button', { name: en.probeConnection }).disabled).toBe(false)
     } finally { controller.dispose() }
   })
 })

@@ -1,0 +1,10 @@
+.probeBox { display: flex; flex-direction: column; gap: 8px; margin: 6px 0 4px; padding: 10px 12px; border: 1px solid var(--go-border); border-radius: var(--go-radius-option); background: var(--go-surface-sunken); }
+.probeHead { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; }
+.probeHead > .probeHint { flex: 1 1 220px; min-width: 0; font-size: var(--go-fs-xs); }
+.probeResults { display: flex; flex-direction: column; gap: 5px; padding-top: 6px; border-top: 1px solid var(--go-border-subtle); }
+.probeRow { display: flex; align-items: baseline; flex-wrap: wrap; gap: 6px 8px; font-size: var(--go-fs-xs); line-height: 1.45; }
+.probeDot { flex: none; align-self: center; width: 6px; height: 6px; border-radius: 50%; background: var(--go-danger); }
+.probeRow[data-ok='true'] .probeDot { background: var(--go-success); }
+.probeName { font-weight: 600; color: var(--go-text); }
+.probeDetail { color: var(--go-muted); font-family: var(--go-number-font); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.probeRow[data-ok='false'] .probeDetail { color: var(--go-danger); }

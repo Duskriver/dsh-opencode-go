@@ -1,10 +1,11 @@
-import css from './Section.module.css'
+import shared from './Section.module.css'
+import css from './Fields.module.css'
 import { Tooltip, IconQuestionOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { OpencodeGoSectionState } from './controller.ts'
 
 export function HintMark(props: { hint: string }) {
   return <Tooltip label={props.hint} side="bottom" maxWidth={280}>
-    <button type="button" className={css.info} aria-label={props.hint}>
+    <button type="button" className={shared.info} aria-label={props.hint}>
       <span aria-hidden="true"><IconQuestionOutlineRegular /></span>
     </button>
   </Tooltip>
@@ -44,20 +45,20 @@ export function ValueField(props: ValueFieldProps) {
   const hasMeta = Boolean(props.unitHint || props.defaultHint || props.onReset)
   const labelContent = <>
     {options
-      ? <span id={labelId} className={css.rowTitle}>{props.label}</span>
-      : <label htmlFor={props.id} className={css.rowTitle}>{props.label}</label>}
+      ? <span id={labelId} className={shared.rowTitle}>{props.label}</span>
+      : <label htmlFor={props.id} className={shared.rowTitle}>{props.label}</label>}
     {props.field.overridden && props.defaultHint
       ? <span className={css.rowOverrideDot} aria-hidden="true" /> : null}
     <HintMark hint={props.hint} />
   </>
   return (
     <div className={props.summary ? `${css.row} ${css.rowWithSummary}` : css.row}>
-      {props.summary ? <div className={css.rowHeading}>
-        <div className={css.rowLabel}>{labelContent}</div>
-        <p id={summaryId} className={css.settingDesc}>{props.summary}</p>
-      </div> : <div className={css.rowLabel}>{labelContent}</div>}
+      {props.summary ? <div className={shared.rowHeading}>
+        <div className={shared.rowLabel}>{labelContent}</div>
+        <p id={summaryId} className={shared.settingDesc}>{props.summary}</p>
+      </div> : <div className={shared.rowLabel}>{labelContent}</div>}
       <div className={css.rowControlCol}>
-        <div className={css.rowControl}>
+        <div className={shared.rowControl}>
           {options ? (
             <div
               className={css.seg}
@@ -99,7 +100,7 @@ export function ValueField(props: ValueFieldProps) {
             autoComplete="off"
             placeholder={props.placeholder}
             aria-describedby={describedBy}
-            className={props.field.invalid ? css.inputInvalid : css.input}
+            className={props.field.invalid ? shared.inputInvalid : shared.input}
             type={props.numeric === true ? 'number' : 'text'}
             {...props.numeric === true ? { inputMode: 'numeric' as const } : {}}
             {...props.numeric === true && props.min !== undefined ? { min: props.min } : {}}
@@ -120,8 +121,8 @@ export function ValueField(props: ValueFieldProps) {
           </button> : null}
         </div> : null}
       </div>
-      <p id={hintId} className={css.visuallyHidden}>{props.hint}</p>
-      {props.field.invalid ? <p id={errorId} className={css.rowInvalid} role="alert">
+      <p id={hintId} className={shared.visuallyHidden}>{props.hint}</p>
+      {props.field.invalid ? <p id={errorId} className={shared.rowInvalid} role="alert">
         {props.invalidDetail
           ? <><span>{props.invalidLabel}</span><span className={css.rowInvalidDetail}> — {props.invalidDetail}</span></>
           : props.invalidLabel}

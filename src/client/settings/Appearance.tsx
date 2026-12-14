@@ -1,4 +1,5 @@
-import css from './Section.module.css'
+import shared from './Section.module.css'
+import css from './Appearance.module.css'
 import usageCss from '../usage/UsagePill.module.css'
 import { UsageTriggerPreview } from '../usage/UsagePill.tsx'
 import { Switch } from '@deepseek-ai/dsh-client-ui-primitives'
@@ -49,14 +50,14 @@ export function AppearanceSettings({ state, t, disabled, saving, onEdit, resetFi
   const canReset = APPEARANCE_TAB_FIELDS.some(field => state[field]?.overridden || state[field]?.invalid)
   const writeFailed = state.writeFailed !== undefined
     && (APPEARANCE_TAB_FIELDS as readonly string[]).includes(state.writeFailed)
-  return <section className={surface === 'page' ? css.cardPage : css.card}>
-    <div className={css.cardBody}>
-      <div className={css.rows}>
-        <div className={css.groupHead}>{t('appearanceGroupTheme')}</div>
+  return <section className={surface === 'page' ? shared.cardPage : shared.card}>
+    <div className={shared.cardBody}>
+      <div className={shared.rows}>
+        <div className={shared.groupHead}>{t('appearanceGroupTheme')}</div>
         <fieldset className={css.appearanceStyles} role="radiogroup" aria-labelledby={`${themeId}-label`}
           aria-describedby={themeDescribedBy} aria-invalid={state.appearanceTheme.invalid || undefined}>
           <legend className={css.appearanceLegend}>
-            <span id={`${themeId}-label`} className={css.rowTitle}>{t('appearanceThemeLabel')}</span>
+            <span id={`${themeId}-label`} className={shared.rowTitle}>{t('appearanceThemeLabel')}</span>
           </legend>
           <p id={`${themeId}-hint`} className={css.appearanceHint}>{t('appearanceThemeHint')}</p>
           <div className={css.appearanceThemeGrid}>
@@ -94,10 +95,10 @@ export function AppearanceSettings({ state, t, disabled, saving, onEdit, resetFi
             </label>)}
           </div>
           {state.appearanceTheme.invalid
-            ? <p id={`${themeId}-error`} className={css.rowInvalid} role="alert">{t('invalidValue')}</p> : null}
+            ? <p id={`${themeId}-error`} className={shared.rowInvalid} role="alert">{t('invalidValue')}</p> : null}
         </fieldset>
 
-        <div className={css.groupHead}>{t('appearanceGroupComposer')}</div>
+        <div className={shared.groupHead}>{t('appearanceGroupComposer')}</div>
         <ValueField
           id="opencode-go-usage-display"
           label={t('usageDisplayLabel')}
@@ -114,7 +115,7 @@ export function AppearanceSettings({ state, t, disabled, saving, onEdit, resetFi
           <fieldset className={css.appearanceStyles} role="radiogroup" aria-labelledby={`${styleId}-label`}
             aria-describedby={styleDescribedBy} aria-invalid={state.usagePillStyle.invalid || undefined}>
             <legend className={css.appearanceLegend}>
-              <span id={`${styleId}-label`} className={css.rowTitle}>{t('usagePillStyleLabel')}</span>
+              <span id={`${styleId}-label`} className={shared.rowTitle}>{t('usagePillStyleLabel')}</span>
             </legend>
             <p id={`${styleId}-hint`} className={css.appearanceHint}>{t('usagePillStylePreviewHint')}</p>
             <div className={css.appearanceSandbox} style={themeStyle(tokens)} aria-hidden="true" data-appearance-sandbox="">
@@ -164,14 +165,14 @@ export function AppearanceSettings({ state, t, disabled, saving, onEdit, resetFi
               })}
             </div>
             {state.usagePillStyle.invalid
-              ? <p id={`${styleId}-error`} className={css.rowInvalid} role="alert">{t('invalidValue')}</p> : null}
+              ? <p id={`${styleId}-error`} className={shared.rowInvalid} role="alert">{t('invalidValue')}</p> : null}
           </fieldset>
           <div className={css.appearanceToggle}>
-            <div className={css.settingCopy}>
-              <div className={css.rowLabel}>
-                <span className={css.rowTitle}>{t('usagePillBorderLabel')}</span>
+            <div className={shared.settingCopy}>
+              <div className={shared.rowLabel}>
+                <span className={shared.rowTitle}>{t('usagePillBorderLabel')}</span>
               </div>
-              <p className={css.settingDesc}>{t('usagePillBorderSummary')}</p>
+              <p className={shared.settingDesc}>{t('usagePillBorderSummary')}</p>
             </div>
             <Switch checked={borderEnabled} label={t('usagePillBorderLabel')}
               disabled={locked}
@@ -179,26 +180,26 @@ export function AppearanceSettings({ state, t, disabled, saving, onEdit, resetFi
           </div>
         </div>
 
-        <div className={css.groupHead}>{t('appearanceGroupWorkspace')}</div>
+        <div className={shared.groupHead}>{t('appearanceGroupWorkspace')}</div>
         <div className={css.appearanceToggle}>
-          <div className={css.settingCopy}>
-            <div className={css.rowLabel}>
-              <span className={css.rowTitle}>{t('showSidebarQuotaLabel')}</span>
+          <div className={shared.settingCopy}>
+            <div className={shared.rowLabel}>
+              <span className={shared.rowTitle}>{t('showSidebarQuotaLabel')}</span>
               <HintMark hint={t('showSidebarQuotaHint')} />
             </div>
-            <p className={css.settingDesc}>{t('showSidebarQuotaSummary')}</p>
+            <p className={shared.settingDesc}>{t('showSidebarQuotaSummary')}</p>
           </div>
           <Switch checked={state.showSidebarQuota.text === 'true'} label={t('showSidebarQuotaLabel')}
             disabled={locked}
             onChange={next => { onEdit('showSidebarQuota', String(next)) }} />
         </div>
         <div className={css.appearanceToggle}>
-          <div className={css.settingCopy}>
-            <div className={css.rowLabel}>
-              <span className={css.rowTitle}>{t('showModelMultiplierLabel')}</span>
+          <div className={shared.settingCopy}>
+            <div className={shared.rowLabel}>
+              <span className={shared.rowTitle}>{t('showModelMultiplierLabel')}</span>
               <HintMark hint={t('showModelMultiplierHint')} />
             </div>
-            <p className={css.settingDesc}>{t('showModelMultiplierSummary')}</p>
+            <p className={shared.settingDesc}>{t('showModelMultiplierSummary')}</p>
           </div>
           <Switch checked={(state.showModelMultiplier?.text ?? String(DEFAULT_SHOW_MODEL_MULTIPLIER)) !== 'false'}
             label={t('showModelMultiplierLabel')}
@@ -206,9 +207,9 @@ export function AppearanceSettings({ state, t, disabled, saving, onEdit, resetFi
             onChange={next => { onEdit('showModelMultiplier', String(next)) }} />
         </div>
       </div>
-      {writeFailed ? <p className={css.failedNote} role="alert">{t('immediateWriteFailed')}</p> : null}
-      <div className={css.cardActions}>
-        <button type="button" className={css.reset}
+      {writeFailed ? <p className={shared.failedNote} role="alert">{t('immediateWriteFailed')}</p> : null}
+      <div className={shared.cardActions}>
+        <button type="button" className={shared.reset}
           disabled={disabled || saving || !canReset}
           onClick={() => {
             for (const field of APPEARANCE_TAB_FIELDS) {

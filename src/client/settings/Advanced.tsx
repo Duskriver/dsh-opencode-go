@@ -1,8 +1,10 @@
-import css from './Section.module.css'
+import shared from './Section.module.css'
+import css from './Advanced.module.css'
 import { Button, Tag } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { Translate } from '../i18n/index.ts'
 import { formatTokenCount } from '../format.ts'
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
+import type { NumericSetting } from '../../shared/setting-limits.ts'
 import type { TextField, EditableField, OpencodeGoSectionState } from './controller.ts'
 import { STAGED_TEXT_FIELDS, type StagedTextField, NUMERIC_FIELD_LIMITS } from './controller.ts'
 import {
@@ -15,10 +17,7 @@ import {
 } from '../../shared/contracts.ts'
 import { ValueField } from './Fields.tsx'
 
-function numericBounds(field: TextField): { numeric: true; min?: number; max?: number; step: number | 'any' } {
-  const { min, max, step } = NUMERIC_FIELD_LIMITS[field]!
-  return { numeric: true, min, max, step }
-}
+type NumericField = NumericSetting | 'retryMaxRetries' | 'retryMaxDelayMs'
 
 function defaultText(field: StagedTextField): string {
   if (field === 'baseURL') return DEFAULT_BASE_URL
@@ -141,6 +140,12 @@ export function AdvancedSettings({ state, t, locale, disabled, saving, invalidLa
   const [probeResult, setProbeResult] = useState<ProbeEndpointResult | null>(null)
   const [probeError, setProbeError] = useState<string | null>(null)
   const probeEpoch = useRef(0)
+  useEffect(() => {
+    setProbing(false)
+    setProbeResult(null)
+    setProbeError(null)
+    return () => { probeEpoch.current++ }
+  }, [state.baseURL.text, state.proxyURL.text])
   const advancedOverridden = STAGED_TEXT_FIELDS.some(field => state[field].overridden)
   const canReset = STAGED_TEXT_FIELDS.some(field => state[field].overridden || state[field].invalid)
   const connectionInvalid = state.baseURL.invalid || state.proxyURL.invalid
@@ -148,6 +153,7 @@ export function AdvancedSettings({ state, t, locale, disabled, saving, invalidLa
     if (!probeConnection || probing || connectionInvalid) return
     const epoch = ++probeEpoch.current
     setProbing(true)
+    setProbeResult(null)
     setProbeError(null)
     try {
       const result = await probeConnection({
@@ -158,7 +164,6 @@ export function AdvancedSettings({ state, t, locale, disabled, saving, invalidLa
       setProbeResult(result)
     } catch (error) {
       if (epoch !== probeEpoch.current) return
-      setProbeResult(null)
       setProbeError(error instanceof Error ? error.message : String(error))
     } finally {
       if (epoch === probeEpoch.current) setProbing(false)
@@ -182,11 +187,20 @@ export function AdvancedSettings({ state, t, locale, disabled, saving, invalidLa
       } : {}),
     }
   }
-  return <section className={surface === 'page' ? css.cardPage : css.card}>
-    <div className={css.cardBody}>
-      <p className={css.hint}>{t('advancedSaveHint')}</p>
-      <div className={css.rows}>
-        <div className={css.groupHead}>{t('groupConnection')}</div>
+  const numericRow = (field: NumericField, id: string) => {
+    const { min, max, step } = NUMERIC_FIELD_LIMITS[field]!
+    const label = t(`${field}Label`)
+    return <ValueField id={'opencode-go-' + id} label={label} hint={t(`${field}Hint`)}
+      field={state[field]} invalidLabel={invalidLabel} {...metaFor(field, label)}
+      numeric min={field === 'retryMaxDelayMs' ? state.retryInitialDelayMs : min} max={max} step={step}
+      disabled={disabled || field === 'retryMaxRetries' && state.retryMode.text === 'always'}
+      onEdit={text => { edit(field, text) }} />
+  }
+  return <section className={surface === 'page' ? shared.cardPage : shared.card}>
+    <div className={shared.cardBody}>
+      <p className={shared.hint}>{t('advancedSaveHint')}</p>
+      <div className={shared.rows}>
+        <div className={shared.groupHead}>{t('groupConnection')}</div>
         <ValueField
           id="opencode-go-base-url"
           label={t('baseURLLabel')}
@@ -221,63 +235,23 @@ export function AdvancedSettings({ state, t, locale, disabled, saving, invalidLa
         />
         {probeConnection ? <div className={css.probeBox}>
           <div className={css.probeHead}>
-            <span className={css.hint}>{t('probeHint')}</span>
+            <span className={shared.hint + ' ' + css.probeHint}>{t('probeHint')}</span>
             <Button variant="outline" size="sm" disabled={probing || connectionInvalid}
               onClick={() => { void runProbe() }}>
               {t(probing ? 'probeTesting' : 'probeConnection')}
             </Button>
           </div>
-          {probeError ? <p className={css.failedNote} role="alert">{t('probeFailed', { error: probeError })}</p> : null}
+          {probeError ? <p className={shared.failedNote} role="alert">{t('probeFailed', { error: probeError })}</p> : null}
           {probeResult ? <div className={css.probeResults} role="status">
             <ProbeRow label={t('probeGoLabel')} result={probeResult} t={t} />
           </div> : null}
         </div> : null}
-        <div className={css.groupHead}>{t('groupCacheTimeouts')}</div>
-        <ValueField
-          id="opencode-go-refresh-minutes"
-          label={t('refreshMinutesLabel')}
-          hint={t('refreshMinutesHint')}
-          field={state.refreshMinutes}
-          {...numericBounds('refreshMinutes')}
-          invalidLabel={invalidLabel}
-          {...metaFor('refreshMinutes', t('refreshMinutesLabel'))}
-          disabled={disabled}
-          onEdit={(text) => { edit('refreshMinutes', text) }}
-        />
-        <ValueField
-          id="opencode-go-stream-idle"
-          label={t('streamIdleTimeoutMsLabel')}
-          hint={t('streamIdleTimeoutMsHint')}
-          field={state.streamIdleTimeoutMs}
-          {...numericBounds('streamIdleTimeoutMs')}
-          invalidLabel={invalidLabel}
-          {...metaFor('streamIdleTimeoutMs', t('streamIdleTimeoutMsLabel'))}
-          disabled={disabled}
-          onEdit={(text) => { edit('streamIdleTimeoutMs', text) }}
-        />
-        <ValueField
-          id="opencode-go-request-preparation-timeout"
-          label={t('requestPreparationTimeoutMsLabel')}
-          hint={t('requestPreparationTimeoutMsHint')}
-          field={state.requestPreparationTimeoutMs}
-          {...numericBounds('requestPreparationTimeoutMs')}
-          invalidLabel={invalidLabel}
-          {...metaFor('requestPreparationTimeoutMs', t('requestPreparationTimeoutMsLabel'))}
-          disabled={disabled}
-          onEdit={(text) => { edit('requestPreparationTimeoutMs', text) }}
-        />
-        <ValueField
-          id="opencode-go-request-timeout"
-          label={t('requestTimeoutMsLabel')}
-          hint={t('requestTimeoutMsHint')}
-          field={state.requestTimeoutMs}
-          {...numericBounds('requestTimeoutMs')}
-          invalidLabel={invalidLabel}
-          {...metaFor('requestTimeoutMs', t('requestTimeoutMsLabel'))}
-          disabled={disabled}
-          onEdit={(text) => { edit('requestTimeoutMs', text) }}
-        />
-        <div className={css.groupHead}>{t('groupRetryPolicy')}</div>
+        <div className={shared.groupHead}>{t('groupCacheTimeouts')}</div>
+        {numericRow('refreshMinutes', 'refresh-minutes')}
+        {numericRow('streamIdleTimeoutMs', 'stream-idle')}
+        {numericRow('requestPreparationTimeoutMs', 'request-preparation-timeout')}
+        {numericRow('requestTimeoutMs', 'request-timeout')}
+        <div className={shared.groupHead}>{t('groupRetryPolicy')}</div>
         <ValueField
           id="opencode-go-retry-mode"
           label={t('retryModeLabel')}
@@ -289,78 +263,17 @@ export function AdvancedSettings({ state, t, locale, disabled, saving, invalidLa
           disabled={disabled}
           onEdit={(text) => { edit('retryMode', text) }}
         />
-        <ValueField
-          id="opencode-go-retry-max-retries"
-          label={t('retryMaxRetriesLabel')}
-          hint={t('retryMaxRetriesHint')}
-          field={state.retryMaxRetries}
-          {...numericBounds('retryMaxRetries')}
-          invalidLabel={invalidLabel}
-          {...metaFor('retryMaxRetries', t('retryMaxRetriesLabel'))}
-          disabled={disabled || state.retryMode.text === 'always'}
-          onEdit={(text) => { edit('retryMaxRetries', text) }}
-        />
-        <ValueField
-          id="opencode-go-retry-max-delay-ms"
-          label={t('retryMaxDelayMsLabel')}
-          hint={t('retryMaxDelayMsHint')}
-          field={state.retryMaxDelayMs}
-          {...numericBounds('retryMaxDelayMs')}
-          min={state.retryInitialDelayMs}
-          invalidLabel={invalidLabel}
-          {...metaFor('retryMaxDelayMs', t('retryMaxDelayMsLabel'))}
-          disabled={disabled}
-          onEdit={(text) => { edit('retryMaxDelayMs', text) }}
-        />
-        <div className={css.groupHead}>{t('groupImages')}</div>
-        <ValueField
-          id="opencode-go-max-images"
-          label={t('maxImagesLabel')}
-          hint={t('maxImagesHint')}
-          field={state.maxImages}
-          {...numericBounds('maxImages')}
-          invalidLabel={invalidLabel}
-          {...metaFor('maxImages', t('maxImagesLabel'))}
-          disabled={disabled}
-          onEdit={(text) => { edit('maxImages', text) }}
-        />
-        <ValueField
-          id="opencode-go-max-request-image-bytes"
-          label={t('maxRequestImageBytesLabel')}
-          hint={t('maxRequestImageBytesHint')}
-          field={state.maxRequestImageBytes}
-          {...numericBounds('maxRequestImageBytes')}
-          invalidLabel={invalidLabel}
-          {...metaFor('maxRequestImageBytes', t('maxRequestImageBytesLabel'))}
-          disabled={disabled}
-          onEdit={(text) => { edit('maxRequestImageBytes', text) }}
-        />
-        <ValueField
-          id="opencode-go-image-pixel-budget"
-          label={t('requestImagePixelBudgetLabel')}
-          hint={t('requestImagePixelBudgetHint')}
-          field={state.requestImagePixelBudget}
-          {...numericBounds('requestImagePixelBudget')}
-          invalidLabel={invalidLabel}
-          {...metaFor('requestImagePixelBudget', t('requestImagePixelBudgetLabel'))}
-          disabled={disabled}
-          onEdit={(text) => { edit('requestImagePixelBudget', text) }}
-        />
-        <ValueField
-          id="opencode-go-image-max-bytes"
-          label={t('requestImageMaxBytesLabel')}
-          hint={t('requestImageMaxBytesHint')}
-          field={state.requestImageMaxBytes}
-          {...numericBounds('requestImageMaxBytes')}
-          invalidLabel={invalidLabel}
-          {...metaFor('requestImageMaxBytes', t('requestImageMaxBytesLabel'))}
-          disabled={disabled}
-          onEdit={(text) => { edit('requestImageMaxBytes', text) }}
-        />
+        {numericRow('retryMaxRetries', 'retry-max-retries')}
+        {numericRow('retryMaxDelayMs', 'retry-max-delay-ms')}
+        <div className={shared.groupHead}>{t('groupImages')}</div>
+        {numericRow('maxImages', 'max-images')}
+        {numericRow('maxRequestImageBytes', 'max-request-image-bytes')}
+        {numericRow('requestImagePixelBudget', 'image-pixel-budget')}
+        {numericRow('requestImageMaxBytes', 'image-max-bytes')}
       </div>
-      <div className={css.cardActions}>
+      <div className={shared.cardActions}>
         {advancedOverridden ? <Tag tone="neutral">{t('overridden')}</Tag> : null}
-        <button type="button" className={css.reset}
+        <button type="button" className={shared.reset}
           disabled={disabled || saving || !canReset}
           onClick={() => {
             for (const field of STAGED_TEXT_FIELDS) {
