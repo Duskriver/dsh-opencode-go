@@ -11,6 +11,12 @@ import type { GoAccountManager } from './accounts/index.ts'
 import type { OpencodeGoAdapter } from './llm/adapter.ts'
 import { DEFAULT_BASE_URL, DISPLAY_NAME, PROVIDER_ID, discoverCatalogModels, type GoCatalogManager } from './llm/catalog.ts'
 
+declare module '@deepseek-ai/cordis' {
+  interface Events {
+    'opencode-go/account-health-updated'(): void
+  }
+}
+
 export const PLUGIN_NAME = 'llm-opencode-go'
 
 interface RouteOptions {
@@ -169,6 +175,7 @@ export function installRouteSync(ctx: Context, options: RouteOptions): () => voi
         checkedRefs.add(ref)
       }
       syncAdapter(config.enabled && refs.some(ref => health.credentialState(ref) === 'configured'))
+      if (pending.length) ctx.emit('opencode-go/account-health-updated')
       return
     }
 
@@ -188,6 +195,7 @@ export function installRouteSync(ctx: Context, options: RouteOptions): () => voi
         if (sameVersion) {
           health.publish(ref, version, result)
           checkedRefs.add(ref)
+          ctx.emit('opencode-go/account-health-updated')
         }
         const state = health.credentialState(ref)
         if (state === 'configured') usable = true

@@ -799,6 +799,8 @@ export function installDshGoConsole(ctx: Context, options: DshGoConsoleOptions):
       return () => { release(); stripListeners.delete(listener); syncQuotaTimer() }
     })
 
+    // A credentials probe may finish after an accounts-only panel has opened.
+    ready.on('opencode-go/account-health-updated', () => notify())
     watchPanelInputs(ready, config, (networkChanged, changed) => {
       if (networkChanged) {
         quotaCache.clear()

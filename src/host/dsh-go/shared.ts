@@ -207,6 +207,12 @@ export function watchPanelInputs(
   }
   ctx.on('loader/volatile-update', sync)
   ctx.on('settings/document-updated', ns => { if (ns === PROFILE_ENTRY_ID) sync() })
+  let provider = ctx.get('credentials')
+  ctx.on('internal/service', name => {
+    if (name !== 'credentials' || ctx.get('credentials') === provider) return
+    provider = ctx.get('credentials')
+    refresh(false, new Set(before.accounts.keys()))
+  })
   ctx.on('credentials/reference-updated', ref => {
     if (before.accounts.has(ref)) refresh(false, new Set([ref]))
   })
@@ -262,7 +268,6 @@ export const COPY = {
     quotaTitle: '额度', accountsTitle: '账号', modelsTitle: '模型', poolTitle: '子智能体分配',
     scope: '作用域', rank: '顺位', state: '状态', role: '角色',
     currentAccount: '当前账号', dangerZone: '删除当前账号',
-    removeHint: '删除当前账号会同时删除它在主机凭据服务中的 Key，且不可撤销。',
     prevPage: '上一页', nextPage: '下一页',
     pageLabel: (page: number, total: number) => `第 ${page}/${total} 页`,
     modelCount: (total: number) => `共 ${total} 个模型，每页 8 个`,
@@ -287,6 +292,7 @@ export const COPY = {
     accountDetails: '账号详情', accountSetDefault: '设为默认', accountSetSession: '本会话使用',
     accountRename: '重命名', accountReplaceKey: '替换 Key', accountMoveUp: '上移', accountMoveDown: '下移',
     accountRemove: '删除账号', accountRemoveConfirm: '确认删除', accountRemoveTitle: '删除账号',
+    externalRemoveHint: (name: string) => `移除「${name}」后，主机会保留它引用的外部凭据。`,
     accountRemoveHint: (name: string) => `删除「${name}」会同时删除它在主机凭据服务中的 Key，且不可撤销。`,
     accountRenamed: '名称已更新', accountRenameFailed: '重命名失败',
     accountKeyReplaced: 'Key 已更新', accountKeyReplaceFailed: '替换 Key 失败',
@@ -391,7 +397,6 @@ export const COPY = {
     quotaTitle: 'Quota', accountsTitle: 'Accounts', modelsTitle: 'Models', poolTitle: 'Subagent pool',
     scope: 'Scope', rank: 'Rank', state: 'Status', role: 'Role',
     currentAccount: 'Current account', dangerZone: 'Remove current account',
-    removeHint: 'Removing the current account also removes its key from the host credential service; this cannot be undone.',
     prevPage: 'Previous', nextPage: 'Next',
     pageLabel: (page: number, total: number) => `Page ${page}/${total}`,
     modelCount: (total: number) => `${total} models, 8 per page`,
@@ -416,7 +421,8 @@ export const COPY = {
     accountDetails: 'Account details', accountSetDefault: 'Set as default', accountSetSession: 'Use in this session',
     accountRename: 'Rename', accountReplaceKey: 'Replace key', accountMoveUp: 'Move up', accountMoveDown: 'Move down',
     accountRemove: 'Remove account', accountRemoveConfirm: 'Remove', accountRemoveTitle: 'Remove account',
-    accountRemoveHint: (name: string) => `Removing “${name}” also removes its key from the host credential service; this cannot be undone.`,
+    externalRemoveHint: (name: string) => `Removing “${name}” keeps the external credential on the host.`,
+    accountRemoveHint: (name: string) => `Removing “${name}” also deletes its key from the host. This cannot be undone.`,
     accountRenamed: 'Name updated', accountRenameFailed: 'Could not rename the account',
     accountKeyReplaced: 'Key updated', accountKeyReplaceFailed: 'Could not replace the key',
     accountMoved: 'Order updated', accountMoveFailed: 'Could not move the account',

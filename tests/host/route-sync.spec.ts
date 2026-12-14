@@ -33,6 +33,23 @@ describe('credential probes and route lifetime', () => {
     expect(active()).toBe(true)
   })
 
+  it('updates an open accounts-only panel after a delayed credential check without a quota request', async () => {
+    const pending = Promise.withResolvers<Credential>()
+    const resolve = vi.fn(async () => pending.promise)
+    const { ctx, active } = await host(resolve)
+    const panels = new Map()
+    ctx.provide('dshGo', { panel: (id, panel) => panels.set(id, panel), strip: vi.fn() })
+    await vi.waitFor(() => expect(panels.has('go-accounts')).toBe(true))
+    const emit = vi.fn()
+    const close = panels.get('go-accounts').data({}, emit, { locale: 'en-US' })
+    expect(emit.mock.lastCall?.[0].focusedAccount.state).toBe('unknown')
+    pending.resolve({ value: 'fixture', source: 'test' })
+    await expect.poll(active).toBe(true)
+    expect(emit.mock.lastCall?.[0].focusedAccount.state).toBe('configured')
+    expect(resolve).toHaveBeenCalledOnce()
+    close()
+  })
+
   it('cannot register a route after the plugin has been disposed', async () => {
     const pending = Promise.withResolvers<Credential>()
     const resolve = vi.fn(async () => pending.promise)

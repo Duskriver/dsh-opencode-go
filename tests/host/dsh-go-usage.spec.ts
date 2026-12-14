@@ -210,6 +210,20 @@ describe('DSH Go usage history panel', () => {
     closeEn()
   })
 
+  it('drops history from a removed credential provider even without a reference update', async () => {
+    const { panel, read, context } = await fixture()
+    const stop = context.provide('credentials', {} as never)
+    const { emit, close } = await dataOf(panel)
+    expect(emit.mock.lastCall?.[0].totals.requests).not.toBe('—')
+    const next = Promise.withResolvers<AnalyticsReport>()
+    read.mockReturnValueOnce(next.promise)
+    await stop()
+    expect(emit.mock.lastCall?.[0].totals.requests).toBe('—')
+    next.resolve(report())
+    await vi.waitFor(() => expect(emit.mock.lastCall?.[0].totals.requests).not.toBe('—'))
+    close()
+  })
+
   it('copies a small CSV and refuses a large one', async () => {
     const { panel, exportCsv } = await fixture()
     const pending = panel.actions['usage-export']({}, { locale: 'zh-CN' }) as { result: () => Promise<unknown> }

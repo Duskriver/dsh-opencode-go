@@ -342,6 +342,19 @@ describe('DSH Go native console', () => {
     ])
   })
 
+  it('explains the actual credential ownership before removing the focused account', async () => {
+    const { accountsPanel } = await fixture({ accounts: [
+      ...baseConfig().accounts, { id: 'external', name: 'shared', apiKeyEnv: 'KEY_SHARED' },
+    ] })
+    const { emit, close } = await consoleData(accountsPanel)
+    expect(emit.mock.lastCall?.[0].focusedAccount.removeHint).toContain('同时删除')
+    accountsPanel.actions['focus-account']({}, { value: { id: 'external' }, locale: 'zh-CN' })
+    const hint = emit.mock.lastCall?.[0].focusedAccount.removeHint
+    expect(hint).toContain('保留')
+    expect(hint).not.toContain('KEY_SHARED')
+    close()
+  })
+
   it('defers account removal and keeps the pool write atomic', async () => {
     const { consolePanel, execute, mutate } = await fixture()
     const { close } = await consoleData(consolePanel)
@@ -450,6 +463,20 @@ describe('DSH Go native console', () => {
     context.emit('credentials/reference-updated', REF_A)
     await vi.waitFor(() => expect(emit.mock.lastCall?.[0].quotaNotice).toContain('还没有可用的 API Key'))
     expect(emit.mock.lastCall?.[0].quota[1].percent).toBe(0)
+    close()
+  })
+
+  it('evicts visible quota when the credential service changes without a reference update', async () => {
+    const { context, consolePanel, readAccount, readModels } = await fixture()
+    const { emit, close } = await consoleData(consolePanel)
+    await vi.waitFor(() => expect(emit.mock.lastCall?.[0].quota[1].percent).toBe(84))
+    const next = Promise.withResolvers<GoUsage>()
+    readAccount.mockReturnValueOnce(next.promise)
+    context.provide('credentials', {} as never)
+    expect(emit.mock.lastCall?.[0].quota[1].percent).toBe(0)
+    next.resolve({ ...usage, weekly: { ...usage.weekly, percent: 51 } })
+    await vi.waitFor(() => expect(emit.mock.lastCall?.[0].quota[1].percent).toBe(51))
+    expect(readModels).toHaveBeenCalledOnce()
     close()
   })
 

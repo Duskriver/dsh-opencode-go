@@ -26,7 +26,7 @@ function syncedPlanPatch(accounts: readonly GoAccount[], previousPlan: GoPlan | 
   return nextPlan ? { goPlan: nextPlan } : {}
 }
 
-function ownsAccountCredential(account: GoAccount): boolean {
+export function ownsAccountCredential(account: GoAccount): boolean {
   return /^[a-f0-9]{32}$/.test(account.id) && account.apiKeyEnv === ACCOUNT_REF_PREFIX + account.id.toUpperCase()
 }
 

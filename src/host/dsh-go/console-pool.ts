@@ -1,4 +1,5 @@
 import { accountPlanOf, accountRefOf, type GoAccount, type OpencodeGoConfig, type SubagentPoolStatus as PoolStatus } from '../../shared/contracts.ts'
+import { ownsAccountCredential } from '../accounts/commands.ts'
 import { cleanAccountName, planLabel, type AccountRow, type Copy, type PoolRow, type PoolView } from './shared.ts'
 
 export const accountRows = (
@@ -42,7 +43,7 @@ export const accountRows = (
       stateTone,
       poolTone,
       note: t.accountHint,
-      removeHint: t.accountRemoveHint(label),
+      removeHint: ownsAccountCredential(account) ? t.accountRemoveHint(label) : t.externalRemoveHint(label),
       duplicate,
       participate,
       excludedDefault,
