@@ -33,7 +33,7 @@ interface Request {
   sessionId: string
   stableSession: boolean
   apiKey: string
-  credentialVersion?: number
+  credentialVersion: number
   contextTokens: number
   maxTokens?: number
   temperature?: number

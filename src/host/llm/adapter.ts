@@ -83,15 +83,11 @@ export interface OpencodeGoAdapterOptions extends OpencodeGoRequestExecutorOptio
 
 interface OpencodeGoModelSnapshot {
   config: OpencodeGoConfig
-  catalog: CatalogSnapshot
   model: Model<Api>
 }
 
-interface OpencodeGoCallSnapshot extends OpencodeGoModelSnapshot {
+interface OpencodeGoDispatchSnapshot extends OpencodeGoModelSnapshot {
   generation: number
-}
-
-interface OpencodeGoDispatchSnapshot extends OpencodeGoCallSnapshot {
   sessionId: string
   routeSessionId?: string
   sessionAccount?: GoSessionRoute
@@ -124,11 +120,15 @@ export class OpencodeGoAdapter extends LlmAdapter {
     this.ownsTransport = options.transport === undefined
     this.transport = options.transport ?? new ProxyTransport()
     this.requestExecutor = new OpencodeGoRequestExecutor(options, this.transport)
-    const catalogs = options.catalog ? undefined : new GoCatalogManager({
-      transport: this.transport, onFallback: options.onFallback, onOmitted: options.onOmitted,
-      onRefresh: options.onCatalogRefresh, onWarning: options.onCatalogWarning,
-    })
-    this.resolveCatalog = options.catalog ?? (config => catalogs!.forConfig(config))
+    if (options.catalog) {
+      this.resolveCatalog = options.catalog
+    } else {
+      const catalogs = new GoCatalogManager({
+        transport: this.transport, onFallback: options.onFallback, onOmitted: options.onOmitted,
+        onRefresh: options.onCatalogRefresh, onWarning: options.onCatalogWarning,
+      })
+      this.resolveCatalog = config => catalogs.forConfig(config)
+    }
   }
 
   async dispose(): Promise<void> {
@@ -231,7 +231,7 @@ export class OpencodeGoAdapter extends LlmAdapter {
     if (resolved === undefined) {
       throw new LlmError(`opencode-go has no model "${model}"`, 'UNKNOWN_MODEL')
     }
-    return { config, catalog, model: withModelLimit(resolved, config.modelLimits) }
+    return { config, model: withModelLimit(resolved, config.modelLimits) }
   }
 
   override async prepareCall(provider: string, model: string, signal?: AbortSignal): Promise<{
@@ -239,11 +239,10 @@ export class OpencodeGoAdapter extends LlmAdapter {
     stream: (options: GenerateOptions) => AsyncIterable<StreamChunk>
   }> {
     assertGoProvider(provider)
-    const generation = this.options.accountRouter?.capture() ?? 0
-    const snapshot = { generation, ...await this.modelSnapshot(model, signal) }
+    const snapshot = await this.modelSnapshot(model, signal)
     return {
       model: this.modelInfo(snapshot.model, snapshot.config.modelLimits),
-      stream: options => this.streamWithSnapshot(options, snapshot),
+      stream: options => this.dispatch(options, snapshot),
     }
   }
 
@@ -267,37 +266,31 @@ export class OpencodeGoAdapter extends LlmAdapter {
     }
   }
 
-  override async *stream(options: GenerateOptions): AsyncIterable<StreamChunk> {
+  override stream(options: GenerateOptions): AsyncIterable<StreamChunk> {
+    return this.dispatch(options)
+  }
+
+  private async *dispatch(options: GenerateOptions, prepared?: OpencodeGoModelSnapshot): AsyncIterable<StreamChunk> {
     if (options.stop !== undefined) {
       throw new LlmError('llm-opencode-go does not support GenerateOptions.stop', 'UNSUPPORTED_OPTION')
     }
-    yield* this.dispatch(options, ++this.callSeq)
-  }
-
-  private async *streamWithSnapshot(options: GenerateOptions, snapshot: OpencodeGoCallSnapshot): AsyncIterable<StreamChunk> {
-    yield* this.dispatch(options, ++this.callSeq, snapshot)
-  }
-
-  private async *dispatch(options: GenerateOptions, seq: number, prepared?: OpencodeGoCallSnapshot): AsyncIterable<StreamChunk> {
     assertGoProvider(options.provider)
     if (prepared && options.model !== prepared.model.id) {
       throw new LlmError('OpenCode Go model changed; prepare the model call again', 'INVALID_PREPARED_CALL')
     }
-    const captured = prepared ?? { generation: this.options.accountRouter?.capture() ?? 0, config: structuredClone(this.options.config()) }
+    const seq = ++this.callSeq
+    const routeConfig = structuredClone(this.options.config())
+    const config = prepared?.config ?? routeConfig
     const routeSessionId = options.sessionId === undefined ? undefined : String(options.sessionId) || undefined
     const sessionId = opencodeSessionValue(routeSessionId)
-    using whole = deadline(options.signal, captured.config.requestTimeoutMs ?? DEFAULT_REQUEST_TIMEOUT_MS, 'LLM_REQUEST_TIMEOUT')
+    using whole = deadline(options.signal, config.requestTimeoutMs ?? DEFAULT_REQUEST_TIMEOUT_MS, 'LLM_REQUEST_TIMEOUT')
     try {
       whole.signal.throwIfAborted()
-      const routeConfig = structuredClone(this.options.config())
-      assertGoNetwork(captured.config, routeConfig)
+      assertGoNetwork(config, routeConfig)
       const generation = this.options.accountRouter?.capture() ?? 0
       const sessionAccount = routeSessionId
         ? this.options.accountRouter?.session(routeSessionId, routeConfig, options) : undefined
-      const snapshot = prepared ?? {
-        generation: captured.generation,
-        ...await this.modelSnapshot(options.model, whole.signal, captured.config),
-      }
+      const snapshot = prepared ?? await this.modelSnapshot(options.model, whole.signal, config)
       const call = { ...snapshot, generation, sessionId, routeSessionId, sessionAccount }
       const request = { ...options, signal: whole.signal }
       const stream = this.streamGoAccounts(request, call, routeConfig, seq,

@@ -34,14 +34,13 @@ export interface OpencodeGoRequestExecutorOptions {
   onModelWarning?: (detail: { model: string; reason: string }) => void
 }
 
-export interface OpencodeGoRequestSnapshot {
+interface OpencodeGoRequestSnapshot {
   config: OpencodeGoConfig
   model: Model<Api>
-  credentialVersion?: number
+  credentialVersion: number
   sessionId: string
-  apiKey?: string
-  checkApiKey?: (key: string) => void
-  beforeSend?: () => void
+  checkApiKey: (key: string) => void
+  beforeSend: () => void
 }
 
 export class OpencodeGoRequestExecutor {
@@ -57,12 +56,10 @@ export class OpencodeGoRequestExecutor {
   async dispose(): Promise<void> { await this.inference.dispose() }
 
   async *stream(options: GenerateOptions, snapshot: OpencodeGoRequestSnapshot): AsyncIterable<StreamChunk> {
-    if (options.stop !== undefined) {
-      throw new LlmError('llm-opencode-go does not support GenerateOptions.stop', 'UNSUPPORTED_OPTION')
-    }
     const { config, model, sessionId } = snapshot
     const maxTokens = requestMaxTokens(model, config.modelLimits, options.maxTokens)
-    const reasoning = resolveReasoningLevel(model, options.reasoningEffort, reason => observe(() => this.options.onModelWarning?.({ model: model.id, reason })))
+    const onWarning = (reason: string) => observe(() => this.options.onModelWarning?.({ model: model.id, reason }))
+    const reasoning = resolveReasoningLevel(model, options.reasoningEffort, onWarning)
 
     const consumer = new AbortController()
     const upstream = options.signal === undefined
@@ -74,11 +71,11 @@ export class OpencodeGoRequestExecutor {
     let sendRejection: { error: unknown } | undefined
 
     try {
-      const apiKey = snapshot.apiKey ?? await waitWithSignal(
+      const apiKey = await waitWithSignal(
         () => this.options.resolveApiKey(config, preparation.signal), preparation.signal,
       )
       if (!apiKey) throw new LlmError('llm-opencode-go: no credential resolved for the route', 'MISSING_CREDENTIAL')
-      snapshot.checkApiKey?.(apiKey)
+      snapshot.checkApiKey(apiKey)
       const imageRequest = imageContextForRequest(options.messages, model, config, this.options.imageAccess)
       const onReplayDegrade = this.options.onReplayDegrade === undefined ? undefined
         : (reason: string): void => { observe(() => this.options.onReplayDegrade?.(reason)) }
@@ -96,11 +93,9 @@ export class OpencodeGoRequestExecutor {
       const diagnosticsFetch = diagnostics.fetch
       let httpStatus: number | undefined
       const beforeSend = (): void => {
-        if (snapshot.beforeSend) {
-          try { snapshot.beforeSend() } catch (error) {
-            sendRejection = { error }
-            throw error
-          }
+        try { snapshot.beforeSend() } catch (error) {
+          sendRejection = { error }
+          throw error
         }
       }
       const observedFetch: typeof globalThis.fetch = async (input, init) => {
@@ -118,9 +113,10 @@ export class OpencodeGoRequestExecutor {
             ? {} : { providerRetryAfterMs: retryAfterMs },
         }
       }
-      const intent = reasoningIntent(model, reasoning, reason => observe(() => this.options.onModelWarning?.({ model: model.id, reason })))
+      const intent = reasoningIntent(model, reasoning, onWarning)
       const events = this.inference.stream({
-        ...snapshot, apiKey, context, delivery, intent, signal: watchdog.signal, beforeSend,
+        config, model, apiKey, credentialVersion: snapshot.credentialVersion,
+        context, delivery, intent, signal: watchdog.signal, beforeSend,
         maxTokens: maxTokens ?? model.maxTokens, contextTokens: budget.tokens,
         sessionId, stableSession: Boolean(options.sessionId?.trim() && !options.purpose),
         headers: { ...attributionHeaders(), 'x-opencode-session': sessionId },
