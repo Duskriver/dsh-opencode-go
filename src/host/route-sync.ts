@@ -1,5 +1,5 @@
 import type { Context } from '@deepseek-ai/cordis'
-import { credentialRef } from '@deepseek-ai/dsh-credentials'
+import { credentialRef, type CredentialProvider } from '@deepseek-ai/dsh-credentials'
 import { launchEnvironmentOf } from '@deepseek-ai/dsh-launch-environment'
 import {
   LlmError, assertUsableApiKey, type AdapterRegistrationHandle, type DirectoryRegistrationHandle,
@@ -31,7 +31,11 @@ export async function resolveGoApiKey(ctx: Context, config: OpencodeGoConfig): P
   const hit = credentials !== undefined
     ? (await credentials.resolve(credentialRef(ref)))?.value
     : launchEnvironmentOf(ctx).get(ref)?.value
-  if (hit !== undefined && hit.length > 0) return assertUsableApiKey(hit, PLUGIN_NAME, ref)
+  return requireApiKey(ref, hit)
+}
+
+function requireApiKey(ref: string, hit: string | undefined): string {
+  if (hit) return assertUsableApiKey(hit, PLUGIN_NAME, ref)
   throw new LlmError(
     `llm-opencode-go: no credential; the profile resolves ${ref}, which is not set — store ${ref} through the`
     + ' credentials service or export it',
@@ -39,8 +43,32 @@ export async function resolveGoApiKey(ctx: Context, config: OpencodeGoConfig): P
   )
 }
 
+type ProbeResult = { key: string } | 'unavailable'
+
+function probeEnvironment(ctx: Context, ref: string): ProbeResult {
+  const value = launchEnvironmentOf(ctx).get(ref)?.value
+  try { return { key: requireApiKey(ref, value) } }
+  catch { return 'unavailable' }
+}
+
+async function probeCredential(provider: CredentialProvider, ref: string): Promise<ProbeResult> {
+  const id = credentialRef(ref)
+  if (!(await provider.describe(id)).configured) return 'unavailable'
+  try {
+    const hit = await provider.resolve(id)
+    return { key: requireApiKey(ref, hit?.value) }
+  } catch (error) {
+    if (error instanceof LlmError && ['MISSING_CREDENTIAL', 'INVALID_CREDENTIAL'].includes(error.code)) return 'unavailable'
+    throw error
+  }
+}
+
 function isOfficialEndpoint(raw: string | undefined): boolean {
-  try { return raw !== undefined && new URL(raw).hostname === 'opencode.ai' && new URL(raw).pathname.includes('/go/') } catch { return false }
+  if (!raw) return false
+  try {
+    const url = new URL(raw)
+    return url.hostname === 'opencode.ai' && url.pathname.includes('/go/')
+  } catch { return false }
 }
 
 function installModelDirectory(ctx: Context, { current, catalogs }: RouteOptions): void {
@@ -60,8 +88,7 @@ function installModelDirectory(ctx: Context, { current, catalogs }: RouteOptions
   let undiscover: (() => void) | undefined
   try {
     undiscover = ctx.llm.registerModelDiscovery(PROFILE_ENTRY_ID, async (request: LlmModelDiscoveryRequest, signal?: AbortSignal) => {
-      if (request.provider !== PROVIDER_ID
-        && !isOfficialEndpoint(request.baseURL)) {
+      if (request.provider !== PROVIDER_ID && !isOfficialEndpoint(request.baseURL)) {
         throw new LlmError(
           'llm-opencode-go discovers only OpenCode Go endpoints; enter this provider\'s models by hand',
           'DISCOVERY_UNSUPPORTED',
@@ -75,10 +102,10 @@ function installModelDirectory(ctx: Context, { current, catalogs }: RouteOptions
   ctx.effect(() => () => { undiscover?.(); providerDirectory?.() })
 }
 
-function pickerVisibilityOf(cfg: OpencodeGoConfig): string {
+function providerSettingsKey(cfg: OpencodeGoConfig): string {
   return JSON.stringify([
     cfg.modelVisibility ?? {}, cfg.modelLimits ?? {}, cfg.baseURL, cfg.transport, cfg.proxyURL,
-    cfg.showModelMultiplier !== false, resolveActiveGoPlan(cfg),
+    cfg.showModelMultiplier !== false, resolveActiveGoPlan(cfg), cfg.retryPolicy,
   ])
 }
 
@@ -90,8 +117,12 @@ export function installRouteSync(ctx: Context, options: RouteOptions): () => voi
   const refreshPickers = (): void => {
     registration?.replace([PROVIDER_ID])
   }
-  let pickerVisibility = pickerVisibilityOf(entry)
-  let retryPolicyKey = JSON.stringify(entry.retryPolicy ?? null)
+  let settingsKey = providerSettingsKey(entry)
+  let routeCheck = 0
+  let selectedRef = accountRefOf(entry)
+  let credentialProvider = ctx.get('credentials')
+  const checkedRefs = new Set<string>()
+
   const syncAdapter = (active: boolean): void => {
     if (active && !registration) {
       try {
@@ -104,31 +135,17 @@ export function installRouteSync(ctx: Context, options: RouteOptions): () => voi
       adapter.clearConnections()
     }
   }
-  const applyRoute = (configured: boolean): void => {
-    const cfg = current()
-    syncAdapter(cfg.enabled && configured)
-  }
-  let routeCheck = 0
-  let selectedRef = accountRefOf(entry)
-  let credentialProvider = ctx.get('credentials')
-  const routeRefs = new Set<string>()
-  const invalidatedRefs = new Set<string>()
+
   const syncRoute = (): void => {
     const check = ++routeCheck
     const config = current()
     accountManager.capture()
     health.reconcile(config)
-    const visibility = pickerVisibilityOf(config)
-    const nextRetryPolicy = JSON.stringify(config.retryPolicy ?? null)
-    const visibilityChanged = pickerVisibility !== visibility
-    const retryPolicyChanged = retryPolicyKey !== nextRetryPolicy
-    if (visibilityChanged) {
-      pickerVisibility = visibility
+    const nextKey = providerSettingsKey(config)
+    if (settingsKey !== nextKey) {
+      settingsKey = nextKey
       refreshPickers()
-    } else if (retryPolicyChanged) {
-      registration?.replace([PROVIDER_ID])
     }
-    retryPolicyKey = nextRetryPolicy
     const credentials = ctx.get('credentials')
     adapter.syncConnections(config)
     const selected = accountRefOf(config)
@@ -137,68 +154,46 @@ export function installRouteSync(ctx: Context, options: RouteOptions): () => voi
       adapter.forgetRejectedKey(selected, false)
     }
     const refs = accountsOf(config).map(account => account.apiKeyEnv)
-    for (const ref of routeRefs) if (!refs.includes(ref)) routeRefs.delete(ref)
-    for (const ref of invalidatedRefs) if (!refs.includes(ref)) invalidatedRefs.delete(ref)
     if (credentials !== credentialProvider) {
       credentialProvider = credentials
       adapter.clearConnections()
-      for (const ref of refs) {
-        health.forget(ref)
-        invalidatedRefs.add(ref)
-      }
-      routeRefs.clear()
+      for (const ref of refs) health.forget(ref)
+      checkedRefs.clear()
+      accountManager.credentialChanged()
     }
     if (!config.enabled) syncAdapter(false)
-    const needsCheck = (ref: string): boolean => invalidatedRefs.has(ref)
-      || !routeRefs.has(ref) || health.credentialState(ref) === 'unknown'
-    if (credentials === undefined) {
-      let configured = false
-      for (const ref of refs) {
-        if (!needsCheck(ref)) { configured ||= health.credentialState(ref) === 'configured'; continue }
-        const version = health.version(ref)
-        const value = launchEnvironmentOf(ctx).get(ref)?.value
-        try {
-          if (!value) { health.publish(ref, version, 'unavailable'); routeRefs.add(ref); invalidatedRefs.delete(ref); continue }
-          const key = assertUsableApiKey(value, PLUGIN_NAME, ref)
-          health.publish(ref, version, { key })
-          configured = true
-        } catch { health.publish(ref, version, 'unavailable') }
-        routeRefs.add(ref)
-        invalidatedRefs.delete(ref)
+    for (const ref of checkedRefs) if (!refs.includes(ref)) checkedRefs.delete(ref)
+    const pending = refs.filter(ref => !checkedRefs.has(ref) || health.credentialState(ref) === 'unknown')
+    if (!credentials) {
+      for (const ref of pending) {
+        health.publish(ref, health.version(ref), probeEnvironment(ctx, ref))
+        checkedRefs.add(ref)
       }
-      applyRoute(config.enabled && configured)
+      syncAdapter(config.enabled && refs.some(ref => health.credentialState(ref) === 'configured'))
       return
     }
-    const checkCredential = async (ref: string): Promise<{ key: string } | 'unavailable'> => {
-      const info = await credentials.describe(credentialRef(ref))
-      if (!info.configured) return 'unavailable'
-      try {
-        return { key: await resolveGoApiKey(ctx, { ...config, apiKeyEnv: ref }) }
-      }
-      catch (error) {
-        if (error instanceof LlmError && ['MISSING_CREDENTIAL', 'INVALID_CREDENTIAL'].includes(error.code)) return 'unavailable'
-        throw error
-      }
-    }
-    let remaining = 0, usable = false, failed = false
-    for (const ref of refs) {
-      if (!needsCheck(ref)) { usable ||= health.credentialState(ref) === 'configured'; continue }
-      remaining++
+
+    // One verified key is enough to recover. Wait for all probes to confirm
+    // absence before removing a route, and retain it on transient errors.
+    let remaining = pending.length
+    let failed = false
+    let usable = refs.some(ref => !pending.includes(ref) && health.credentialState(ref) === 'configured')
+    if (usable || remaining === 0) syncAdapter(config.enabled && usable)
+    for (const ref of pending) {
       const version = health.version(ref)
-      void checkCredential(ref).then(result => {
+      void probeCredential(credentials, ref).then(result => {
         // Configuration refreshes can start two probes at the same credential version.
         // Only the latest round may publish health, including after plugin disposal.
         if (check !== routeCheck) return
         const sameVersion = health.isCurrent(ref, version)
         if (sameVersion) {
           health.publish(ref, version, result)
-          routeRefs.add(ref)
-          invalidatedRefs.delete(ref)
+          checkedRefs.add(ref)
         }
         const state = health.credentialState(ref)
         if (state === 'configured') usable = true
         else if (!sameVersion && state === 'unknown') failed = true
-        if (config.enabled && usable) applyRoute(true)
+        if (config.enabled && usable) syncAdapter(current().enabled)
       }).catch(() => {
         if (check !== routeCheck) return
         failed = true
@@ -206,14 +201,11 @@ export function installRouteSync(ctx: Context, options: RouteOptions): () => voi
         ctx.logger.error('llm-opencode-go: credential check failed; keeping the previous route state')
       }).finally(() => {
         remaining--
-        if (remaining === 0 && check === routeCheck && !usable && !failed) applyRoute(false)
+        if (remaining === 0 && check === routeCheck && !usable && !failed) syncAdapter(false)
       })
     }
-    if (remaining === 0) {
-      if (config.enabled && usable) applyRoute(true)
-      else if (!usable) applyRoute(false)
-    }
   }
+
   syncRoute()
   ctx.effect(() => () => {
     routeCheck++
@@ -230,7 +222,7 @@ export function installRouteSync(ctx: Context, options: RouteOptions): () => voi
       if (accountsOf(current()).some(account => account.apiKeyEnv === ref)) {
         adapter.closeAccount(ref)
         health.invalidate(ref)
-        invalidatedRefs.add(ref)
+        checkedRefs.delete(ref)
         accountManager.credentialChanged()
         syncRoute()
       }
