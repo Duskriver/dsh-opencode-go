@@ -8,7 +8,7 @@ import { createConversationUsage } from './usage/ConversationUsage.tsx'
 import { accountCommands, createPageReaders } from './remotes.ts'
 export { accountCommands } from './remotes.ts'
 import {
-  DEFAULT_SHOW_MODEL_MULTIPLIER,
+  parseProbeEndpointResult,
   PROFILE_ENTRY_ID,
   type ConnectionProbeInput,
   type ProbeEndpointResult,
@@ -30,7 +30,6 @@ import { isDshGoIslandContext, watchDshGoIsland } from './dsh-go-context.ts'
 import { installSettingsNavIcon } from './settings/NavIcon.tsx'
 import { openOpencodeGoSettings } from './settings/navigation.ts'
 import { installSettingsModelsEntry } from './settings/ModelsEntry.tsx'
-import { ModelLabel } from './models/ModelLabel.tsx'
 import { createSharedModelCatalog, endpointKeyOf, type SharedModelCatalog } from './models/model-catalog-store.ts'
 import { createSidebarQuotaPlacement } from './usage/sidebar-quota-placement.ts'
 import {
@@ -120,13 +119,9 @@ function mountSettings(ctx: ClientContext, scope: ConfigForm<OpencodeGoSettings>
   }
   const probeConnection = async (input: ConnectionProbeInput): Promise<ProbeEndpointResult> => {
     await modelsReady
-    const probe = (ctx.remote.opencodeGoModels as {
-      probe?: (arg: ConnectionProbeInput) => Promise<import('@deepseek-ai/dsh-typert-protocol').RemoteResult<ProbeEndpointResult>>
-    }).probe
-    if (typeof probe !== 'function') throw new Error('Connection probe is unavailable in this session')
-    const result = await probe(input)
+    const result = await ctx.remote.opencodeGoModels.probe(input)
     if (!result.ok) throw result.error
-    return result.value
+    return parseProbeEndpointResult(result.value)
   }
   const sharedCatalog = createSharedModelCatalog(readModelsCatalog)
   ctx.effect(() => scope.subscribe(() => sharedCatalog.syncEndpoint(endpointKey())))
@@ -145,8 +140,6 @@ function mountSettings(ctx: ClientContext, scope: ConfigForm<OpencodeGoSettings>
   ctx.effect(() => () => controller.dispose())
   const t = ctx.locale.bind(NS) as OpencodeGoSectionInjected['t']
   const localeOf = (): string => ctx.locale.getLocale().active
-  installSettingsNavIcon(ctx, () => t('nav'))
-  registerModelLabel(ctx, scope, sharedCatalog, localeOf, t)
   const pageInjected = (): PageInjected => ({ ...controller.inject(), t, getLocale: localeOf, readers, openPage, probeConnection })
   let pageRegistered: () => boolean = () => false
   const injected = (): OpencodeGoSectionInjected => ({
@@ -174,8 +167,8 @@ function mountSettings(ctx: ClientContext, scope: ConfigForm<OpencodeGoSettings>
   }, 'llm-opencode-go: pushed credential invalidations')
 
   if (!isDshGoIslandContext()) {
-    let disposeModelsEntry: (() => void) | undefined
-    disposeModelsEntry = installSettingsModelsEntry(
+    const disposeIcon = installSettingsNavIcon(ctx)
+    const disposeModelsEntry = installSettingsModelsEntry(
       ctx,
       () => ({
         open: t('modelsEntryOpen'),
@@ -184,8 +177,7 @@ function mountSettings(ctx: ClientContext, scope: ConfigForm<OpencodeGoSettings>
       }),
       () => t('nav'),
     )
-    let disposeSection: (() => void) | undefined
-    disposeSection = ctx.slots.inject('settings.section', () => ctx.slots.register({
+    const disposeSection = ctx.slots.inject('settings.section', () => ctx.slots.register({
       name: 'settings.section',
       id: SETTINGS_SECTION_ID,
       order: 20,
@@ -193,12 +185,9 @@ function mountSettings(ctx: ClientContext, scope: ConfigForm<OpencodeGoSettings>
       inject: injected,
     }, OpencodeGoSection))
     const stopIslandWatch = watchDshGoIsland(() => {
-      const dispose = disposeSection
-      disposeSection = undefined
-      dispose?.()
-      const disposeEntry = disposeModelsEntry
-      disposeModelsEntry = undefined
-      disposeEntry?.()
+      disposeSection()
+      disposeModelsEntry()
+      disposeIcon()
     })
     ctx.effect(() => () => stopIslandWatch())
   }
@@ -242,8 +231,8 @@ function registerSidebarPage(
         const current = readLayout()
         if (current?.panelInfo.getSnapshot().activePanelId === PAGE_PANEL_ID) current.selectPanel(null)
       } catch {}
-      if (typeof disposeRow === 'function') disposeRow()
-      if (typeof disposeMain === 'function') disposeMain()
+      disposeRow()
+      disposeMain()
     }
   }
   ctx.effect(() => ctx.slots.inject('sidebar.panellist', () => {
@@ -257,86 +246,6 @@ function registerSidebarPage(
     return () => { unsubscribe(); teardown() }
   }, 'llm-opencode-go: sidebar page opt-in')
   return () => disposePair !== undefined
-}
-
-const MODEL_LABEL_SLOT_PRIORITY = 137
-const MODEL_LABEL_SLOT_MAX_ATTEMPTS = 8
-
-function isSlotPriorityCollision(error: unknown): boolean {
-  return error instanceof Error && /already has a registration/i.test(error.message)
-}
-
-function warnModelLabel(ctx: ClientContext, message: string, error?: unknown): void {
-  const logger = (ctx as { logger?: { warn?: (...args: unknown[]) => void } }).logger
-  const prefix = `[dsh-opencode-go] ${message}`
-  if (typeof logger?.warn === 'function') {
-    if (error !== undefined) logger.warn(prefix, error)
-    else logger.warn(prefix)
-    return
-  }
-  if (error !== undefined) console.warn(prefix, error)
-  else console.warn(prefix)
-}
-
-function registerModelLabel(
-  ctx: ClientContext,
-  settings: ConfigForm<OpencodeGoSettings>,
-  catalog: SharedModelCatalog,
-  getLocale: () => string,
-  t: OpencodeGoSectionInjected['t'],
-): void {
-  let slotReady = false
-  let disposeLabel: (() => void) | undefined
-  const teardown = (): void => {
-    const dispose = disposeLabel
-    disposeLabel = undefined
-    if (dispose !== undefined) dispose()
-  }
-  const sync = (): void => {
-    const value = settings.getSnapshot().value
-    const active = value?.enabled !== false && (value?.showModelMultiplier ?? DEFAULT_SHOW_MODEL_MULTIPLIER)
-    if (!active) { teardown(); return }
-    if (!slotReady || disposeLabel !== undefined) return
-    let lastError: unknown
-    for (let attempt = 0; attempt < MODEL_LABEL_SLOT_MAX_ATTEMPTS; attempt += 1) {
-      const priority = MODEL_LABEL_SLOT_PRIORITY + attempt
-      try {
-        const dispose = ctx.slots.register({
-          name: 'conversation.input.model.label',
-          priority,
-          inject: () => ({ settings, catalog, getLocale, t }),
-        }, ModelLabel)
-        disposeLabel = typeof dispose === 'function' ? dispose : () => {}
-        if (attempt > 0) {
-          warnModelLabel(
-            ctx,
-            `conversation.input.model.label priority ${MODEL_LABEL_SLOT_PRIORITY} already taken; registered at yielding priority ${priority}`,
-          )
-        }
-        return
-      } catch (error) {
-        lastError = error
-        if (isSlotPriorityCollision(error) && attempt + 1 < MODEL_LABEL_SLOT_MAX_ATTEMPTS) continue
-        break
-      }
-    }
-    disposeLabel = undefined
-    warnModelLabel(
-      ctx,
-      'failed to register conversation.input.model.label; model multiplier badge disabled:',
-      lastError,
-    )
-  }
-  ctx.effect(() => ctx.slots.inject('conversation.input.model.label', () => {
-    slotReady = true
-    sync()
-    return () => { slotReady = false; teardown() }
-  }), 'llm-opencode-go: model label slot')
-  ctx.effect(() => {
-    const unsubscribe = settings.subscribe(sync)
-    sync()
-    return () => { unsubscribe(); teardown() }
-  }, 'llm-opencode-go: model label opt-in')
 }
 
 export function registerUsagePill(

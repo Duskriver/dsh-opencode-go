@@ -2143,7 +2143,7 @@ describe('client registration and remote lifecycle', () => {
     expect(registration.inject!().getLocale()).toBe('en')
     expect(component).toBe(OpencodeGoSection)
     expect(harness.listeners.size).toBe(1)
-    expect(harness.settings.listenerCount()).toBe(4)
+    expect(harness.settings.listenerCount()).toBe(3)
     await harness.dispose()
     expect(harness.listeners.size).toBe(0)
     expect(harness.settings.listenerCount()).toBe(0)

@@ -8,17 +8,6 @@ export const GO_ROW_GEOMETRY = {
   outline: { cx: 17.85, cy: 12.05, r: 3.73, strokeWidth: 1.95 },
 } as const
 
-export function goRowMaskSvg(): string {
-  const glyph = GO_ROW_GEOMETRY
-  return '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ' + glyph.viewBox + ' ' + glyph.viewBox + '" fill="none" '
-    + 'stroke="#000" stroke-width="' + glyph.strokeWidth + '" stroke-linecap="round" stroke-linejoin="round">'
-    + '<path d="' + glyph.path + '"/>'
-    + '<circle cx="' + glyph.stone.cx + '" cy="' + glyph.stone.cy + '" r="' + glyph.stone.r + '" fill="#000" stroke="none"/>'
-    + '<circle cx="' + glyph.outline.cx + '" cy="' + glyph.outline.cy + '" r="' + glyph.outline.r + '" '
-    + 'stroke="#000" stroke-width="' + glyph.outline.strokeWidth + '" fill="none"/>'
-    + '</svg>'
-}
-
 export function GoMark(props: { size?: number; className?: string }): ReactElement {
   const size = props.size ?? 16
   return (

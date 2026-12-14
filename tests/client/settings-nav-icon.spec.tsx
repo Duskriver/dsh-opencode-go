@@ -1,44 +1,10 @@
 import { createElement, type ReactElement } from 'react'
 import { cleanup, render } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import {
-  SETTINGS_NAV_MARKER,
-  SETTINGS_NAV_ROW_SELECTOR,
-  installSettingsNavIcon,
-  isOwnSettingsNavRow,
-  settingsNavIconCss,
-  settingsNavMaskUrl,
-  startSettingsNavStandIn,
-} from '../../src/client/settings/NavIcon.tsx'
+import { installSettingsNavIcon } from '../../src/client/settings/NavIcon.tsx'
 import { SETTINGS_SECTION_ICON_SLOT } from '../../src/client/host-slots.ts'
-import { goRowMaskSvg } from '../../src/client/GoMark.tsx'
 
-const LABEL = 'OpenCode Go'
 const STYLE_SELECTOR = 'style[data-plugin-css="dsh-opencode-go/settings-nav-icon"]'
-
-function mountNav(labels: readonly string[]): HTMLElement {
-  const dialog = document.createElement('div')
-  dialog.setAttribute('role', 'dialog')
-  const nav = document.createElement('nav')
-  for (const label of labels) {
-    const button = document.createElement('button')
-    button.type = 'button'
-    const icon = document.createElement('svg')
-    button.appendChild(icon)
-    const text = document.createElement('span')
-    text.textContent = label
-    button.appendChild(text)
-    nav.appendChild(button)
-  }
-  dialog.appendChild(nav)
-  document.body.appendChild(dialog)
-  return dialog
-}
-
-function rowFor(label: string): HTMLElement | null {
-  return [...document.querySelectorAll<HTMLElement>(SETTINGS_NAV_ROW_SELECTOR)]
-    .find(row => row.textContent === label) ?? null
-}
 
 function harness(options: { seat: boolean; lateSeat?: boolean }) {
   const registrations: Array<{ options: Record<string, unknown>; component: unknown }> = []
@@ -89,7 +55,7 @@ afterEach(() => {
 describe('settings nav glyph: host icon seat', () => {
   it('registers the row mark under the settings section id', () => {
     const host = harness({ seat: true })
-    installSettingsNavIcon(host.ctx as never, () => LABEL)
+    installSettingsNavIcon(host.ctx as never)
     expect(host.registrations).toHaveLength(1)
     expect(host.registrations[0]!.options).toMatchObject({ name: SETTINGS_SECTION_ICON_SLOT, id: 'opencode-go' })
     expect(document.querySelector(STYLE_SELECTOR)).toBeNull()
@@ -97,7 +63,7 @@ describe('settings nav glyph: host icon seat', () => {
 
   it('renders the hand-drawn go mark at the host-provided size', () => {
     const host = harness({ seat: true })
-    installSettingsNavIcon(host.ctx as never, () => LABEL)
+    installSettingsNavIcon(host.ctx as never)
     const component = host.registrations[0]!.component as (owner?: { size?: number }) => ReactElement
     const view = render(createElement(component, { size: 18 }))
     const svg = view.container.querySelector('svg') as SVGElement
@@ -107,99 +73,18 @@ describe('settings nav glyph: host icon seat', () => {
   })
 })
 
-describe('settings nav glyph: older-host stand-in', () => {
-  it('claims only its own row and paints the mark through a mask', () => {
-    mountNav([LABEL, 'Models'])
-    const host = harness({ seat: false })
-    installSettingsNavIcon(host.ctx as never, () => LABEL)
-    expect(rowFor(LABEL)!.hasAttribute(SETTINGS_NAV_MARKER)).toBe(true)
-    expect(rowFor('Models')!.hasAttribute(SETTINGS_NAV_MARKER)).toBe(false)
+it('waits for a late slot without observing or patching the navigation DOM', () => {
+  const host = harness({ seat: false, lateSeat: true })
+  const observer = vi.spyOn(MutationObserver.prototype, 'observe')
+  try {
+    installSettingsNavIcon(host.ctx as never)
     expect(host.registrations).toHaveLength(0)
-    const style = document.querySelector(STYLE_SELECTOR) as HTMLStyleElement
-    expect(style).not.toBeNull()
-    expect(style.textContent).toContain('mask-image')
-    expect(style.textContent).toContain(SETTINGS_NAV_MARKER)
-    expect(style.textContent).toContain(encodeURIComponent('viewBox="0 0 24 24"'))
-  })
-
-  it('re-claims the row when a later render adds it, and drops a stale label', async () => {
-    mountNav(['Models'])
-    let label = LABEL
-    const host = harness({ seat: false })
-    installSettingsNavIcon(host.ctx as never, () => label)
-    expect(rowFor(LABEL)).toBeNull()
-
-    mountNav([LABEL])
-    await vi.waitFor(() => { expect(rowFor(LABEL)!.hasAttribute(SETTINGS_NAV_MARKER)).toBe(true) })
-
-    label = 'OpenCode Go (zh)'
-    mountNav([label])
-    await vi.waitFor(() => {
-      expect(rowFor('OpenCode Go')!.hasAttribute(SETTINGS_NAV_MARKER)).toBe(false)
-      expect(rowFor(label)!.hasAttribute(SETTINGS_NAV_MARKER)).toBe(true)
-    })
-  })
-
-  it('steps aside once the host declares the icon seat', () => {
-    mountNav([LABEL])
-    const host = harness({ seat: false, lateSeat: true })
-    installSettingsNavIcon(host.ctx as never, () => LABEL)
-    expect(rowFor(LABEL)!.hasAttribute(SETTINGS_NAV_MARKER)).toBe(true)
-    expect(document.querySelector(STYLE_SELECTOR)).not.toBeNull()
-
+    expect(observer).not.toHaveBeenCalled()
     host.declareSeat()
     expect(host.registrations).toHaveLength(1)
-    expect(rowFor(LABEL)!.hasAttribute(SETTINGS_NAV_MARKER)).toBe(false)
     expect(document.querySelector(STYLE_SELECTOR)).toBeNull()
-  })
-
-  it('removes the marker, stylesheet and observer on teardown', () => {
-    mountNav([LABEL])
-    const host = harness({ seat: false })
-    installSettingsNavIcon(host.ctx as never, () => LABEL)
-    expect(rowFor(LABEL)!.hasAttribute(SETTINGS_NAV_MARKER)).toBe(true)
+  } finally {
+    observer.mockRestore()
     host.dispose()
-    expect(rowFor(LABEL)!.hasAttribute(SETTINGS_NAV_MARKER)).toBe(false)
-    expect(document.querySelector(STYLE_SELECTOR)).toBeNull()
-  })
-
-  it('degrades without MutationObserver without throwing', () => {
-    mountNav([LABEL])
-    vi.stubGlobal('MutationObserver', undefined)
-    try {
-      const stop = startSettingsNavStandIn(() => LABEL)
-      expect(() => { stop() }).not.toThrow()
-      expect(document.querySelector(STYLE_SELECTOR)).toBeNull()
-    } finally {
-      vi.unstubAllGlobals()
-    }
-  })
-})
-
-describe('settings nav glyph helpers', () => {
-  it('matches rows only by a non-empty trimmed label', () => {
-    expect(isOwnSettingsNavRow(LABEL, LABEL)).toBe(true)
-    expect(isOwnSettingsNavRow(' ' + LABEL + ' ', LABEL)).toBe(true)
-    expect(isOwnSettingsNavRow('Models', LABEL)).toBe(false)
-    expect(isOwnSettingsNavRow('', '')).toBe(false)
-    expect(isOwnSettingsNavRow(LABEL, '   ')).toBe(false)
-  })
-
-  it('serialises the row mark as a self-contained black mask', () => {
-    const svg = goRowMaskSvg()
-    expect(svg).toContain('xmlns="http://www.w3.org/2000/svg"')
-    expect(svg).toContain('viewBox="0 0 24 24"')
-    expect(svg).not.toContain('currentColor')
-    expect(decodeURIComponent(settingsNavMaskUrl(svg))).toBe('data:image/svg+xml,' + svg)
-    expect(svg).not.toContain('<use')
-  })
-
-  it('hides both shell glyph shapes and keeps the host colour in charge', () => {
-    const css = settingsNavIconCss('data:image/svg+xml,x')
-    expect(css).toContain('[' + SETTINGS_NAV_MARKER + '] > svg')
-    expect(css).toContain('[class*="navIcon"]')
-    expect(css).toContain('background-color: currentColor')
-    expect(css).toContain('-webkit-mask-image')
-    expect(css).toContain('mask-image')
-  })
+  }
 })

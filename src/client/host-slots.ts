@@ -6,11 +6,6 @@ declare module '@deepseek-ai/dsh-client-ui-slots' {
       scope: 'root'
       owner: { size: number; active: boolean }
     }
-    'settings.section.icon': {
-      kind: 'list'
-      scope: 'root'
-      owner: { size?: number }
-    }
     'shell.overlay': {
       kind: 'list'
       scope: 'root'

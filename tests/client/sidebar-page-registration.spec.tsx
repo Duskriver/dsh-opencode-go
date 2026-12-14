@@ -64,7 +64,10 @@ function harness(options: { installSidebar?: boolean; sidebarEntry?: boolean; us
   const slotsInject = vi.fn((slot: string, install: () => unknown) => {
     if (slot === 'settings.section.icon' || slot === 'conversation.input.model.label') return () => {}
     if (slot === 'sidebar.panellist' && !installSidebar) return () => {}
-    return install()
+    const stop = install()
+    // The current slot registry attaches each injection to the caller's fiber.
+    effects.push(stop)
+    return stop
   })
   const analyticsRead = vi.fn(async (query: AnalyticsQuery) => ({ ok: true, value: createAnalyticsReport(query) }))
   const analyticsExport = vi.fn(async () => ({ ok: true, value: { filename: 'usage.csv', csv: 'date,requests\n2026-11-05,12\n' } }))
@@ -145,6 +148,7 @@ describe('console page slot contract', () => {
     try {
       apply(host.ctx as never)
       expect(host.slotsInject).toHaveBeenCalledWith('sidebar.panellist', expect.any(Function))
+      expect(host.slotsInject).not.toHaveBeenCalledWith('conversation.input.model.label', expect.any(Function))
       const main = host.registration('main')
       const row = host.registration('sidebar.panellist')
       expect(main?.options.key).toBe(PAGE_PANEL_ID)
@@ -296,7 +300,9 @@ describe('console page slot contract', () => {
     host.events.splice(0)
     await host.dispose()
     expect(host.selectPanel).toHaveBeenCalledWith(null)
-    expect(host.events).toEqual(['dispose:settings.models.provider-card', 'select:null', 'dispose:sidebar.panellist', 'dispose:main'])
+    expect(host.events).toContain('dispose:settings.models.provider-card')
+    expect(host.events.filter(event => /^(select:|dispose:sidebar\.panellist|dispose:main)/.test(event)))
+      .toEqual(['select:null', 'dispose:sidebar.panellist', 'dispose:main'])
   })
 
   it('withdraws the models card together with the settings section when the island arrives late', async () => {

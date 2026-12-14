@@ -1,4 +1,4 @@
-import { SETTINGS_NAV_ROW_SELECTOR } from './NavIcon.tsx'
+export const SETTINGS_NAV_ROW_SELECTOR = '[role="dialog"] nav button'
 
 export const SETTINGS_NAVIGATION_TIMEOUT_MS = 1500
 
