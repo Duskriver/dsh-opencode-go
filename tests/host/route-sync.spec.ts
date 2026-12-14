@@ -11,14 +11,14 @@ async function host(resolve: (ref: string) => Promise<Credential | undefined>, c
   const ctx = context()
   await ctx.plugin(LlmRuntime)
   await mountRemotes(ctx, false)
-  ctx.provide('credentials', { describe: async () => ({ configured: true }), resolve } as never)
+  const release = ctx.provide('credentials', { describe: async () => ({ configured: true }), resolve } as never)
   const plugin = await ctx.plugin({
     inject: ['llm'],
     apply: child => apply(child, configOf('https://gateway.invalid/v1', { accounts: accounts.slice(0, count) })),
   })
   const pool = () => invokeRemote(ctx, { namespace: 'opencodeGoAccounts', method: 'readSubagentPool', args: {} })
   const active = () => ctx.llm.listProviders().some(row => row.id === PROVIDER_ID)
-  return { ctx, plugin, pool, active }
+  return { ctx, plugin, pool, active, release }
 }
 
 describe('credential probes and route lifetime', () => {
@@ -53,6 +53,31 @@ describe('credential probes and route lifetime', () => {
     ctx.emit('loader/volatile-update', [['appearanceTheme']])
     await expect.poll(pool).toMatchObject({ accounts: [{ state: 'unavailable' }] })
     pending.resolve({ value: 'previous-key', source: 'test' })
+    await flush()
+    expect(active()).toBe(false)
+    expect(await pool()).toMatchObject({ accounts: [{ state: 'unavailable' }] })
+  })
+
+  it('checks a credential once at mount and again for each newly registered provider', async () => {
+    const resolve = vi.fn(async () => ({ value: 'available-key', source: 'test' }))
+    const { ctx, active, release } = await host(resolve)
+    await expect.poll(active).toBe(true)
+    expect(resolve).toHaveBeenCalledOnce()
+    await release()
+    expect(active()).toBe(false)
+    ctx.provide('credentials', { describe: async () => ({ configured: true }), resolve } as never)
+    await expect.poll(active).toBe(true)
+    expect(resolve).toHaveBeenCalledTimes(2)
+  })
+
+  it('forgets a removed provider even when no settings change arrives', async () => {
+    const pending = Promise.withResolvers<Credential>()
+    const resolve = vi.fn(async () => pending.promise)
+    const { release, active, pool } = await host(resolve)
+    await expect.poll(() => resolve.mock.calls.length).toBeGreaterThan(0)
+    await release()
+    await flush()
+    pending.resolve({ value: 'removed-key', source: 'test' })
     await flush()
     expect(active()).toBe(false)
     expect(await pool()).toMatchObject({ accounts: [{ state: 'unavailable' }] })

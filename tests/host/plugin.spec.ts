@@ -1180,7 +1180,7 @@ describe('profile forms and live configuration', () => {
       expect(await pool()).toMatchObject({ configuredCount: 2, ready: true })
       phase = 'unreadable'
       ctx.emit('credentials/reference-updated', 'BACKUP_KEY')
-      await expect.poll(() => resolve.mock.calls.filter(([ref]) => ref === 'BACKUP_KEY')).toHaveLength(4)
+      await expect.poll(() => resolve.mock.calls.filter(([ref]) => ref === 'BACKUP_KEY')).toHaveLength(3)
       expect(await pool()).toMatchObject({ accounts: [{ state: 'configured' }, { state: 'configured' }], ready: true })
       expect(ctx.llm.listProviders()).toContainEqual({ id: 'dsh-opencode-go', name: 'DSH OpenCode Go' })
     } finally { oldKey.resolve({ value: 'shared-fixture-key', source: 'test' }) }

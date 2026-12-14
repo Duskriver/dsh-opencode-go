@@ -222,6 +222,9 @@ export function installRouteSync(ctx: Context, options: RouteOptions): () => voi
     return adapter.dispose()
   })
   ctx.on('loader/volatile-update', syncRoute)
+  ctx.on('internal/service', name => {
+    if (name === 'credentials' && ctx.get('credentials') !== credentialProvider) syncRoute()
+  })
   ctx.inject(['credentials'], (credentialsCtx) => {
     credentialsCtx.on('credentials/reference-updated', (ref) => {
       if (accountsOf(current()).some(account => account.apiKeyEnv === ref)) {
@@ -232,7 +235,6 @@ export function installRouteSync(ctx: Context, options: RouteOptions): () => voi
         syncRoute()
       }
     })
-    syncRoute()
   })
   return refreshPickers
 }
