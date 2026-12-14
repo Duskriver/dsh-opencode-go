@@ -132,6 +132,7 @@ export class GoAccountManager {
   private sessionRevision = 0
   private readonly sessions = new Map<string, SessionSelection>()
   private lastAssignedId: string | undefined
+  private readonly watchers = new Map<string, Set<(value: GoSessionAccount) => void>>()
 
   constructor(
     private readonly config: () => OpencodeGoConfig,
@@ -192,7 +193,7 @@ export class GoAccountManager {
       const ops = Object.entries(patch).map(([field, value]) => ({ op: 'set' as const, path: [field], value }))
       // Always use the revision of the very row from which this patch was derived.
       await connection.settings.mutate(row.ns, ops, row.revision)
-      this.settingsGeneration++
+      this.settingsChanged()
       return 'applied'
     }
     if (command.kind === 'auto-switch') return write({ autoSwitch: command.value })
@@ -338,7 +339,7 @@ export class GoAccountManager {
     })
   }
 
-  settingsChanged(): void { this.settingsGeneration++ }
+  settingsChanged(): void { this.settingsGeneration++; this.capture() }
 
   capture(): number {
     const config = this.config()
@@ -359,6 +360,7 @@ export class GoAccountManager {
         }
         delete selection.notice
       }
+      for (const id of this.watchers.keys()) this.publishSession(id, config)
     }
     return this.generation
   }
@@ -399,6 +401,7 @@ export class GoAccountManager {
         this.lastAssignedId = selected.id
         const route = { ref: selected.apiKeyEnv, source: 'subagent-pool' as const, revision: ++this.sessionRevision }
         this.sessions.set(sessionId, { ...route, accountId: selected.id, seq: -1 })
+        this.publishSession(sessionId, config)
         return route
       }
       return { revision: 0, source: 'subagent-pool', ...(cooldowns.length > 0 ? { cooldowns } : {}) }
@@ -416,8 +419,32 @@ export class GoAccountManager {
     return (this.sessions.get(sessionId)?.revision ?? 0) === revision
   }
 
+  watchSession(sessionId: string, changed: (value: GoSessionAccount) => void): () => void {
+    this.capture()
+    const watchers = this.watchers.get(sessionId) ?? new Set()
+    watchers.add(changed)
+    this.watchers.set(sessionId, watchers)
+    return () => {
+      if (watchers.delete(changed) && !watchers.size) this.watchers.delete(sessionId)
+    }
+  }
+
+  private publishSession(sessionId: string, config: OpencodeGoConfig): void {
+    const watchers = this.watchers.get(sessionId)
+    if (!watchers?.size) return
+    const { ref, notice } = this.sessionState(sessionId, config)
+    for (const watcher of [...watchers]) {
+      try { watcher({ ref, ...(notice && { notice: { ...notice } }) }) }
+      catch { this.logger.warn('llm-opencode-go: could not update a session subscriber') }
+    }
+  }
+
   sessionAccount(sessionId: string, config = this.config()): GoSessionAccount & { revision: number } {
     this.capture()
+    return this.sessionState(sessionId, config)
+  }
+
+  private sessionState(sessionId: string, config: OpencodeGoConfig): GoSessionAccount & { revision: number } {
     const selected = this.sessions.get(sessionId)
     const ref = selected?.ref !== undefined && (selected.source === 'subagent-pool' || accountsOf(config).some(account => account.apiKeyEnv === selected.ref))
       ? selected.ref : accountRefOf(config)
@@ -453,11 +480,12 @@ export class GoAccountManager {
     this.capture()
     this.onSessionSwitch?.(sessionId)
     this.sessions.set(sessionId, { ref, accountId: account.id, source: 'manual', revision: ++this.sessionRevision, seq: -1 })
+    this.publishSession(sessionId, config)
     return { ref }
   }
 
   removeSession(sessionId: string): void {
-    this.sessions.delete(sessionId)
+    if (this.sessions.delete(sessionId)) this.publishSession(sessionId, this.config())
   }
 
   settle(event: GoAccountSettlement): void {
@@ -488,12 +516,45 @@ export class GoAccountManager {
       seq: event.seq,
       ...(event.notice ? { notice: event.notice } : {}),
     })
+    if (session.ref !== ref || session.notice !== event.notice) this.publishSession(event.sessionId, config)
+  }
+}
+
+// Every item is a full replacement. A slow reader only needs the most recent
+// snapshot, even if a notice was raised and cleared while it was suspended.
+async function* sessionStream(manager: GoAccountManager, id: string, signal: AbortSignal): AsyncIterable<GoSessionAccount> {
+  if (signal.aborted) return
+  const { ref, notice } = manager.sessionAccount(id)
+  let pending: GoSessionAccount | undefined = { ref, ...(notice && { notice }) }
+  let wake: (() => void) | undefined
+  const release = manager.watchSession(id, value => {
+    pending = value
+    wake?.()
+  })
+  const abort = () => { release(); wake?.() }
+  signal.addEventListener('abort', abort, { once: true })
+  try {
+    while (!signal.aborted) {
+      if (pending === undefined) {
+        await new Promise<void>(resolve => { wake = resolve })
+        wake = undefined
+        continue
+      }
+      const value = pending
+      pending = undefined
+      yield value
+    }
+  } finally {
+    signal.removeEventListener('abort', abort)
+    if (!signal.aborted) release()
   }
 }
 
 export class GoAccountsService extends TypertRemoteService {
+  private readonly lifetime = new AbortController()
   constructor(ctx: Context, private readonly options: { manager: GoAccountManager }) {
     super(ctx, 'opencodeGoAccounts')
+    ctx.effect(() => () => this.lifetime.abort())
   }
 
   execute(command: AccountCommand) {
@@ -509,6 +570,11 @@ export class GoAccountsService extends TypertRemoteService {
     this.requireOwner()
     const { ref, notice } = this.options.manager.sessionAccount(sessionId)
     return { ref, ...(notice ? { notice } : {}) }
+  }
+
+  followSession(sessionId: string, signal: AbortSignal): AsyncIterable<GoSessionAccount> {
+    this.requireOwner()
+    return sessionStream(this.options.manager, sessionId, AbortSignal.any([signal, this.lifetime.signal]))
   }
 
   selectSession(sessionId: string, ref: string): GoSessionAccount {

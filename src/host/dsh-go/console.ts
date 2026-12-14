@@ -32,6 +32,7 @@ import {
   planLabel,
   quotaProgress,
   scopeKey,
+  sessionSubscriptions,
   updatedText,
   watchPanelInputs,
   type AccountFormState,
@@ -230,7 +231,6 @@ export function installDshGoConsole(ctx: Context, options: DshGoConsoleOptions):
       state.accountId = focused?.id
       const previewAccount = rows.find(row => row.id === state.previewId) ?? activeRow ?? rows[0]
       const previewId = previewAccount?.id ?? ''
-      state.previewId = previewId
       const preview = quotaCache.get(accounts.find(account => account.id === previewId)?.apiKeyEnv ?? ref)
       const failure = preview?.failure
       const error = failure === 'missing' ? t.missingCredential : failure === 'unavailable' ? t.unavailable : undefined
@@ -378,7 +378,7 @@ export function installDshGoConsole(ctx: Context, options: DshGoConsoleOptions):
       const state = stateFor(scope)
       const t = COPY[language(event.locale)]
       const failed = () => ({ toast: t.switchFailed })
-      const account = accountForId(state.previewId ?? '')
+      const account = state.previewId ? accountForId(state.previewId) : accountsOf(config()).find(row => row.apiKeyEnv === activeRef(scope))
       if (!account) return failed()
       if (account.apiKeyEnv === activeRef(scope)) return { toast: t.alreadyCurrent }
       try {
@@ -389,7 +389,7 @@ export function installDshGoConsole(ctx: Context, options: DshGoConsoleOptions):
           if (status !== 'applied') return failed()
         }
         state.accountId = account.id
-        state.previewId = state.accountId
+        state.previewId = undefined
         publishNotice(scope, 'quota', t.switched, 'good')
         void readQuota(activeRef(scope), true)
         syncQuotaTimer()
@@ -508,7 +508,7 @@ export function installDshGoConsole(ctx: Context, options: DshGoConsoleOptions):
         const status = await options.accountManager.execute({ kind: 'select', ref: account.apiKeyEnv })
         if (status === 'applied') {
           state.accountId = account.id
-          state.previewId = state.accountId
+          state.previewId = undefined
           setNotice(scope, 'accounts', t.switched, 'good')
           notify()
           void readQuota(activeRef(scope), true)
@@ -527,7 +527,7 @@ export function installDshGoConsole(ctx: Context, options: DshGoConsoleOptions):
         if (!account) return { toast: t.switchFailed }
         options.accountManager.selectSession(scope.sessionId, account.apiKeyEnv)
         state.accountId = account.id
-        state.previewId = state.accountId
+        state.previewId = undefined
         setNotice(scope, 'accounts', t.switched, 'good')
         notify(scope)
         void readQuota(activeRef(scope), true)
@@ -737,6 +737,14 @@ export function installDshGoConsole(ctx: Context, options: DshGoConsoleOptions):
       'remove-account': (scope, event) => removeFocused(scope, event, language(event.locale)),
     } satisfies PanelHandlers<ConsoleAction>)
 
+    const watchSession = sessionSubscriptions(ready, options.accountManager, scope => {
+      notify(scope)
+      if (accountsOf(config()).length === 0) return
+      const visible = [...listeners].some(listener => listener.consoleOpen && listener.scope.sessionId === scope.sessionId)
+        || config().showComposerQuota && [...stripListeners].some(listener => listener.scope.sessionId === scope.sessionId)
+      if (visible) void readQuota(activeRef(scope), false)
+    })
+
     const data = (consoleOpen: boolean) => (scope: unknown, emit: (data: ConsoleData) => void, caps?: Caps): (() => void) => {
       const normalized: Scope = isScope(scope) ? scope : {}
       const locale = language(caps?.locale)
@@ -746,6 +754,7 @@ export function installDshGoConsole(ctx: Context, options: DshGoConsoleOptions):
         try { emit(build(normalized, locale)) } catch {}
       }
       const listener: Listener = { consoleOpen, scope: normalized, emit, locale }
+      const release = watchSession(normalized)
       listeners.add(listener)
       if (first) {
         states.set(key, freshState())
@@ -758,6 +767,7 @@ export function installDshGoConsole(ctx: Context, options: DshGoConsoleOptions):
       }
       if (consoleOpen) void readModels(false)
       return () => {
+        release()
         listeners.delete(listener)
         if (![...listeners].some(entry => scopeKey(entry.scope) === key)) states.delete(key)
         syncQuotaTimer()
@@ -780,11 +790,12 @@ export function installDshGoConsole(ctx: Context, options: DshGoConsoleOptions):
       const normalized: Scope = isScope(scope) ? scope : {}
       const locale = language(caps?.locale)
       const listener: StripListener = { scope: normalized, emit, locale }
+      const release = watchSession(normalized)
       stripListeners.add(listener)
       try { emit(stripFor(normalized, locale)) } catch {}
       syncQuotaTimer()
       if (config().showComposerQuota && accountsOf(config()).length > 0) void readQuota(activeRef(normalized), false)
-      return () => { stripListeners.delete(listener); syncQuotaTimer() }
+      return () => { release(); stripListeners.delete(listener); syncQuotaTimer() }
     })
 
     watchPanelInputs(ready, config, (networkChanged, changed) => {

@@ -61,6 +61,10 @@ export const accountsRemote: TypertRemoteContribution = {
     service: 'opencodeGoAccounts', namespace: 'opencodeGoAccounts', method: 'readSession', invocation: { kind: 'direct' },
     parameters: [sessionParameter], result: sessionAccountCodec,
   }, {
+    id: 'dsh-opencode-go#opencodeGoAccounts/followSession',
+    service: 'opencodeGoAccounts', namespace: 'opencodeGoAccounts', method: 'followSession', mode: 'stream',
+    invocation: { kind: 'direct' }, parameters: [sessionParameter], cancellation: { parameter: 'signal' }, result: sessionAccountCodec,
+  }, {
     id: 'dsh-opencode-go#opencodeGoAccounts/selectSession',
     service: 'opencodeGoAccounts', namespace: 'opencodeGoAccounts', method: 'selectSession', invocation: { kind: 'direct' },
     parameters: [sessionParameter, { name: 'ref', wire: 'ref', source: 'json', codec: refCodec }], result: sessionAccountCodec,

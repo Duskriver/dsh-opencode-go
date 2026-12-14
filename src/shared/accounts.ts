@@ -1,4 +1,4 @@
-import type { RemoteResult } from '@deepseek-ai/dsh-typert-protocol'
+import type { RemoteResult, RemoteStreamHandle } from '@deepseek-ai/dsh-typert-protocol'
 
 export const GO_PLANS = ['go', 'go-plus', 'go-teams'] as const
 
@@ -199,6 +199,7 @@ declare module '@deepseek-ai/dsh-typert-protocol' {
       execute(command: AccountCommand): Promise<RemoteResult<SettingsWriteResult>>
       readSubagentPool(): Promise<RemoteResult<SubagentPoolStatus>>
       readSession(sessionId: string): Promise<RemoteResult<GoSessionAccount>>
+      followSession(sessionId: string, signal?: AbortSignal): RemoteStreamHandle<GoSessionAccount, never>
       selectSession(sessionId: string, ref: string): Promise<RemoteResult<GoSessionAccount>>
     }
   }
@@ -215,7 +216,7 @@ export function parseSessionId(value: unknown): string {
 }
 
 export function parseSessionAccount(value: unknown): GoSessionAccount {
-  if (value === null || typeof value !== 'object') throw new Error('Invalid session account')
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) throw new Error('Invalid session account')
   const { ref, notice } = value as Record<string, unknown>
   return { ref: parseRef(ref), ...(notice === undefined ? {} : { notice: parseAccountSwitch(notice) }) }
 }

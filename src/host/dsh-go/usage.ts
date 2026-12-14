@@ -29,6 +29,7 @@ import {
   panelActions,
   planLabel,
   scopeKey,
+  sessionSubscriptions,
   trendPoints,
   watchPanelInputs,
   type Caps,
@@ -203,7 +204,6 @@ export function installDshGoUsage(ctx: Context, options: DshGoUsageOptions): voi
       const state = stateFor(scope)
       const accounts = accountsOf(config())
       const selected = selectedAccount(scope)
-      if (selected) state.accountId = selected.id
       const ref = selected?.apiKeyEnv ?? ''
       const key = ref ? cacheKey(ref, state.range) : ''
       const cached = key ? cache.get(key) : undefined
@@ -435,12 +435,19 @@ export function installDshGoUsage(ctx: Context, options: DshGoUsageOptions): voi
       },
     } satisfies PanelHandlers<UsageAction>)
 
+    const watchSession = sessionSubscriptions(ready, options.accountManager, scope => {
+      notify(scope)
+      const selected = selectedAccount(scope)
+      if (selected) void load(selected.apiKeyEnv, stateFor(scope).range)
+    })
+
     const data = (scope: unknown, emit: (data: UsageData) => void, caps?: Caps): (() => void) => {
       const normalized: Scope = isScope(scope) ? scope : {}
       const locale = language(caps?.locale)
       const key = scopeKey(normalized)
       const first = ![...listeners].some(listener => scopeKey(listener.scope) === key)
       const listener: Listener = { scope: normalized, emit, locale }
+      const release = watchSession(normalized)
       listeners.add(listener)
       if (first) states.set(key, freshState())
       const state = stateFor(normalized)
@@ -448,6 +455,7 @@ export function installDshGoUsage(ctx: Context, options: DshGoUsageOptions): voi
       const selected = selectedAccount(normalized)
       if (selected) void load(selected.apiKeyEnv, state.range)
       return () => {
+        release()
         listeners.delete(listener)
         if (![...listeners].some(entry => scopeKey(entry.scope) === key)) states.delete(key)
       }

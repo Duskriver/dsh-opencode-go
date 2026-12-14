@@ -51,6 +51,8 @@ async function fixture(overrides: Partial<OpencodeGoConfig> = {}, clock: () => n
   const readAccount = vi.fn<(ref: string) => Promise<GoUsage>>().mockResolvedValue(usage)
   const readModels = vi.fn<() => Promise<GoModelCatalog>>().mockResolvedValue(catalog)
   const execute = vi.fn<(command: Record<string, unknown>) => Promise<string>>().mockResolvedValue('applied')
+  const releaseSession = vi.fn()
+  const watchSession = vi.fn((_id: string, _listener: () => void) => releaseSession)
   const selectSession = vi.fn<(sessionId: string, ref: string) => unknown>().mockImplementation((_sessionId, ref) => ({ ref }))
   const mutate = vi.fn(async () => {})
   const sessionAccount = vi.fn<(sessionId: string) => { ref: string }>().mockReturnValue({ ref: REF_B })
@@ -68,7 +70,7 @@ async function fixture(overrides: Partial<OpencodeGoConfig> = {}, clock: () => n
   context.provide('opencodeGoModels', { read: readModels })
   installDshGoConsole(context, {
     current: () => current,
-    accountManager: { execute, selectSession, sessionAccount, subagentPool } as never,
+    accountManager: { execute, selectSession, sessionAccount, subagentPool, watchSession } as never,
     now: clock,
   })
   await vi.waitFor(() => expect(panels.has('go-console')).toBe(true))
@@ -79,7 +81,7 @@ async function fixture(overrides: Partial<OpencodeGoConfig> = {}, clock: () => n
     consolePanel: panels.get('go-console'),
     accountsPanel: panels.get('go-accounts'),
     strip: strip.mock.calls[0][1],
-    readAccount, readModels, execute, selectSession, mutate, sessionAccount, subagentPool,
+    readAccount, readModels, execute, selectSession, mutate, sessionAccount, subagentPool, watchSession, releaseSession,
   }
 }
 
@@ -477,6 +479,30 @@ describe('DSH Go native console', () => {
     } finally {
       vi.useRealTimers()
     }
+  })
+
+  it('shares one local subscription and follows committed account changes and transient notices immediately', async () => {
+    const { consolePanel, strip, watchSession, releaseSession, sessionAccount, readAccount } = await fixture()
+    const scope = { sessionId: 'watch' }
+    const { emit, close } = await consoleData(consolePanel, scope)
+    const composer = vi.fn()
+    const releaseStrip = strip(scope, composer, v2)
+    expect(watchSession).toHaveBeenCalledOnce()
+    const [, publish] = watchSession.mock.calls[0]
+    sessionAccount.mockReturnValue({ ref: REF_B, notice: { fromRef: REF_B, toRef: REF_A, reason: 'rate-limit', at: 42 } })
+    publish()
+    expect(emit.mock.lastCall?.[0].quotaNotice).toContain('work')
+    sessionAccount.mockReturnValue({ ref: REF_A })
+    publish()
+    expect(emit.mock.lastCall?.[0]).toMatchObject({ accountLabel: 'work', previewAccountId: ID_A })
+    expect(emit.mock.lastCall?.[0].quotaNotice).not.toContain('work')
+    await vi.waitFor(() => expect(readAccount).toHaveBeenLastCalledWith(REF_A))
+    await vi.waitFor(() => expect(composer.mock.lastCall?.[0].text).toContain('work'))
+    close()
+    close()
+    expect(releaseSession).not.toHaveBeenCalled()
+    releaseStrip()
+    expect(releaseSession).toHaveBeenCalledOnce()
   })
 
   it('loads the new account quota after a switch without a manual refresh', async () => {

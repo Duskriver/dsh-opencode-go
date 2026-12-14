@@ -152,6 +152,38 @@ export interface DshGoConsoleOptions {
   now?: () => number
 }
 
+// The composer strip and panels may share a session. Attach once, and
+// release on the last close or when the native bridge itself is unloaded.
+export function sessionSubscriptions(
+  ctx: Context,
+  manager: DshGoConsoleOptions['accountManager'],
+  changed: (scope: Scope) => void,
+) {
+  const active = new Map<string, { count: number; close: () => void }>()
+  ctx.effect(() => () => {
+    for (const entry of active.values()) entry.close()
+    active.clear()
+  })
+  return ({ sessionId }: Scope) => {
+    if (typeof sessionId !== 'string' || !sessionId) return () => {}
+    let entry = active.get(sessionId)
+    if (!entry) {
+      entry = { count: 0, close: manager.watchSession(sessionId, () => changed({ sessionId })) }
+      active.set(sessionId, entry)
+    }
+    entry.count++
+    let closed = false
+    return () => {
+      if (closed || active.get(sessionId) !== entry) return
+      closed = true
+      if (--entry.count === 0) {
+        active.delete(sessionId)
+        entry.close()
+      }
+    }
+  }
+}
+
 export function watchPanelInputs(
   ctx: Context,
   current: DshGoConsoleOptions['current'],

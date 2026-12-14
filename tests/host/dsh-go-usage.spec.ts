@@ -60,17 +60,19 @@ async function fixture(options: {
   const panel = vi.fn((id: string, definition: any) => { panels.set(id, definition) })
   const read = vi.fn(options.read ?? (async () => report()))
   const exportCsv = vi.fn(async () => ({ filename: 'usage.csv', csv: 'day,requests\r\n2026-12-01,1\r\n' }))
+  const releaseSession = vi.fn()
+  const watchSession = vi.fn((_id: string, _listener: () => void) => releaseSession)
   const sessionAccount = vi.fn(() => ({ ref: REF_B }))
   const current = options.accounts === undefined ? config() : { ...config(), accounts: options.accounts }
   context.provide('dshGo', { panel })
   context.provide('opencodeGoAnalytics', { read, exportCsv })
   installDshGoUsage(context, {
     current: () => current,
-    accountManager: { sessionAccount } as never,
+    accountManager: { sessionAccount, watchSession } as never,
     now: () => Date.parse('2026-12-02T00:00:00Z'),
   })
   await vi.waitFor(() => expect(panels.has('go-usage')).toBe(true))
-  return { context, current, panel: panels.get('go-usage'), read, exportCsv, sessionAccount }
+  return { context, current, panel: panels.get('go-usage'), read, exportCsv, sessionAccount, watchSession, releaseSession }
 }
 
 async function dataOf(panel: any, scope: Record<string, unknown> = {}) {
@@ -108,6 +110,24 @@ function measureView(node: unknown): { nodes: number; depth: number } {
 }
 
 describe('DSH Go usage history panel', () => {
+  it('follows a live session change until the reader explicitly picks an account', async () => {
+    const { panel, watchSession, releaseSession, sessionAccount, read } = await fixture()
+    const scope = { sessionId: 'watch' }
+    const { emit, close } = await dataOf(panel, scope)
+    const [, publish] = watchSession.mock.calls[0]
+    sessionAccount.mockReturnValue({ ref: REF_A })
+    publish()
+    expect(emit.mock.lastCall?.[0].accountLabel).toBe('work')
+    expect(read).toHaveBeenLastCalledWith({ accountRef: REF_A, range: '7d' })
+    const id = emit.mock.lastCall?.[0].accountId
+    await panel.actions['usage-account'](scope, { value: { value: id } })
+    sessionAccount.mockReturnValue({ ref: REF_B })
+    publish()
+    expect(emit.mock.lastCall?.[0].accountLabel).toBe('work')
+    close()
+    expect(releaseSession).toHaveBeenCalledOnce()
+  })
+
   it('reads the session account and renders a compact v2 view', async () => {
     const { panel, read } = await fixture()
     const view = panel.view({}, { locale: 'zh-CN', components: ['select', 'chips'] })
