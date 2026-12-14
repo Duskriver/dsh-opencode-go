@@ -1,7 +1,7 @@
 import type { ConfigForm } from '@deepseek-ai/dsh-client-ui-settings/client'
 import { createSnapshotStore } from '@deepseek-ai/dsh-client-store'
 import { useLayoutEffect, useRef, useState } from 'react'
-import { accountsOf, type GoSessionAccount, type OpencodeGoSettings } from '../../shared/contracts.ts'
+import { enabledAccounts, type GoSessionAccount, type OpencodeGoSettings } from '../../shared/contracts.ts'
 import type { createSessionRemote } from '../remotes.ts'
 import { useSettingsSnapshot } from './usage-shared.tsx'
 import { UsagePill, type UsagePillProps } from './UsagePill.tsx'
@@ -42,7 +42,7 @@ export function createConversationUsage(sessions: ReturnType<typeof createSessio
 
     const select = async (ref: string): Promise<boolean> => {
       const current = settings.getSnapshot()
-      if (!current.writable || !accountsOf(current.value ?? {}).some(account => account.apiKeyEnv === ref)) return false
+      if (!current.writable || !enabledAccounts(current.value ?? {}).some(account => account.apiKeyEnv === ref)) return false
       const request = ++version.current
       try { return await sessions.select(sessionId, ref) && request === version.current }
       catch { return false }

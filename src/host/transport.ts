@@ -7,14 +7,19 @@ import { pipeline } from 'node:stream/promises'
 import { createGunzip } from 'node:zlib'
 import { isContextWindowExceededError, isQuotaExceededError, type LlmError } from '@deepseek-ai/dsh-llm'
 
-export function waitWithSignal<T>(work: () => PromiseLike<T>, signal?: AbortSignal): Promise<T> {
-  if (signal?.aborted) return Promise.reject(signal.reason)
+export function waitWithSignal<T>(
+  work: () => PromiseLike<T>,
+  signal?: AbortSignal,
+  abortReason: (signal: AbortSignal) => unknown = signal => signal.reason,
+): Promise<T> {
+  if (!signal) return Promise.resolve().then(work)
+  if (signal.aborted) return Promise.reject(abortReason(signal))
   return new Promise<T>((resolve, reject) => {
-    const cleanup = (): void => { signal?.removeEventListener('abort', abort) }
-    const abort = (): void => { cleanup(); reject(signal!.reason) }
-    signal?.addEventListener('abort', abort, { once: true })
+    const cleanup = (): void => { signal.removeEventListener('abort', abort) }
+    const abort = (): void => { cleanup(); reject(abortReason(signal)) }
+    signal.addEventListener('abort', abort, { once: true })
     Promise.resolve().then(() => {
-      signal?.throwIfAborted()
+      signal.throwIfAborted()
       return work()
     }).then(value => { cleanup(); resolve(value) }, error => { cleanup(); reject(error) })
   })

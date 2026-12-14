@@ -58,40 +58,23 @@ export function modelBaseURL(api: Api, baseURL: string, declared?: unknown): str
 
 function compatibility(api: Api, data: Record<string, unknown>, endpoint: Record<string, unknown>): Model<Api>['compat'] {
   const capabilities = record(data.capabilities)
-  const tools = record(capabilities.tools)
-  const wire = { ...record(data.compatibility), ...record(endpoint.compatibility) }
   const reasoning = record(capabilities.reasoning)
-  const family = `${String(data.family ?? '')} ${String(data.canonical_id ?? '')}`.toLowerCase()
-  const system = capabilities.system_updates === true
-  const updates = tools.updates === true
   if (api === 'openai-completions') {
+    const family = `${String(data.family ?? '')} ${String(data.canonical_id ?? '')}`.toLowerCase()
+    const wire = { ...record(data.compatibility), ...record(endpoint.compatibility) }
     const format = /deepseek|moonshot|kimi|longcat|meituan/.test(family) ? 'deepseek'
       : /zhipu|\bglm/.test(family) ? 'zai' : /qwen|alibaba/.test(family) ? 'qwen' : 'openai'
-    const budgetField = ['thinking_budget', 'thinking_budget_tokens', 'thinking_token_budget'].includes(String(wire.thinking_budget_field))
-      ? wire.thinking_budget_field as 'thinking_budget' | 'thinking_budget_tokens' | 'thinking_token_budget'
-      : object(reasoning.budget) ? 'thinking_token_budget' : undefined
+    const field = wire.thinking_budget_field
+    const budgetField = field === 'thinking_budget' || field === 'thinking_budget_tokens' || field === 'thinking_token_budget'
+      ? field : object(reasoning.budget) ? 'thinking_token_budget' : undefined
     return {
-      supportsStore: false, supportsDeveloperRole: false, maxTokensField: 'max_tokens',
-      supportsReasoningEffort: Array.isArray(reasoning.effort) && reasoning.effort.length > 0,
-      supportsStrictMode: tools.strict === true,
-      supportsMidConvoSystemMessages: system, supportsMidConvoToolAdditions: updates,
-      requiresReasoningContentOnAssistantMessages: wire.reasoning_field === 'reasoning_content',
       thinkingFormat: format,
       ...(budgetField === undefined ? {} : { thinkingTokenBudgetField: budgetField }),
     }
   }
-  if (api === 'openai-responses') return {
-    sessionAffinityFormat: 'openai-nosession', supportsStrictMode: tools.strict === true,
-    supportsMidConvoSystemMessages: system, supportsAdditionalTools: updates,
-    supportsMidConvoEffort: capabilities.effort_updates === true,
-  }
   if (api === 'anthropic-messages') return {
     forceAdaptiveThinking: reasoning.supported === true && Array.isArray(reasoning.effort) && reasoning.effort.length > 0 && !object(reasoning.budget),
     supportsTemperature: capabilities.temperature !== false,
-    supportsStrictTools: tools.strict === true,
-    supportsMidConvoSystemMessages: system, supportsMidConvoToolChanges: updates,
-    supportsMidConvoEffort: capabilities.effort_updates === true,
-    .../qwen|alibaba/.test(family) ? { allowEmptySignature: true } : {},
   }
   return undefined
 }
@@ -105,7 +88,7 @@ function reasoningControls(api: Api, data: Record<string, unknown>, compat: Mode
     const level = value === 'none' ? 'off' : value
     if (THINKING_LEVELS.includes(level as ModelThinkingLevel)) map[level as ModelThinkingLevel] = String(value)
   }
-  const format = (compat as { thinkingFormat?: string } | undefined)?.thinkingFormat
+  const format = compat?.thinkingFormat
   const native = api === 'anthropic-messages' || api === 'google-generative-ai' || NATIVE_THINKING_FLAGS.has(format ?? '')
   const budget = object(reasoning.budget)
   const tokenBudget = budget !== undefined && supportsThinkingBudget(api, compat)
@@ -163,7 +146,7 @@ export function readModelDirectory(body: unknown, baseURL: string): ModelDirecto
       const modelCapabilities = record(data.capabilities), endpointCapabilities = record(endpoint.capabilities)
       const capabilities = { ...modelCapabilities, ...endpointCapabilities,
         reasoning: { ...record(modelCapabilities.reasoning), ...record(endpointCapabilities.reasoning) },
-        tools: { ...record(modelCapabilities.tools), ...record(endpointCapabilities.tools) } }
+      }
       const merged = { ...data, capabilities }, compat = compatibility(api, merged, endpoint)
       if (!input?.includes('text')) throw new Error('missing text input modality')
       const controls = reasoningControls(api, merged, compat)

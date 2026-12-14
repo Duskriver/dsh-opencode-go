@@ -2,8 +2,8 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExter
 import type { RefObject } from 'react'
 import type { SnapshotStore } from '@deepseek-ai/dsh-client-store'
 import {
-  accountsOf,
-  accountRefOf,
+  enabledAccounts, usesAccountPool, type SubagentPoolStatus,
+  previewRefOf,
   DEFAULT_OPENCODE_GO_THEME,
   DEFAULT_SHOW_SIDEBAR_QUOTA,
   type GoAccount,
@@ -28,6 +28,7 @@ import {
 import { SidebarSetup, SidebarQuotaCard, type SidebarVariant } from './SidebarQuotaCard.tsx'
 
 export type SidebarQuotaProps = QuotaSurfaceSharedProps & {
+  readPool?: () => Promise<SubagentPoolStatus>
   wide: boolean
   activeConversation?: SnapshotStore<{ id: string; account?: GoSessionAccount } | undefined>
   surface?: 'docked' | 'overlay'
@@ -119,7 +120,7 @@ function usePlacementFocusHandoff(
 function SidebarQuotaBoard({
   settings, usageStore, openUsagePage, sessionId, sessionAccount,
   describeCredentials, openSettings, placement, variant, surface, ...props
-}: QuotaSurfaceSharedProps & {
+}: QuotaSurfaceSharedProps & Pick<SidebarQuotaProps, 'readPool'> & {
   variant: SidebarVariant
   surface: 'docked' | 'overlay'
 }) {
@@ -158,8 +159,8 @@ function SidebarQuotaBoard({
     : !(placement !== undefined && overlayFloating)
   const renderable = visible && shouldRender
 
-  const accounts = accountsOf(config.value ?? {})
-  const defaultRef = accountRefOf(config.value ?? {})
+  const accounts = enabledAccounts(config.value ?? {})
+  const defaultRef = previewRefOf(config.value ?? {})
   const credentialState = useSidebarCredentials(
     visible, accounts, credentialRevision, describeCredentials, credentialRetry,
   )
@@ -235,16 +236,17 @@ function SidebarQuotaBoard({
   }
 
   const canFloat = placement !== undefined && (surface === 'overlay' || placementSnapshot?.overlayReady === true)
-  const setupState = credentialState.status === 'failed' ? 'failed'
+  const setupState = !accounts.length && config.value?.accounts?.length ? 'paused' : credentialState.status === 'failed' ? 'failed'
     : credentialState.status === 'unconfigured' ? 'unconfigured' : 'loading'
 
-  const renderBoard = (chrome?: SidebarPlacementChrome) => credentialState.status === 'ready' ? <>
+  const renderBoard = (chrome?: SidebarPlacementChrome) => credentialState.status === 'ready' && displayAccounts.length > 0 ? <>
     <SidebarQuotaCard
       key={JSON.stringify([sessionId, config.value?.baseURL, config.value?.proxyURL, credentialRevision, displayAccounts.map(a => [a.id, a.apiKeyEnv])])}
       usageStore={usageStore}
       readAnalytics={props.readAnalytics}
       t={props.t}
       getLocale={props.getLocale}
+      readPool={usesAccountPool(config.value ?? {}) ? props.readPool : undefined}
       accounts={displayAccounts}
       activeRef={activeRef}
       callingRef={callingRef}

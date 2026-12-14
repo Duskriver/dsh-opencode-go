@@ -34,7 +34,6 @@ function formatAdvancedUnit(
   field: StagedTextField,
   raw: string,
   t: Translate,
-  locale?: string,
 ): string | undefined {
   const trimmed = raw.trim()
   if (!trimmed) return undefined
@@ -52,17 +51,6 @@ function formatAdvancedUnit(
     if (n < 3_600_000) return t('advancedUnitMinutes', { value: formatCompactNum(n / 60_000) })
     return t('advancedUnitHours', { value: formatCompactNum(n / 3_600_000) })
   }
-  if (unit === 'bytes') {
-    if (n < 1024) return undefined
-    if (n < 1_048_576) return `${(n / 1024).toFixed(1)} KB`
-    return `${(n / 1_048_576).toFixed(1)} MB`
-  }
-  if (unit === 'pixels') {
-    if (n < 1_000_000) return `${formatTokenCount(Math.round(n), locale)} px`
-    const side = Math.round(Math.sqrt(n))
-    const mp = `${(n / 1_000_000).toFixed(1)} MP`
-    return side * side === n ? `${mp} (${side}×${side})` : mp
-  }
   return undefined
 }
 
@@ -77,7 +65,7 @@ function formatAdvancedDefault(
   if (field === 'transport') return t('advancedDefaultValue', { value: raw === 'websocket' ? t('websocketLabel') : 'HTTP (SSE)' })
   if (field === 'baseURL') return t('advancedDefaultValue', { value: raw })
   const formatted = formatTokenCount(Number(raw), locale)
-  const unit = formatAdvancedUnit(field, raw, t, locale)
+  const unit = formatAdvancedUnit(field, raw, t)
   return t('advancedDefaultValue', { value: unit ? `${formatted} (${unit})` : formatted })
 }
 
@@ -173,7 +161,7 @@ export function AdvancedSettings({ state, t, locale, disabled, saving, invalidLa
     const fieldState = state[field]
     const matchesDefault = fieldState.text.trim() === defaultText(field)
     const liveUnit = !fieldState.invalid && !matchesDefault
-      ? formatAdvancedUnit(field, fieldState.text, t, locale)
+      ? formatAdvancedUnit(field, fieldState.text, t)
       : undefined
     const detail = invalidDetailFor(field, state.retryInitialDelayMs, t, locale)
     return {
@@ -265,11 +253,6 @@ export function AdvancedSettings({ state, t, locale, disabled, saving, invalidLa
         />
         {numericRow('retryMaxRetries', 'retry-max-retries')}
         {numericRow('retryMaxDelayMs', 'retry-max-delay-ms')}
-        <div className={shared.groupHead}>{t('groupImages')}</div>
-        {numericRow('maxImages', 'max-images')}
-        {numericRow('maxRequestImageBytes', 'max-request-image-bytes')}
-        {numericRow('requestImagePixelBudget', 'image-pixel-budget')}
-        {numericRow('requestImageMaxBytes', 'image-max-bytes')}
       </div>
       <div className={shared.cardActions}>
         {advancedOverridden ? <Tag tone="neutral">{t('overridden')}</Tag> : null}

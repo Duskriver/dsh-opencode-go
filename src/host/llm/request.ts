@@ -4,7 +4,7 @@ import { DEFAULT_REQUEST_PREPARATION_TIMEOUT_MS, type OpencodeGoConfig, type Ope
 import type { Api, Model } from '../../shared/sdk-types.ts'
 import { waitWithSignal, type ProxyTransport } from '../transport.ts'
 import { toContext, toStreamChunks } from './conversion.ts'
-import { imageContextForRequest, type OpencodeGoImageAccess } from './images.ts'
+import { imageContextForRequest, type ImageRequestContext, type OpencodeGoImageAccess } from './images.ts'
 import { ambiguousDelivery, Inference, type SocketSettings } from './inference.ts'
 import { reasoningIntent, resolveReasoningLevel } from './reasoning.ts'
 import { contextBudget } from './replay.ts'
@@ -39,6 +39,7 @@ interface OpencodeGoRequestSnapshot {
   model: Model<Api>
   credentialVersion: number
   sessionId: string
+  resolveImageTarget: ImageRequestContext['resolveImageTarget']
   checkApiKey: (key: string) => void
   beforeSend: () => void
 }
@@ -76,7 +77,7 @@ export class OpencodeGoRequestExecutor {
       )
       if (!apiKey) throw new LlmError('llm-opencode-go: no credential resolved for the route', 'MISSING_CREDENTIAL')
       snapshot.checkApiKey(apiKey)
-      const imageRequest = imageContextForRequest(options.messages, model, config, this.options.imageAccess)
+      const imageRequest = imageContextForRequest(options.messages, model, snapshot.resolveImageTarget, this.options.imageAccess)
       const onReplayDegrade = this.options.onReplayDegrade === undefined ? undefined
         : (reason: string): void => { observe(() => this.options.onReplayDegrade?.(reason)) }
       const context = await waitWithSignal(() => toContext({ ...options, signal: preparation.signal },

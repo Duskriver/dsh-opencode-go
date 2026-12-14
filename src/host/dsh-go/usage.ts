@@ -6,7 +6,7 @@ import type { GoAnalyticsService } from '../analytics.ts'
 import type { OpencodeGoConfig } from '../config.ts'
 import {
   accountPlanOf,
-  accountRefOf,
+  previewRefOf,
   accountsOf,
   type AnalyticsFailureReason,
   type AnalyticsDayRow,
@@ -167,7 +167,7 @@ export function installDshGoUsage(ctx: Context, options: DshGoUsageOptions): voi
       if (typeof scope.sessionId !== 'string' || scope.sessionId.length === 0) return undefined
       try { return options.accountManager.sessionAccount(scope.sessionId).ref } catch { return undefined }
     }
-    const activeRef = (scope: Scope): string => sessionRef(scope) ?? accountRefOf(config())
+    const activeRef = (scope: Scope): string => sessionRef(scope) ?? previewRefOf(config())
     const selectedAccount = (scope: Scope) => {
       const accounts = accountsOf(config())
       const state = stateFor(scope)

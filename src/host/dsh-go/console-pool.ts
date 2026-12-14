@@ -1,22 +1,24 @@
-import { accountPlanOf, accountRefOf, type GoAccount, type OpencodeGoConfig, type SubagentPoolStatus as PoolStatus } from '../../shared/contracts.ts'
+import { usesAccountPool, accountPlanOf, accountRefOf, type GoAccount, type OpencodeGoConfig, type SubagentPoolStatus as PoolStatus } from '../../shared/contracts.ts'
 import { ownsAccountCredential } from '../accounts/commands.ts'
 import { cleanAccountName, planLabel, type AccountRow, type Copy, type PoolRow, type PoolView } from './shared.ts'
 
 export const accountRows = (
   accounts: readonly GoAccount[], cfg: OpencodeGoConfig, active: string, pool: PoolStatus, t: Copy,
 ): AccountRow[] => {
+  const unified = usesAccountPool(cfg)
   const preferred = accountRefOf(cfg)
   return accounts.map((account, index) => {
     const ref = account.apiKeyEnv
     const health = pool.accounts.find(row => row.ref === ref)
     const credentialState = health?.state ?? 'unknown'
     const duplicate = health?.duplicateOf !== undefined
-    const participate = account.participateInSubagentPool === true
-    const excludedDefault = cfg.excludeDefaultFromSubagentPool === true && ref === preferred
+    const participate = unified ? account.enabled !== false : account.participateInSubagentPool === true
+    const excludedDefault = !unified && cfg.excludeDefaultFromSubagentPool === true && ref === preferred
     const label = cleanAccountName(account.name) || t.defaultAccount
     const stateLabel = credentialState === 'configured' ? t.accountConfigured
       : credentialState === 'unavailable' ? t.accountMissing : t.accountUnknown
-    const poolLabel = duplicate ? t.accountPoolDuplicate
+    const load = pool.loads?.[index]
+    const poolLabel = unified && !participate ? t.poolDisabled : load?.cooldown ? t.limited : duplicate ? t.accountPoolDuplicate
       : excludedDefault ? t.accountPoolDefaultExcluded
         : participate ? t.accountPoolIncluded : t.accountPoolExcluded
     const stateTone: AccountRow['stateTone'] = credentialState === 'configured' ? 'good'
@@ -42,7 +44,7 @@ export const accountRows = (
       statusLabel: `${stateLabel} · ${poolLabel}`,
       stateTone,
       poolTone,
-      note: t.accountHint,
+      note: load ? t.loadHint(load.inFlight, load.sessions) : t.accountHint,
       removeHint: ownsAccountCredential(account) ? t.accountRemoveHint(label) : t.externalRemoveHint(label),
       duplicate,
       participate,

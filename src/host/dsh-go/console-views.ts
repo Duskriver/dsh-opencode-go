@@ -8,6 +8,7 @@ export type ConsoleAction =
   | 'set-pool-participation' | 'pool-select-all' | 'pool-clear' | 'model-search'
   | 'models-prev' | 'models-next' | 'models-toggle' | 'models-all-on'
   | 'models-all-off' | 'move-account-up' | 'move-account-down' | 'rename-account'
+  | 'enable-pool' | 'set-account-enabled'
   | 'replace-key' | 'add-account' | 'remove-account'
 
 type Node = PanelNode<ConsoleAction>
@@ -35,7 +36,7 @@ const scopeLine = (): Node => ({
   style: { size: 'caption' },
 })
 
-const quotaTab = (t: Copy, session: boolean, count: number): Node => {
+const quotaTab = (t: Copy, session: boolean, count: number, unified: boolean): Node => {
   if (count === 0) {
     return {
       label: t.quotaTab,
@@ -79,7 +80,7 @@ const quotaTab = (t: Copy, session: boolean, count: number): Node => {
         type: 'actions',
         items: [
           { label: t.refreshQuota, action: 'refresh-quota', icon: 'refresh' },
-          ...count > 1
+          ...count > 1 && (session || !unified)
             ? [{ label: session ? t.accountSetSession : t.switchToDefault, action: 'switch-preview' as const, icon: 'account' }]
             : [],
         ],
@@ -121,12 +122,13 @@ const accountDetail = (
   t: Copy,
   session: boolean,
   count: number,
+  unified: boolean,
 ): Node[] => {
   const identity: Node = {
     type: 'row',
     style: { gap: 'S' },
     children: [
-      { type: 'tag', text: { $: 'data.focusedAccount.rankLabel' }, tone: 'info' },
+      ...unified ? [] : [{ type: 'tag', text: { $: 'data.focusedAccount.rankLabel' }, tone: 'info' }],
       { type: 'tag', text: { $: 'data.focusedAccount.stateLabel' }, tone: { $: 'data.focusedAccount.stateTone' } },
       { type: 'tag', text: { $: 'data.focusedAccount.poolLabel' }, tone: { $: 'data.focusedAccount.poolTone' } },
     ],
@@ -134,16 +136,17 @@ const accountDetail = (
   return [
     { type: 'text', text: t.accountDetails, style: { size: 'subtitle', weight: 'semibold' } },
     identity,
+    ...unified ? [{ type: 'toggle', label: t.poolToggle, bind: 'data.focusedEnabled', onChange: 'set-account-enabled' as const }] : [],
     { type: 'select', label: t.plan, bind: 'data.focusedPlan', options: planOptions(), onChange: 'set-plan' },
     { type: 'text', text: { $: 'data.focusedAccount.note' }, tone: 'muted', style: { size: 'caption' } },
-    {
+    ...unified && !session ? [] : [{
       type: 'actions',
       items: [
-        { label: t.accountSetDefault, action: 'set-default-account', icon: 'star' },
+        ...unified ? [] : [{ label: t.accountSetDefault, action: 'set-default-account' as const, icon: 'star' }],
         ...session ? [{ label: t.accountSetSession, action: 'set-session-account' as const, icon: 'account' }] : [],
       ],
-    },
-    ...count > 1
+    }],
+    ...!unified && count > 1
       ? [{
           type: 'actions',
           items: [
@@ -156,7 +159,7 @@ const accountDetail = (
   ]
 }
 
-const addAccountForm = (t: Copy, expanded: boolean): Node => ({
+const addAccountForm = (t: Copy, expanded: boolean, unified: boolean): Node => ({
   type: 'collapsible',
   label: t.addAccount,
   ...(expanded ? { expanded: true } : {}),
@@ -166,7 +169,7 @@ const addAccountForm = (t: Copy, expanded: boolean): Node => ({
         { type: 'textField', label: t.accountFormName, bind: 'data.form.add.name', required: true, maxLength: 80 },
         { type: 'textField', label: t.accountFormKey, bind: 'data.form.add.key', required: true, maxLength: 400, placeholder: t.keyPlaceholder },
         { type: 'select', label: t.accountFormPlan, bind: 'data.form.add.plan', options: planOptions() },
-        { type: 'toggle', label: t.accountAddParticipate, bind: 'data.form.add.participate' },
+        ...unified ? [] : [{ type: 'toggle', label: t.accountAddParticipate, bind: 'data.form.add.participate' }],
       ],
     },
     { type: 'text', text: t.keyWarning, tone: 'muted', style: { size: 'caption' } },
@@ -177,6 +180,7 @@ const accountsTab = (
   t: Copy,
   session: boolean,
   count: number,
+  unified: boolean,
 ): Node => {
   const summary = { type: 'text', text: { $: 'data.accountsSummary' }, style: { size: 'body', weight: 'semibold' } }
   const scope = scopeLine()
@@ -188,25 +192,29 @@ const accountsTab = (
         summary,
         scope,
         notice,
-        addAccountForm(t, true),
+        addAccountForm(t, true, unified),
         { type: 'actions', items: [{ label: t.refreshView, action: 'refresh-view', icon: 'refresh' }] },
       ])],
     }
   }
   return {
-    label: t.accountsTab,
+    label: unified ? t.unifiedPool : t.accountsTab,
     children: [tabBody([
       card([
         summary,
         scope,
         notice,
-        { type: 'toggle', label: t.autoSwitch, bind: 'data.autoSwitch', onChange: 'auto-switch' },
-        addAccountForm(t, false),
+        ...unified ? [] : [
+          { type: 'text', text: t.migrateHint, tone: 'muted' },
+          { type: 'actions', items: [{ label: t.migratePool, action: 'enable-pool' as const }] },
+          { type: 'toggle', label: t.autoSwitch, bind: 'data.autoSwitch', onChange: 'auto-switch' as const },
+        ],
+        addAccountForm(t, false, unified),
       ]),
       { type: 'divider' },
       card([
         { type: 'select', label: t.editAccount, bind: 'data.focusedAccountId', options: { $: 'data.accountOptions' }, onChange: 'focus-account' },
-        ...accountDetail(t, session, count),
+        ...accountDetail(t, session, count, unified),
       ]),
     ])],
   }
@@ -253,16 +261,17 @@ const modelsTab = (t: Copy): Node => ({
   ])],
 })
 
-export function consoleViews(count: () => number) {
+export function consoleViews(count: () => number, pooled: () => boolean) {
   const viewFor = (full: boolean) => (scope: unknown, caps?: Caps) => {
     const session = isScope(scope) && typeof scope.sessionId === 'string' && scope.sessionId.length > 0
     const t = COPY[language(caps?.locale)]
     const size = count()
-    const accounts = accountsTab(t, session, size)
-    const pool = poolTab(t)
+    const unified = pooled()
+    const accounts = accountsTab(t, session, size, unified)
+    const pool = unified ? [] : [poolTab(t)]
     return {
       v: 2, type: 'tabs', accent: 'app',
-      items: full ? [quotaTab(t, session, size), accounts, pool, modelsTab(t)] : [accounts, pool],
+      items: full ? [quotaTab(t, session, size, unified), accounts, ...pool, modelsTab(t)] : [accounts, ...pool],
     } satisfies PanelView<ConsoleAction>
   }
   return { consoleView: viewFor(true), accountsView: viewFor(false) }

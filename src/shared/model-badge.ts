@@ -1,7 +1,7 @@
 import {
   resolveGoPlan,
   accountPlanOf,
-  accountsOf,
+  accountsOf, previewRefOf,
   type GoModel,
   type GoPlan,
   type OpencodeGoConfig,
@@ -18,7 +18,8 @@ export interface CatalogBadge {
 export const FREE_BADGE_TEXT: { readonly en: string; readonly zh: string } = { en: 'Free', zh: '免费' }
 
 export function resolveActiveGoPlan(settings?: Partial<OpencodeGoConfig>): GoPlan {
-  return accountPlanOf(accountsOf(settings ?? {})[0], resolveGoPlan(settings?.goPlan))
+  const ref = previewRefOf(settings ?? {})
+  return accountPlanOf(accountsOf(settings ?? {}).find(account => account.apiKeyEnv === ref), resolveGoPlan(settings?.goPlan))
 }
 
 export function resolveModelCatalogBadge(input: {

@@ -10,7 +10,10 @@ export function migrateGatewayBaseURL(baseURL: string): string {
 
 export function removeRetiredSettings<T extends Record<string, unknown>>(raw: T): T {
   let clean = raw
-  for (const key of ['freeEnabled', 'freeBaseURL']) {
+  for (const key of [
+    'freeEnabled', 'freeBaseURL',
+    'maxImages', 'maxRequestImageBytes', 'requestImagePixelBudget', 'requestImageMaxBytes',
+  ]) {
     if (!Object.hasOwn(raw, key)) continue
     if (clean === raw) clean = { ...raw }
     delete clean[key]

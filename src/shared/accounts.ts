@@ -21,6 +21,7 @@ export type GoAccount = {
   name: string
   apiKeyEnv: string
   plan?: GoPlan
+  enabled?: boolean
   participateInSubagentPool?: boolean
 }
 
@@ -45,6 +46,22 @@ export interface AccountSettings {
   goPlan?: GoPlan
 }
 
+// Older multi-account profiles keep their original routing until the owner opts in.
+export function usesAccountPool(settings: AccountSettings): boolean {
+  const accounts = settings.accounts ?? []
+  return accounts.length <= 1 || accounts.some(account => account.enabled !== undefined)
+}
+
+export function enabledAccounts(settings: AccountSettings): readonly GoAccount[] {
+  return accountsOf(settings).filter(account => account.enabled !== false)
+}
+
+export function previewRefOf(settings: AccountSettings): string {
+  const ref = accountRefOf(settings)
+  const enabled = enabledAccounts(settings)
+  return enabled.some(account => account.apiKeyEnv === ref) ? ref : enabled[0]?.apiKeyEnv ?? ref
+}
+
 export function accountRefOf(settings: AccountSettings): string {
   const ref = settings.apiKeyEnv || DEFAULT_ACCOUNT_REF
   const accounts = settings.accounts
@@ -57,6 +74,7 @@ export function moveAccountFirst(accounts: readonly GoAccount[], ref: string): r
 }
 
 export function accountsOf(settings: AccountSettings): readonly GoAccount[] {
+  if (usesAccountPool(settings)) return settings.accounts ?? []
   return moveAccountFirst(settings.accounts ?? [], accountRefOf(settings))
 }
 
@@ -71,6 +89,7 @@ export function assertAccounts(accounts: readonly GoAccount[]): void {
       || typeof account.name !== 'string' || !account.name.trim() || account.name.length > 80
       || typeof account.apiKeyEnv !== 'string' || !ACCOUNT_REF_PATTERN.test(account.apiKeyEnv)
       || (account.plan !== undefined && !isGoPlan(account.plan))
+      || (account.enabled !== undefined && typeof account.enabled !== 'boolean')
       || (account.participateInSubagentPool !== undefined && typeof account.participateInSubagentPool !== 'boolean')
       || ids.has(account.id) || refs.has(account.apiKeyEnv)) throw new Error('Invalid or duplicate OpenCode Go account')
     ids.add(account.id)
@@ -102,6 +121,8 @@ export const parseRef = (value: unknown): string => {
 
 export type AccountCommand =
   | { kind: 'add'; id: string; name: string; key: string; plan?: GoPlan; participate?: boolean }
+  | { kind: 'enable-pool' }
+  | { kind: 'set-account-enabled'; ref: string; value: boolean }
   | { kind: 'remove'; ref: string }
   | { kind: 'select'; ref: string }
   | { kind: 'rename'; ref: string; name: string }
@@ -120,6 +141,7 @@ export function parseAccountCommand(value: unknown): AccountCommand {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('Invalid account command')
   const row = value as Record<string, unknown>
   const fields: Record<string, string[]> = {
+    'enable-pool': ['kind'], 'set-account-enabled': ['kind', 'ref', 'value'],
     add: ['kind', 'id', 'name', 'key'], remove: ['kind', 'ref'], select: ['kind', 'ref'],
     rename: ['kind', 'ref', 'name'], 'replace-key': ['kind', 'ref', 'key'],
     move: ['kind', 'ref', 'toIndex'], 'auto-switch': ['kind', 'value'],
@@ -162,7 +184,15 @@ export function parseWriteResult(value: unknown): SettingsWriteResult {
   return value
 }
 
+export interface AccountLoad {
+  inFlight: number
+  sessions: number
+  cooldown?: { until: number; reason: GoAccountSwitch['reason'] }
+}
+
+// Retain the original RPC name for compatibility with older clients.
 export interface SubagentPoolStatus {
+  loads?: AccountLoad[]
   accounts: { ref: string; state: 'configured' | 'unavailable' | 'unknown'; duplicateOf?: string }[]
   eligibleRefs: string[]
   configuredCount: number
@@ -172,12 +202,13 @@ export interface SubagentPoolStatus {
 
 export function parseSubagentPoolStatus(value: unknown): SubagentPoolStatus {
   if (!value || typeof value !== 'object') throw new Error('Invalid subagent pool status')
-  const { accounts, eligibleRefs, configuredCount, ready, coolingRefs } = value as Record<string, unknown>
+  const { accounts, eligibleRefs, configuredCount, ready, coolingRefs, loads } = value as Record<string, unknown>
   if (!Array.isArray(accounts) || accounts.length > MAX_ACCOUNTS || !Array.isArray(eligibleRefs) || eligibleRefs.length > MAX_ACCOUNTS
     || typeof configuredCount !== 'number' || !Number.isInteger(configuredCount) || configuredCount < 0 || configuredCount > accounts.length
     || typeof ready !== 'boolean' || coolingRefs !== undefined && (!Array.isArray(coolingRefs) || coolingRefs.length > eligibleRefs.length)) {
     throw new Error('Invalid subagent pool status')
   }
+  if (loads !== undefined && (!Array.isArray(loads) || loads.length !== accounts.length)) throw new Error('Invalid account loads')
   const eligible = eligibleRefs.map(parseRef)
   const cooling = coolingRefs?.map(parseRef)
   if (cooling?.some(ref => !eligible.includes(ref)) || cooling && new Set(cooling).size !== cooling.length) throw new Error('Invalid subagent pool cooldown')
@@ -189,6 +220,13 @@ export function parseSubagentPoolStatus(value: unknown): SubagentPoolStatus {
       return { ref: parseRef(ref), state, ...(duplicateOf === undefined ? {} : { duplicateOf: parseRef(duplicateOf) }) }
     }),
     eligibleRefs: eligible, configuredCount, ready,
+    ...(loads === undefined ? {} : { loads: loads.map(row => {
+      const { inFlight, sessions, cooldown } = row ?? {}
+      if (![inFlight, sessions].every(n => Number.isSafeInteger(n) && n >= 0)
+        || cooldown !== undefined && (!Number.isSafeInteger(cooldown?.until) || cooldown.until < 0
+          || !['quota', 'credential', 'rate-limit'].includes(cooldown.reason))) throw new Error('Invalid account load')
+      return { inFlight, sessions, ...(cooldown && { cooldown: { until: cooldown.until, reason: cooldown.reason } }) }
+    }) }),
     ...(cooling === undefined ? {} : { coolingRefs: cooling }),
   }
 }

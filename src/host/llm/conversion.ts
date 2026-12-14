@@ -21,12 +21,15 @@ import {
   type StreamChunk,
   type TokenUsage,
 } from '@deepseek-ai/dsh-llm'
+import { extractTextContent } from '@deepseek-ai/dsh-llm/message'
 import {
   AIError,
   Message as AIMessage,
   Media,
   tool,
   type AssistantMessage,
+  type MediaPart,
+  type TextPart,
   type StreamEvent,
   type Usage,
 } from '@opencode/ai'
@@ -34,9 +37,6 @@ import type { Api } from '../../shared/sdk-types.ts'
 import type { AttachmentId, RequestImageAttachment } from '@deepseek-ai/dsh-attachment'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import { prepareMessageImages, type ImageRequestContext } from './images.ts'
-
-interface TextContent { type: 'text'; text: string }
-interface ImageContent { type: 'image'; data: string; mimeType: string }
 
 function parseArguments(raw: string): Record<string, unknown> {
   try {
@@ -104,13 +104,6 @@ function replayState(message: AssistantMessage, api: Api, model: string, provide
   }
 }
 
-function flattenText(message: Message): string {
-  return message.content
-    .filter(block => block.type === 'text')
-    .map(block => block.text)
-    .join('')
-}
-
 function assertSupportedHistory(messages: readonly Message[]): void {
   for (const message of messages) {
     if ((message as { role: string }).role === 'developer') throw new LlmError('Developer messages are not supported yet', 'UNSUPPORTED_CONTENT')
@@ -129,12 +122,13 @@ function assertSupportedHistory(messages: readonly Message[]): void {
   }
 }
 
-async function userContent(
+function userContent(
   blocks: readonly ContentBlock[],
   requestImages: ReadonlyMap<AttachmentId, RequestImageAttachment>,
   resolveImageAccess: ImageAttachmentAccessResolver,
-): Promise<string | (TextContent | ImageContent)[]> {
-  const content: (TextContent | ImageContent)[] = []
+): string | (TextPart | MediaPart)[] {
+  if (!contentHasImage(blocks)) return extractTextContent(blocks)
+  const content: (TextPart | MediaPart)[] = []
   for (const block of blocks) {
     switch (block.type) {
       case 'text':
@@ -146,18 +140,13 @@ async function userContent(
           type: 'text',
           text: requestImageHandleText(block.attachment, version, resolveImageAccess(block.attachment)),
         })
-        content.push({
-          type: 'image',
-          data: Buffer.from(version.data).toString('base64'),
-          mimeType: version.mediaType,
-        })
+        content.push({ type: 'media', media: Media.bytes(version.data, version.mediaType) })
         break
       }
       default:
         break
     }
   }
-  if (content.every(block => block.type === 'text')) return content.map(block => block.text).join('')
   return content
 }
 
@@ -170,7 +159,7 @@ function splitSystemPrompt(options: GenerateOptions): SystemPromptSplit {
   if (options.system !== undefined) return { systemPrompt: options.system, messages: options.messages }
   const [first, ...rest] = options.messages
   if (first?.role !== 'system') return { systemPrompt: undefined, messages: options.messages }
-  const text = flattenText(first)
+  const text = extractTextContent(first.content)
   return { systemPrompt: text.length > 0 ? text : undefined, messages: rest }
 }
 
@@ -217,16 +206,15 @@ export async function toContext(options: GenerateOptions, api: Api, images?: Ima
       if (parts.length) messages.push(AIMessage.assistant(parts))
       continue
     }
-    const content = await userContent(message.content, requestImages, resolveImageAccess)
+    const content = userContent(message.content, requestImages, resolveImageAccess)
     if (message.role === 'tool') {
       const args = { id: message.toolCallId, name: toolNames.get(message.toolCallId) ?? 'unknown' }
       messages.push(typeof content === 'string'
         ? AIMessage.tool({ ...args, resultType: message.isError ? 'error' : 'text', result: content || '(no output)' })
         : AIMessage.tool({ ...args, resultType: 'content', result: content.map(part => part.type === 'text' ? part
-          : { type: 'file', mime: part.mimeType, uri: 'data:' + part.mimeType + ';base64,' + part.data }) }))
+          : { type: 'file', mime: part.media.mediaType, uri: part.media.inline()!.dataUrl }) }))
     } else {
-      messages.push(AIMessage.user(typeof content === 'string' ? content : content.map(part => part.type === 'text' ? part
-        : { type: 'media', media: Media.base64(part.data, part.mimeType) })))
+      messages.push(AIMessage.user(content))
     }
   }
   const tools = options.tools?.map(({ name, description, parameters }) => tool({ name, description, input: parameters }))

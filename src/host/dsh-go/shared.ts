@@ -109,6 +109,7 @@ export interface ConsoleData {
   accountsSummary: string
   accountRows: AccountRow[]
   focusedAccount: AccountRow | null
+  focusedEnabled: boolean
   focusedPlan: GoPlan
   currentPlan: GoPlan
   autoSwitch: boolean
@@ -226,6 +227,11 @@ export const PLAN_LABEL: Record<GoPlan, string> = {
 
 export const COPY = {
   zh: {
+    unifiedPool: '账号池', poolToggle: '启用此账号', poolDisabled: '已停用',
+    migratePool: '全部加入账号池', migrateHint: '加入后，所有账号（包括备用号）都可接收会话和智能体请求。请重新打开面板查看新控件。',
+    routeHint: '新会话和智能体按负载分配，已有会话尽量沿用原账号。',
+    loadHint: (count: number, sessions: number) => `${count} 个请求进行中 · ${sessions} 个活跃会话`,
+    poolSummary: (ready: number, total: number) => `${ready}/${total} 个账号可用`,
     fiveHour: '5 小时', weekly: '本周', monthly: '本月',
     used: '已用', current: '当前',
     autoSwitch: '当前账号不可用时自动切换备用账号',
@@ -337,6 +343,11 @@ export const COPY = {
     usageGoAccounts: '去添加账号',
   },
   en: {
+    unifiedPool: 'Account pool', poolToggle: 'Enable this account', poolDisabled: 'Disabled',
+    migratePool: 'Pool all accounts', migrateHint: 'All accounts including backups will serve sessions and agents. Reopen this panel for the new controls.',
+    routeHint: 'New sessions and agents share the load. Existing sessions keep their account when possible.',
+    loadHint: (count: number, sessions: number) => `${count} in flight · ${sessions} active sessions`,
+    poolSummary: (ready: number, total: number) => `${ready}/${total} accounts available`,
     fiveHour: '5 hours', weekly: 'Weekly', monthly: 'Monthly',
     used: 'used', current: 'Current',
     autoSwitch: 'Fail over to another account when the current one is unavailable',

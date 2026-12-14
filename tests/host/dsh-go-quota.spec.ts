@@ -627,6 +627,10 @@ describe('DSH Go native console', () => {
   it('connects every console action to the full v2 views regardless of the capability list', async () => {
     const { consolePanel, accountsPanel } = await fixture()
     const none = await fixture({ accounts: [] })
+    const pooled = await fixture({ accounts: baseConfig().accounts.map(account => ({ ...account, enabled: true })) })
+    const serialized = JSON.stringify(pooled.accountsPanel.view({}, v2))
+    expect(serialized).toContain('set-account-enabled')
+    expect(serialized).not.toMatch(/set-default-account|move-account-(up|down)|set-pool-participation|auto-switch/)
     const referenced = new Set<string>()
     function visit(node: unknown): void {
       if (!node || typeof node !== 'object') return
@@ -635,7 +639,7 @@ describe('DSH Go native console', () => {
         else visit(value)
       }
     }
-    for (const panel of [consolePanel, accountsPanel, none.consolePanel, none.accountsPanel]) {
+    for (const panel of [consolePanel, accountsPanel, none.consolePanel, none.accountsPanel, pooled.consolePanel, pooled.accountsPanel]) {
       for (const scope of [{}, { sessionId: 's1' }]) {
         const view = panel.view(scope, v2Base)
         expect(view).toEqual(panel.view(scope, v2))

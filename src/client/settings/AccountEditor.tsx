@@ -76,7 +76,7 @@ export function AccountEditor({ editor, cancel, actions, t, state, disabled }: E
       <span className={css.accountEditorTitle}>{editorTitle(editor.kind)}</span>
       {label ? <span className={css.accountEditorFor}>{label}</span> : null}
     </div>
-    {editor.kind === 'remove' ? <p className={shared.hint}>{t('accountRemoveHint', { name })}</p> : null}
+    {editor.kind === 'remove' ? <p className={shared.hint}>{t(state.unified ? 'poolRemoveHint' : 'accountRemoveHint', { name })}</p> : null}
     {editor.kind === 'add' || editor.kind === 'rename' ? <label className={css.accountField}>{t('accountName')}
       <input className={shared.input} value={name} maxLength={80} required disabled={state.busy} autoFocus
         onChange={event => { setName(event.target.value) }} />
@@ -131,8 +131,8 @@ export function AccountDetails({ account, label, index, isActive, panelId, rowPl
   return <div id={panelId} className={css.accountDetail} data-account-detail="">
     <div className={css.accountManageStrip} data-account-manage="">
       <span className={css.accountManageMeta}>
-        <span>{t(isActive ? 'accountManagePrimary' : 'accountManageBackup', { rank: index + 1 })}</span>
-        <span className={css.accountManageSep} aria-hidden="true">·</span>
+        {!state.unified ? <><span>{t(isActive ? 'accountManagePrimary' : 'accountManageBackup', { rank: index + 1 })}</span>
+        <span className={css.accountManageSep} aria-hidden="true">·</span></> : null}
         <span className={css.accountManageState}>
           <span className={css.accountDot} data-off={account.configured === false ? 'true' : undefined} aria-hidden="true" />
           <span>
@@ -141,7 +141,7 @@ export function AccountDetails({ account, label, index, isActive, panelId, rowPl
         </span>
       </span>
       <div className={css.accountActions}>
-        {!isActive ? <Button variant="primary" size="sm" disabled={disabled}
+        {!state.unified && !isActive ? <Button variant="primary" size="sm" disabled={disabled}
           onClick={() => { void actions.selectAccount(account.apiKeyEnv) }}>{t('accountSetPrimary')}</Button> : null}
         <Button variant="outline" size="sm" disabled={disabled}
           onClick={event => { start({ kind: 'rename', id: account.id, ref: account.apiKeyEnv, name: label }, event.currentTarget) }}>{t('accountRename')}</Button>
@@ -159,7 +159,7 @@ export function AccountDetails({ account, label, index, isActive, panelId, rowPl
       t={t}
       onSelect={plan => { void actions.setAccountPlan(account.apiKeyEnv, plan) }}
     />
-    {account.usage ? <div className={css.accountUsage} data-account-quotas="">
+    {account.enabled === false ? null : account.usage ? <div className={css.accountUsage} data-account-quotas="">
       {USAGE_WINDOWS.map(window => <div key={window} className={css.accountBentoTile}>
         <div className={css.accountBentoTop}>
           <span className={css.accountBentoLabel}>{t(`usage_${window}`)}</span>

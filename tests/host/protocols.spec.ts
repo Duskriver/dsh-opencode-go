@@ -203,7 +203,7 @@ describe('reasoning through Harness and SDK', () => {
   it.each(['deepseek', 'qwen', 'qwen-chat-template', 'zai'] as const)('preserves Default, native On and Off separately with SDK format %s', async format => {
     const gateway = await mockGateway({ status: 200, body: { data: [] } })
     const model = { ...readModelDirectory(modelsDocument({ toggle: modelEntry({ family: 'deepseek', capabilities: { reasoning: { supported: true, toggle: true } } }) }), gateway.url).models.get('toggle')!,
-      compat: { thinkingFormat: format, supportsReasoningEffort: true } }
+      compat: { thinkingFormat: format } }
     for (const level of [undefined, 'high', 'off'] as const) {
       const { body } = reasoningRequest(model, reasoningIntent(model, level), model.api)
       expect(body).not.toHaveProperty('reasoning_effort')

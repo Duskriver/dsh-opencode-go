@@ -7,6 +7,9 @@ function operationId(): string {
 }
 
 export interface GoAccountsActions {
+  enablePool: () => Promise<boolean>
+  setAccountEnabled: (ref: string, value: boolean) => Promise<boolean>
+  refreshPool: () => void
   loadAccounts: () => void
   addAccount: (name: string, key: string, plan?: GoPlan) => Promise<boolean>
   resetAddition: () => void
@@ -26,11 +29,14 @@ export interface GoAccountsActions {
 export function createAccountActions(
   run: (command: AccountCommand) => Promise<boolean>,
   loadAccounts: () => void,
+  refreshPool: () => void,
 ): GoAccountsActions {
   // Retry an ambiguous add under the same operation id without retaining the key.
   let addition: { name: string; id: string } | undefined
   return {
-    loadAccounts,
+    loadAccounts, refreshPool,
+    enablePool: () => run({ kind: 'enable-pool' }),
+    setAccountEnabled: (ref, value) => run({ kind: 'set-account-enabled', ref, value }),
     resetAddition: () => { addition = undefined },
     addAccount: async (name, key, plan) => {
       const label = name.trim()

@@ -24,7 +24,7 @@
 - 🧭 **Sidebar Console (7 Sub-pages, opt-in)**: Enable **Sidebar entry** to add a hand-drawn `go` stone entry right after the plugin market in DSH's sidebar, opening a full-page console (**Overview / Usage / Accounts / Models / Appearance / Advanced / About**) with 0-account onboarding, inline account switching, and an interactive 7-day bar chart, sharing one state controller with Settings. Off by default; older hosts automatically stay on Settings + the in-place history dialog.
 - 🧮 **Smart Per-Model Call Estimation & Workload Profiles**: Assign each account's OpenCode Go tier (`Go ($10)` / `Go Plus ($40)` / `Go Teams ($20)`). Combining gateway `/models` rates, monthly tier caps, and the three quota windows, the plugin lets you compare **Light Q&A / Coding / Long Agent** workload profiles and subscription plans in the model detail card, surfaces bottleneck windows and `Peak` / `Off-peak` multipliers inside the composer popover, and shows a monthly alert badge when monthly usage reaches `≥ 80%` or hits a limit.
 - 📊 **5 Input Quota Pill Styles + Standalone Live Preview + Bento Theme Previews**: Keep subscription usage beside the chat composer in **Badge (default), Concentric rings, Level fill, Dual mini-bars, or Minimal rings** with an independent **Show border** toggle, rich Native / Classic Bento previews, a standalone live preview strip above the 5 style cards, viewport collision clamping, and lazy per-account quota previews in the switcher.
-- 🛡️ **Multi-Account Routing**. Manage up to 20 accounts and drag to reorder them. In Web settings, opt in to assigning accounts to new local subagents or to switching to an eligible backup after a rate limit, quota, or credential error.
+- 🛡️ **Account pool**. Enable or disable up to 20 accounts individually. New sessions and agents share the load while existing sessions keep their account whenever possible.
 - 💰 **Official Workspace History Dashboard**: Powered directly by OpenCode Console's daily CSV across all clients in the selected workspace (UTC calendar days), with today / 7 / 30 / 90-day ranges, **Token breakdown (interactive clickable legend filtering) / Request count / Usage amount** trend modes, a sticky-column detail table with **Cache hit rate**, distribution cross-highlighting, and CSV export.
 - **Go model directory** with live capabilities, pricing, multipliers, batch visibility controls and overrides for context and thinking budgets. Zero-price models retain the Free badge.
 - ⚡ **Connection Probe, Prompt-Cache Affinity & Single Save Gesture**: Test draft gateway and proxy latency directly from **Advanced** via keyless `/models` discovery, read human-friendly unit conversions (`≈ 5 min`, `≈ 20.0 MB`, `≈ 4.2 MP`), reset individual fields, copy credential-free Markdown diagnostics from **About**, and keep every non-advanced edit applied immediately.
@@ -61,27 +61,26 @@ This release supports only DSH `0.3.0-rc.1` and `0.3.0-rc.2`. Before upgrading, 
 
 **Headless and existing profiles**
 
-Declare each account in the `accounts` array, which defaults to an empty list. If the profile only sets a top-level `apiKeyEnv`, add a row using the existing environment variable name as shown in the [Headless example](examples/headless.patch.yml). The top-level `apiKeyEnv` selects the default account when it matches a row. Otherwise the first row is used. Removing an external account preserves the shared credential.
+Declare each account in the `accounts` array. If the profile only sets a top-level `apiKeyEnv`, add a row as shown in the [Headless example](examples/headless.patch.yml). Set `enabled: true` or `enabled: false` on each account. Any explicit value activates pooling, with omitted values treated as enabled. Older multi-account profiles without this field retain legacy routing. Removing an external account preserves the shared credential.
 
 ## 📱 DSH Go app (0.7.0-alpha.1)
 
 The native panels require the latest DSH Go app with the full v2 component set.
 
 - A compact line **`account 5h xx% · W xx% · M xx%`** is kept above the composer (account name plus the three quota windows, on by default; separators tighten automatically when 100% values would exceed 24 characters); tap it to open the native console. The line uses the plugin's own transparent monochrome mark (native secondary-icon look).
-- The **Go console** has four tabs — **Quota / Accounts / Pool / Models** — and follows the DSH Go accent (`accent: 'app'`).
-  - **Quota**: account, plan and scope collapse into a tinted summary card; the three windows sit in a grouped surface card. Preview a backup account without switching, then use **Use in this session / Set as default**; the latest automatic fallback is shown. With no accounts the tab shows only an empty state instead of an empty dropdown and three 0% bars.
-  - **Accounts**: a strategy card summarises count, scope, feedback and auto-failover; identity state becomes a row of `tag`s, while rename / replace key / remove collapse into an `accordion`. Switching accounts also patches the rename draft. Removing an environment account preserves its shared credential.
-  - **Pool**: automatic subagent assignment, exclude the default account, multi-select participation and one-tap selection; enabling the switch with nothing checked auto-selects every eligible account (Web parity), and rolls the switch back with a clear notice when two distinct keys are not available.
+- **Go console** shows **Quota / Account pool / Models** when pooling is active.
+  - **Quota** previews usage windows and lets you select an account for the current session.
+  - **Account pool** lets you add, enable, disable, rename and remove accounts, set plans and rotate keys. Owners of older profiles can choose **Pool all accounts** and reopen the panel.
   - Use **Models** to toggle one model at a time or enable and disable all filtered models.
 - A separate **Go usage** native panel adds today / 7 / 30 / 90-day ranges, a 2×2 KPI grid with sparkline trends for requests, tokens and spend, a daily trend and model ranking. Small CSVs can be copied directly; larger ones point back to the Web exporter.
 - New native entries: **Accounts** and **Usage** in the composer's plus panel, **Go accounts** and **Go usage** in the conversation info sidebar, plus chat plugin sheet / conversation plugin tab / plugin detail placements.
 - The native settings form keeps **Keep the Go quota above the composer** (on by default). Turning it off hides only the composer line; the console capsule, plus-panel entries and the Web usage pill are unaffected.
-- The native settings page still hides Web-only appearance/style fields and the account/pool/model-visibility fields now managed by the console, while connection, proxy, timeout and image limits remain editable.
+- The native settings page still hides Web-only appearance/style fields and the account/pool/model-visibility fields now managed by the console, while connection, proxy and timeout settings remain editable.
 - The API-key field is **plain text** (DSH Go views have no password input). The key is written to the host credential service on submit and immediately cleared; it is never echoed back or logged. The full DSH Go **Web mode** keeps the complete desktop-like UI. Requires the local engine + dsh-go bridge; SSH/relay hosts fall back to the Web entry.
 
 Install 0.7.0-alpha.1: download [`dsh-opencode-go-0.7.0-alpha.1.tgz`](dsh-opencode-go-0.7.0-alpha.1.tgz) and use **Plugins → Add plugin → local path** in DSH Go.
 
-> **Single Save gesture**: Only **Advanced settings** (gateway URLs, proxy, timeouts, and image budgets) require clicking **Save**; every other toggle and option applies immediately.
+> **Single Save gesture**: Only **Advanced settings** (gateway URLs, proxy, timeouts, and retry policy) require clicking **Save**; every other toggle and option applies immediately.
 
 ---
 
@@ -95,12 +94,12 @@ Enabling **Settings → OpenCode Go → Overview → Sidebar entry** (`sidebarEn
 
 | Tab | What it covers |
 | :--- | :--- |
-| **Overview** | UTC today's 4 KPIs (requests, tokens, cache hit rate, spend), current account 3-window quotas & auto-failover switch, Go service status, fallback chain summary, 7-day token sparkline, and quick-link cards |
+| **Overview** | Today's UTC requests, tokens, cache hit rate and spend, per-account quota preview, pool load, Go service status and seven-day usage |
 | **Usage** | Full-page official workspace history dashboard with daily stacked token/request charts, model distribution rankings, detail table, and official CSV export |
-| **Accounts** | Add/rename/replace key/remove accounts, drag-to-reorder priority, per-account subscription tier selector, expanded Bento 3-window quota tiles, and automatic fallback |
+| **Accounts** | Manage the pool, enable or disable accounts, check all three quota windows and routing status, and edit plans or credentials |
 | **Models** | Go model search & filters, one-click **Enable all / Disable all**, full-capacity request estimates, gateway pricing details, and context / max-output / thinking-budget overrides |
 | **Appearance** | Live **DSH Native / OpenCode Go Classic** theme preview, usage display mode, 5 input pill styles + border toggle preview, and sidebar quota toggle |
-| **Advanced** | Go gateway URL and transport, HTTP(S)/SOCKS5 proxy, catalog refresh & timeout controls, and per-request image budgets (the only tab backed by the Save/Discard bar) |
+| **Advanced** | Go gateway URL and transport, HTTP(S)/SOCKS5 proxy, catalog refresh, timeouts, and retry policy (the only tab backed by the Save/Discard bar) |
 | **About** | Version, package & host metadata, sidebar slot status, live runtime diagnostics (service, history, account count, last refresh), and project links |
 
 - **Graceful fallback**: When the entry is off, or on hosts without the `sidebar.panellist` slot, no sidebar row is registered — Settings keeps full controls and the composer pill's **Usage history** button opens the built-in history dialog. Disabling the switch cleanly leaves the page before unregistering the slot pair.
@@ -137,16 +136,16 @@ Open **Appearance** (in the console or Settings — all changes apply immediatel
 
 ---
 
-## 🛡️ Multi-Account Management & Failover
+## 🛡️ Account pool and session routing
 
-Manage up to 20 accounts in **Settings → OpenCode Go → Overview → Accounts** on the web, or in the sidebar console's **Accounts** tab.
+Manage up to 20 accounts in **Settings → OpenCode Go → Overview** or the **Accounts** tab in the sidebar console. This section describes the current source build. Older tarballs retain their original routing rules.
 
-![Accounts page: drag reordering, subscription plans, expanded Bento quota tiles, and automatic fallback](assets/readme/accounts.png)
+![Pool preview with sample requests, cooldown and three quota windows](assets/readme/account-pool.png)
 
-- **Assign accounts to new subagents.** Configure at least two accounts with different API keys, choose the participating accounts inside the **Assign accounts to subagents** card (turning the switch on with none selected auto-selects all eligible accounts, and a one-click select-eligible button is also available), and enable **Assign accounts to subagents** (off by default). Each new local subagent without an account gets an available participant on its first Go call, rotating in drag order. **Exclude the default account from subagent assignment** reserves the default for parent conversations and remembers its participation choice. Entries with the same API key count as one unit of capacity.
-- **Keep the conversation's main account.** Parent conversations use the default or their manually selected account, and existing bindings take precedence. Sessions restored after a restart use ordinary routing. If the pool loses eligibility, assignment pauses and remembers the switch setting. Configure the feature from the web settings in this release.
-- **Control failover separately.** With **Automatic fallback** enabled, an automatically assigned conversation can borrow only from its participant pool. Ordinary and manually bound conversations can also use dedicated backups outside that pool. A rate limit borrows a backup temporarily. After a quota or credential failure, a successful backup becomes the conversation's main account. Quota follows the main account, while sidebar previews only change the displayed account. Requests are never replayed after output, positive usage, or cancellation.
-- **Cooldowns and credentials.** Go rechecks accounts before each send. When every authorized account is cooling down, Go returns a local failure so the host can back off. Transient rate limits honor `Retry-After`, and quota and credential rejections usually cool down for five minutes. Saved API keys stay in DSH's credential service.
+- **Migration**. New installations and single accounts need no setup. Legacy profiles keep their previous behavior until you choose **Add all accounts to pool**. Former backups can then serve everyday requests. Disabling an account keeps its key. Disabling all accounts pauses routing. Duplicate keys count once.
+- **New sessions**. Conversations and agents share the same pool. The host prefers fewer in-flight requests, then fewer sessions active in the last five minutes. With fresh readings for all candidates it compares the highest usage percentage across the three windows. Ties rotate.
+- **Cache affinity**. Sessions keep their account when possible, with a manual override. The host caches up to 4,096 hashed bindings locally for restart recovery. Sidebar previews leave routing unchanged. Average remaining quota weights each distinct enabled and configured key equally. Actual capacity varies by plan.
+- **Failover**. A transient rate limit permits a temporary switch. A successful replacement after a quota or credential failure becomes the session binding. No replay after output, positive usage, cancellation or uncertain delivery. The host handles retries if all accounts are unavailable.
 
 ---
 
@@ -194,13 +193,14 @@ Manage the Go directory under **Models**.
 
 ### Grouped Advanced Settings (the only Save-gated tab)
 
-Open **Advanced** to tune connection, timeout, and image parameters (click **Save** in the bottom bar to apply):
+Open **Advanced** to tune connection, timeout, and retry settings (click **Save** in the bottom bar to apply):
 
 - **Connection & Proxy**: Configure `baseURL`, `transport`, and **HTTP / HTTPS / SOCKS5** proxies (`socks5://127.0.0.1:7890`), applied to conversations, usage polling, history analytics, and catalog discovery.
 - **Cache & Timeouts**: Tune catalog refresh interval, `streamIdleTimeoutMs`, `requestPreparationTimeoutMs`, and `requestTimeoutMs`.
 - **Request Retry**: Configures the Go route's host-executed retry policy (defaults to `normal` mode with a **`30,000 ms`** max delay / `Retry-After` cap to absorb common gateway rate limits); adjust retry mode, max retries, and max delay live under **Advanced** without restarting.
-- **Image Handling**: Configure per-request `maxImages`, encoded payload limit, pixel budget, and target image bytes (up to 4 images prepared in parallel).
 - **Reset to defaults**: Clears Advanced overrides without affecting saved accounts or credentials.
+
+Vision models still accept images. The plugin uses DSH’s default image sizing and encoding policy and applies no additional limit on image count or total image size per request.
 
 ---
 
@@ -287,7 +287,7 @@ Context plus output allowance likely exceeded the model's context window. Run `/
 <details>
 <summary><strong>Q: What should I do about HTTP 429 rate limits when dispatching many parallel subagents on a single account?</strong></summary>
 
-Running many subagents on one account can trigger upstream rate limits. In the web **Accounts** settings, check the accounts that should participate and turn on **Assign accounts to subagents** to spread new local subagents across them. **Automatic fallback** separately controls switching after a failure. DSH still governs how many subagents run concurrently. The host retry delay for Go is capped at **`30,000 ms`** by default and can be adjusted under **Advanced → Request retry**.
+Enable several accounts with independent capacity in **Account pool**. New agents share the load automatically. DSH still controls agent concurrency and the gateway may share limits across keys. The default maximum host retry delay for Go is `30,000 ms`. Adjust it under **Advanced → Request retry**.
 </details>
 
 ---

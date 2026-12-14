@@ -7,10 +7,8 @@ export const THINKING_LEVELS: readonly ModelThinkingLevel[] = ['off', 'minimal',
 const BUDGET_PRESETS = { minimal: 1024, low: 2048, medium: 8192, high: 16384 } as const
 
 export function supportsThinkingBudget(api: Api, compat: Model<Api>['compat']): boolean {
-  const options = compat as { forceAdaptiveThinking?: boolean; thinkingTokenBudgetField?: string; supportsThinkingTokenBudget?: boolean } | undefined
-  return api === 'google-generative-ai' || (api === 'anthropic-messages' ? options?.forceAdaptiveThinking !== true
-    : api === 'openai-completions' && Boolean(options?.thinkingTokenBudgetField || options?.supportsThinkingTokenBudget)
-  )
+  return api === 'google-generative-ai' || (api === 'anthropic-messages' && compat?.forceAdaptiveThinking !== true)
+    || (api === 'openai-completions' && compat?.thinkingTokenBudgetField !== undefined)
 }
 
 export function reasoningBudgetRange(model: Model<Api>): ThinkingBudgetRange | undefined {
@@ -143,7 +141,7 @@ export function reasoningRequest(model: Model, intent: ReasoningIntent, api: Api
       if (format === 'qwen') body.enable_thinking = enabled
       if (format === 'qwen-chat-template') body.chat_template_kwargs = { enable_thinking: enabled, preserve_thinking: true }
       if (format === 'zai' || format === 'deepseek') body.thinking = { type: enabled ? 'enabled' : 'disabled' }
-      if (budget) body[String(model.compat?.thinkingTokenBudgetField ?? 'thinking_token_budget')] = budget
+      if (budget) body[model.compat?.thinkingTokenBudgetField ?? 'thinking_token_budget'] = budget
       break
     }
     case 'openai-responses':

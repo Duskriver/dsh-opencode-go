@@ -5,8 +5,8 @@ import type { SnapshotStore } from '@deepseek-ai/dsh-client-store'
 import type { ModelDirectoryState } from '@deepseek-ai/dsh-client-ui-model-selection/client'
 import {
   accountPlanOf,
-  accountsOf,
-  accountRefOf,
+  enabledAccounts,
+  previewRefOf,
   DEFAULT_GO_PLAN,
   DEFAULT_OPENCODE_GO_THEME,
   DEFAULT_USAGE_DISPLAY,
@@ -59,8 +59,8 @@ export function UsagePill({
   const visible = config.status === 'ready' && config.value?.enabled !== false
     && (mode === 'always' || mode === 'auto' && provider === PROVIDER_ID)
 
-  const accounts = accountsOf(config.value ?? {})
-  const defaultRef = accountRefOf(config.value ?? {})
+  const accounts = enabledAccounts(config.value ?? {})
+  const defaultRef = previewRefOf(config.value ?? {})
   const callingRef = sessionAccount && accounts.some(account => account.apiKeyEnv === sessionAccount.ref)
     ? sessionAccount.ref : defaultRef
   const explicitRef = sessionId !== undefined && accounts.length ? callingRef : undefined
@@ -72,7 +72,7 @@ export function UsagePill({
   const goPlan = accountPlanOf(accounts.find(account => account.apiKeyEnv === callingRef),
     callingRef === defaultRef ? resolveGoPlan(config.value?.goPlan) : DEFAULT_GO_PLAN)
 
-  if (!visible) return null
+  if (!visible || !accounts.length && config.value?.accounts?.length) return null
   return <HostSchemeProvider source={props.hostScheme}>
     <ComposerUsagePill
       key={JSON.stringify([callingRef, config.value?.baseURL, config.value?.proxyURL, credentialRevision, accounts.map(a => [a.id, a.apiKeyEnv])])}

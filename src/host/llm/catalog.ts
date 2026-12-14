@@ -17,7 +17,7 @@ import { mkdir, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { diagnosticURL } from '../redaction.ts'
-import { fetchJsonResponse, transportFailure, type ProxyTransport } from '../transport.ts'
+import { fetchJsonResponse, transportFailure, waitWithSignal, type ProxyTransport } from '../transport.ts'
 import { assertBaseURL } from '../config.ts'
 import type { Context } from '@deepseek-ai/cordis'
 import { TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
@@ -83,14 +83,8 @@ export interface CatalogSnapshot {
   readonly fetchedAtMs: number
 }
 
-function waitForSnapshot(pending: Promise<CatalogSnapshot>, signal?: AbortSignal): Promise<CatalogSnapshot> {
-  if (!signal) return pending
-  return new Promise((resolve, reject) => {
-    const abort = (): void => { signal.removeEventListener('abort', abort); reject(new LlmError('opencode-go catalog request aborted by caller', 'ABORTED', { cause: signal.reason })) }
-    pending.then(value => { signal.removeEventListener('abort', abort); resolve(value) }, error => { signal.removeEventListener('abort', abort); reject(error) })
-    if (signal.aborted) abort()
-    else signal.addEventListener('abort', abort, { once: true })
-  })
+function catalogAborted(signal: AbortSignal): LlmError {
+  return new LlmError('opencode-go catalog request aborted by caller', 'ABORTED', { cause: signal.reason })
 }
 
 export class OpencodeGoCatalog {
@@ -119,13 +113,12 @@ export class OpencodeGoCatalog {
   }
 
   async snapshot(force = false, signal?: AbortSignal): Promise<CatalogSnapshot> {
-    if (signal?.aborted) throw new LlmError('opencode-go catalog request aborted by caller', 'ABORTED', { cause: signal.reason })
-    await waitForSnapshot((this.initialized ??= this.restore()).then(() => this.served ?? this.empty()), signal)
+    await waitWithSignal(() => this.initialized ??= this.restore(), signal, catalogAborted)
     if (!force && this.served && Date.now() < this.refreshAtMs) return this.served
     const background = !force && this.startupCache !== undefined && this.served === this.startupCache
     const pending = this.pending ??= this.refresh(!force && this.served !== undefined).finally(() => { this.pending = undefined; this.startupCache = undefined })
     void pending.catch(() => {})
-    return background ? this.served! : waitForSnapshot(pending, signal)
+    return background ? this.served! : waitWithSignal(() => pending, signal, catalogAborted)
   }
 
   private empty(): CatalogSnapshot {
@@ -188,7 +181,7 @@ export class OpencodeGoCatalog {
   }
 
   async forModel(id: string, signal?: AbortSignal): Promise<CatalogSnapshot> {
-    if (signal?.aborted) throw new LlmError('opencode-go catalog request aborted by caller', 'ABORTED', { cause: signal.reason })
+    if (signal?.aborted) throw catalogAborted(signal)
     const cached = this.served
     if (cached?.models.has(id) && cached.updatedAtMs !== undefined && Date.now() < cached.updatedAtMs + this.refreshMs + STALE_WHILE_REVALIDATE_MS) {
       void this.snapshot().catch(() => {})

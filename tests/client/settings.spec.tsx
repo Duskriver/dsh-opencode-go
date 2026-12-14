@@ -383,7 +383,7 @@ describe("settings page and typed capacity editing", () => {
       const order: [string, string][] = [
         [en.groupConnection, en.baseURLLabel],
         [en.groupCacheTimeouts, en.refreshMinutesLabel],
-        [en.groupImages, en.maxImagesLabel],
+        [en.groupRetryPolicy, en.retryModeLabel],
       ]
       for (const [heading, firstRow] of order) {
         expect(advanced).toContain(heading)
@@ -926,10 +926,6 @@ describe("settings page and typed capacity editing", () => {
         baseURL: field('https://opencode.ai/zen/go/v1', { overridden: true }),
         refreshMinutes: field('not-a-number', { overridden: true, invalid: true }),
         streamIdleTimeoutMs: field('300000', { overridden: true }),
-        maxImages: field('30', { overridden: true }),
-        maxRequestImageBytes: field('20971520', { overridden: true }),
-        requestImagePixelBudget: field('4194304', { overridden: true }),
-        requestImageMaxBytes: field('1048576', { overridden: true }),
       }), edits)
 
       openAdvanced()
@@ -937,10 +933,6 @@ describe("settings page and typed capacity editing", () => {
         [en.baseURLLabel, 'baseURL', false],
         [en.refreshMinutesLabel, 'refreshMinutes', true],
         [en.streamIdleTimeoutMsLabel, 'streamIdleTimeoutMs', true],
-        [en.maxImagesLabel, 'maxImages', true],
-        [en.maxRequestImageBytesLabel, 'maxRequestImageBytes', true],
-        [en.requestImagePixelBudgetLabel, 'requestImagePixelBudget', true],
-        [en.requestImageMaxBytesLabel, 'requestImageMaxBytes', true],
       ]
       fields.forEach(([label, name, numeric]) => {
         const input = screen.getByLabelText(label) as HTMLInputElement
@@ -966,11 +958,8 @@ describe("settings page and typed capacity editing", () => {
         [en.requestTimeoutMsLabel, 'requestTimeoutMs'],
         [en.retryMaxRetriesLabel, 'retryMaxRetries'],
         [en.retryMaxDelayMsLabel, 'retryMaxDelayMs'],
-        [en.maxImagesLabel, 'maxImages'],
-        [en.maxRequestImageBytesLabel, 'maxRequestImageBytes'],
-        [en.requestImagePixelBudgetLabel, 'requestImagePixelBudget'],
-        [en.requestImageMaxBytesLabel, 'requestImageMaxBytes'],
       ]
+      expect(screen.getAllByRole('spinbutton')).toHaveLength(fields.length)
       for (const [label, name] of fields) {
         const limit = NUMERIC_FIELD_LIMITS[name]!
         expect(limit).toBeDefined()
@@ -1181,51 +1170,6 @@ describe("settings page and typed capacity editing", () => {
       } finally { controller.dispose() }
     })
 
-    it('saves an optional image count, rejects invalid counts, and clears or resets the override', async () => {
-      const host = createConfigForm<OpencodeGoSettings>()
-      acceptFormWrites(host)
-
-      const controller = sectionController(host.form, { readModels: async () => ({ ok: true, value: { models: [], stale: false } }) })
-      host.publish({ status: 'ready', writable: true, value: {}, base: {}, user: {} })
-      render(<OpencodeGoSection {...controller.inject()} t={t}
-        useOpencodeGo={bindSnapshotSelector(controller.inject().hooks.opencodeGo)} />)
-      try {
-        await act(async () => { await Promise.resolve() })
-        openAdvanced()
-        const input = () => screen.getByLabelText<HTMLInputElement>(en.maxImagesLabel)
-        expect(input().value).toBe('')
-        expect(document.getElementById(input().getAttribute('aria-describedby') ?? '')?.textContent)
-          .toBe(en.maxImagesHint)
-        for (const value of ['0', '-1', '1.5', '9007199254740992']) {
-          fireEvent.change(input(), { target: { value } })
-          expect(input().getAttribute('aria-invalid')).toBe('true')
-          expect(screen.getByText<HTMLButtonElement>(en.save).disabled).toBe(true)
-        }
-        fireEvent.change(input(), { target: { value: '30' } })
-        fireEvent.click(screen.getByText(en.discard))
-        expect(input().value).toBe('')
-        expect(host.set).not.toHaveBeenCalled()
-        fireEvent.change(input(), { target: { value: '30' } })
-        await act(async () => { screen.getByText(en.save).click() })
-        expect(host.mutate).toHaveBeenCalledWith([{ op: 'set', path: ['maxImages'], value: 30 }], expect.any(Number))
-        expect(input().value).toBe('30')
-        fireEvent.change(input(), { target: { value: '' } })
-        await act(async () => { screen.getByText(en.save).click() })
-        expect(host.mutate).toHaveBeenCalledWith([{ op: 'unset', path: ['maxImages'] }], expect.any(Number))
-        expect(host.form.getSnapshot().value?.maxImages).toBeUndefined()
-        expect(input().value).toBe('')
-
-        act(() => { host.publish({ value: { maxImages: 30 }, base: { maxImages: 60 }, user: { maxImages: 30 } }) })
-        fireEvent.click(screen.getByRole('button', { name: en.advancedResetAll }))
-        expect(input().value).toBe('60')
-        await act(async () => { screen.getByText(en.save).click() })
-        expect(host.form.getSnapshot().value?.maxImages).toBe(60)
-        expect(host.form.getSnapshot().user).toEqual({})
-      } finally {
-        controller.dispose()
-      }
-    })
-
     it('writes, clears and resets capacities immediately while preserving explicit catalog choices', async () => {
       const host = createConfigForm<OpencodeGoSettings>()
       acceptFormWrites(host)
@@ -1306,7 +1250,7 @@ describe("advanced settings reset", () => {
   async function mount(user: Partial<OpencodeGoSettings> = {}) {
     const host = createConfigForm<OpencodeGoSettings>()
     acceptFormWrites(host)
-    const base = { proxyURL: '', refreshMinutes: 60, maxImages: 10 }
+    const base = { proxyURL: '', refreshMinutes: 60 }
     host.publish({ status: 'ready', writable: true, value: { ...base, ...user }, base, user })
     const controller = sectionController(host.form, { readModels: async () => ({ ok: true, value: { models: [], stale: false } }) })
     render(<OpencodeGoSection {...controller.inject()} t={key => en[key]}
@@ -1338,14 +1282,14 @@ describe("advanced settings reset", () => {
   it('resets an invalid numeric draft even when no advanced value is overridden', async () => {
     const { host, controller } = await mount()
     try {
-      const count = screen.getByLabelText<HTMLInputElement>(en.maxImagesLabel)
-      fireEvent.change(count, { target: { value: '-1' } })
-      expect(count.getAttribute('aria-invalid')).toBe('true')
+      const refresh = screen.getByLabelText<HTMLInputElement>(en.refreshMinutesLabel)
+      fireEvent.change(refresh, { target: { value: '-1' } })
+      expect(refresh.getAttribute('aria-invalid')).toBe('true')
       const reset = screen.getByRole<HTMLButtonElement>('button', { name: en.advancedResetAll })
       expect(reset.disabled).toBe(false)
       fireEvent.click(reset)
-      expect(count.value).toBe('10')
-      expect(count.hasAttribute('aria-invalid')).toBe(false)
+      expect(refresh.value).toBe('60')
+      expect(refresh.hasAttribute('aria-invalid')).toBe(false)
       expect(reset.disabled).toBe(true)
       expect(host.mutate).not.toHaveBeenCalled()
     } finally { controller.dispose() }
@@ -1379,8 +1323,6 @@ describe("advanced settings reset", () => {
       proxyURL: '',
       refreshMinutes: 60,
       streamIdleTimeoutMs: 300_000,
-      maxRequestImageBytes: 20 * 1024 * 1024,
-      requestImagePixelBudget: 2048 * 2048,
     }
     const user: Partial<OpencodeGoSettings> = { refreshMinutes: 120 }
     host.publish({ status: 'ready', writable: true, value: { ...base, ...user }, base, user })
@@ -1394,8 +1336,6 @@ describe("advanced settings reset", () => {
       expect(screen.getByText('≈ 2 h')).toBeTruthy()
       expect(screen.queryByText('≈ 5 min')).toBeNull()
       expect(screen.getByText('Default: 300,000 (5 min)')).toBeTruthy()
-      expect(screen.getByText('Default: 20,971,520 (20.0 MB)')).toBeTruthy()
-      expect(screen.getByText('Default: 4,194,304 (4.2 MP (2048×2048))')).toBeTruthy()
 
       const resetRefresh = screen.getByRole('button', { name: t('advancedResetField', { label: en.refreshMinutesLabel }) })
       fireEvent.click(resetRefresh)
@@ -1636,10 +1576,6 @@ describe('typed ConfigForm immediate writes and advanced drafts', () => {
     ['retryMode', 'normal'],
     ['retryMaxRetries', '8'],
     ['retryMaxDelayMs', '45000'],
-    ['maxImages', '5'],
-    ['maxRequestImageBytes', '1024'],
-    ['requestImagePixelBudget', '4096'],
-    ['requestImageMaxBytes', '512'],
   ]
 
   it('writes every immediate field through settings.set and keeps no draft', async () => {
@@ -1672,8 +1608,7 @@ describe('typed ConfigForm immediate writes and advanced drafts', () => {
     const directValues = {
       baseURL: 'https://gateway.example/v1', transport: 'http',
       proxyURL: 'socks5://localhost:1080', refreshMinutes: 30, streamIdleTimeoutMs: 2000,
-      requestPreparationTimeoutMs: 3000, requestTimeoutMs: 4000, maxImages: 5,
-      maxRequestImageBytes: 1024, requestImagePixelBudget: 4096, requestImageMaxBytes: 512,
+      requestPreparationTimeoutMs: 3000, requestTimeoutMs: 4000,
     }
     const retryPolicy = {
       mode: 'normal',
@@ -1901,16 +1836,6 @@ describe('typed ConfigForm immediate writes and advanced drafts', () => {
     expect(host.form.getSnapshot().value?.refreshMinutes).toBe(15)
   })
 
-  it('blocks an invalid image count without writing', async () => {
-    const { host, controller, actions, snapshot } = setup()
-    actions.edit('maxImages', '-1')
-    expect(snapshot()).toMatchObject({ dirty: true, invalid: true, maxImages: { invalid: true } })
-    await controller.save()
-    expect(host.mutate).not.toHaveBeenCalled()
-    actions.discard()
-    expect(snapshot()).toMatchObject({ dirty: false, invalid: false })
-  })
-
   const invalidNumericDrafts: ReadonlyArray<readonly [TextField, string]> = [
     ['refreshMinutes', '0'], ['refreshMinutes', '-1'], ['refreshMinutes', '1.5'], ['refreshMinutes', '10081'], ['refreshMinutes', 'abc'],
     ['streamIdleTimeoutMs', '0'], ['streamIdleTimeoutMs', '-1'], ['streamIdleTimeoutMs', '2147483648'], ['streamIdleTimeoutMs', 'Infinity'],
@@ -1919,10 +1844,6 @@ describe('typed ConfigForm immediate writes and advanced drafts', () => {
     ['requestTimeoutMs', '0'], ['requestTimeoutMs', '-1'], ['requestTimeoutMs', '1.5'], ['requestTimeoutMs', '2147483648'],
     ['retryMaxRetries', '-1'], ['retryMaxRetries', '1.5'], ['retryMaxRetries', '9007199254740992'], ['retryMaxRetries', 'abc'],
     ['retryMaxDelayMs', '0'], ['retryMaxDelayMs', '499'], ['retryMaxDelayMs', '-1'], ['retryMaxDelayMs', '2147483648'], ['retryMaxDelayMs', 'Infinity'],
-    ['maxImages', '0'], ['maxImages', '-1'], ['maxImages', '1.5'], ['maxImages', '9007199254740992'],
-    ['maxRequestImageBytes', '0'], ['maxRequestImageBytes', '1.5'],
-    ['requestImagePixelBudget', '0'], ['requestImagePixelBudget', '1.5'],
-    ['requestImageMaxBytes', '0'], ['requestImageMaxBytes', '1.5'],
   ]
 
   it.each(invalidNumericDrafts)('marks %s=%s invalid and blocks Save', async (field, text) => {
@@ -1940,8 +1861,6 @@ describe('typed ConfigForm immediate writes and advanced drafts', () => {
     ['refreshMinutes', '1', 1], ['refreshMinutes', '10080', 10080],
     ['streamIdleTimeoutMs', '0.5', 0.5], ['streamIdleTimeoutMs', '2147483647', 2147483647],
     ['requestPreparationTimeoutMs', '1', 1], ['requestTimeoutMs', '2147483647', 2147483647],
-    ['maxImages', '1', 1], ['maxImages', '9007199254740991', Number.MAX_SAFE_INTEGER],
-    ['maxRequestImageBytes', '1', 1], ['requestImagePixelBudget', '1', 1], ['requestImageMaxBytes', '1', 1],
   ]
 
   it.each(validNumericDrafts)('accepts the in-range advanced draft %s=%s', async (field, text, expected) => {

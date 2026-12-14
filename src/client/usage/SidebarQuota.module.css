@@ -133,3 +133,15 @@ button.sidebarIcon:focus-visible { outline: var(--go-focus-width) solid var(--go
 @media (prefers-reduced-motion: reduce) {
   .sidebarResizeHandle::after { transition: none; }
 }
+
+.poolRemaining {
+  display: grid;
+  gap: 3px;
+  padding-top: 7px;
+  border-top: 1px solid var(--go-border-subtle);
+  color: var(--go-muted);
+  font-size: var(--go-fs-2xs);
+  line-height: 1.5;
+  font-variant-numeric: tabular-nums;
+}
+.poolRemaining strong { font-weight: 500; color: var(--go-text); }

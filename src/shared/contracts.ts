@@ -1,3 +1,4 @@
+import type { BackoffConfig, RetryPolicyConfig } from '@deepseek-ai/dsh-llm'
 import type { GoAccount, GoPlan } from './accounts.ts'
 import type { OpencodeGoModelLimits } from './models.ts'
 
@@ -71,7 +72,7 @@ export const PROFILE_ENTRY_ID = 'opencode-go'
 
 export const RETRY_MODES = ['normal', 'always'] as const
 
-export type RetryMode = typeof RETRY_MODES[number]
+export type RetryMode = RetryPolicyConfig['mode']
 
 export const DEFAULT_RETRY_MODE: RetryMode = 'normal'
 
@@ -85,25 +86,7 @@ export const DEFAULT_RETRY_JITTER_RATIO = 0.1
 
 export const DEFAULT_RETRYABLE_CODES = ['EMPTY_RESPONSE', 'RATE_LIMIT', 'SERVER', 'TIMEOUT', 'TRANSPORT'] as const
 
-export interface GoRetryBackoffConfig {
-  initialDelayMs?: number
-  maxDelayMs?: number
-  jitterRatio?: number
-}
-
-export type GoRetryPolicyConfig =
-  | {
-    mode: 'normal'
-    maxRetries?: number
-    retryableCodes?: string[]
-    backoff?: GoRetryBackoffConfig
-  }
-  | {
-    mode: 'always'
-    backoff?: GoRetryBackoffConfig
-  }
-
-export function defaultGoRetryPolicy(): GoRetryPolicyConfig {
+export function defaultGoRetryPolicy(): RetryPolicyConfig {
   return {
     mode: DEFAULT_RETRY_MODE,
     maxRetries: DEFAULT_RETRY_MAX_RETRIES,
@@ -125,7 +108,7 @@ export interface ResolvedGoRetryFields {
   retryableCodes: string[]
 }
 
-export function resolveGoRetryFields(policy?: GoRetryPolicyConfig): ResolvedGoRetryFields {
+export function resolveGoRetryFields(policy?: RetryPolicyConfig): ResolvedGoRetryFields {
   const mode: RetryMode = policy?.mode === 'always' ? 'always' : DEFAULT_RETRY_MODE
   const maxRetries = policy?.mode === 'normal' && typeof policy.maxRetries === 'number'
     ? policy.maxRetries
@@ -144,12 +127,12 @@ export function resolveGoRetryFields(policy?: GoRetryPolicyConfig): ResolvedGoRe
 }
 
 export function mergeGoRetryPolicy(
-  base: GoRetryPolicyConfig | undefined,
+  base: RetryPolicyConfig | undefined,
   patch: { mode?: RetryMode; maxRetries?: number; maxDelayMs?: number; retryableCodes?: readonly string[] },
-): GoRetryPolicyConfig {
+): RetryPolicyConfig {
   const resolved = resolveGoRetryFields(base)
   const mode = patch.mode ?? resolved.mode
-  const backoff: GoRetryBackoffConfig = {
+  const backoff: BackoffConfig = {
     initialDelayMs: resolved.initialDelayMs,
     maxDelayMs: patch.maxDelayMs ?? resolved.maxDelayMs,
     jitterRatio: resolved.jitterRatio,
@@ -187,18 +170,8 @@ export interface OpencodeGoConfig {
   streamIdleTimeoutMs: number
   requestPreparationTimeoutMs?: number
   requestTimeoutMs?: number
-  retryPolicy?: GoRetryPolicyConfig
-  maxImages?: number | null
-  maxRequestImageBytes: number
-  requestImagePixelBudget: number
-  requestImageMaxBytes: number
+  retryPolicy?: RetryPolicyConfig
   modelLimits: OpencodeGoModelLimits
 }
 
 export type OpencodeGoSettings = Partial<OpencodeGoConfig>
-
-export const DEFAULT_MAX_REQUEST_IMAGE_BYTES = 20 * 1024 * 1024
-
-export const DEFAULT_REQUEST_IMAGE_PIXEL_BUDGET = 2048 * 2048
-
-export const DEFAULT_REQUEST_IMAGE_MAX_BYTES = 1024 * 1024

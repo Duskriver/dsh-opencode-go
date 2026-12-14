@@ -15,7 +15,6 @@ import { modelBaseURL } from './directory.ts'
 import { reasoningRequest, type ReasoningIntent } from './reasoning.ts'
 import type { InferenceContext } from './conversion.ts'
 
-const CONNECT_MS = 15_000
 const IDLE_MS = 10 * 60_000
 const ROTATE_MS = 45 * 60_000
 
@@ -55,6 +54,7 @@ interface Connection {
   account: string
   lifetime: AbortController
   active?: Attempt
+  draining?: boolean
 }
 
 export function connectSocket(
@@ -186,7 +186,7 @@ export class Inference {
 
   constructor(transport: ProxyTransport, settings: SocketSettings = {}) {
     this.pool = WebSocket.pool({
-      fallback: 'never', connectTimeout: CONNECT_MS, rotateAfter: settings.rotateAfter ?? ROTATE_MS,
+      fallback: 'never', rotateAfter: settings.rotateAfter ?? ROTATE_MS,
       closeIdleAfter: settings.closeIdleAfter ?? IDLE_MS,
       // The SDK owns rotation, handshake timeout and idle expiry. This index only
       // maps DSH sessions/accounts to its opaque keys. Rotation occurs mid-call.
@@ -248,8 +248,15 @@ export class Inference {
     const network = digest([config.enabled, config.baseURL, config.proxyURL, config.transport, config.apiKeyEnv])
     if (this.network !== network) this.clear()
     this.network = network
-    const accounts = new Set(accountsOf(config).map(account => account.apiKeyEnv))
-    for (const [key, entry] of this.connections) if (!accounts.has(entry.account)) this.close(key)
+    const accounts = new Map(accountsOf(config).map(account => [account.apiKeyEnv, account]))
+    for (const [key, entry] of this.connections) {
+      const account = accounts.get(entry.account)
+      if (!account) this.close(key)
+      else if (account.enabled === false) {
+        if (entry.active) entry.draining = true
+        else this.close(key)
+      }
+    }
   }
 
   async dispose(): Promise<void> {
@@ -312,7 +319,7 @@ export class Inference {
     } finally {
       signal.removeEventListener('abort', abort)
       entry.active = undefined
-      if (!finish) abort()
+      if (!finish || entry.draining) abort()
     }
     if (finish) { yield finish; return }
     // A confirmed rejection is the only post-send path back to native HTTP.

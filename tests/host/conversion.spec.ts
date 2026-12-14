@@ -23,6 +23,16 @@ import { requestOf } from '../support/host.ts'
 const convert = (options: ReturnType<typeof requestOf>, access?: ImageRequestContext) =>
   toContext(options, 'openai-completions', access)
 
+const imageTarget = { width: 2048, height: 2048, maxImageBytes: 1024, imageTargetBytes: 1024 }
+
+function images(readImageRequest = vi.fn()): ImageRequestContext {
+  return {
+    attachments: { readImageRequest } as unknown as AttachmentStore,
+    resolveImageAccess: () => undefined,
+    resolveImageTarget: () => imageTarget,
+  }
+}
+
 describe('OpenCode stream outcomes', () => {
   async function chunks(...events: unknown[]) {
     async function* stream() { yield* events as StreamEvent[] }
@@ -98,7 +108,6 @@ describe('current history roles and durable replay', () => {
     content: [{ type: 'reasoning', text: 'think' }, { type: 'text', text: 'checking' }, { type: 'tool-call', id: callId, name: 'lookup', arguments: '{"path":"a.txt"}' }],
     source: { provider: 'dsh-opencode-go', model: 'deepseek-v4.1-flash' },
   })
-  const images = (): ImageRequestContext => ({ attachments: { readImageRequest: vi.fn() } as unknown as AttachmentStore, resolveImageAccess: () => undefined })
 
   it.each(['text', 'images'] as const)('keeps tool identity, errors and ordering through the %s path', async mode => {
     const context = await convert(requestOf({ system: 'explicit', messages: [createSystemMessage('leading'), assistant(),
@@ -113,6 +122,17 @@ describe('current history roles and durable replay', () => {
         { type: 'tool-call', id: callId, name: 'lookup', input: { path: 'a.txt' } }] },
       { role: 'tool', content: [{ type: 'tool-result', id: callId, name: 'lookup', result: { type: 'error', value: 'read failed' } }] },
       { role: 'user', content: [{ text: 'later' }] },
+    ])
+  })
+
+  it('joins text blocks without trimming whitespace or inserting separators', async () => {
+    const content: ContentBlock[] = [{ type: 'text', text: '  first\n' }, { type: 'text', text: ' second ' }]
+    const context = await convert(requestOf({ messages: [
+      user(content), createToolResultMessage({ callId, content, isError: false }),
+    ] }))
+    expect(context.messages).toMatchObject([
+      { role: 'user', content: [{ text: '  first\n second ' }] },
+      { role: 'tool', content: [{ result: { value: '  first\n second ' } }] },
     ])
   })
 
@@ -164,7 +184,7 @@ describe('current history roles and durable replay', () => {
   })
 })
 
-describe('request-local image budgets and durable offloading', () => {
+describe('image attachments and durable offloading', () => {
   const ref = (id = 1): ImageAttachmentRef => ({ attachmentId: AttachmentId('sha256:' + id.toString(16).padStart(64, '0')), mediaType: 'image/png', bytes: 3, width: 4096, height: 4096 })
   const user = (blocks: ContentBlock[]) => createUserMessage({ content: blocks, source: { kind: 'plugin', plugin: 'test' } })
   function fixture() {
@@ -172,7 +192,7 @@ describe('request-local image budgets and durable offloading', () => {
       variantId: ImageVariantId('sha256:' + 'b'.repeat(64)), attachment, data: Uint8Array.of(1, 2, 3), bytes: 3,
       mediaType: attachment.mediaType, width: 2048, height: 2048, depth: 'uchar' as const, space: 'srgb' as const, hasAlpha: true,
     }))
-    return { read, access: { attachments: { readImageRequest: read } as unknown as AttachmentStore, resolveImageAccess: () => undefined } satisfies ImageRequestContext }
+    return { read, access: images(read) }
   }
 
   it('invalidates the context measurement when an image is offloaded', () => {
@@ -181,18 +201,15 @@ describe('request-local image budgets and durable offloading', () => {
     expect(key(true)).not.toBe(key(false))
   })
 
-  it('prepares a repeated attachment once, preserving every occurrence and the configured normalization target', async () => {
+  it('prepares a repeated attachment once, preserving every occurrence and the adapter target', async () => {
     const { read, access } = fixture(), image = ref()
     const options = requestOf({ messages: [user([{ type: 'text', text: 'images' }, { type: 'image', attachment: image }, { type: 'image', attachment: image }])] })
-    const result = await convert(options, { ...access, requestImagePolicy: { maxPixels: 1024 * 1024, maxBytes: 1024 } })
-    expect(read).toHaveBeenCalledExactlyOnceWith(image, {
-      width: 1024,
-      height: 1024,
-      maxImageBytes: 1024,
-      imageTargetBytes: 1024,
-    }, expect.any(AbortSignal))
-    const content = result.messages[0]!.content as any[]
-    expect(content.filter(block => block.type === 'media').map(block => block.media.source.data)).toEqual(['AQID', 'AQID'])
+    const result = await convert(options, access)
+    expect(read).toHaveBeenCalledExactlyOnceWith(image, imageTarget, expect.any(AbortSignal))
+    const content = result.messages[0]!.content
+    const assets = content.flatMap(block => block.type === 'media' ? [block.media] : [])
+    expect(assets.map(asset => asset.source.type)).toEqual(['bytes', 'bytes'])
+    expect(assets.map(asset => asset.inline()?.dataUrl)).toEqual(['data:image/png;base64,AQID', 'data:image/png;base64,AQID'])
     expect(JSON.stringify(content)).toContain(image.attachmentId)
   })
 
@@ -203,25 +220,9 @@ describe('request-local image budgets and durable offloading', () => {
     expect(context.messages[0]).toMatchObject({ role: 'tool', content: [{ id: 'image-tool', result: { type: 'content', value: [{ type: 'text' }, { type: 'file', uri: 'data:image/png;base64,AQID' }] } }] })
   })
 
-  it('requests count offloading before reading attachments and never edits the original history', async () => {
-    const { read, access } = fixture(), image = ref()
-    const options = requestOf({ messages: [user([{ type: 'image', attachment: image }, { type: 'image', attachment: image }])] })
-    await expect(convert(options, { ...access, maxImages: 1 })).rejects.toMatchObject({ code: 'IMAGE_OFFLOAD_REQUIRED', failure: { offloadImages: 1 } })
-    expect(read).not.toHaveBeenCalled()
-    expect(options.messages[0]!.content.every(block => !('offloaded' in block))).toBe(true)
-  })
-
-  it('keeps encoded bytes exactly at the cap and requests the oldest occurrence when the cap is exceeded', async () => {
-    const { read, access } = fixture(), image = ref()
-    const options = requestOf({ messages: [user([{ type: 'image', attachment: image }, { type: 'image', attachment: image }])] })
-    await expect(convert(options, { ...access, maxRequestImageBytes: 8 })).resolves.toBeDefined()
-    expect(read).toHaveBeenCalledTimes(1)
-    await expect(convert(options, { ...access, maxRequestImageBytes: 7 })).rejects.toMatchObject({ code: 'IMAGE_OFFLOAD_REQUIRED', failure: { offloadImages: 1 } })
-  })
-
   it('projects durable offloaded occurrences to text and reads only retained attachments', async () => {
     const { read, access } = fixture(), old = ref(), recent = ref(2)
-    const context = await convert(requestOf({ messages: [user([{ type: 'image', attachment: old, offloaded: true }, { type: 'image', attachment: recent }])] }), { ...access, maxImages: 1 })
+    const context = await convert(requestOf({ messages: [user([{ type: 'image', attachment: old, offloaded: true }, { type: 'image', attachment: recent }])] }), access)
     expect(read).toHaveBeenCalledExactlyOnceWith(recent, expect.any(Object), expect.any(AbortSignal))
     expect(JSON.stringify(context.messages)).toContain(old.attachmentId)
     expect((context.messages[0]!.content as any[]).filter(block => block.type === 'media')).toHaveLength(1)
@@ -248,9 +249,7 @@ describe('request-local image budgets and durable offloading', () => {
     const options = requestOf({ messages: [user(Array.from({ length: 6 }, (_, index) => ({
       type: 'image', attachment: ref(index + 1),
     })))] })
-    await expect(convert(options, {
-      attachments: { readImageRequest } as unknown as AttachmentStore, resolveImageAccess: () => undefined,
-    })).rejects.toBe(error)
+    await expect(convert(options, images(readImageRequest))).rejects.toBe(error)
     expect(readImageRequest).toHaveBeenCalledTimes(4)
     expect(signals.every(signal => signal.aborted && signal.reason === error)).toBe(true)
   })

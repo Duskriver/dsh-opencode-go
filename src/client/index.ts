@@ -94,6 +94,11 @@ function mountWeb(ctx: Context, settings: ConfigForm<OpencodeGoSettings>, mounte
   }
   const sidebarProps: Omit<SidebarQuotaProps, 'wide' | 'surface'> = {
     ...usageProps, activeConversation, placement,
+    readPool: async () => {
+      const result = await remote.readSubagentPool()
+      if (!result.ok) throw result.error
+      return result.value
+    },
     describeCredentials: async refs => {
       const result = await remote.describeCredentials([...refs])
       if (!result.ok) throw result.error

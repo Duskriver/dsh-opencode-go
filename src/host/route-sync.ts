@@ -1,11 +1,11 @@
 import type { Context } from '@deepseek-ai/cordis'
-import { credentialRef, normalizeApiKey, type CredentialProvider } from '@deepseek-ai/dsh-credentials'
+import { credentialRef, normalizeApiKey, resolveCredentialRef, type CredentialProvider } from '@deepseek-ai/dsh-credentials'
 import { launchEnvironmentOf } from '@deepseek-ai/dsh-launch-environment'
 import {
   LlmError, type AdapterRegistrationHandle, type DirectoryRegistrationHandle,
   type LlmModelDiscoveryRequest,
 } from '@deepseek-ai/dsh-llm'
-import { accountRefOf, accountsOf, PROFILE_ENTRY_ID, type OpencodeGoConfig } from '../shared/contracts.ts'
+import { accountRefOf, accountsOf, enabledAccounts, PROFILE_ENTRY_ID, type OpencodeGoConfig } from '../shared/contracts.ts'
 import { resolveActiveGoPlan } from '../shared/model-badge.ts'
 import type { GoAccountManager } from './accounts/index.ts'
 import type { OpencodeGoAdapter } from './llm/adapter.ts'
@@ -31,11 +31,7 @@ export async function resolveGoApiKey(ctx: Context, config: OpencodeGoConfig): P
   if (!accountsOf(config).some(account => account.apiKeyEnv === ref)) {
     throw new LlmError('OpenCode Go has no selected account', 'MISSING_CREDENTIAL')
   }
-  const credentials = ctx.get('credentials')
-  const hit = credentials !== undefined
-    ? (await credentials.resolve(credentialRef(ref)))?.value
-    : launchEnvironmentOf(ctx).get(ref)?.value
-  return requireApiKey(ref, hit)
+  return requireApiKey(ref, await resolveCredentialRef(ctx, credentialRef(ref)))
 }
 
 function requireApiKey(ref: string, hit: string | undefined): string {
@@ -132,6 +128,7 @@ export function installRouteSync(ctx: Context, options: RouteOptions): () => voi
   }
   let settingsKey = providerSettingsKey(entry)
   let routeCheck = 0
+  let endpoint = entry.baseURL
   let selectedRef = accountRefOf(entry)
   let credentialProvider = ctx.get('credentials')
   const checkedRefs = new Set<string>()
@@ -145,7 +142,9 @@ export function installRouteSync(ctx: Context, options: RouteOptions): () => voi
     } else if (!active && registration) {
       registration()
       registration = undefined
-      adapter.clearConnections()
+      // syncConnections retires paused WebSockets after their last frame.
+      const config = current()
+      if (!config.enabled || !config.accounts.some(row => row.enabled === false)) adapter.clearConnections()
     }
   }
 
@@ -154,6 +153,10 @@ export function installRouteSync(ctx: Context, options: RouteOptions): () => voi
     const config = current()
     accountManager.capture()
     health.reconcile(config)
+    if (endpoint !== config.baseURL) {
+      endpoint = config.baseURL
+      for (const row of config.accounts) health.load.invalidate(row.apiKeyEnv)
+    }
     const nextKey = providerSettingsKey(config)
     if (settingsKey !== nextKey) {
       settingsKey = nextKey
@@ -166,11 +169,11 @@ export function installRouteSync(ctx: Context, options: RouteOptions): () => voi
       selectedRef = selected
       adapter.forgetRejectedKey(selected, false)
     }
-    const refs = accountsOf(config).map(account => account.apiKeyEnv)
+    const refs = enabledAccounts(config).map(account => account.apiKeyEnv)
     if (credentials !== credentialProvider) {
       credentialProvider = credentials
       adapter.clearConnections()
-      for (const ref of refs) health.forget(ref)
+      for (const row of config.accounts) health.forget(row.apiKeyEnv)
       checkedRefs.clear()
       accountManager.credentialChanged()
     }

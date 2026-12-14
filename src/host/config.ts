@@ -60,6 +60,7 @@ const fields = {
     id: z.string().required(), name: z.string().required(),
     apiKeyEnv: z.string().role('credential-ref').pattern(ACCOUNT_REF_PATTERN).required(),
     plan: z.union(GO_PLANS.map(plan => z.const(plan))),
+    enabled: z.boolean(),
     participateInSubagentPool: z.boolean(),
   })).max(MAX_ACCOUNTS).default([]),
   autoSwitch: z.boolean().default(false),
@@ -72,10 +73,6 @@ const fields = {
   requestPreparationTimeoutMs: numericSetting('requestPreparationTimeoutMs'),
   requestTimeoutMs: numericSetting('requestTimeoutMs'),
   retryPolicy: RetryPolicySchema.default(defaultGoRetryPolicy()),
-  maxImages: numericSetting('maxImages'),
-  maxRequestImageBytes: numericSetting('maxRequestImageBytes'),
-  requestImagePixelBudget: numericSetting('requestImagePixelBudget'),
-  requestImageMaxBytes: numericSetting('requestImageMaxBytes'),
   modelLimits: z.dict(z.union([z.const(null), z.object({
     contextWindow: z.union([z.const(null), z.number().step(1).min(1).max(Number.MAX_SAFE_INTEGER)]),
     maxTokens: z.union([z.const(null), z.number().step(1).min(1).max(Number.MAX_SAFE_INTEGER)]),

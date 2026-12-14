@@ -1,6 +1,7 @@
+import { AccountLoadTracker } from './load.ts'
 import { createHash } from 'node:crypto'
 import { assertBaseURL } from '../config.ts'
-import { accountRefOf, accountsOf, type AccountSettings, type GoAccountSwitch, type SubagentPoolStatus } from '../../shared/contracts.ts'
+import { accountRefOf, accountsOf, usesAccountPool, type AccountSettings, type GoAccountSwitch, type SubagentPoolStatus } from '../../shared/contracts.ts'
 
 type CredentialState = { state: 'configured'; fingerprint: string } | { state: 'unavailable' | 'unknown' }
 export type GoCooldown = { until: number; reason: GoAccountSwitch['reason'] }
@@ -26,6 +27,7 @@ function mergeCooldown(current: GoCooldown | undefined, next: GoCooldown): GoCoo
 }
 
 export class GoAccountHealth {
+  readonly load = new AccountLoadTracker()
   private epoch = 0
   private readonly versions = new Map<string, number>()
   private readonly credentials = new Map<string, CredentialState>()
@@ -65,12 +67,14 @@ export class GoAccountHealth {
   }
 
   invalidate(ref: string): void {
+    this.load.invalidate(ref)
     this.versions.set(ref, ++this.epoch)
     this.unboundRejections.delete(ref)
     this.pruneVersions(ref)
   }
 
   forget(ref: string, credentialChanged = true): void {
+    this.load.invalidate(ref)
     this.versions.set(ref, ++this.epoch)
     this.unboundRejections.delete(ref)
     if (credentialChanged) {
@@ -99,6 +103,7 @@ export class GoAccountHealth {
     const next: CredentialState = typeof result === 'string' ? { state: result } : { state: 'configured', fingerprint: credentialFingerprint(result.key) }
     if (previousKey !== undefined && next.state !== 'unknown'
       && (next.state !== 'configured' || next.fingerprint !== previousKey)) {
+      this.load.invalidate(ref)
       this.versions.set(ref, ++this.epoch)
       this.credentials.delete(ref)
       this.attemptedKeys.delete(ref)
@@ -108,6 +113,8 @@ export class GoAccountHealth {
     this.credentials.set(ref, next)
     if (next.state === 'configured') this.adopt(ref, next.fingerprint)
   }
+
+  hasKey(ref: string, key: string) { return this.fingerprint(ref) === credentialFingerprint(key) }
 
   private fingerprint(ref: string): string | undefined {
     const credential = this.credentials.get(ref)
@@ -145,20 +152,43 @@ export class GoAccountHealth {
   pool(settings: AccountSettings): SubagentPoolStatus {
     const seen = new Map<string, string>()
     const eligibleRefs: string[] = []
+    const unified = usesAccountPool(settings)
     const excluded = settings.excludeDefaultFromSubagentPool ? accountRefOf(settings) : undefined
     const accounts = accountsOf(settings).map(account => {
       const ref = account.apiKeyEnv
       const credential = this.credentials.get(ref) ?? UNKNOWN
       const state = credential.state
-      const fingerprint = credential.state === 'configured' ? credential.fingerprint : undefined
-      const duplicateOf = fingerprint === undefined ? undefined : seen.get(fingerprint)
-      if (fingerprint !== undefined && duplicateOf === undefined) {
+      const fingerprint = credential.state === 'configured' ? credential.fingerprint : unified ? this.attemptedKeys.get(ref) : undefined
+      const disabled = unified && account.enabled === false
+      const duplicateOf = disabled || fingerprint === undefined ? undefined : seen.get(fingerprint)
+      if (!disabled && fingerprint !== undefined && duplicateOf === undefined) {
         seen.set(fingerprint, ref)
-        if (account.participateInSubagentPool && ref !== excluded) eligibleRefs.push(ref)
+        if (unified ? state === 'configured' : account.participateInSubagentPool && ref !== excluded) eligibleRefs.push(ref)
       }
       return { ref, state, ...(duplicateOf === undefined ? {} : { duplicateOf }) }
     })
-    return { accounts, eligibleRefs, configuredCount: seen.size, ready: seen.size >= 2 && eligibleRefs.length > 0 }
+    return { accounts, eligibleRefs, configuredCount: seen.size, ready: (unified || seen.size >= 2) && eligibleRefs.length > 0 }
+  }
+
+  canRoute(settings: AccountSettings, ref: string): boolean {
+    const accounts = settings.accounts ?? []
+    const index = accounts.findIndex(account => account.apiKeyEnv === ref)
+    if (index < 0 || accounts[index]!.enabled === false || this.credentialState(ref) === 'unavailable') return false
+    const key = this.fingerprint(ref)
+    return !key || !accounts.some((row, i) => i < index && row.enabled !== false && this.fingerprint(row.apiKeyEnv) === key)
+  }
+
+  // Unknown credentials are verified by the request executor, after known working keys.
+  candidates(settings: AccountSettings, gateway: string): string[] {
+    const now = Date.now()
+    const refs = accountsOf(settings).map(account => account.apiKeyEnv).filter(ref => this.canRoute(settings, ref))
+    const tier = (ref: string) => this.poolCooldown(ref, gateway, now) ? 2 : this.credentialState(ref) === 'unknown' ? 1 : 0
+    return this.load.order(refs, now).sort((a, b) => tier(a) - tier(b))
+  }
+
+  poolCooldown(ref: string, gateway: string, now = Date.now(), fingerprint?: string): GoCooldown | undefined {
+    const until = this.load.exhausted(ref, now)
+    return this.cooldown(ref, gateway, now, fingerprint) ?? (until ? { until, reason: 'quota' } : undefined)
   }
 
   fallbackRefs(settings: AccountSettings, preferred: string): string[] {

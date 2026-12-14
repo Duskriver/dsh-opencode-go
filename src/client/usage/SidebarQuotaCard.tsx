@@ -1,8 +1,8 @@
 import { windowTone, worstTone } from '../../shared/formatters.ts'
 import shared from './UsagePill.module.css'
 import css from './SidebarQuota.module.css'
-import type { RefObject } from 'react'
-import { USAGE_WINDOWS, type GoAccount, type OpencodeGoTheme } from '../../shared/contracts.ts'
+import { useEffect, useState, type RefObject } from 'react'
+import { USAGE_WINDOWS, type SubagentPoolStatus, type GoAccount, type OpencodeGoTheme } from '../../shared/contracts.ts'
 import { formatDateTime } from '../format.ts'
 import { themeStyle } from '../theme/tokens.ts'
 import { useGoThemeTokens } from '../theme/host-scheme.ts'
@@ -37,7 +37,7 @@ function dragSurfaceProps(chrome: SidebarPlacementChrome | undefined, t: QuotaSu
 export function SidebarSetup({
   state, variant, t, appearanceTheme, openSettings, retry, navigationFailed, openPending, chrome, iconRef, rootRef,
 }: {
-  state: 'loading' | 'unconfigured' | 'failed'
+  state: 'loading' | 'unconfigured' | 'failed' | 'paused'
   variant: SidebarVariant
   t: QuotaSurfaceSharedProps['t']
   appearanceTheme: OpencodeGoTheme
@@ -73,7 +73,7 @@ export function SidebarSetup({
         <span className={shared.pillStatus} data-warning="" aria-hidden="true" />
         <strong className={css.sidebarCompactTitle}>OpenCode Go</strong>
         {state === 'loading' ? <span className={css.sidebarCompactMuted} role="status">{t('sidebarCredentialChecking')}</span> : null}
-        {state === 'unconfigured' ? <button type="button" className={css.sidebarCompactAction} disabled={openPending}
+        {state === 'unconfigured' || state === 'paused' ? <button type="button" className={css.sidebarCompactAction} disabled={openPending}
           onClick={openSettings}>{t(openPending ? 'sidebarQuotaOpeningSettings' : 'sidebarQuotaConfigure')}</button> : null}
         {state === 'failed' ? <button type="button" className={css.sidebarCompactAction}
           onClick={retry}>{t('sidebarCredentialRetry')}</button> : null}
@@ -96,8 +96,8 @@ export function SidebarSetup({
       </span>
       <div className={css.sidebarCardBody}>
         {state === 'loading' ? <p className={css.sidebarSetupText} role="status">{t('sidebarCredentialChecking')}</p> : null}
-        {state === 'unconfigured' ? <>
-          <p className={css.sidebarSetupText}>{t('sidebarQuotaSetupHint')}</p>
+        {state === 'unconfigured' || state === 'paused' ? <>
+          <p className={css.sidebarSetupText}>{t(state === 'paused' ? 'poolPaused' : 'sidebarQuotaSetupHint')}</p>
           <button type="button" className={css.sidebarSetupAction} disabled={openPending}
             onClick={openSettings}>{t(openPending ? 'sidebarQuotaOpeningSettings' : 'sidebarQuotaConfigure')}</button>
         </> : null}
@@ -111,11 +111,53 @@ export function SidebarSetup({
   </span>
 }
 
+function PoolRemaining({ store, read, accounts, t }: {
+  store: QuotaSurfaceSharedProps['usageStore']
+  read: () => Promise<SubagentPoolStatus>
+  accounts: readonly GoAccount[]
+  t: QuotaSurfaceSharedProps['t']
+}) {
+  const refs = accounts.map(row => row.apiKeyEnv).join(',')
+  const [remaining, setRemaining] = useState<number[]>()
+  useEffect(() => {
+    let stopped = false
+    let pending = false
+    const update = async () => {
+      if (document.visibilityState === 'hidden' || pending) return
+      pending = true
+      try {
+        const pool = await read()
+        if (stopped) return
+        const eligible = pool.eligibleRefs.filter(ref => refs.split(',').includes(ref))
+        if (eligible.length < 2) { setRemaining(undefined); return }
+        const readings = await Promise.all(eligible.map(ref => store.readAccount(ref)))
+        if (!stopped) setRemaining(USAGE_WINDOWS.map(key =>
+          Math.round(readings.reduce((sum, usage) => sum + 100 - usage[key].percent, 0) / readings.length)))
+      } catch { if (!stopped) setRemaining(undefined) }
+      finally { pending = false }
+    }
+    void update()
+    const timer = setInterval(update, 60_000)
+    document.addEventListener('visibilitychange', update)
+    return () => {
+      stopped = true
+      clearInterval(timer)
+      document.removeEventListener('visibilitychange', update)
+    }
+  }, [store, read, refs])
+  if (!remaining) return null
+  return <span className={css.poolRemaining} title={t('poolAverageHint')}>
+    <strong>{t('poolRemaining')}</strong>
+    <span>{USAGE_WINDOWS.map((key, index) => t(`usage_${key}`) + ' ' + remaining[index] + '%').join(' · ')}</span>
+  </span>
+}
+
 export function SidebarQuotaCard({
-  usageStore, readAnalytics, t, getLocale, accounts, activeRef, callingRef, analyticsOpen, onAnalyticsOpenChange,
+  usageStore, readPool, readAnalytics, t, getLocale, accounts, activeRef, callingRef, analyticsOpen, onAnalyticsOpenChange,
   onViewAccount, variant, appearanceTheme, placementChrome, iconRef, rootRef,
 }: {
   usageStore: QuotaSurfaceSharedProps['usageStore']
+  readPool?: () => Promise<SubagentPoolStatus>
   readAnalytics?: QuotaSurfaceSharedProps['readAnalytics']
   t: QuotaSurfaceSharedProps['t']
   getLocale?: () => string
@@ -214,6 +256,7 @@ export function SidebarQuotaCard({
           </span>)}
           {failure ? <span className={css.sidebarStatus} role="status" title={failure.message}>{t('usageUnavailable')}</span> : null}
           {!failure && stale && current ? <span className={css.sidebarStatus} data-stale="">{t('usageStaleShort')}</span> : null}
+          {readPool && accounts.length > 1 ? <PoolRemaining store={usageStore} read={readPool} accounts={accounts} t={t} /> : null}
           {readAnalytics ? <button type="button" className={css.sidebarHistory} aria-label={t('sidebarAnalytics')} aria-haspopup="dialog"
             onClick={() => { onAnalyticsOpenChange(true) }}>
             <ChartIcon /><span>{t('analyticsOpen')}</span><ChevronRight />

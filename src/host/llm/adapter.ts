@@ -4,7 +4,7 @@ import {
   DEFAULT_REQUEST_PREPARATION_TIMEOUT_MS,
   DEFAULT_REQUEST_TIMEOUT_MS,
   isModelEnabled,
-  accountsOf,
+  accountsOf, usesAccountPool,
   assertProxyURL,
   defaultGoRetryPolicy,
 } from '../../shared/contracts.ts'
@@ -22,10 +22,8 @@ import {
   type LlmModelInfo,
   type LlmResolvedModelInfo,
 } from '@deepseek-ai/dsh-llm'
-import type { ImageAttachmentRef, ImageRequestTarget } from '@deepseek-ai/dsh-attachment'
 import { deadline, timeoutOf } from '@deepseek-ai/dsh-timeout'
 import type { Api, Model } from '../../shared/sdk-types.ts'
-import { requestImageTargetFor } from './images.ts'
 import { ProxyTransport } from '../transport.ts'
 import { reasoningChoices } from './reasoning.ts'
 import {
@@ -37,7 +35,7 @@ import {
   GoCatalogManager,
 } from './catalog.ts'
 import { createHash, randomUUID } from 'node:crypto'
-import type { GoSessionRoute, GoAccountRouter } from '../accounts/index.ts'
+import { createGoAccountRouter, GoAccountManager, type GoSessionRoute, type GoAccountRouter } from '../accounts/index.ts'
 import {
   accountCandidates, accountFallback, accountSettlement, finalAccountFailure, gatewayKeyRejectionTtlMs, GoAttemptSkipped,
   hasGoOutput, hasPositiveUsage, preferCooldown, preferFailure, sameAccountEndpoint,
@@ -108,6 +106,7 @@ export class OpencodeGoAdapter extends LlmAdapter {
   private readonly requestExecutor: OpencodeGoRequestExecutor
 
   private readonly accountHealth: GoAccountHealth
+  private readonly poolRouter: GoAccountRouter
 
   private callSeq = 0
 
@@ -117,6 +116,9 @@ export class OpencodeGoAdapter extends LlmAdapter {
   constructor(private readonly options: OpencodeGoAdapterOptions) {
     super()
     this.accountHealth = options.accountRouter?.health ?? new GoAccountHealth()
+    this.poolRouter = options.accountRouter ?? createGoAccountRouter(
+      new GoAccountManager(options.config, { warn: () => {} }, this.accountHealth),
+    )
     this.ownsTransport = options.transport === undefined
     this.transport = options.transport ?? new ProxyTransport()
     this.requestExecutor = new OpencodeGoRequestExecutor(options, this.transport)
@@ -156,14 +158,6 @@ export class OpencodeGoAdapter extends LlmAdapter {
   override providerRetryPolicy(_provider: string): ResolvedRetryPolicy | undefined {
     const config = this.options.config()
     return resolveRetryPolicy(config.retryPolicy ?? defaultGoRetryPolicy(), 'llm-opencode-go.retryPolicy')
-  }
-
-  override imageRequestTarget(_provider: string, _model: string, image: ImageAttachmentRef): ImageRequestTarget {
-    const config = this.options.config()
-    return requestImageTargetFor(image, {
-      maxPixels: config.requestImagePixelBudget,
-      maxBytes: config.requestImageMaxBytes,
-    })
   }
 
   override async listModels(_provider: string): Promise<readonly LlmModelInfo[]> {
@@ -279,7 +273,7 @@ export class OpencodeGoAdapter extends LlmAdapter {
       throw new LlmError('OpenCode Go model changed; prepare the model call again', 'INVALID_PREPARED_CALL')
     }
     const seq = ++this.callSeq
-    const routeConfig = structuredClone(this.options.config())
+    let routeConfig = structuredClone(this.options.config())
     const config = prepared?.config ?? routeConfig
     const routeSessionId = options.sessionId === undefined ? undefined : String(options.sessionId) || undefined
     const sessionId = opencodeSessionValue(routeSessionId)
@@ -287,14 +281,24 @@ export class OpencodeGoAdapter extends LlmAdapter {
     try {
       whole.signal.throwIfAborted()
       assertGoNetwork(config, routeConfig)
-      const generation = this.options.accountRouter?.capture() ?? 0
-      const sessionAccount = routeSessionId
-        ? this.options.accountRouter?.session(routeSessionId, routeConfig, options) : undefined
+      const unified = usesAccountPool(routeConfig)
+      const router = unified ? this.poolRouter : this.options.accountRouter
+      let generation = router?.capture() ?? 0
+      let sessionAccount = !unified && routeSessionId ? router?.session(routeSessionId, routeConfig, options) : undefined
       const snapshot = prepared ?? await this.modelSnapshot(options.model, whole.signal, config)
+      if (unified) {
+        whole.signal.throwIfAborted()
+        routeConfig = structuredClone(this.options.config())
+        assertGoNetwork(config, routeConfig)
+        if (!usesAccountPool(routeConfig)) throw new LlmError('Account pool changed', 'INVALID_PREPARED_CALL')
+        // No await between choosing a new binding and reserving its first attempt.
+        generation = this.poolRouter.capture()
+        if (routeSessionId) sessionAccount = this.poolRouter.session(routeSessionId, routeConfig, options)
+      }
       const call = { ...snapshot, generation, sessionId, routeSessionId, sessionAccount }
       const request = { ...options, signal: whole.signal }
       const stream = this.streamGoAccounts(request, call, routeConfig, seq,
-        !options.purpose && (!routeSessionId || this.options.accountRouter?.canSettleSession(routeSessionId, options) !== false))
+        !options.purpose && (unified || !routeSessionId || router?.canSettleSession(routeSessionId, options) !== false))
       for await (const chunk of stream) {
         yield chunk
       }
@@ -316,7 +320,10 @@ export class OpencodeGoAdapter extends LlmAdapter {
   ): AsyncIterable<StreamChunk> {
     const gateway = accountGateway(snapshot.config)
     const { sessionAccount: session, routeSessionId } = snapshot
-    const pool = session?.source === 'subagent-pool' ? this.accountHealth.pool(routeConfig).eligibleRefs : []
+    const unified = usesAccountPool(routeConfig)
+    const router = unified ? this.poolRouter : this.options.accountRouter
+    const pool = unified ? this.accountHealth.candidates(routeConfig, gateway)
+      : session?.source === 'subagent-pool' ? this.accountHealth.pool(routeConfig).eligibleRefs : []
     const { pooled, preferred, roster, fallback, ordered } = accountCandidates(routeConfig, session, pool)
     const attemptedKeys = new Set<string>()
     let bestCooldown: GoCooldown | undefined
@@ -327,10 +334,16 @@ export class OpencodeGoAdapter extends LlmAdapter {
       options.signal?.throwIfAborted()
       const current = this.options.config()
       assertGoNetwork(snapshot.config, current)
-      if (session && routeSessionId && this.options.accountRouter?.isSessionCurrent(routeSessionId, session.revision) === false) {
+      if (session && routeSessionId && router?.isSessionCurrent(routeSessionId, session.revision) === false) {
         throw new LlmError('OpenCode Go session account changed; prepare the model call again', 'INVALID_PREPARED_CALL')
       }
-      if (preferred !== ref && (!routeConfig.autoSwitch || !current.autoSwitch
+      if (unified !== usesAccountPool(current)) {
+        throw new LlmError('OpenCode Go routing changed', 'INVALID_PREPARED_CALL')
+      }
+      if (unified && !this.accountHealth.canRoute(current, ref)) {
+        throw new GoAttemptSkipped('missing')
+      }
+      if (!unified && preferred !== ref && (!routeConfig.autoSwitch || !current.autoSwitch
         || (pooled && !this.accountHealth.pool(current).eligibleRefs.includes(ref))
         || (preferred !== undefined && !this.accountHealth.fallbackRefs(current, preferred).includes(ref)))) {
         throw new GoAttemptSkipped('ineligible')
@@ -340,7 +353,8 @@ export class OpencodeGoAdapter extends LlmAdapter {
       if (original === undefined || original !== live?.id || (preferred === ref && session?.primaryRemoved)
         || this.accountHealth.credentialState(ref) === 'unavailable'
         || version !== undefined && !this.accountHealth.isCurrent(ref, version)) throw new GoAttemptSkipped('missing')
-      const cooldown = this.accountHealth.cooldown(ref, gateway, Date.now(), fingerprint)
+      const cooldown = unified ? this.accountHealth.poolCooldown(ref, gateway, Date.now(), fingerprint)
+        : this.accountHealth.cooldown(ref, gateway, Date.now(), fingerprint)
       if (cooldown) throw new GoAttemptSkipped({ cooldown })
       if (!replay && fingerprint && attemptedKeys.has(fingerprint)) throw new GoAttemptSkipped('duplicate')
     }
@@ -354,7 +368,12 @@ export class OpencodeGoAdapter extends LlmAdapter {
       }
     }
 
-    for (const ref of ordered) {
+    const remaining = new Set(ordered)
+    while (remaining.size) {
+      // Other sessions may have reserved a fallback while this attempt was in progress.
+      const ref = unified && remaining.size < ordered.length
+        ? this.accountHealth.load.order([...remaining])[0]! : remaining.values().next().value!
+      remaining.delete(ref)
       let usage: UsageChunk | undefined
       let billed = false
       let emitted = false
@@ -378,18 +397,21 @@ export class OpencodeGoAdapter extends LlmAdapter {
       const announce = (): void => {
         if (!settle || announced || options.signal?.aborted) return
         announced = true
-        observe(() => this.options.accountRouter?.settle(accountSettlement(
+        observe(() => router?.settle(accountSettlement(
           snapshot, { seq, config: routeConfig, ref, credentialVersion: version }, ref !== preferred ? trace : undefined, Date.now(),
         )))
       }
+      let release: (() => void) | undefined
       try {
         check(ref)
+        if (unified) release = this.accountHealth.load.reserve(ref, settle ? routeSessionId : undefined)
         version = this.accountHealth.version(ref)
         const candidateVersion = version
         for await (const chunk of this.requestExecutor.stream(options, {
           // Model limits are prepared, but credential lookup must use the roster that selected this ref.
           config: { ...snapshot.config, accounts: routeConfig.accounts, apiKeyEnv: ref },
           model: snapshot.model, credentialVersion: candidateVersion, sessionId: snapshot.sessionId,
+          resolveImageTarget: image => this.imageRequestTarget(options.provider, snapshot.model.id, image),
           checkApiKey: key => {
             fingerprint = credentialFingerprint(key)
             check(ref, candidateVersion, fingerprint)
@@ -445,7 +467,7 @@ export class OpencodeGoAdapter extends LlmAdapter {
           throw error
         }
         failure = preferFailure(failure, { error }, Date.now())
-      }
+      } finally { release?.() }
     }
     options.signal?.throwIfAborted()
     const result = finalAccountFailure(failure, bestCooldown, !!session?.primaryRemoved && !routeConfig.autoSwitch, Date.now())

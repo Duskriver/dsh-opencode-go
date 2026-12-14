@@ -16,6 +16,8 @@ import {
 } from '../../shared/contracts.ts'
 import { quotaLevel, resetCountdown } from '../usage/usage-shared.tsx'
 import { AccountEditor, AccountDetails, type Editor } from './AccountEditor.tsx'
+import { PoolAccountHeader } from './PoolAccountHeader.tsx'
+import { poolSummary } from './pool-summary.ts'
 import { AccountPolicies } from './AccountPolicies.tsx'
 
 function stampText(at: number, locale?: string): string {
@@ -62,7 +64,7 @@ export function AccountsCard({ state, actions, writable, t, locale, fallbackPlan
   const ready = state.entries.filter(entry => entry.configured === true).length
   const unreadable = state.entries.filter(entry => entry.failed === true).length
   const preferred = state.entries.find(entry => entry.apiKeyEnv === state.activeRef)
-  const reorderable = !disabled && total > 1
+  const reorderable = !state.unified && !disabled && total > 1
   const toggleDetails = (ref: string): void => {
     setExpandedRefs(previous => {
       const next = new Set(previous)
@@ -84,6 +86,11 @@ export function AccountsCard({ state, actions, writable, t, locale, fallbackPlan
     const timer = setInterval(() => { if (document.visibilityState !== 'hidden') actions.loadAccounts() }, 60_000)
     return () => { clearInterval(timer) }
   }, [actions.loadAccounts])
+  useEffect(() => {
+    if (!state.unified || !open || !total) return
+    const timer = setInterval(() => { if (document.visibilityState !== 'hidden') actions.refreshPool() }, 3000)
+    return () => clearInterval(timer)
+  }, [actions.refreshPool, state.unified, open, total])
   const returnFocus = useRef<HTMLButtonElement | null>(null)
   const addButton = useRef<HTMLButtonElement>(null)
   const start = (next: Editor, trigger: HTMLButtonElement) => {
@@ -111,25 +118,29 @@ export function AccountsCard({ state, actions, writable, t, locale, fallbackPlan
     }
   }, [state.entries, dragging])
   const move = (ref: string, toIndex: number): void => { void actions.moveAccount(ref, toIndex) }
-  const summary = total
+  const pool = poolSummary(state, t)
+  const summary = state.unified && total ? total > 1 ? pool.activity : preferred?.name : total
     ? t('accountsSummary', { count: total, name: preferred ? (preferred.name || t('accountDefault')) : '' })
     : t('accountsSummaryEmpty')
   const editorForm = editor ? <AccountEditor key={editor.kind} editor={editor} cancel={cancel}
     state={state} actions={actions} disabled={disabled} t={t} /> : null
+  const add = <Button ref={addButton} className={css.addAccount} variant={state.unified ? 'primary' : 'outline'} size="sm"
+    disabled={disabled || total >= MAX_ACCOUNTS}
+    onClick={event => { start({ kind: 'add' }, event.currentTarget) }}>{t('accountAdd')}</Button>
   const cardClass = surface === 'page' ? shared.cardPage + ' ' + css.accountsCard : open ? shared.card : shared.card + ' ' + css.cardFolded
-  const foldTone = total === 0 ? 'neutral' : unreadable > 0 || ready < total ? 'warning' : 'success'
+  const foldTone = total === 0 ? 'neutral' : state.unified ? pool.available ? 'success' : 'warning' : unreadable > 0 || ready < total ? 'warning' : 'success'
   const headerContent = <>
     <span className={shared.cardTriggerRow}>
-      <span className={shared.cardTitle}>{t('accountsTitle')}</span>
+      <span className={shared.cardTitle}>{t(state.unified ? 'poolTitle' : 'accountsTitle')}</span>
       <span className={shared.foldBadge} data-tone={foldTone}>
         {total > 0 ? <span className={shared.foldDot} aria-hidden="true" /> : null}
         {total > 0 ? <span className={css.foldText}>
-          {t(unreadable > 0 ? 'accountsAvailabilityFailed' : 'accountsAvailability', { ready, total, failed: unreadable })}
+          {state.unified ? pool.availability : t(unreadable > 0 ? 'accountsAvailabilityFailed' : 'accountsAvailability', { ready, total, failed: unreadable })}
         </span> : null}
         {collapsible ? <ChevronDown className={open ? css.chevronOpen : css.chevron} /> : null}
       </span>
     </span>
-    <span className={css.cardSub}>{summary}</span>
+    <span className={css.cardSub} title={state.unified ? t('poolRecent') : undefined}>{summary}</span>
   </>
   return <section className={cardClass}>
     <div className={shared.cardHead + ' ' + shared.accountsHead}>
@@ -139,12 +150,13 @@ export function AccountsCard({ state, actions, writable, t, locale, fallbackPlan
       </button> : <div className={css.cardTriggerStatic}>
         {headerContent}
       </div>}
-      <span className={shared.trailing}>
+      <span className={shared.trailing + ' ' + css.poolActions}>
         {updatedAt > 0 ? <span className={css.cardStamp} title={formatDateTime(updatedAt, locale)}>
           {t('usageLastUpdated')} {stampText(updatedAt, locale)}
         </span> : null}
         <Button variant="outline" size="sm" disabled={state.refreshing}
           onClick={actions.loadAccounts}>{t(state.refreshing ? 'usageRefreshing' : 'accountsRefresh')}</Button>
+        {state.unified && open && !editor ? add : null}
       </span>
     </div>
     {open ? <div id="opencode-go-accounts" className={shared.cardBody}>
@@ -152,7 +164,12 @@ export function AccountsCard({ state, actions, writable, t, locale, fallbackPlan
       {state.failure ? <p className={shared.failedNote} role="alert">{t(state.failure === 'remove' ? 'accountsRemoveKeyFailed'
         : state.failure === 'read' ? 'accountsReadFailed' : 'accountsWriteFailed')}</p> : null}
       {!total ? <p className={shared.hint}>{t('accountsEmpty')}</p> : null}
+      {!state.unified ? <div className={css.migration}>
+        <span>{t('poolMigrationHint')}</span>
+        <Button variant="primary" size="sm" disabled={disabled} onClick={() => { void actions.enablePool() }}>{t('poolMigrate')}</Button>
+      </div> : total > 0 && (total > 1 || !pool.enabled) ? <p className={shared.hint}>{pool.status}</p> : null}
       <div className={css.accountsScope}>
+        {state.unified && editor?.kind === 'add' ? editorForm : null}
         <div className={css.accounts}
           onDragEnter={event => {
             if (reorderable && dragging !== null) event.preventDefault()
@@ -186,10 +203,10 @@ export function AccountsCard({ state, actions, writable, t, locale, fallbackPlan
             const rowPlan = accountPlanOf(account, isActive || total === 1 ? fallbackPlan : DEFAULT_GO_PLAN)
             const duplicateOf = state.subagentPool?.accounts.find(row => row.ref === account.apiKeyEnv)?.duplicateOf
             const original = state.entries.find(row => row.apiKeyEnv === duplicateOf)
-            const duplicateMessage = duplicateOf === undefined ? undefined
+            const duplicateMessage = state.unified || duplicateOf === undefined ? undefined
               : t('subagentPoolDuplicate', { name: original?.name || t('accountDefault') })
             return <div key={account.id} className={css.accountRow} data-account-row={account.apiKeyEnv}
-              data-active={isActive ? 'true' : undefined}
+              data-active={!state.unified && isActive ? 'true' : undefined}
               data-open={expanded ? 'true' : undefined}
               data-dragging={dragging === account.apiKeyEnv ? 'true' : undefined}
               data-drop={markAt(index)}
@@ -208,7 +225,9 @@ export function AccountsCard({ state, actions, writable, t, locale, fallbackPlan
                 setDragging(account.apiKeyEnv)
               }}>
               <div className={css.accountRowInner}>
-                <div className={css.accountMain} data-account-main=""
+                {state.unified ? <PoolAccountHeader state={state} index={index} rowPlan={rowPlan} panelId={panelId}
+                  actions={actions} t={t} disabled={disabled} expanded={expanded} toggle={() => toggleDetails(account.apiKeyEnv)} />
+                : <div className={css.accountMain} data-account-main=""
                   onClick={event => {
                     const target = event.target as HTMLElement | null
                     if (target?.closest('button, input, a, select, textarea, [data-account-handle]')) return
@@ -248,7 +267,7 @@ export function AccountsCard({ state, actions, writable, t, locale, fallbackPlan
                     onClick={() => { toggleDetails(account.apiKeyEnv) }}>
                     <ChevronDown className={expanded ? css.chevronOpen : css.chevron} />
                   </button>
-                </div>
+                </div>}
                 {account.failed ? <div className={css.accountProblems} role="alert">
                   <p className={shared.failedNote}>{account.problem ?? t(account.stale ? 'usageStaleHint' : 'usageRefreshFailed')}</p>
                   <button type="button" className={css.accountRetry} disabled={state.refreshing}
@@ -261,7 +280,7 @@ export function AccountsCard({ state, actions, writable, t, locale, fallbackPlan
                 {expanded ? <AccountDetails account={account} label={label} index={index} isActive={isActive}
                   panelId={panelId} rowPlan={rowPlan} start={start} actions={actions} state={state} t={t} disabled={disabled} locale={locale} /> : null}
                 {editor?.ref === account.apiKeyEnv && editor.id === account.id ? editorForm : null}
-                {!expanded && rolling ? <span className={css.accountBar} role="progressbar" data-level={quotaLevel(rolling)}
+                {!state.unified && !expanded && rolling ? <span className={css.accountBar} role="progressbar" data-level={quotaLevel(rolling)}
                   aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.min(100, rolling.percent)}
                   aria-label={`${label} ${t('usage_rolling')}`}>
                   <span className={css.accountBarFill} style={{ width: `${Math.min(100, rolling.percent)}%` }} />
@@ -270,14 +289,13 @@ export function AccountsCard({ state, actions, writable, t, locale, fallbackPlan
             </div>
           })}
         </div>
-        {editor ? (editor.kind === 'add' ? editorForm : null) : (
+        {state.unified ? null : editor ? (editor.kind === 'add' ? editorForm : null) : (
           <div className={css.accountListFoot} data-account-foot-actions="">
-            <Button ref={addButton} className={css.addAccount} variant="outline" size="sm" disabled={disabled || total >= MAX_ACCOUNTS}
-              onClick={event => { start({ kind: 'add' }, event.currentTarget) }}>{t('accountAdd')}</Button>
+            {add}
             {reorderable ? <span className={css.accountReorderHint}>{t('accountReorderHint')}</span> : null}
           </div>
         )}
-        <AccountPolicies state={state} actions={actions} writable={writable} t={t} />
+        {!state.unified ? <AccountPolicies state={state} actions={actions} writable={writable} t={t} /> : null}
       </div>
     </div> : null}
   </section>

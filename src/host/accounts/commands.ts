@@ -1,7 +1,7 @@
 import { credentialRef, normalizeApiKey, type CredentialProvider } from '@deepseek-ai/dsh-credentials'
 import {
   ACCOUNT_REF_PREFIX, DEFAULT_GO_PLAN, MAX_ACCOUNTS, PROFILE_ENTRY_ID,
-  accountRefOf, accountsOf, moveAccountFirst, parseAccountCommand,
+  accountRefOf, accountsOf, moveAccountFirst, usesAccountPool, parseAccountCommand,
   type AccountCommand, type AccountSettings, type GoAccount, type GoPlan, type SettingsWriteResult,
 } from '../../shared/contracts.ts'
 import type { GoAccountHealth } from './health.ts'
@@ -111,6 +111,18 @@ export class GoAccountCommands {
       this.settingsChanged()
       return 'applied'
     }
+    if (command.kind === 'enable-pool' || command.kind === 'set-account-enabled') {
+      const entries = accountsOf(value)
+      if (command.kind === 'enable-pool' ? usesAccountPool(value)
+        : !usesAccountPool(value) || !entries.some(row => row.apiKeyEnv === command.ref)) return 'rejected'
+      const accounts = entries.map(({ participateInSubagentPool: _legacy, ...entry }) => ({
+        ...entry, enabled: command.kind === 'set-account-enabled' && command.ref === entry.apiKeyEnv
+          ? command.value : entry.enabled !== false,
+      }))
+      return command.kind === 'enable-pool'
+        ? write({ accounts, autoSwitch: false, autoAssignSubagents: false, excludeDefaultFromSubagentPool: false })
+        : write({ accounts })
+    }
     if (command.kind === 'auto-switch') return write({ autoSwitch: command.value })
     if (command.kind === 'set-auto-assign-subagents' || command.kind === 'select-eligible-subagent-pool'
       || command.kind === 'clear-subagent-pool' || command.kind === 'set-subagent-pool') {
@@ -164,6 +176,7 @@ export class GoAccountCommands {
         const added: GoAccount = {
           id: command.id,
           name: command.name.trim(),
+          ...(usesAccountPool(value) ? { enabled: true } : {}),
           apiKeyEnv: ref,
           ...(command.plan ? { plan: command.plan } : {}),
           ...(command.participate ? { participateInSubagentPool: true } : {}),

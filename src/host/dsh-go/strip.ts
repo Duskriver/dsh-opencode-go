@@ -14,6 +14,7 @@ export function stripPayload(
   if (!cfg.showComposerQuota) return { text: null }
   const accounts = accountsOf(cfg)
   if (accounts.length === 0) return { text: t.stripNoKey, tone: 'warn' }
+  if (accounts.every(row => row.enabled === false)) return { text: t.poolDisabled, tone: 'warn' }
   const account = accounts.find(entry => entry.apiKeyEnv === ref)?.name?.trim() || t.defaultAccount
   if (cached?.usage) {
     const tone = cached.failure ? 'warn' : quotaTone(cached.usage)

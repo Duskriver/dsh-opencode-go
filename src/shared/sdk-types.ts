@@ -19,7 +19,12 @@ export interface Model<TApi extends Api = Api> {
   cost: ModelCost
   reasoning: boolean
   thinkingLevelMap?: ThinkingLevelMap
-  compat?: Record<string, unknown>
+  compat?: {
+    thinkingFormat?: 'openai' | 'deepseek' | 'zai' | 'qwen' | 'qwen-chat-template'
+    thinkingTokenBudgetField?: 'thinking_budget' | 'thinking_budget_tokens' | 'thinking_token_budget'
+    forceAdaptiveThinking?: boolean
+    supportsTemperature?: boolean
+  }
   reasoningControl?: 'toggle' | 'effort' | 'budget'
   reasoningBudget?: { min: number; max: number }
   reasoningBudgetPresets?: readonly number[]

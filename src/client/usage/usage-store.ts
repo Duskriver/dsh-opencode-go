@@ -1,5 +1,5 @@
 import { notifySubscribers } from '@deepseek-ai/dsh-client-store'
-import { accountRefOf, parseAccountSwitch, type GoAccountSwitch, type GoUsage, type OpencodeGoSettings } from '../../shared/contracts.ts'
+import { previewRefOf, parseAccountSwitch, type GoAccountSwitch, type GoUsage, type OpencodeGoSettings } from '../../shared/contracts.ts'
 import { endpointKeyOf } from '../models/model-catalog-store.ts'
 
 export interface UsageFailure {
@@ -63,7 +63,7 @@ interface Pending {
 function identity(settings: OpencodeGoSettings = {}) {
   return {
     endpoint: endpointKeyOf(settings),
-    active: accountRefOf(settings),
+    active: previewRefOf(settings),
     ids: new Map(settings.accounts?.map(account => [account.apiKeyEnv, account.id])),
   }
 }

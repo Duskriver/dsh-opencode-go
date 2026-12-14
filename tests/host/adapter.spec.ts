@@ -858,11 +858,9 @@ describe("requests and deadlines", () => {
       })] })))
     }
 
-    it('reports the same resized target conversion serializes under live budgets', async () => {
+    it('uses the DSH adapter target for large attachments without applying a second size limit', async () => {
       const gateway = await mockGateway({ status: 200, body: listingBody(fullLiveListing()) })
       gateway.pushCompletions({ events: textEvents })
-      let requestImagePixelBudget = 2048 * 2048
-      let requestImageMaxBytes = 300_000
       const targets: ImageRequestTarget[] = []
       const store = {
         readImageRequest: vi.fn(async (ref: ImageAttachmentRef, target: ImageRequestTarget) => {
@@ -882,7 +880,7 @@ describe("requests and deadlines", () => {
         }),
       }
       const adapter = new OpencodeGoAdapter({
-        config: () => configOf(gateway.url, { requestImagePixelBudget, requestImageMaxBytes }),
+        config: () => configOf(gateway.url),
         resolveApiKey: async () => 'test-key',
         imageAccess: { resolveAttachments: () => store as never, resolveImageAccess: () => undefined },
       })
@@ -890,25 +888,14 @@ describe("requests and deadlines", () => {
       await adapter.resolveModel(PROVIDER_ID, 'deepseek-v4.1-flash')
       const reported = adapter.imageRequestTarget(PROVIDER_ID, 'deepseek-v4.1-flash', image)
       expect(reported).toEqual({
-        width: 2048,
-        height: 2048,
-        maxImageBytes: requestImageMaxBytes,
-        imageTargetBytes: requestImageMaxBytes,
+        width: image.width,
+        height: image.height,
+        maxImageBytes: image.bytes,
+        imageTargetBytes: image.bytes,
       })
 
       expect(finishOf(await imageRequest(adapter)).reason).toMatchObject({ kind: 'stop' })
-      expect(targets).toHaveLength(1)
-      expect(targets[0]).toEqual(reported)
-
-      requestImagePixelBudget = 1024 * 1024
-      requestImageMaxBytes = 100_000
-      expect(adapter.imageRequestTarget(PROVIDER_ID, 'deepseek-v4.1-flash', image))
-        .toEqual({
-          width: 1024,
-          height: 1024,
-          maxImageBytes: 100_000,
-          imageTargetBytes: 100_000,
-        })
+      expect(targets).toEqual([reported])
     })
   })
 })

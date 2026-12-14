@@ -633,6 +633,26 @@ describe("account cards, quota rows and ordering", () => {
     return render(<LiveAccounts />)
   }
 
+  it('migrates explicitly, replaces priority controls with switches and pauses the entire pool', async () => {
+    const fixture = setup()
+    mountAccounts(fixture)
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: en.poolMigrate })) })
+    expect(fixture.execute).toHaveBeenCalledWith({ kind: 'enable-pool' })
+    expect(document.querySelector('[data-account-handle]')).toBeNull()
+    expect(document.querySelector('[data-account-policy]')).toBeNull()
+    expect(screen.getAllByRole('progressbar')).toHaveLength(6)
+    expect(screen.getByText(t('poolAvailability', { ready: 2, total: 2 }))).toBeTruthy()
+    for (const { name, apiKeyEnv } of accounts) {
+      const toggle = screen.getByRole('switch', { name: t('poolEnable', { name }) })
+      await act(async () => { fireEvent.click(toggle) })
+      expect(fixture.execute).toHaveBeenLastCalledWith({ kind: 'set-account-enabled', ref: apiKeyEnv, value: false })
+      expect(toggle.getAttribute('aria-checked')).toBe('false')
+    }
+    expect(screen.getByText(en.poolPaused)).toBeTruthy()
+    expect(fixture.secrets.size).toBe(2)
+    expect(screen.queryByRole('progressbar')).toBeNull()
+  })
+
   it('enables subagent assignment in one step by auto-selecting eligible accounts, manages participation in the embedded pool only, and preserves default choice when excluded', async () => {
     const fixture = setup()
     mountAccounts(fixture)

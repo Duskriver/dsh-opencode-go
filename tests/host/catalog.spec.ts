@@ -139,24 +139,21 @@ describe('gateway directory parsing', () => {
     expect(result).not.toHaveProperty('headers')
     expect(result.baseUrl).toBe(url)
   })
-  it('derives compatibility from endpoint capabilities and canonical family identity', () => {
-    const result = model('future', modelEntry({ canonical_id: 'deepseek/future', capabilities: {
-      reasoning: { supported: true, effort: ['low'] }, system_updates: true,
-      tools: { strict: false, updates: false },
-    }, api: protocolEntry('chat-completions', { compatibility: { reasoning_field: 'reasoning_content' }, capabilities: { tools: { strict: true, updates: true } } }) }))
-    expect(result.compat).toMatchObject({ supportsStore: false, supportsDeveloperRole: false, maxTokensField: 'max_tokens',
-      thinkingFormat: 'deepseek', requiresReasoningContentOnAssistantMessages: true, supportsStrictMode: true,
-      supportsMidConvoSystemMessages: true, supportsMidConvoToolAdditions: true })
-    const responses = model('future', modelEntry({ capabilities: { system_updates: true }, api: protocolEntry('responses', { capabilities: { tools: { updates: true } } }) }))
-    expect(responses.compat).toMatchObject({ sessionAffinityFormat: 'openai-nosession', supportsAdditionalTools: true, supportsMidConvoSystemMessages: true })
+  it('uses the canonical family and the endpoint override for a chat thinking budget', () => {
+    const result = model('future', modelEntry({
+      canonical_id: 'deepseek/future',
+      capabilities: { reasoning: { supported: true, budget: { min: 1024 } } },
+      compatibility: { thinking_budget_field: 'thinking_budget' },
+      api: protocolEntry('chat-completions', { compatibility: { thinking_budget_field: 'thinking_budget_tokens' } }),
+    }))
+    expect(result.compat).toEqual({ thinkingFormat: 'deepseek', thinkingTokenBudgetField: 'thinking_budget_tokens' })
+    expect(result.reasoningControl).toBe('budget')
   })
-  it.each(['chat-completions', 'responses', 'messages'])('preserves inherited strict tools with partial %s capabilities', protocol => {
-    const result = model('future', modelEntry({ capabilities: { tools: { strict: true, updates: false } },
+  it.each(['chat-completions', 'responses', 'messages'])('ignores unrelated tool and system flags for %s', protocol => {
+    const result = model('future', modelEntry({ capabilities: { tools: { strict: true }, system_updates: true },
       api: protocolEntry(protocol, { capabilities: { tools: { updates: true } } }) }))
-    expect(result.compat).toMatchObject(protocol === 'messages'
-      ? { supportsStrictTools: true, supportsMidConvoToolChanges: true }
-      : protocol === 'responses' ? { supportsStrictMode: true, supportsAdditionalTools: true }
-        : { supportsStrictMode: true, supportsMidConvoToolAdditions: true })
+    const plain = model('future', modelEntry({ capabilities: {}, api: protocolEntry(protocol, { capabilities: {} }) }))
+    expect(result).toEqual(plain)
   })
   it.each(['mimo-v2.6-flash', 'arbitrary-new-name'])('never invents reasoning levels for %s', id => {
     const result = model(id, modelEntry({ family: 'mimo', capabilities: { reasoning: { supported: true } } }))
@@ -316,6 +313,22 @@ describe('cache freshness and degradation', () => {
     gateway.setModelListing(200, listingBody(['valid']))
     expect((await discoverSettingsModels(instance)).warning).toBeUndefined()
   })
+  it('honors cancellation before initialization and on a cached model lookup', async () => {
+    const fetcher = vi.fn(async () => Response.json(listingBody(['ready'])))
+    const instance = catalog(url, { fetcher })
+    const controller = new AbortController()
+    const stopped = instance.snapshot(true, controller.signal)
+    controller.abort(new Error('cancelled before initialization'))
+    const aborted = { code: 'ABORTED', cause: controller.signal.reason }
+    await expect(stopped).rejects.toMatchObject(aborted)
+    expect(fetcher).not.toHaveBeenCalled()
+    const snapshot = await instance.snapshot(true)
+    expect(snapshot.models.has('ready')).toBe(true)
+    await expect(instance.forModel('ready', controller.signal)).rejects.toMatchObject(aborted)
+    expect(await instance.forModel('ready')).toBe(snapshot)
+    expect(fetcher).toHaveBeenCalledOnce()
+  })
+
   it('cancels one waiter without aborting the shared transport or other waiter', async () => {
     const release = Promise.withResolvers<Response>(), started = Promise.withResolvers<void>()
     let signal: AbortSignal | null | undefined
@@ -325,7 +338,7 @@ describe('cache freshness and degradation', () => {
     const other = instance.snapshot(true)
     await started.promise
     controller.abort()
-    expect(await cancelled).toMatchObject({ code: 'ABORTED' })
+    expect(await cancelled).toMatchObject({ code: 'ABORTED', cause: controller.signal.reason })
     expect(signal?.aborted).toBe(false)
     release.resolve(Response.json(listingBody(['ready'])))
     expect((await other).models.has('ready')).toBe(true)
@@ -340,14 +353,14 @@ describe('cache freshness and degradation', () => {
     const other = discoverCatalogModels(instance)
     await started.promise
     controller.abort(new Error('caller stopped discovery'))
-    expect(await cancelled).toMatchObject({ code: 'ABORTED' })
+    expect(await cancelled).toMatchObject({ code: 'ABORTED', cause: controller.signal.reason })
     expect(signal?.aborted).toBe(false)
     release.resolve(Response.json(listingBody(['ready'])))
     expect((await other).map(model => model.id)).toEqual(['ready'])
     const preAborted = new AbortController()
     preAborted.abort(new Error('already stopped'))
     expect(await discoverCatalogModels(instance, preAborted.signal).catch(error => error))
-      .toMatchObject({ code: 'ABORTED' })
+      .toMatchObject({ code: 'ABORTED', cause: preAborted.signal.reason })
   })
 })
 

@@ -1,5 +1,5 @@
 import { isTokenDelta, LlmError, type StreamChunk, type TokenUsage } from '@deepseek-ai/dsh-llm'
-import { accountRefOf, accountsOf, assertProxyURL, type GoAccountSwitch, type OpencodeGoConfig } from '../../shared/contracts.ts'
+import { usesAccountPool, accountRefOf, accountsOf, assertProxyURL, type GoAccountSwitch, type OpencodeGoConfig } from '../../shared/contracts.ts'
 import { accountGateway, type GoCooldown } from '../accounts/health.ts'
 import type { GoAccountSettlement, GoSessionRoute } from '../accounts/index.ts'
 
@@ -10,10 +10,11 @@ export type AccountTrace = Pick<GoAccountSwitch, 'fromRef' | 'reason'>
 export function accountCandidates(
   config: OpencodeGoConfig, session: GoSessionRoute | undefined, eligible: readonly string[],
 ) {
-  const pooled = session?.source === 'subagent-pool'
-  const preferred = pooled ? session.ref : session?.ref ?? accountRefOf(config)
+  const unified = usesAccountPool(config)
+  const pooled = unified || session?.source === 'subagent-pool'
+  const preferred = unified ? session?.ref ?? eligible[0] : pooled ? session?.ref : session?.ref ?? accountRefOf(config)
   const roster = new Map(accountsOf(config).map(account => [account.apiKeyEnv, account.id]))
-  const fallback = config.autoSwitch === true && preferred !== undefined
+  const fallback = (unified || config.autoSwitch === true) && preferred !== undefined
   const backups = pooled ? eligible : [...roster.keys()]
   const ordered = preferred === undefined ? [] : [preferred, ...(fallback ? backups.filter(ref => ref !== preferred) : [])]
   return { pooled, preferred, roster, fallback, ordered }

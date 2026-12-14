@@ -1,8 +1,9 @@
 import { RemoteError } from '@deepseek-ai/dsh-typert-protocol'
 import {
-  accountsOf, accountRefOf, type AccountCommand, type GoAccountSwitch, type GoSessionAccount,
+  accountsOf, enabledAccounts, previewRefOf, usesAccountPool, accountRefOf, type AccountCommand, type GoAccountSwitch, type GoSessionAccount,
   type OpencodeGoConfig, type SettingsWriteResult,
 } from '../../shared/contracts.ts'
+import type { SessionAffinity } from './affinity.ts'
 import { GoAccountCommands, type AccountCredentials, type AccountSettingsWriter } from './commands.ts'
 import { accountGateway, GoAccountHealth, type GoCooldown } from './health.ts'
 
@@ -17,7 +18,7 @@ export interface GoAccountSettlement {
   notice?: GoAccountSwitch
 }
 
-type AccountSource = 'default' | 'manual' | 'subagent-pool'
+type AccountSource = 'pool' | 'default' | 'manual' | 'subagent-pool'
 
 export interface GoSessionRoute {
   ref?: string
@@ -56,6 +57,7 @@ export class GoAccountManager {
     private readonly logger: { warn(message: string): void },
     readonly health = new GoAccountHealth(),
     private readonly onSessionSwitch?: (sessionId: string) => void,
+    private readonly affinity?: SessionAffinity,
   ) {
     this.commands = new GoAccountCommands(logger, health, () => this.settingsChanged())
   }
@@ -77,10 +79,16 @@ export class GoAccountManager {
       this.signature = signature
       this.generation++
       this.notice = undefined
-      const refs = new Map(accountsOf(config).map(account => [account.apiKeyEnv, account.id]))
+      const refs = new Map(enabledAccounts(config).map(account => [account.apiKeyEnv, account.id]))
       for (const [id, selection] of this.sessions) {
         if (selection.ref !== undefined && (!refs.has(selection.ref)
           || selection.accountId !== undefined && refs.get(selection.ref) !== selection.accountId)) {
+          if (usesAccountPool(config)) {
+            this.health.load.removeSession(id)
+            this.affinity?.forget(id)
+            this.sessions.delete(id)
+            continue
+          }
           if (selection.source !== 'subagent-pool') { this.sessions.delete(id); continue }
           if (!selection.primaryRemoved) {
             selection.primaryRemoved = true
@@ -100,8 +108,33 @@ export class GoAccountManager {
     const config = this.config()
     const pool = this.health.pool(config)
     const gateway = accountGateway(config)
+    if (usesAccountPool(config)) {
+      const refs = pool.accounts.map(row => row.ref)
+      const loads = this.health.load.snapshot(refs).map((load, index) => {
+        const cooldown = this.health.poolCooldown(refs[index]!, gateway)
+        return { ...load, cooldown }
+      })
+      const coolingRefs = refs.filter((ref, i) => loads[i]!.cooldown && pool.eligibleRefs.includes(ref))
+      return { ...pool, loads, coolingRefs }
+    }
     const coolingRefs = pool.eligibleRefs.filter(ref => this.health.cooldown(ref, gateway) !== undefined)
     return coolingRefs.length ? { ...pool, coolingRefs } : pool
+  }
+
+  bindPoolSession(sessionId: string, config = this.config()): GoSessionRoute {
+    this.capture()
+    const bound = this.sessions.get(sessionId)
+    if (bound?.ref && !bound.primaryRemoved) return { ref: bound.ref, revision: bound.revision, source: bound.source }
+    const gateway = accountGateway(config)
+    const candidates = this.health.candidates(config, gateway)
+    const saved = this.affinity?.restore(sessionId, gateway, config.accounts)
+    const ref = saved && candidates.includes(saved) ? saved : candidates[0]
+    if (!ref) return { revision: 0, source: 'pool' }
+    const route = { ref, revision: ++this.sessionRevision, source: 'pool' as const }
+    const accountId = config.accounts.find(a => a.apiKeyEnv === ref)!.id
+    this.sessions.set(sessionId, { ...route, accountId, seq: -1 })
+    this.publishSession(sessionId, config)
+    return route
   }
 
   bindSubagentSession(sessionId: string, config = this.config()): GoSessionRoute {
@@ -175,8 +208,9 @@ export class GoAccountManager {
 
   private sessionState(sessionId: string, config: OpencodeGoConfig): GoSessionAccount & { revision: number } {
     const selected = this.sessions.get(sessionId)
+    const saved = !selected && usesAccountPool(config) && this.affinity?.restore(sessionId, accountGateway(config), config.accounts)
     const ref = selected?.ref !== undefined && (selected.source === 'subagent-pool' || accountsOf(config).some(account => account.apiKeyEnv === selected.ref))
-      ? selected.ref : accountRefOf(config)
+      ? selected.ref : saved && this.health.canRoute(config, saved) ? saved : previewRefOf(config)
     return {
       ref,
       revision: selected?.revision ?? 0,
@@ -203,17 +237,20 @@ export class GoAccountManager {
   selectSession(sessionId: string, ref: string): GoSessionAccount {
     const config = this.config()
     const account = accountsOf(config).find(account => account.apiKeyEnv === ref)
-    if (!account) {
+    if (!account || usesAccountPool(config) && !this.health.canRoute(config, ref)) {
       throw new RemoteError('gateway/bad-request', 'Unknown OpenCode Go account', {})
     }
     this.capture()
     this.onSessionSwitch?.(sessionId)
+    if (usesAccountPool(config)) this.affinity?.save(sessionId, accountGateway(config), account)
     this.sessions.set(sessionId, { ref, accountId: account.id, source: 'manual', revision: ++this.sessionRevision, seq: -1 })
     this.publishSession(sessionId, config)
     return { ref }
   }
 
   removeSession(sessionId: string): void {
+    this.health.load.removeSession(sessionId)
+    this.affinity?.forget(sessionId)
     if (this.sessions.delete(sessionId)) this.publishSession(sessionId, this.config())
   }
 
@@ -231,9 +268,9 @@ export class GoAccountManager {
     }
     const session = this.sessions.get(event.sessionId)
     if (!session || event.sessionRevision !== session.revision || event.seq < session.seq) return
-    if (event.notice && session.source === 'subagent-pool' && !this.health.pool(config).eligibleRefs.includes(event.ref)) return
+    if (!usesAccountPool(config) && event.notice && session.source === 'subagent-pool' && !this.health.pool(config).eligibleRefs.includes(event.ref)) return
     const { revision } = session
-    const promote = event.notice && event.notice.reason !== 'rate-limit' && event.config.autoSwitch
+    const promote = event.notice && event.notice.reason !== 'rate-limit' && (usesAccountPool(config) || event.config.autoSwitch)
     const ref = promote ? event.ref : session.ref ?? accountRefOf(event.config)
     const accountId = promote || session.ref === undefined ? accountsOf(config).find(account => account.apiKeyEnv === ref)?.id : session.accountId
     this.sessions.set(event.sessionId, {
@@ -245,6 +282,10 @@ export class GoAccountManager {
       seq: event.seq,
       ...(event.notice ? { notice: event.notice } : {}),
     })
+    if (usesAccountPool(config)) {
+      const account = config.accounts.find(a => a.apiKeyEnv === ref)
+      if (account) this.affinity?.save(event.sessionId, accountGateway(config), account)
+    }
     if (session.ref !== ref || session.notice !== event.notice) this.publishSession(event.sessionId, config)
   }
 }

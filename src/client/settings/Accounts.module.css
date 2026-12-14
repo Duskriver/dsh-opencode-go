@@ -314,3 +314,23 @@
   .chevron,
   .chevronOpen { transition: none; }
 }
+
+.migration { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 12px; border-radius: var(--go-radius-control); background: var(--go-accent-soft); font-size: var(--go-fs-xs); line-height: 1.6; }
+.migration > span { flex: 1 1 260px; }
+.poolHead { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; gap: 4px 12px; padding: 12px 14px; cursor: pointer; }
+.poolHead .accountPlanBadge { flex: none; background: var(--go-surface-2); border-radius: var(--go-radius-small); padding: 2px 6px; }
+.poolState { padding-left: 13px; grid-column: 1 / -1; color: var(--go-muted); font-size: var(--go-fs-xs); line-height: 1.5; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.poolMeters { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; padding: 0 14px 15px; color: var(--go-muted); font-size: var(--go-fs-xs); }
+.poolMeters strong { color: var(--go-text); font-variant-numeric: tabular-nums; }
+.poolMeters .accountBar { height: 5px; border-radius: 5px; margin-top: 6px; }
+.poolMeters .accountBar[data-level='ok'] .accountBarFill { background: var(--go-accent); }
+@container (max-width: 390px) {
+  .poolMeters { grid-template-columns: 1fr; gap: 8px; }
+}
+.poolActions { flex-wrap: wrap; max-width: 100%; justify-content: flex-end; }
+.poolDot { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--go-muted-soft); }
+.poolDot[data-tone='ready'] { background: var(--go-success); }
+.poolDot[data-tone='warning'] { background: var(--go-warning); }
+.poolDot[data-tone='error'] { background: var(--go-danger); }
+.poolState [data-tone='warning'] { color: var(--go-warning); }
+.poolState [data-tone='error'] { color: var(--go-danger); }

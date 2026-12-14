@@ -1,7 +1,7 @@
 import type { Context } from '@deepseek-ai/cordis'
 import { TypertRemoteService, RemoteError } from '@deepseek-ai/dsh-typert-protocol'
 import type { GenerateOptions } from '@deepseek-ai/dsh-llm'
-import type { AccountCommand, GoSessionAccount, OpencodeGoConfig } from '../../shared/contracts.ts'
+import { usesAccountPool, type AccountCommand, type GoSessionAccount, type OpencodeGoConfig } from '../../shared/contracts.ts'
 import type { GoAccountHealth } from './health.ts'
 import type { routeSubagentSteps } from './subagent-routing.ts'
 import { GoAccountManager, sessionStream, type GoAccountSettlement, type GoSessionRoute } from './sessions.ts'
@@ -24,9 +24,14 @@ export function createGoAccountRouter(
   return {
     health: manager.health,
     capture: () => manager.capture(),
-    session: (id, config, options) => steps?.isSubagentModelStep(options)
-      ? manager.bindSubagentSession(id, config)
-      : manager.captureSession(id, config),
+    session: (id, config, options) => {
+      if (usesAccountPool(config)) {
+        if (!options.purpose) return manager.bindPoolSession(id, config)
+        // Auxiliary requests may reuse an existing binding, but never create one.
+        return manager.isSessionBound(id) ? manager.sessionAccount(id, config) : { revision: 0 }
+      }
+      return steps?.isSubagentModelStep(options) ? manager.bindSubagentSession(id, config) : manager.captureSession(id, config)
+    },
     isSessionCurrent: (id, revision) => manager.isSessionCurrent(id, revision),
     canSettleSession: (id, options) => !steps?.isFresh(id) || steps.isSubagentModelStep(options)
       || steps.isModelStep(options) && manager.isSessionBound(id),

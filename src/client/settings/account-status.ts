@@ -3,7 +3,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import type { RemoteResult } from '@deepseek-ai/dsh-typert-protocol'
 import type { ConfigForm } from '@deepseek-ai/dsh-client-ui-settings/client'
 import {
-  accountRefOf, accountsOf, type AccountCommand, type GoAccount, type GoUsage, type OpencodeGoSettings, type SubagentPoolStatus,
+  accountRefOf, accountsOf, usesAccountPool, previewRefOf, type AccountCommand, type GoAccount, type GoUsage, type OpencodeGoSettings, type SubagentPoolStatus,
 } from '../../shared/contracts.ts'
 import type { SharedUsageStore } from '../usage/usage-store.ts'
 import { createAccountActions, type ExecuteAccountCommand } from './account-actions.ts'
@@ -27,6 +27,7 @@ export interface GoAccountView extends GoAccount {
 }
 
 export interface GoAccountsState {
+  unified: boolean
   entries: readonly GoAccountView[]
   activeRef: string
   autoSwitch: boolean
@@ -63,8 +64,9 @@ export function subagentPoolCooling(state: GoAccountsState): boolean {
 // first account for a duplicate key may change after reordering or selection.
 function poolSelection(pool: SubagentPoolStatus, accounts: readonly GoAccount[], excluded?: string) {
   if (!shallowEqual(pool.accounts.map(row => row.ref), accounts.map(account => account.apiKeyEnv))) return undefined
+  const unified = usesAccountPool({ accounts })
   return pool.accounts.flatMap((row, index) => row.state === 'configured' && row.duplicateOf === undefined
-    && row.ref !== excluded && accounts[index]?.participateInSubagentPool ? [row.ref] : [])
+    && (unified ? accounts[index]?.enabled !== false : row.ref !== excluded && accounts[index]?.participateInSubagentPool) ? [row.ref] : [])
 }
 
 export class SectionAccounts {
@@ -91,7 +93,8 @@ export class SectionAccounts {
     this.sync()
   }
 
-  readonly actions = createAccountActions(command => this.run(command), () => { void this.refresh(this.accountsLoaded) })
+  readonly actions = createAccountActions(command => this.run(command), () => { void this.refresh(this.accountsLoaded) },
+    () => { if (!this.disposed) this.refreshSubagentPool() })
 
   get busy() { return this.accountBusy }
 
@@ -106,7 +109,7 @@ export class SectionAccounts {
     return {
       entries: accountsOf(config).map(account => {
         const meta = this.accountRows.get(account.apiKeyEnv)
-        if (!meta?.configured) return { ...account, ...meta }
+        if (!meta?.configured || account.enabled === false) return { ...account, ...meta }
         const { reading, failure, stale, refreshing } = this.services.usage.getSnapshot(account.apiKeyEnv)
         const failed = Boolean(failure || stale)
         return {
@@ -115,7 +118,7 @@ export class SectionAccounts {
           ...(failure?.message ? { problem: failure.message } : {}),
         }
       }),
-      activeRef: accountRefOf(config), autoSwitch: config.autoSwitch === true,
+      unified: usesAccountPool(config), activeRef: previewRefOf(config), autoSwitch: config.autoSwitch === true,
       autoAssignSubagents: config.autoAssignSubagents === true,
       excludeDefaultFromSubagentPool: config.excludeDefaultFromSubagentPool === true,
       ...(this.poolStatus ? { subagentPool: this.poolStatus } : {}),
@@ -126,11 +129,12 @@ export class SectionAccounts {
   sync(): void {
     const config = this.scope.getSnapshot().value ?? {}
     const accounts = accountsOf(config)
-    const poolIdentity = JSON.stringify([accounts.map(account => [account.id, account.apiKeyEnv, account.participateInSubagentPool === true]),
+    const poolIdentity = JSON.stringify([accounts.map(account => [account.id, account.apiKeyEnv, account.enabled, account.participateInSubagentPool === true]),
       config.excludeDefaultFromSubagentPool === true, config.autoAssignSubagents === true])
     const poolChanged = poolIdentity !== this.poolIdentity
     if (poolChanged) {
       this.poolIdentity = poolIdentity
+      if (usesAccountPool(config)) this.poolStatus = undefined
       if (this.poolStatus) {
         const excluded = config.excludeDefaultFromSubagentPool ? accountRefOf(config) : undefined
         const eligibleRefs = poolSelection(this.poolStatus, accounts, excluded)
@@ -149,8 +153,8 @@ export class SectionAccounts {
       }
     }
     const identity = JSON.stringify([
-      accounts.map(account => [account.id, account.apiKeyEnv])
-        .sort((left, right) => left[1]! < right[1]! ? -1 : left[1]! > right[1]! ? 1 : 0),
+      accounts.map(account => [account.id, account.apiKeyEnv, account.enabled !== false] as const)
+        .sort((left, right) => left[1] < right[1] ? -1 : left[1] > right[1] ? 1 : 0),
       config.baseURL,
       config.proxyURL,
     ])
@@ -196,9 +200,10 @@ export class SectionAccounts {
       }
       this.accountFailure = undefined
       const reads: Promise<GoUsage>[] = []
-      for (const { apiKeyEnv: ref } of accounts) {
+      for (const { apiKeyEnv: ref, enabled } of accounts) {
         const info = described.value[ref]
         this.accountRows.set(ref, { configured: !!info?.configured, writable: info?.writable ?? true })
+        if (enabled === false) continue
         if (info?.configured) reads.push(this.services.usage.readAccount(ref, force))
         else if (this.services.usage.getSnapshot(ref).reading) this.services.usage.invalidate(ref)
       }
@@ -240,7 +245,7 @@ export class SectionAccounts {
         const matching = expected && shallowEqual(pool.eligibleRefs, expected)
         this.poolStatus = matching ? pool : undefined
         this.publish()
-        if (delay !== undefined && (!matching || pool.accounts.some(row => row.state === 'unknown'))) {
+        if (delay !== undefined && (!matching || pool.accounts.some((row, i) => row.state === 'unknown' && accounts[i]?.enabled !== false))) {
           this.poolRetry = setTimeout(() => { void read(attempt + 1) }, delay)
         }
       } catch {

@@ -8,7 +8,7 @@ import type { GoModelsService } from '../llm/catalog.ts'
 import type { OpencodeGoConfig } from '../config.ts'
 import {
   accountPlanOf,
-  accountRefOf,
+  previewRefOf, usesAccountPool,
   accountsOf,
   DEFAULT_GO_PLAN,
   isGoPlan,
@@ -107,7 +107,7 @@ export function installDshGoConsole(ctx: Context, options: DshGoConsoleOptions):
       if (typeof scope.sessionId !== 'string' || scope.sessionId.length === 0) return undefined
       try { return options.accountManager.sessionAccount(scope.sessionId) } catch { return undefined }
     }
-    const activeRef = (scope: Scope): string => sessionFor(scope)?.ref ?? accountRefOf(config())
+    const activeRef = (scope: Scope): string => sessionFor(scope)?.ref ?? previewRefOf(config())
 
     const accountForId = (id: string) => accountsOf(config()).find(account => account.id === id)
     const poolStatus = (): PoolStatus => {
@@ -186,6 +186,7 @@ export function installDshGoConsole(ctx: Context, options: DshGoConsoleOptions):
       return task
     }
 
+    let loadTimer: ReturnType<typeof setInterval> | undefined
     let quotaTimer: ReturnType<typeof setInterval> | undefined
     const interestedRefs = (): Set<string> => {
       const refs = new Set<string>()
@@ -202,6 +203,18 @@ export function installDshGoConsole(ctx: Context, options: DshGoConsoleOptions):
       for (const ref of interestedRefs()) void readQuota(ref, force)
     }
     const syncQuotaTimer = (): void => {
+      const showLoads = listeners.size > 0 && usesAccountPool(config()) && config().accounts.length > 1
+      if (showLoads && !loadTimer) {
+        loadTimer = setInterval(() => {
+          for (const listener of listeners) {
+            try { listener.emit(build(listener.scope, listener.locale)) } catch {}
+          }
+        }, 3000)
+        loadTimer.unref()
+      } else if (!showLoads && loadTimer) {
+        clearInterval(loadTimer)
+        loadTimer = undefined
+      }
       const subscribed = [...listeners].some(listener => listener.consoleOpen) || config().showComposerQuota && stripListeners.size > 0
       if (!subscribed) {
         if (quotaTimer !== undefined) { clearInterval(quotaTimer); quotaTimer = undefined }
@@ -215,6 +228,7 @@ export function installDshGoConsole(ctx: Context, options: DshGoConsoleOptions):
       quotaTimer.unref()
     }
     ready.effect(() => () => {
+      if (loadTimer) clearInterval(loadTimer)
       listeners.clear()
       stripListeners.clear()
       states.clear()
@@ -229,7 +243,8 @@ export function installDshGoConsole(ctx: Context, options: DshGoConsoleOptions):
       const state = stateFor(scope)
       const cfg = config()
       const session = sessionFor(scope)
-      const ref = session?.ref ?? accountRefOf(cfg)
+      const ref = session?.ref ?? previewRefOf(cfg)
+      const unified = usesAccountPool(cfg)
       const accounts = accountsOf(cfg)
       const pool = poolStatus()
       const rows = accountRows(accounts, cfg, ref, pool, t)
@@ -250,7 +265,7 @@ export function installDshGoConsole(ctx: Context, options: DshGoConsoleOptions):
       const quotaNotice = [fallbackNotice, failure ? (error ?? t.unavailable) : state.notices.quota.text || updatedText(preview?.at ?? 0, locale, now())]
         .filter(Boolean).join(' · ')
       const quotaNoticeColor = failure ? 'amber' : state.notices.quota.text ? toneColor(state.notices.quota.tone) : fallbackNotice ? 'amber' : 'gray'
-      const accountsNotice = state.notices.accounts.text || (rows.length === 0 ? t.accountsEmptyHint : t.accountsHint)
+      const accountsNotice = state.notices.accounts.text || (rows.length === 0 ? t.accountsEmptyHint : unified ? '' : t.accountsHint)
       const accountsNoticeColor = state.notices.accounts.text ? toneColor(state.notices.accounts.tone) : 'gray'
       const poolNotice = state.notices.pool.text || t.poolEnabledHint
       const poolNoticeColor = state.notices.pool.text ? toneColor(state.notices.pool.tone) : 'gray'
@@ -260,8 +275,8 @@ export function installDshGoConsole(ctx: Context, options: DshGoConsoleOptions):
       }))
       const currentPlan = accountPlanOf(accounts.find(account => account.apiKeyEnv === ref), cfg.goPlan)
       const renameValue = state.form.rename || (focused ? focused.label : '')
-      const scopeLabel = session?.ref ? t.scopeSession : t.scopeDefault
-      const scopeHint = session?.ref ? t.scopeHintSession : t.scopeHintDefault
+      const scopeLabel = session?.ref ? t.scopeSession : unified ? t.unifiedPool : t.scopeDefault
+      const scopeHint = unified ? t.routeHint : session?.ref ? t.scopeHintSession : t.scopeHintDefault
       return {
         scopeLabel,
         scopeHint,
@@ -289,9 +304,11 @@ export function installDshGoConsole(ctx: Context, options: DshGoConsoleOptions):
         accountOptions,
         selectedAccount: activeRow?.id ?? '',
         focusedAccountId: focused?.id ?? '',
-        accountsSummary: rows.length === 0 ? t.noAccounts : t.accountsSummary(rows.length, activeRow?.label ?? t.defaultAccount),
+        accountsSummary: rows.length === 0 ? t.noAccounts : unified
+          ? t.poolSummary(pool.eligibleRefs.length - (pool.coolingRefs?.length ?? 0), rows.length) : t.accountsSummary(rows.length, activeRow?.label ?? t.defaultAccount),
         accountRows: rows,
         focusedAccount: focused,
+        focusedEnabled: focused?.participate === true,
         focusedPlan: focused ? accountPlanOf(accounts.find(account => account.id === focused.id), cfg.goPlan) : cfg.goPlan,
         currentPlan,
         autoSwitch: cfg.autoSwitch === true,
@@ -392,6 +409,7 @@ export function installDshGoConsole(ctx: Context, options: DshGoConsoleOptions):
         if (typeof scope.sessionId === 'string' && scope.sessionId.length > 0) {
           options.accountManager.selectSession(scope.sessionId, account.apiKeyEnv)
         } else {
+          if (usesAccountPool(config())) return failed()
           const status = await options.accountManager.execute({ kind: 'select', ref: account.apiKeyEnv })
           if (status !== 'applied') return failed()
         }
@@ -499,7 +517,8 @@ export function installDshGoConsole(ctx: Context, options: DshGoConsoleOptions):
           patch: {
             focusedAccountId: account.id,
             focusedPlan: accountPlanOf(account, cfg.goPlan),
-            accountsNotice: COPY[locale].accountsHint,
+            focusedEnabled: account.enabled !== false,
+            accountsNotice: usesAccountPool(cfg) ? COPY[locale].routeHint : COPY[locale].accountsHint,
             accountsNoticeColor: 'gray',
             accountsNoticeStyle: noticeStyle('gray'),
             form: { rename: state.form.rename, key: '' },
@@ -531,8 +550,9 @@ export function installDshGoConsole(ctx: Context, options: DshGoConsoleOptions):
           return { toast: t.scopeHintDefault }
         }
         const account = accountForId(state.accountId ?? '')
-        if (!account) return { toast: t.switchFailed }
-        options.accountManager.selectSession(scope.sessionId, account.apiKeyEnv)
+        if (!account || account.enabled === false) return { toast: t.switchFailed }
+        try { options.accountManager.selectSession(scope.sessionId, account.apiKeyEnv) }
+        catch { return { toast: t.switchFailed } }
         state.accountId = account.id
         state.previewId = undefined
         setNotice(scope, 'accounts', t.switched, 'good')
@@ -550,6 +570,21 @@ export function installDshGoConsole(ctx: Context, options: DshGoConsoleOptions):
         const ref = focused?.apiKeyEnv ?? activeRef(scope)
         const status = await options.accountManager.execute({ kind: 'set-plan', ref, plan })
         return publishNotice(scope, 'accounts', status === 'applied' ? t.planChanged : t.planFailed, status === 'applied' ? 'good' : 'bad')
+      },
+      'enable-pool': async (scope, event) => {
+        const t = COPY[language(event.locale)]
+        const status = await options.accountManager.execute({ kind: 'enable-pool' })
+        return publishNotice(scope, 'accounts', status === 'applied' ? t.migrateHint : t.poolChangeFailed, status === 'applied' ? 'good' : 'bad')
+      },
+      'set-account-enabled': async (scope, event) => {
+        const t = COPY[language(event.locale)]
+        const account = accountForId(stateFor(scope).accountId ?? '')
+        const value = eventBoolean(event)
+        if (!account || value === undefined) return patchNotice(scope, 'accounts', t.poolChangeFailed, 'bad')
+        const status = await options.accountManager.execute({ kind: 'set-account-enabled', ref: account.apiKeyEnv, value })
+        notify()
+        if (status !== 'applied') return { patch: { focusedEnabled: account.enabled !== false }, toast: t.poolChangeFailed }
+        return publishNotice(scope, 'accounts', t.routeHint, 'good')
       },
       'auto-switch': async (scope, event) => {
         const t = COPY[language(event.locale)]
@@ -781,7 +816,7 @@ export function installDshGoConsole(ctx: Context, options: DshGoConsoleOptions):
       }
     }
 
-    const { consoleView, accountsView } = consoleViews(() => accountsOf(config()).length)
+    const { consoleView, accountsView } = consoleViews(() => accountsOf(config()).length, () => usesAccountPool(config()))
     bridge.panel('go-console', {
       view: consoleView,
       data: data(true),

@@ -16,6 +16,7 @@ interface UsageOptions {
   resolveApiKey: (ref?: string) => Promise<string | undefined>
   activeRef?: () => string
   accountRefs?: () => readonly string[]
+  onUsage?: (ref: string, key: string, baseURL: string, usage: GoUsage) => void
   lastSwitch?: () => GoAccountSwitch | undefined
 }
 
@@ -87,7 +88,11 @@ export class GoUsageService extends TypertRemoteService {
     if (shared) return shared
     const pending = this.fetchUsage(baseURL, key, source, proxyURL, this.transport.forProxy(proxyURL))
     this.pending.set(source, pending)
-    try { return await pending } finally { this.pending.delete(source) }
+    try {
+      const usage = await pending
+      if (ref && this.identities.get(identityKey) === identity) this.options.onUsage?.(ref, key, baseURL, usage)
+      return usage
+    } finally { this.pending.delete(source) }
   }
 
   private async fetchUsage(baseURL: string, key: string, source: string, proxyURL: string, fetcher?: typeof globalThis.fetch): Promise<GoUsage> {

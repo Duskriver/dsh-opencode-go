@@ -6,6 +6,7 @@ import { quotaLevel, resetCountdown, useUsageRevision, useUsageSnapshot } from '
 import { useAnalyticsReady } from '../usage/analytics-data.ts'
 import { cacheHitRateOf, historyMoney, historyNumber, percentOf } from '../../shared/formatters.ts'
 import { dayText, formatDateTime } from '../format.ts'
+import { poolSummary } from '../settings/pool-summary.ts'
 import { subagentPoolBlocker, subagentPoolCooling, subagentPoolProblem } from '../settings/account-status.ts'
 import type { PageViewProps } from './types.ts'
 
@@ -26,7 +27,11 @@ export function OverviewPage({ state, actions, locale, go }: PageViewProps): Rea
   const t = actions.t
   const readAnalytics = actions.readers?.readAnalytics
   const usageStore = actions.readers?.usageStore
-  const accountRef = state.accounts.activeRef
+  const { unified, entries: accounts } = state.accounts
+  const [preview, setPreview] = useState<string>()
+  const accountRef = unified && preview && accounts.some(row => row.apiKeyEnv === preview) ? preview : state.accounts.activeRef
+  const canRead = !unified || accounts.some(entry => entry.apiKeyEnv === accountRef && entry.enabled !== false)
+  const pool = poolSummary(state.accounts, t)
   const analyticsReady = useAnalyticsReady(actions.readers?.analyticsReady) && readAnalytics !== undefined
   const revision = useUsageRevision(usageStore)
   const quota = useUsageSnapshot(usageStore, accountRef)
@@ -41,7 +46,7 @@ export function OverviewPage({ state, actions, locale, go }: PageViewProps): Rea
   readers.current = readAnalytics
   useEffect(() => {
     const read = readers.current
-    if (!analyticsReady || read === undefined || !accountRef) {
+    if (!analyticsReady || read === undefined || !accountRef || !canRead) {
       setHistory(null)
       setReportFailed(false)
       setReportLoading(false)
@@ -67,11 +72,15 @@ export function OverviewPage({ state, actions, locale, go }: PageViewProps): Rea
       }
     }).finally(() => { if (!stopped) setReportLoading(false) })
     return () => { stopped = true; controller.abort() }
-  }, [accountRef, analyticsReady, reportKey])
+  }, [accountRef, analyticsReady, reportKey, canRead])
   const loadAccounts = useRef(actions.loadAccounts)
   loadAccounts.current = actions.loadAccounts
   useEffect(() => { loadAccounts.current() }, [])
-  const accounts = state.accounts.entries
+  useEffect(() => {
+    if (!unified || accounts.length < 2) return
+    const timer = setInterval(() => { if (document.visibilityState !== 'hidden') actions.refreshPool() }, 3000)
+    return () => clearInterval(timer)
+  }, [unified, accounts.length, actions.refreshPool])
   const active = accounts.find(entry => entry.apiKeyEnv === accountRef)
   const currentName = active === undefined ? '' : (active.name || t('accountDefault'))
   const readyCount = accounts.filter(entry => entry.configured === true).length
@@ -88,10 +97,10 @@ export function OverviewPage({ state, actions, locale, go }: PageViewProps): Rea
   const poolPaused = state.accounts.autoAssignSubagents && state.accounts.subagentPool?.ready === false
   const poolCooling = subagentPoolCooling(state.accounts)
   const reading = usageStore ? quota?.reading : active
-  const usage = reading?.usage
+  const usage = active?.enabled === false ? undefined : reading?.usage
   const usageUpdatedAt = reading?.updatedAt ?? 0
   const refreshQuota = () => actions.loadAccounts()
-  const usageNote = !usageStore || quota?.failure || active?.failed ? t('usageUnavailable') : t('usageLoading')
+  const usageNote = active?.enabled === false ? t('poolOff') : !usageStore || quota?.failure || active?.failed ? t('usageUnavailable') : t('usageLoading')
   const totals = report?.totals
   const utcToday = report !== null && Number.isFinite(report.generatedAt)
     ? new Date(report.generatedAt).toISOString().slice(0, 10)
@@ -136,13 +145,16 @@ export function OverviewPage({ state, actions, locale, go }: PageViewProps): Rea
     <div className={css.mainGrid}>
       <section className={css.card}>
         <div className={css.cardHead}>
-          <h2 className={css.cardTitle}>{t('overviewCurrentAccount')}</h2>
+          <h2 className={css.cardTitle}>{t(unified ? 'poolPreview' : 'overviewCurrentAccount')}</h2>
           <div className={css.cardHeadActions}>
             {accounts.length > 1 ? <select className={css.accountSelect}
-              aria-label={t('overviewSwitchAccount')}
+              aria-label={t(unified ? 'poolPreview' : 'overviewSwitchAccount')}
               value={accountRef}
-              disabled={switchDisabled}
-              onChange={event => { void actions.selectAccount(event.target.value) }}>
+              disabled={!unified && switchDisabled}
+              onChange={event => {
+                if (unified) setPreview(event.target.value)
+                else void actions.selectAccount(event.target.value)
+              }}>
               {accounts.map(entry => <option key={entry.id} value={entry.apiKeyEnv}>
                 {entry.name || t('accountDefault')}
               </option>)}
@@ -171,7 +183,7 @@ export function OverviewPage({ state, actions, locale, go }: PageViewProps): Rea
                 <span className={css.accountName} title={currentName}>{currentName}</span>
               </div>
               <span className={css.accountMeta}>
-                {availability} · {t(active.configured === undefined ? 'usageLoading'
+                {unified ? pool.availability : availability} · {t(active.configured === undefined ? 'usageLoading'
                   : active.configured ? 'keyConfigured' : 'keyMissing')}
               </span>
             </div>
@@ -195,35 +207,40 @@ export function OverviewPage({ state, actions, locale, go }: PageViewProps): Rea
               </div>
             })}
           </div>}
-          {accounts.length > 1 ? <div className={css.fallbackChain}>
+          {!unified && accounts.length > 1 ? <div className={css.fallbackChain}>
             <span className={css.fallbackLabel}>{t('overviewFallbackOrder')}</span>
             <span className={css.fallbackValue} title={fallbackOrder}>{fallbackOrder}</span>
           </div> : null}
         </>}
         {active === undefined ? null : <>
           <div className={css.divider} />
-          <div className={css.switchRow}>
-            <div className={css.switchText}>
-              <span className={css.switchTitle}>{t('accountAutoSwitch')}</span>
-              <span className={css.switchHint}>{t('accountAutoSwitchHint')}</span>
+          {unified ? <div className={css.switchText}>
+            {accounts.length > 1 ? <span className={css.switchTitle} title={t('poolRecent')}>{pool.activity}</span> : null}
+            {accounts.length > 1 || !pool.enabled ? <span className={css.switchHint}>{pool.status}</span> : null}
+          </div> : <>
+            <div className={css.switchRow}>
+              <div className={css.switchText}>
+                <span className={css.switchTitle}>{t('accountAutoSwitch')}</span>
+                <span className={css.switchHint}>{t('accountAutoSwitchHint')}</span>
+              </div>
+              <Switch checked={state.accounts.autoSwitch} label={t('accountAutoSwitch')}
+                disabled={switchDisabled}
+                onChange={next => { void actions.setAutoSwitch(next) }} />
             </div>
-            <Switch checked={state.accounts.autoSwitch} label={t('accountAutoSwitch')}
-              disabled={switchDisabled}
-              onChange={next => { void actions.setAutoSwitch(next) }} />
-          </div>
-          <div className={css.switchRow}>
-            <div className={css.switchText}>
-              <span className={css.switchTitle}>{t('subagentAutoAssign')}</span>
-              <span className={css.switchHint}>{t('subagentAutoAssignHint')}</span>
-              {poolBlocker || (state.accounts.autoAssignSubagents && (poolProblem || poolCooling)) ? <span className={css.switchHint} role="status">
-                {poolPaused ? <strong>{t('subagentPoolPaused')} · </strong> : null}
-                {t(poolBlocker ?? poolProblem ?? 'subagentPoolCooling')}
-              </span> : null}
+            <div className={css.switchRow}>
+              <div className={css.switchText}>
+                <span className={css.switchTitle}>{t('subagentAutoAssign')}</span>
+                <span className={css.switchHint}>{t('subagentAutoAssignHint')}</span>
+                {poolBlocker || (state.accounts.autoAssignSubagents && (poolProblem || poolCooling)) ? <span className={css.switchHint} role="status">
+                  {poolPaused ? <strong>{t('subagentPoolPaused')} · </strong> : null}
+                  {t(poolBlocker ?? poolProblem ?? 'subagentPoolCooling')}
+                </span> : null}
+              </div>
+              <Switch checked={state.accounts.autoAssignSubagents} label={t('subagentAutoAssign')}
+                disabled={switchDisabled || (!state.accounts.autoAssignSubagents && poolBlocker !== undefined)}
+                onChange={next => { void actions.setAutoAssignSubagents(next) }} />
             </div>
-            <Switch checked={state.accounts.autoAssignSubagents} label={t('subagentAutoAssign')}
-              disabled={switchDisabled || (!state.accounts.autoAssignSubagents && poolBlocker !== undefined)}
-              onChange={next => { void actions.setAutoAssignSubagents(next) }} />
-          </div>
+          </>}
           <div className={css.cardActions}>
             {usageUpdatedAt === 0 ? null : <span className={css.stamp}>
               {t('usageLastUpdated')} {formatDateTime(usageUpdatedAt, locale, { hour: '2-digit', minute: '2-digit', second: '2-digit' })}

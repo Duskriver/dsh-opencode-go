@@ -972,12 +972,8 @@ describe("route lifecycle", () => {
         })],
       })) chunks.push(chunk)
 
-      expect(readImageRequest).toHaveBeenCalledWith(ref, {
-        width: 2048,
-        height: 2048,
-        maxImageBytes: 1024 * 1024,
-        imageTargetBytes: 1024 * 1024,
-      }, expect.any(AbortSignal))
+      const target = ctx.llm.imageRequestTarget('dsh-opencode-go', 'deepseek-v4.1-flash', ref)
+      expect(readImageRequest).toHaveBeenCalledWith(ref, target, expect.any(AbortSignal))
       expect(JSON.stringify(gateway.bodies[0])).toContain(MODEL_IMAGE_PATH)
       expect(chunks.find(chunk => chunk.type === 'finish')).toMatchObject({ reason: { kind: 'stop' } })
     })
@@ -1338,7 +1334,7 @@ describe('profile forms and live configuration', () => {
     const resolved = await ctx.llm.resolveModelInfo('dsh-opencode-go', 'deepseek-v4.1-flash')
     expect(resolved).toMatchObject({ context: { contextWindow: 123456 }, defaultMaxTokens: 2048 })
     await expect(ctx.settings.update('opencode-go', { proxyURL: 'ftp://bad-proxy' })).rejects.toThrow(/proxy/)
-    await expect(ctx.settings.update('opencode-go', { maxImages: 0 })).rejects.toThrow()
+    await expect(ctx.settings.update('opencode-go', { refreshMinutes: 0 })).rejects.toThrow()
     await expect(ctx.settings.update('opencode-go', { enabled: false }, before.revision)).rejects.toMatchObject({ code: 'SETTINGS_CONFLICT' })
     expect(view().value).toMatchObject({ enabled: true, proxyURL: '' })
     expect(entry.fiber).toBe(fiber)
@@ -1373,6 +1369,7 @@ describe('profile forms and live configuration', () => {
     const gateway = await mockGateway({ status: 200, body: listingBody(['deepseek-v4.1-flash']) })
     const { ctx, entry, fiber, view } = await profile(gateway.url, {
       freeEnabled: true, freeBaseURL: 'https://retired.invalid/v1',
+      maxImages: 2, maxRequestImageBytes: 4096, requestImagePixelBudget: 1024, requestImageMaxBytes: 512,
       modelLimits: { 'dsh-opencode-free/old': { contextWindow: 4096 }, active: { contextWindow: 8192 } },
       modelVisibility: { 'dsh-opencode-free/old': true, active: false },
     })
@@ -1385,7 +1382,10 @@ describe('profile forms and live configuration', () => {
     expect(entry.options.config).toMatchObject({ transport: 'http' })
     expect(entry.fiber).toBe(fiber)
     await expect.poll(() => ctx.llm.listProviders().map(provider => provider.id)).toEqual(['dsh-opencode-go'])
-    expect(JSON.stringify(view().schema)).not.toContain('freeEnabled')
+    for (const key of ['freeEnabled', 'maxImages', 'maxRequestImageBytes', 'requestImagePixelBudget', 'requestImageMaxBytes']) {
+      expect(JSON.stringify(view().schema)).not.toContain(key)
+      expect(view().value).not.toHaveProperty(key)
+    }
   })
 
   it('persists quota placement and appearance through the live profile without remounting the provider', async () => {
@@ -1417,32 +1417,28 @@ describe('profile forms and live configuration', () => {
     const first = 'OPENCODE_API_KEY'
     const ref = 'DSH_OPENCODE_GO_ACCOUNT_' + 'A'.repeat(32)
     expect(entry.options.config).toEqual({ baseURL: gateway.url, accounts: [{ id: 'primary', name: 'Primary', apiKeyEnv: first }] })
-    await expect.poll(pool).toMatchObject({ configuredCount: 1, eligibleRefs: [], ready: false })
+    await expect.poll(pool).toMatchObject({ configuredCount: 1, eligibleRefs: [first], ready: true })
     expect(await command({ kind: 'add', id: 'a'.repeat(32), name: 'Backup', key: 'profile-key' })).toBe('applied')
-    await expect.poll(pool).toEqual({ accounts: [
+    await expect.poll(pool).toMatchObject({ accounts: [
       { ref: first, state: 'configured' }, { ref, state: 'configured', duplicateOf: first },
-    ], configuredCount: 1, eligibleRefs: [], ready: false })
-    expect(await command({ kind: 'set-subagent-pool-participation', ref, value: true })).toBe('rejected')
+    ], configuredCount: 1, eligibleRefs: [first], ready: true, loads: [
+      { sessions: 0, inFlight: 0 }, { sessions: 0, inFlight: 0 },
+    ] })
+    expect(await command({ kind: 'set-account-enabled', ref: first, value: false })).toBe('applied')
+    await expect.poll(pool).toMatchObject({ configuredCount: 1, eligibleRefs: [ref], ready: true })
     expect(await command({ kind: 'replace-key', ref, key: 'different-fixture-key' })).toBe('applied')
-    await expect.poll(pool).toMatchObject({ configuredCount: 2, eligibleRefs: [], ready: false })
-    expect(await command({ kind: 'set-subagent-pool-participation', ref: first, value: true })).toBe('applied')
-    expect(await command({ kind: 'set-subagent-pool-participation', ref, value: true })).toBe('applied')
-    expect(await command({ kind: 'set-exclude-default-from-subagent-pool', value: true })).toBe('applied')
-    expect(await command({ kind: 'set-auto-assign-subagents', value: true })).toBe('applied')
-    expect(view().value).toMatchObject({ autoSwitch: false, autoAssignSubagents: true })
-    await expect.poll(pool).toMatchObject({ configuredCount: 2, eligibleRefs: [ref], ready: true })
-    expect(await command({ kind: 'move', ref, toIndex: 0 })).toBe('applied')
-    await expect.poll(pool).toMatchObject({ eligibleRefs: [first], ready: true })
+    expect(await command({ kind: 'set-account-enabled', ref: first, value: true })).toBe('applied')
+    await expect.poll(pool).toMatchObject({ configuredCount: 2, eligibleRefs: [first, ref], ready: true })
     expect(await command({ kind: 'rename', ref, name: 'Renamed' })).toBe('applied')
     expect(await command({ kind: 'set-plan', ref, plan: 'go-plus' })).toBe('applied')
     expect(await command({ kind: 'replace-key', ref, key: 'profile-key' })).toBe('applied')
-    await expect.poll(pool).toMatchObject({ configuredCount: 1, eligibleRefs: [], ready: false,
-      accounts: [{ ref }, { ref: first, duplicateOf: ref }] })
-    expect(view().value).toMatchObject({ autoAssignSubagents: true, accounts: [{ participateInSubagentPool: true }, { participateInSubagentPool: true }] })
+    await expect.poll(pool).toMatchObject({ configuredCount: 1, eligibleRefs: [first], ready: true,
+      accounts: [{ ref: first }, { ref, duplicateOf: first }] })
+    expect(view().value).toMatchObject({ autoAssignSubagents: false, accounts: [{ enabled: true }, { enabled: true }] })
     expect(JSON.stringify([view(), await pool()])).not.toMatch(/profile-key|different-fixture-key|[0-9a-f]{64}/)
     expect(await command({ kind: 'remove', ref })).toBe('applied')
     expect(secrets.has(ref)).toBe(false)
-    await expect.poll(pool).toMatchObject({ accounts: [{ ref: first, state: 'configured' }], configuredCount: 1, eligibleRefs: [], ready: false })
+    await expect.poll(pool).toMatchObject({ accounts: [{ ref: first, state: 'configured' }], configuredCount: 1, eligibleRefs: [first], ready: true })
   })
 
   it('runs account commands through current RPC and forms, keeping secrets outside the configuration document', async () => {

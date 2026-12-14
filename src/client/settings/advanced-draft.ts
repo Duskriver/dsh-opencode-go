@@ -38,8 +38,7 @@ export type ImmediateTextField = typeof IMMEDIATE_TEXT_FIELDS[number]
 
 export const STAGED_TEXT_FIELDS = ['baseURL', 'transport', 'proxyURL', 'refreshMinutes',
   'streamIdleTimeoutMs', 'requestPreparationTimeoutMs', 'requestTimeoutMs',
-  'retryMode', 'retryMaxRetries', 'retryMaxDelayMs',
-  'maxImages', 'maxRequestImageBytes', 'requestImagePixelBudget', 'requestImageMaxBytes'] as const
+  'retryMode', 'retryMaxRetries', 'retryMaxDelayMs'] as const
 
 const RETRY_UI_FIELDS = ['retryMode', 'retryMaxRetries', 'retryMaxDelayMs'] as const
 

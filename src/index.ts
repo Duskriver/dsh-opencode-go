@@ -3,8 +3,10 @@ import type {} from '@deepseek-ai/dsh-settings'
 import type {} from '@deepseek-ai/dsh-typert-registry'
 import type { Context } from '@deepseek-ai/cordis'
 import { resolveImageAttachmentAccess } from '@deepseek-ai/dsh-llm'
+import { join, dirname } from 'node:path'
+import { SessionAffinity } from './host/accounts/affinity.ts'
 import { OpencodeGoAdapter } from './host/llm/adapter.ts'
-import { PROVIDER_ID, GoModelsService, GoCatalogManager } from './host/llm/catalog.ts'
+import { catalogCachePath, PROVIDER_ID, GoModelsService, GoCatalogManager } from './host/llm/catalog.ts'
 import {
   Config,
   readConfig,
@@ -15,13 +17,13 @@ import {
 } from './host/config.ts'
 import { GoUsageService } from './host/usage.ts'
 import { createGoAccountRouter, GoAccountManager, GoAccountsService } from './host/accounts/index.ts'
-import { GoAccountHealth } from './host/accounts/health.ts'
+import { accountGateway, GoAccountHealth } from './host/accounts/health.ts'
 import { routeSubagentSteps } from './host/accounts/subagent-routing.ts'
 import { GoAnalyticsService } from './host/analytics.ts'
 import { installDshGoConsole } from './host/dsh-go/console.ts'
 import { installDshGoUsage } from './host/dsh-go/usage.ts'
 import { installRouteSync, PLUGIN_NAME, resolveGoApiKey } from './host/route-sync.ts'
-import { accountsOf, accountRefOf, PROFILE_ENTRY_ID, SETTINGS_NAMESPACE, goRemote } from './shared/contracts.ts'
+import { accountsOf, previewRefOf, PROFILE_ENTRY_ID, SETTINGS_NAMESPACE, goRemote } from './shared/contracts.ts'
 import { ProxyTransport } from './host/transport.ts'
 import type { SessionId } from '@deepseek-ai/dsh-api-remotes/client'
 
@@ -68,7 +70,9 @@ export function apply(ctx: Context, raw?: OpencodeGoConfig | LiveConfig): void {
 
   const resolveApiKey = (cfg: OpencodeGoConfig) => resolveGoApiKey(ctx, cfg)
   registerGoRemotes(ctx)
-  const accountManager = new GoAccountManager(current, ctx.logger, new GoAccountHealth(), id => adapter.closeSession(id))
+  const affinity = new SessionAffinity(join(dirname(catalogCachePath()), 'go.sessions.json'))
+  ctx.effect(() => () => affinity.flush())
+  const accountManager = new GoAccountManager(current, ctx.logger, new GoAccountHealth(), id => adapter.closeSession(id), affinity)
   const subagents = routeSubagentSteps(ctx)
   ctx.on('api-session/removed', sessionId => { accountManager.removeSession(String(sessionId)); adapter.closeSession(String(sessionId)) })
   ctx.plugin(GoAccountsService, { manager: accountManager })
@@ -90,7 +94,12 @@ export function apply(ctx: Context, raw?: OpencodeGoConfig | LiveConfig): void {
   }
   ctx.plugin(GoUsageService, {
     ...accountServiceOptions,
-    activeRef: () => accountRefOf(current()),
+    activeRef: () => previewRefOf(current()),
+    onUsage: (ref, key, gateway, usage) => {
+      if (gateway === accountGateway(current()) && accountManager.health.hasKey(ref, key)) {
+        accountManager.health.load.update(ref, usage)
+      }
+    },
     lastSwitch: () => accountManager.lastSwitch(),
   })
   installDshGoConsole(ctx, { current, accountManager })

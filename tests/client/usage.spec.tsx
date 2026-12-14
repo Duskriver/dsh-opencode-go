@@ -110,6 +110,26 @@ describe("conversation usage", () => {
     { id: 'b', name: 'Backup', apiKeyEnv: 'ACCOUNT_B' },
   ]
 
+  it('shows average remaining quota for unique enabled keys alongside the current session', async () => {
+    const accounts = twoAccounts.map(row => ({ ...row, enabled: true }))
+    const host = usageSettings({ accounts, apiKeyEnv: 'ACCOUNT_A' })
+    const readAccount = vi.fn(async (ref: string) => ref === 'ACCOUNT_A' ? usage : updated)
+    const readPool = vi.fn(async () => ({
+      accounts: accounts.map(row => ({ ref: row.apiKeyEnv, state: 'configured' as const })),
+      eligibleRefs: ['ACCOUNT_A', 'ACCOUNT_B'], configuredCount: 2, ready: true,
+    }))
+    const usageStore = createSharedUsageStore({ readAccount, readActive: vi.fn() })
+    await act(async () => {
+      render(<SidebarQuota wide settings={host.form} usageStore={usageStore} readPool={readPool} t={t} />)
+    })
+    expect(screen.getByText(en.poolRemaining)).toBeTruthy()
+    expect(screen.getByText(/88% · .*80% · .*93%/)).toBeTruthy()
+    expect(readAccount).toHaveBeenCalledTimes(2)
+    expect(sidebarQuota().getAttribute('aria-label')).toContain(percentageLabel(usage))
+    await act(async () => { host.publish({ value: { accounts: [accounts[0]!, { ...accounts[1]!, enabled: false }] } }) })
+    expect(screen.queryByText(en.poolRemaining)).toBeNull()
+  })
+
   it('shares one request, manual refresh and credential invalidation across the sidebar and composer', async () => {
     const host = usageSettings({ usageDisplay: 'always', accounts: [twoAccounts[0]!], apiKeyEnv: 'ACCOUNT_A' })
     const readAccount = vi.fn().mockResolvedValueOnce(usage).mockResolvedValueOnce(updated).mockResolvedValue(usage)
