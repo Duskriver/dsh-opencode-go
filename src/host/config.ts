@@ -60,12 +60,12 @@ const fields = {
   goPlan: z.union(GO_PLANS.map(plan => z.const(plan))).default(DEFAULT_GO_PLAN),
   modelVisibility: z.dict(z.boolean().required()).default({}),
   apiKeyEnv: z.string().role('credential-ref').pattern(ACCOUNT_REF_PATTERN).default(DEFAULT_ACCOUNT_REF),
-  accounts: z.union([z.const(null), z.array(z.object({
+  accounts: z.array(z.object({
     id: z.string().required(), name: z.string().required(),
     apiKeyEnv: z.string().role('credential-ref').pattern(ACCOUNT_REF_PATTERN).required(),
     plan: z.union(GO_PLANS.map(plan => z.const(plan))),
     participateInSubagentPool: z.boolean(),
-  })).max(MAX_ACCOUNTS)]).default(null),
+  })).max(MAX_ACCOUNTS).default([]),
   autoSwitch: z.boolean().default(false),
   autoAssignSubagents: z.boolean().default(false),
   excludeDefaultFromSubagentPool: z.boolean().default(false),
@@ -184,7 +184,7 @@ export function validateGoConfig(value: OpencodeGoConfig): void {
   assertBaseURL(value.baseURL)
   assertProxyURL(value.proxyURL)
   assertApiKeyEnv(value.apiKeyEnv)
-  assertAccounts(value.accounts, value.apiKeyEnv)
+  assertAccounts(value.accounts)
   if (value.retryPolicy !== undefined) {
     resolveRetryPolicy(value.retryPolicy, 'llm-opencode-go.retryPolicy')
   }

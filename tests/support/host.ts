@@ -24,7 +24,8 @@ export function context(): Context {
 }
 
 export function configOf(baseURL: string, overrides: Partial<OpencodeGoConfig> = {}): OpencodeGoConfig {
-  return PlainConfig({ baseURL, streamIdleTimeoutMs: 5000, ...overrides })
+  const accounts = [{ id: 'primary', name: 'Primary', apiKeyEnv: overrides.apiKeyEnv ?? 'OPENCODE_API_KEY' }]
+  return PlainConfig({ baseURL, accounts, streamIdleTimeoutMs: 5000, ...overrides })
 }
 
 export function requestOf(overrides: Partial<GenerateOptions> = {}): GenerateOptions {

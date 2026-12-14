@@ -21,7 +21,7 @@ import type { ConfigForm } from '@deepseek-ai/dsh-client-ui-settings/client'
 describe("conversation usage", () => {
   const usageSettings = (value: OpencodeGoSettings = {}) => {
     const host = createConfigForm<OpencodeGoSettings>()
-    host.publish({ status: 'ready', value: { ...defaultClientSettings, ...value } })
+    host.publish({ status: 'ready', value: { ...defaultClientSettings, accounts: [{ id: 'primary', name: en.accountDefault, apiKeyEnv: 'OPENCODE_API_KEY' }], ...value } })
     return host
   }
 
@@ -127,7 +127,7 @@ describe("conversation usage", () => {
     expect(trigger().classList.contains(css.plain)).toBe(false)
     showDetails()
     const next = usagePillStyle === 'concentric' ? 'rings' : 'concentric'
-    await act(async () => { host.publish({ value: { usageDisplay: 'always', usagePillStyle: next, usagePillBorder: false } }) })
+    await act(async () => { host.publish({ value: { ...host.form.getSnapshot().value, usageDisplay: 'always', usagePillStyle: next, usagePillBorder: false } }) })
     expect(trigger().getAttribute('data-pill-style')).toBe(next)
     expect(trigger().getAttribute('data-pill-border')).toBe('false')
     expect(trigger().classList.contains(css.plain)).toBe(true)
@@ -185,7 +185,7 @@ describe("conversation usage", () => {
     expect(read).toHaveBeenCalledOnce()
   })
 
-  it('shows setup for an undescribed legacy key only after describe succeeds', async () => {
+  it('shows setup for an undescribed external key only after describe succeeds', async () => {
     const host = usageSettings({ showSidebarQuota: true })
     const read = vi.fn().mockResolvedValue(usage)
     let describeResult!: (value: Readonly<Record<string, { configured?: boolean }>>) => void
@@ -1195,14 +1195,14 @@ describe("conversation usage", () => {
     expect(read).toHaveBeenCalledOnce()
     await act(async () => { changes.set(1) })
     expect(read).toHaveBeenCalledTimes(2)
-    await act(async () => { host.publish({ value: { showSidebarQuota: false } }) })
+    await act(async () => { host.publish({ value: { ...host.form.getSnapshot().value, showSidebarQuota: false } }) })
     expect(screen.queryByRole('group', { name: new RegExp(en.usageTitle) })).toBeNull()
     expect(screen.queryByRole('dialog')).toBeNull()
     await tick()
     expect(read).toHaveBeenCalledTimes(2)
-    await act(async () => { host.publish({ value: { showSidebarQuota: true, enabled: false } }) })
+    await act(async () => { host.publish({ value: { ...host.form.getSnapshot().value, showSidebarQuota: true, enabled: false } }) })
     expect(screen.queryByRole('group', { name: new RegExp(en.usageTitle) })).toBeNull()
-    await act(async () => { host.publish({ value: { showSidebarQuota: true, enabled: true } }) })
+    await act(async () => { host.publish({ value: { ...host.form.getSnapshot().value, showSidebarQuota: true, enabled: true } }) })
     expect(read).toHaveBeenCalledTimes(3)
     expect(within(sidebarQuota()).getAllByRole('progressbar')).toHaveLength(3)
   })
@@ -1607,7 +1607,7 @@ describe("conversation usage", () => {
     expect(trigger().querySelector(`.${css.unit}`)).toBeNull()
   })
 
-  it('shows the default account name even for a single legacy account', async () => {
+  it('shows a single explicitly named environment account', async () => {
     const host = usageSettings({ usageDisplay: 'always', apiKeyEnv: 'OPENCODE_API_KEY' })
     const read = vi.fn().mockResolvedValue(usage)
     await act(async () => { render(<UsagePill settings={host.form} directory={directory('dsh-opencode-go')} readUsage={read} t={t} />) })

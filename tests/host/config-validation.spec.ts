@@ -18,12 +18,10 @@ function config(patch: Partial<OpencodeGoConfig> = {}): OpencodeGoConfig {
 }
 
 describe('subagent account settings', () => {
-  it('defaults old profiles without changing implicit and explicit empty account lists', () => {
-    const legacy = PlainConfig({ autoSwitch: true })
-    expect(legacy).toMatchObject({ autoAssignSubagents: false, excludeDefaultFromSubagentPool: false, autoSwitch: true })
-    expect(accountsOf(legacy)).toEqual([{ id: 'legacy:OPENCODE_API_KEY', name: '', apiKeyEnv: 'OPENCODE_API_KEY' }])
-    expect(accountsOf(PlainConfig({ accounts: null }))).toEqual(accountsOf(legacy))
-    expect(accountsOf(PlainConfig({ accounts: [] }))).toEqual([])
+  it('starts with an explicit empty list even with a top-level credential reference', () => {
+    const config = PlainConfig({ autoSwitch: true, apiKeyEnv: 'EXTERNAL' })
+    expect(config).toMatchObject({ accounts: [], autoAssignSubagents: false, excludeDefaultFromSubagentPool: false, autoSwitch: true })
+    expect(accountsOf(config)).toEqual([])
     expect(PlainConfig({ autoAssignSubagents: true }).autoSwitch).toBe(false)
   })
 

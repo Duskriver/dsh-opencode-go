@@ -24,7 +24,6 @@ import {
 import { estimateModelQuota, formatQuotaMultiplier } from '../../shared/quota-estimate.ts'
 import {
   COPY,
-  accountIdOf,
   cleanAccountName,
   eventBoolean,
   eventString,
@@ -158,7 +157,7 @@ export function installDshGoConsole(ctx: Context, options: DshGoConsoleOptions):
     }
     const activeRef = (scope: Scope): string => sessionFor(scope)?.ref ?? accountRefOf(config())
 
-    const accountForId = (id: string) => accountsOf(config()).find(account => accountIdOf(account) === id)
+    const accountForId = (id: string) => accountsOf(config()).find(account => account.id === id)
     const poolStatus = (): PoolStatus => {
       try { return options.accountManager.subagentPool() } catch {
         return { accounts: [], eligibleRefs: [], configuredCount: 0, ready: false }
@@ -301,17 +300,15 @@ export function installDshGoConsole(ctx: Context, options: DshGoConsoleOptions):
         const poolTone: AccountRow['poolTone'] = duplicate ? 'warn'
           : excludedDefault ? 'muted'
             : participate ? 'good' : 'muted'
-        const legacy = account.id.startsWith('legacy:')
         const rankLabel = t.accountRank(index + 1)
         const activeLabel = ref === active ? t.previewActive : ref === preferred ? t.scopeDefault : t.previewOther
         return {
-          id: accountIdOf(account),
+          id: account.id,
           label,
           plan: planLabel(accountPlanOf(account, cfg.goPlan)),
           rank: index + 1,
           active: ref === active,
           isDefault: ref === preferred,
-          legacy,
           state: credentialState,
           stateLabel,
           rankLabel,
@@ -321,7 +318,7 @@ export function installDshGoConsole(ctx: Context, options: DshGoConsoleOptions):
           statusLabel: `${stateLabel} · ${poolLabel}`,
           stateTone,
           poolTone,
-          note: legacy ? t.accountLegacyHint : t.accountHint,
+          note: t.accountHint,
           removeHint: t.accountRemoveHint(label),
           duplicate,
           participate,
@@ -354,7 +351,7 @@ export function installDshGoConsole(ctx: Context, options: DshGoConsoleOptions):
         status = t.poolStatusOn(eligible)
         tone = 'good'
       }
-      const poolRows: PoolRow[] = rows.filter(row => !row.legacy).map(row => ({
+      const poolRows: PoolRow[] = rows.map(row => ({
         id: row.id,
         label: row.label,
         state: row.state,
@@ -451,7 +448,7 @@ export function installDshGoConsole(ctx: Context, options: DshGoConsoleOptions):
       const previewAccount = rows.find(row => row.id === state.previewId) ?? activeRow ?? rows[0]
       const previewId = previewAccount?.id ?? ''
       state.previewId = previewId
-      const preview = quotaCache.get(accounts.find(account => accountIdOf(account) === previewId)?.apiKeyEnv ?? ref)
+      const preview = quotaCache.get(accounts.find(account => account.id === previewId)?.apiKeyEnv ?? ref)
       const failure = preview?.failure
       const error = failure === 'missing' ? t.missingCredential : failure === 'unavailable' ? t.unavailable : undefined
       const quota = quotaRows(preview?.usage, locale, now(), error)
@@ -479,7 +476,7 @@ export function installDshGoConsole(ctx: Context, options: DshGoConsoleOptions):
             trailing: row.active ? t.current : row.participate ? t.accountPoolIncluded : '',
           }))
       const currentPlan = accountPlanOf(accounts.find(account => account.apiKeyEnv === ref), cfg.goPlan)
-      const renameValue = state.form.rename || (focused && !focused.legacy ? focused.label : '')
+      const renameValue = state.form.rename || (focused ? focused.label : '')
       const scopeLabel = session?.ref ? t.scopeSession : t.scopeDefault
       const scopeHint = session?.ref ? t.scopeHintSession : t.scopeHintDefault
       return {
@@ -514,7 +511,7 @@ export function installDshGoConsole(ctx: Context, options: DshGoConsoleOptions):
         accounts: accountRowsView,
         accountRows: rows,
         focusedAccount: focused,
-        focusedPlan: focused ? accountPlanOf(accounts.find(account => accountIdOf(account) === focused.id), cfg.goPlan) : cfg.goPlan,
+        focusedPlan: focused ? accountPlanOf(accounts.find(account => account.id === focused.id), cfg.goPlan) : cfg.goPlan,
         currentPlan,
         autoSwitch: cfg.autoSwitch === true,
         pool: poolView(cfg, pool, rows, t),
@@ -882,12 +879,12 @@ export function installDshGoConsole(ctx: Context, options: DshGoConsoleOptions):
       const duplicate = pool.accounts.some(row => {
         if (row.duplicateOf === undefined) return false
         const account = stored.find(entry => entry.apiKeyEnv === row.ref)
-        return account !== undefined && selected.has(accountIdOf(account))
+        return account !== undefined && selected.has(account.id)
       })
       if (duplicate) return 'rejected'
       const next = stored.map(account => ({
         ...account,
-        participateInSubagentPool: selected.has(accountIdOf(account)),
+        participateInSubagentPool: selected.has(account.id),
       }))
       return options.accountManager.updateProfile({ accounts: next })
     }
@@ -901,7 +898,7 @@ export function installDshGoConsole(ctx: Context, options: DshGoConsoleOptions):
           && !(cfg.excludeDefaultFromSubagentPool === true && row.ref === accountRefOf(cfg)))
         .map(row => accounts.find(account => account.apiKeyEnv === row.ref))
         .filter((account): account is NonNullable<typeof account> => account !== undefined)
-        .map(account => accountIdOf(account))
+        .map(account => account.id)
     }
 
     const removeFocused = (scope: Scope, event: Event, locale: Locale) => {
@@ -910,7 +907,7 @@ export function installDshGoConsole(ctx: Context, options: DshGoConsoleOptions):
       const confirmed = (event.value as { confirmed?: unknown } | undefined)?.confirmed === true
       if (!confirmed) return undefined
       const account = accountForId(state.accountId ?? '')
-      if (!account || account.id.startsWith('legacy:')) return patchNotice(scope, 'accounts', t.removeFailed, 'bad')
+      if (!account) return patchNotice(scope, 'accounts', t.removeFailed, 'bad')
       return {
         pending: { label: locale === 'zh' ? '正在删除账号…' : 'Removing account…', timeoutMs: 20_000 },
         result: async () => {
@@ -923,7 +920,7 @@ export function installDshGoConsole(ctx: Context, options: DshGoConsoleOptions):
             const remaining = accountsOf(config()).filter(entry => entry.apiKeyEnv !== account.apiKeyEnv)
             const ref = activeRef(scope)
             const nextFocused = remaining.find(entry => entry.apiKeyEnv === ref) ?? remaining[0]
-            const nextRename = nextFocused && !nextFocused.id.startsWith('legacy:')
+            const nextRename = nextFocused
               ? (cleanAccountName(nextFocused.name) || COPY[locale].defaultAccount)
               : ''
             setNotice(scope, 'accounts', t.removed, 'good')
@@ -963,7 +960,7 @@ export function installDshGoConsole(ctx: Context, options: DshGoConsoleOptions):
           const status = await options.accountManager.execute({ kind: 'select', ref: account.apiKeyEnv })
           if (status !== 'applied') return failed()
         }
-        state.accountId = accountIdOf(account)
+        state.accountId = account.id
         state.previewId = state.accountId
         const result = publishNotice(scope, 'quota', t.switched, 'good')
         void readQuota(activeRef(scope), true)
@@ -996,7 +993,7 @@ export function installDshGoConsole(ctx: Context, options: DshGoConsoleOptions):
       const t = COPY[language(event.locale)]
       const id = stateFor(scope).accountId
       const accounts = accountsOf(config())
-      const from = accounts.findIndex(account => accountIdOf(account) === id)
+      const from = accounts.findIndex(account => account.id === id)
       if (from < 0) return { toast: t.accountMoveFailed }
       const toIndex = from + direction
       if (toIndex < 0) return { toast: t.moveTop }
@@ -1046,14 +1043,14 @@ export function installDshGoConsole(ctx: Context, options: DshGoConsoleOptions):
         if (!account) return undefined
         const locale = language(event.locale)
         const cfg = config()
-        state.accountId = accountIdOf(account)
+        state.accountId = account.id
         state.form.rename = cleanAccountName(account.name) || COPY[locale].defaultAccount
         state.form.key = ''
         state.notices.accounts = { text: '', tone: 'info' }
         notify(scope)
         return {
           patch: {
-            focusedAccountId: accountIdOf(account),
+            focusedAccountId: account.id,
             focusedPlan: accountPlanOf(account, cfg.goPlan),
             accountsNotice: COPY[locale].accountsHint,
             accountsNoticeColor: 'gray',
@@ -1071,7 +1068,7 @@ export function installDshGoConsole(ctx: Context, options: DshGoConsoleOptions):
         if (!account) return { toast: t.switchFailed }
         const status = await options.accountManager.execute({ kind: 'select', ref: account.apiKeyEnv })
         if (status === 'applied') {
-          state.accountId = accountIdOf(account)
+          state.accountId = account.id
           state.previewId = state.accountId
           setNotice(scope, 'accounts', t.switched, 'good')
           notify()
@@ -1090,7 +1087,7 @@ export function installDshGoConsole(ctx: Context, options: DshGoConsoleOptions):
         const account = accountForId(state.accountId ?? '')
         if (!account) return { toast: t.switchFailed }
         options.accountManager.selectSession(scope.sessionId, account.apiKeyEnv)
-        state.accountId = accountIdOf(account)
+        state.accountId = account.id
         state.previewId = state.accountId
         setNotice(scope, 'accounts', t.switched, 'good')
         notify(scope)
@@ -1205,7 +1202,7 @@ export function installDshGoConsole(ctx: Context, options: DshGoConsoleOptions):
         const payload = event.value as { values?: unknown } | undefined
         const name = formValue(payload?.values, 'rename')
         const account = accountForId(state.accountId ?? '')
-        if (!account || account.id.startsWith('legacy:') || typeof name !== 'string' || name.trim().length === 0 || name.trim().length > 80) {
+        if (!account || typeof name !== 'string' || name.trim().length === 0 || name.trim().length > 80) {
           return { toast: t.accountRenameFailed }
         }
         const status = await options.accountManager.execute({ kind: 'rename', ref: account.apiKeyEnv, name: name.trim() })
@@ -1226,7 +1223,7 @@ export function installDshGoConsole(ctx: Context, options: DshGoConsoleOptions):
         return {
           pending: { label: locale === 'zh' ? '正在更新 Key…' : 'Updating key…', timeoutMs: 20_000 },
           result: async () => {
-            if (!account || account.id.startsWith('legacy:') || typeof key !== 'string' || key.trim().length === 0 || key.length > 400) {
+            if (!account || typeof key !== 'string' || key.trim().length === 0 || key.length > 400) {
               return publishNotice(scope, 'accounts', t.accountKeyReplaceFailed, 'bad')
             }
             const previous = quotaCache.get(account.apiKeyEnv)
@@ -1323,7 +1320,7 @@ export function installDshGoConsole(ctx: Context, options: DshGoConsoleOptions):
         const state = stateFor(scope)
         const ref = activeRef(scope)
         const active = accountsOf(config()).find(account => account.apiKeyEnv === ref)
-        state.accountId = active ? accountIdOf(active) : undefined
+        state.accountId = active ? active.id : undefined
         return removeFocused(scope, event, language(event.locale))
       },
     })

@@ -460,9 +460,9 @@ describe("seamless account fallback", () => {
     expect(gateway.headers.filter(header => header.authorization).map(header => header.authorization)).toEqual(['Bearer ACCOUNT_A', 'Bearer ACCOUNT_A'])
   })
 
-  it('preserves legacy credential configuration and distinguishes explicitly removing every account', () => {
-    expect(PlainConfig().accounts).not.toEqual([])
-    expect(accountsOf(PlainConfig())).toEqual([{ id: 'legacy:OPENCODE_API_KEY', name: '', apiKeyEnv: 'OPENCODE_API_KEY' }])
+  it('uses only declared accounts, including when a default environment credential exists', () => {
+    expect(PlainConfig().accounts).toEqual([])
+    expect(accountsOf(PlainConfig())).toEqual([])
     expect(accountsOf({ accounts: [], apiKeyEnv: 'ACCOUNT_A' })).toEqual([])
     expect(accountsOf({ accounts, apiKeyEnv: 'ACCOUNT_A' })).toEqual(accounts)
     expect(() => assertAccounts([...accounts, { ...accounts[0]!, id: 'duplicate' }])).toThrow(/duplicate/)
@@ -860,7 +860,7 @@ describe('serialized account commands and primary selection', () => {
   const backup = { id: 'backup', name: 'Backup', apiKeyEnv: 'BACKUP_KEY' }
 
   it('validates new commands strictly and writes participation on the serialized profile', async () => {
-    const host = accountHarness({ autoSwitch: true })
+    const host = accountHarness({ autoSwitch: true, accounts: [{ id: 'a', name: 'A', apiKeyEnv: 'OPENCODE_API_KEY' }] })
     expect(host.settings.mutate).not.toHaveBeenCalled()
     for (const invalid of [
       { kind: 'set-auto-assign-subagents', value: 'true' },
@@ -903,19 +903,14 @@ describe('serialized account commands and primary selection', () => {
     expect(Object.hasOwn(host.value(), 'accountOperations')).toBe(false)
   })
 
-  it.each([false, true])('keeps an implicit environment account only when it has a key (configured=%s)', async configured => {
-    const host = accountHarness({ accounts: null })
-    if (configured) host.secrets.set('OPENCODE_API_KEY', 'environment-fixture')
+  it('does not synthesize or allow selecting an undeclared environment credential', async () => {
+    const host = accountHarness({ apiKeyEnv: 'OPENCODE_API_KEY' })
+    host.secrets.set('OPENCODE_API_KEY', 'external')
+    expect(await host.manager.execute({ kind: 'select', ref: 'OPENCODE_API_KEY' })).toBe('rejected')
     expect(await host.manager.execute(addition())).toBe('applied')
-    expect(host.value().accounts).toHaveLength(configured ? 2 : 1)
-    expect(host.value().apiKeyEnv).toBe(configured ? 'OPENCODE_API_KEY' : ACCOUNT_REF_PREFIX + 'A'.repeat(32))
-  })
-
-  it('selects the implicit environment account without persisting a legacy row', async () => {
-    const host = accountHarness({ accounts: null, apiKeyEnv: 'OPENCODE_API_KEY' })
-    expect(await host.manager.execute({ kind: 'select', ref: 'OPENCODE_API_KEY' })).toBe('applied')
-    expect(host.value().accounts).toBeNull()
-    expect(host.value().apiKeyEnv).toBe('OPENCODE_API_KEY')
+    expect(host.value().accounts).toHaveLength(1)
+    expect(host.value().apiKeyEnv).toBe(ACCOUNT_REF_PREFIX + 'A'.repeat(32))
+    expect(host.secrets.get('OPENCODE_API_KEY')).toBe('external')
   })
 
   it('enforces twenty accounts before changing credentials and refuses unknown references', async () => {
@@ -940,11 +935,7 @@ describe('serialized account commands and primary selection', () => {
     expect(() => parseAccountCommand(command)).toThrow()
   })
 
-  it('stores per-account display plans and falls back to goPlan for legacy profiles', async () => {
-    const legacy = accountHarness({ apiKeyEnv: 'OPENCODE_API_KEY' })
-    expect(await legacy.manager.execute({ kind: 'set-plan', ref: 'OPENCODE_API_KEY', plan: 'go-plus' })).toBe('applied')
-    expect(legacy.value().goPlan).toBe('go-plus')
-
+  it('stores per-account display plans and syncs the selected plan', async () => {
     const multi = accountHarness({
       apiKeyEnv: 'ACCOUNT_A',
       accounts: [

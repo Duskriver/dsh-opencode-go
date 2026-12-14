@@ -139,7 +139,7 @@ export const ACCOUNT_REF_PATTERN = /^[A-Za-z_][A-Za-z0-9_]*$/
 
 export interface AccountSettings {
   apiKeyEnv?: string
-  accounts?: readonly GoAccount[] | null
+  accounts?: readonly GoAccount[]
   autoSwitch?: boolean
   autoAssignSubagents?: boolean
   excludeDefaultFromSubagentPool?: boolean
@@ -147,7 +147,9 @@ export interface AccountSettings {
 }
 
 export function accountRefOf(settings: AccountSettings): string {
-  return settings.apiKeyEnv || DEFAULT_ACCOUNT_REF
+  const ref = settings.apiKeyEnv || DEFAULT_ACCOUNT_REF
+  const accounts = settings.accounts
+  return accounts?.length && !accounts.some(account => account.apiKeyEnv === ref) ? accounts[0]!.apiKeyEnv : ref
 }
 
 export function moveAccountFirst(accounts: readonly GoAccount[], ref: string): readonly GoAccount[] {
@@ -156,26 +158,18 @@ export function moveAccountFirst(accounts: readonly GoAccount[], ref: string): r
 }
 
 export function accountsOf(settings: AccountSettings): readonly GoAccount[] {
-  const ref = accountRefOf(settings)
-  if (settings.accounts?.length === 0) return []
-  const accounts = settings.accounts ?? []
-  return accounts.some(account => account.apiKeyEnv === ref) ? moveAccountFirst(accounts, ref) : [
-    { id: `legacy:${ref}`, name: '', apiKeyEnv: ref }, ...accounts,
-  ]
+  return moveAccountFirst(settings.accounts ?? [], accountRefOf(settings))
 }
 
-export function assertAccounts(accounts: readonly GoAccount[] | null | undefined, selectedRef?: string): void {
-  if (accounts == null) return
-  if (!Array.isArray(accounts) || accounts.length > MAX_ACCOUNTS
-    || accounts.length === MAX_ACCOUNTS && selectedRef && !accounts.some(account => account.apiKeyEnv === selectedRef)) {
-    throw new Error(`OpenCode Go supports at most ${MAX_ACCOUNTS} accounts, including the selected reference`)
+export function assertAccounts(accounts: readonly GoAccount[]): void {
+  if (!Array.isArray(accounts) || accounts.length > MAX_ACCOUNTS) {
+    throw new Error(`OpenCode Go supports at most ${MAX_ACCOUNTS} accounts`)
   }
   const ids = new Set<string>()
   const refs = new Set<string>()
   for (const account of accounts) {
     if (!account || typeof account.id !== 'string' || !account.id || account.id.length > 128
-      || account.id.startsWith('legacy:') && account.id !== `legacy:${account.apiKeyEnv}`
-      || typeof account.name !== 'string' || (!account.name.trim() && account.id !== `legacy:${account.apiKeyEnv}`) || account.name.length > 80
+      || typeof account.name !== 'string' || !account.name.trim() || account.name.length > 80
       || typeof account.apiKeyEnv !== 'string' || !ACCOUNT_REF_PATTERN.test(account.apiKeyEnv)
       || (account.plan !== undefined && !isGoPlan(account.plan))
       || (account.participateInSubagentPool !== undefined && typeof account.participateInSubagentPool !== 'boolean')
@@ -312,7 +306,7 @@ export interface OpencodeGoConfig {
   goPlan: GoPlan
   modelVisibility?: Record<string, boolean>
   apiKeyEnv: string
-  accounts?: GoAccount[] | null
+  accounts: GoAccount[]
   autoSwitch?: boolean
   autoAssignSubagents?: boolean
   excludeDefaultFromSubagentPool?: boolean

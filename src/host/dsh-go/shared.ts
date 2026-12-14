@@ -39,7 +39,6 @@ export interface AccountRow {
   rank: number
   active: boolean
   isDefault: boolean
-  legacy: boolean
   state: 'configured' | 'unavailable' | 'unknown'
   stateLabel: string
   rankLabel: string
@@ -246,7 +245,6 @@ export const COPY = {
     accountsHint: '选择账号后可切换、改套餐、替换 Key 或调整顺序。',
     accountsSummary: (count: number, name: string) => `${count} 个账号 · 当前 ${name}`,
     accountConfigured: 'Key 已配置', accountMissing: '未配置 Key', accountUnknown: '状态未知',
-    accountLegacy: '环境变量账号', accountLegacyHint: '由环境变量提供，不能在插件内删除或改名',
     accountHint: '重命名、替换 Key 和删除在下方展开。',
     accountRank: (n: number) => `第 ${n} 位`, accountPool: '子智能体分配',
     accountPoolIncluded: '已参与', accountPoolExcluded: '未参与',
@@ -376,7 +374,6 @@ export const COPY = {
     accountsHint: 'Choose an account to switch, change its plan, replace its key or reorder.',
     accountsSummary: (count: number, name: string) => `${count} accounts · current ${name}`,
     accountConfigured: 'Key configured', accountMissing: 'No key', accountUnknown: 'State unknown',
-    accountLegacy: 'Environment account', accountLegacyHint: 'Provided by an environment variable; cannot be renamed or removed here',
     accountHint: 'Rename, replace key and remove are below.',
     accountRank: (n: number) => `#${n}`, accountPool: 'Subagent assignment',
     accountPoolIncluded: 'Included', accountPoolExcluded: 'Not included',
@@ -450,7 +447,6 @@ export const COPY = {
 export type Copy = (typeof COPY)[Locale]
 
 export const language = (locale?: string): Locale => /^zh(?:[-_]|$)/i.test(locale ?? '') ? 'zh' : 'en'
-export const accountIdOf = (account: { id: string }): string => account.id.startsWith('legacy:') ? 'legacy' : account.id
 
 export function panelActions(handlers: Record<string, (scope: Scope, event: Event) => unknown>): DshGoPanel<unknown>['actions'] {
   return Object.fromEntries(Object.entries(handlers).map(([name, handle]) => [

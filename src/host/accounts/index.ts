@@ -213,14 +213,13 @@ export class GoAccountManager {
       const ref = ACCOUNT_REF_PREFIX + command.id.toUpperCase()
       if (value.accounts?.some(account => account.id === command.id && account.apiKeyEnv === ref)) return 'applied'
       const previousRef = accountRefOf(value)
-      let accounts = [...accountsOf(value)]
+      const accounts = accountsOf(value)
       const configured = await Promise.all(accounts.map(account => credentials.describe(credentialRef(account.apiKeyEnv))))
-      if (value.accounts == null) accounts = accounts.filter((account, index) => account.name || configured[index]?.configured)
       if (accounts.length >= MAX_ACCOUNTS || accounts.some(account => account.id === command.id || account.apiKeyEnv === ref)) return 'rejected'
       await credentials.set(credentialRef(ref), command.key.trim())
       try {
         value = this.read(connection).value
-        const retained = accountsOf(value).filter(account => value.accounts != null || account.name || accounts.some(saved => saved.apiKeyEnv === account.apiKeyEnv))
+        const retained = accountsOf(value)
         if (retained.length >= MAX_ACCOUNTS || retained.some(account => account.id === command.id || account.apiKeyEnv === ref)) {
           throw new Error('Account list changed while storing the credential')
         }
@@ -294,24 +293,13 @@ export class GoAccountManager {
       accounts: accounts.map(account => account.apiKeyEnv === command.ref ? { ...account, name: command.name.trim() } : account),
     })
     if (command.kind === 'set-plan') {
-      if (value.accounts?.some(entry => entry.apiKeyEnv === command.ref)) {
-        return this.write(connection, {
-          accounts: accounts.map(entry => entry.apiKeyEnv === command.ref ? { ...entry, plan: command.plan } : entry),
-          ...(command.ref === accountRefOf(value) ? { goPlan: command.plan } : {}),
-        })
-      }
-      if (value.accounts == null && command.ref === accountRefOf(value)) {
-        return this.write(connection, { goPlan: command.plan })
-      }
-      return 'rejected'
+      return this.write(connection, {
+        accounts: accounts.map(entry => entry.apiKeyEnv === command.ref ? { ...entry, plan: command.plan } : entry),
+        ...(command.ref === accountRefOf(value) ? { goPlan: command.plan } : {}),
+      })
     }
     if (command.kind === 'select') {
-      const stored = value.accounts
-      if (!stored || !stored.some(account => account.apiKeyEnv === command.ref)) {
-        if (command.ref !== accountRefOf(value)) return 'rejected'
-        return this.write(connection, { apiKeyEnv: command.ref })
-      }
-      const next = [...moveAccountFirst(stored, command.ref)]
+      const next = [...moveAccountFirst(accounts, command.ref)]
       return this.write(connection, {
         accounts: next,
         apiKeyEnv: command.ref,

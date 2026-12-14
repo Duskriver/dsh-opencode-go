@@ -523,6 +523,14 @@ describe("route lifecycle", () => {
       }
     })
 
+    it('does not route an undeclared environment credential', async () => {
+      vi.stubEnv('OPENCODE_API_KEY', 'should-not-be-used')
+      const ctx = context()
+      await ctx.plugin(LlmRuntime)
+      apply(ctx, OpencodeGo.PlainConfig({ apiKeyEnv: 'OPENCODE_API_KEY' }))
+      expect(ctx.llm.listProviders()).toEqual([])
+    })
+
     it('releases the adapter and transport when the plugin unloads', async () => {
       vi.stubEnv('OPENCODE_API_KEY', 'test-key')
       const gateway = await mockGateway({ status: 200, body: listingBody(fullLiveListing()) })
@@ -1074,6 +1082,7 @@ describe("Loader composition", () => {
         "- name: 'dsh-opencode-go'",
         '  config:',
         `    baseURL: ${gateway.url}`,
+        '    accounts: [{ id: primary, name: Primary, apiKeyEnv: OPENCODE_API_KEY }]',
         '    modelLimits:',
         '      deepseek-v4.1-flash:',
         '        contextWindow: 123456',
@@ -1101,6 +1110,7 @@ describe("Loader composition", () => {
         "- name: 'dsh-opencode-go'",
         '  config:',
         `    baseURL: ${gateway.url}`,
+        '    accounts: [{ id: primary, name: Primary, apiKeyEnv: OPENCODE_API_KEY }]',
       ])
 
       await expect.poll(() => ctx.llm.listProviders(), { timeout: 10_000 })
@@ -1139,6 +1149,7 @@ describe("Loader composition", () => {
         "- name: 'dsh-opencode-go'",
         '  config:',
         `    baseURL: ${gateway.url}`,
+        '    accounts: [{ id: primary, name: Primary, apiKeyEnv: OPENCODE_API_KEY }]',
         "- name: '@deepseek-ai/dsh-credentials-local'",
         '  config:',
         `    path: ${credPath}`,
@@ -1291,7 +1302,7 @@ describe('profile forms and live configuration', () => {
       throw new Error(`Unexpected test profile module ${name}`)
     } } as never
     await ctx.loader.create({ id: 'runtime', name: 'runtime' })
-    const id = await ctx.loader.create({ id: 'opencode-go', name: 'opencode-go', config: { baseURL, ...saved } })
+    const id = await ctx.loader.create({ id: 'opencode-go', name: 'opencode-go', config: { baseURL, accounts: [{ id: 'primary', name: 'Primary', apiKeyEnv: 'OPENCODE_API_KEY' }], ...saved } })
     await ctx.loader.await()
     const entry = ctx.loader.resolve(id), fiber = entry.fiber!
     expect(fiber).toBeDefined()
@@ -1367,7 +1378,7 @@ describe('profile forms and live configuration', () => {
       modelVisibility: { 'dsh-opencode-free/old': true, active: false },
     })
     await vi.waitFor(() => expect(entry.options.config).toEqual({
-      baseURL: gateway.url, modelLimits: { active: { contextWindow: 8192 } }, modelVisibility: { active: false },
+      baseURL: gateway.url, accounts: [{ id: 'primary', name: 'Primary', apiKeyEnv: 'OPENCODE_API_KEY' }], modelLimits: { active: { contextWindow: 8192 } }, modelVisibility: { active: false },
     }))
     expect(view().value).toMatchObject({ transport: 'websocket' })
     await ctx.settings.update('opencode-go', { transport: 'http' }, view().revision)
@@ -1406,7 +1417,7 @@ describe('profile forms and live configuration', () => {
     const pool = () => invokeRemote(ctx, { namespace: 'opencodeGoAccounts', method: 'readSubagentPool', args: {} })
     const first = 'OPENCODE_API_KEY'
     const ref = 'DSH_OPENCODE_GO_ACCOUNT_' + 'A'.repeat(32)
-    expect(entry.options.config).toEqual({ baseURL: gateway.url })
+    expect(entry.options.config).toEqual({ baseURL: gateway.url, accounts: [{ id: 'primary', name: 'Primary', apiKeyEnv: first }] })
     await expect.poll(pool).toMatchObject({ configuredCount: 1, eligibleRefs: [], ready: false })
     expect(await command({ kind: 'add', id: 'a'.repeat(32), name: 'Backup', key: 'profile-key' })).toBe('applied')
     await expect.poll(pool).toEqual({ accounts: [
@@ -1482,7 +1493,7 @@ describe('profile forms and live configuration', () => {
       await ctx.settings.update('opencode-go', { modelLimits: { 'deepseek-v4.1-flash': { maxTokens: 1536 } } })
       await Array.fromAsync(prepared.stream(options))
       const stale = await adapter.prepareCall('dsh-opencode-go', 'deepseek-v4.1-flash')
-      await ctx.settings.update('opencode-go', { baseURL: second.url, apiKeyEnv: 'SECOND_KEY', modelLimits: { 'deepseek-v4.1-flash': { maxTokens: 2048 } } })
+      await ctx.settings.update('opencode-go', { baseURL: second.url, apiKeyEnv: 'SECOND_KEY', accounts: [{ id: 'second', name: 'Second', apiKeyEnv: 'SECOND_KEY' }], modelLimits: { 'deepseek-v4.1-flash': { maxTokens: 2048 } } })
       second.pushCompletions({ events: textEvents })
       await expect(Array.fromAsync(stale.stream(options))).rejects.toMatchObject({ code: 'INVALID_PREPARED_CALL' })
       expect(first.bodies).toHaveLength(1)

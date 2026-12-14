@@ -1489,7 +1489,7 @@ describe("installed Host localization", () => {
 
   async function mountSurfaces(locale: HostLocaleRuntime) {
     const settings = createConfigForm<OpencodeGoSettings>()
-    settings.publish({ status: 'ready', writable: true, value: defaultClientSettings, base: {}, user: {} })
+    settings.publish({ status: 'ready', writable: true, value: { ...defaultClientSettings, accounts: [{ id: 'primary', name: 'Work', apiKeyEnv: 'OPENCODE_API_KEY' }] }, base: {}, user: {} })
     const readModels = vi.fn(async () => ({ ok: true as const, value: { stale: false, models: [
       { id: 'alpha', name: 'Alpha', releaseDate: '2026-09-23', contextWindow: 123456, maxTokens: 8192 },
       { id: 'missing', name: 'missing', configurationMissing: true },
@@ -1530,8 +1530,8 @@ describe("installed Host localization", () => {
     expect(screen.getAllByText(copy.newBadge).length).toBeGreaterThan(0)
     expect(screen.getByText(copy.configurationMissing)).toBeTruthy()
     expect(screen.getByRole('button', { name: copy.modelsRefresh })).toBeTruthy()
-    expect(screen.getByRole('button', { name: `${copy.usageTitle}: ${copy.usageRollingShort} 0% · ${copy.usageWeekShort} 10% · ${copy.accountDefault}` }).textContent)
-      .toBe(`${copy.usageRollingShort} 0% · ${copy.usageWeekShort} 10% · ${copy.accountDefault}`)
+    expect(screen.getByRole('button', { name: `${copy.usageTitle}: ${copy.usageRollingShort} 0% · ${copy.usageWeekShort} 10% · Work` }).textContent)
+      .toBe(`${copy.usageRollingShort} 0% · ${copy.usageWeekShort} 10% · Work`)
   }
 
   it.each([
@@ -1546,7 +1546,7 @@ describe("installed Host localization", () => {
     expectCopy(active)
     expect(host.set).not.toHaveBeenCalled()
     const copy = active === 'zh' ? zh : en
-    fireEvent.click(screen.getByRole('button', { name: `${copy.usageTitle}: ${copy.usageRollingShort} 0% · ${copy.usageWeekShort} 10% · ${copy.accountDefault}` }))
+    fireEvent.click(screen.getByRole('button', { name: `${copy.usageTitle}: ${copy.usageRollingShort} 0% · ${copy.usageWeekShort} 10% · Work` }))
     expect(screen.getByRole('dialog', { name: copy.usageTitle })).toBeTruthy()
     expect(screen.getByRole('progressbar', { name: copy.usage_monthly })).toBeTruthy()
     expect(screen.getAllByTitle(new RegExp(`^${copy.usageResets} `))).toHaveLength(3)
@@ -1567,7 +1567,7 @@ describe("installed Host localization", () => {
     fireEvent.click(document.getElementById('opencode-go-tab-advanced') as HTMLElement)
     const refreshInput = screen.getByLabelText(zh.refreshMinutesLabel)
     fireEvent.change(refreshInput, { target: { value: '30' } })
-    fireEvent.click(screen.getByRole('button', { name: `${zh.usageTitle}: ${zh.usageRollingShort} 0% · ${zh.usageWeekShort} 10% · ${zh.accountDefault}` }))
+    fireEvent.click(screen.getByRole('button', { name: `${zh.usageTitle}: ${zh.usageRollingShort} 0% · ${zh.usageWeekShort} 10% · Work` }))
     expect(snapshot().dirty).toBe(true)
 
     await act(async () => { locale.setLocale('en') })

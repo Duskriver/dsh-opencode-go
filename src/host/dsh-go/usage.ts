@@ -14,7 +14,6 @@ import {
 } from '../../shared/contracts.ts'
 import {
   COPY,
-  accountIdOf,
   cacheHitRate,
   clockLabel,
   dayLabel,
@@ -152,7 +151,7 @@ export function installDshGoUsage(ctx: Context, options: DshGoUsageOptions): voi
     const selectedAccount = (scope: Scope) => {
       const accounts = accountsOf(config())
       const state = stateFor(scope)
-      return accounts.find(account => accountIdOf(account) === state.accountId)
+      return accounts.find(account => account.id === state.accountId)
         ?? accounts.find(account => account.apiKeyEnv === activeRef(scope))
         ?? accounts[0]
     }
@@ -199,7 +198,7 @@ export function installDshGoUsage(ctx: Context, options: DshGoUsageOptions): voi
       const state = stateFor(scope)
       const accounts = accountsOf(config())
       const selected = selectedAccount(scope)
-      if (selected) state.accountId = accountIdOf(selected)
+      if (selected) state.accountId = selected.id
       const ref = selected?.apiKeyEnv ?? ''
       const key = ref ? cacheKey(ref, state.range) : ''
       const cached = key ? cache.get(key) : undefined
@@ -210,7 +209,7 @@ export function installDshGoUsage(ctx: Context, options: DshGoUsageOptions): voi
       const empty = !missing && !loading && !error && (!report || report.totals.requests === '0')
       const accountOptions: SelectOption[] = accounts.map(account => ({
         label: t.accountOption(account.name?.trim() || t.defaultAccount, planLabel(accountPlanOf(account, config().goPlan))),
-        value: accountIdOf(account),
+        value: account.id,
       }))
       const rangeOptions: SelectOption[] = [
         { label: t.usageRangeToday, value: 'today' },
@@ -257,7 +256,7 @@ export function installDshGoUsage(ctx: Context, options: DshGoUsageOptions): voi
         notice,
         noticeColor,
         noticeStyle: noticeStyle(noticeColor),
-        accountId: selected ? accountIdOf(selected) : '',
+        accountId: selected ? selected.id : '',
         accountOptions,
         accountLabel: selected?.name?.trim() || t.defaultAccount,
         range: state.range,
@@ -411,7 +410,7 @@ export function installDshGoUsage(ctx: Context, options: DshGoUsageOptions): voi
       'usage-account': (scope, event) => {
         const state = stateFor(scope)
         const id = eventString(event, 'value')
-        if (id && accountsOf(config()).some(account => accountIdOf(account) === id)) state.accountId = id
+        if (id && accountsOf(config()).some(account => account.id === id)) state.accountId = id
         const selected = selectedAccount(scope)
         notify(scope)
         if (selected) void load(selected.apiKeyEnv, state.range)
