@@ -39,9 +39,8 @@ import {
   type ImageRequestContext,
 } from './conversion.ts'
 import { GatewayDiagnostics, waitWithSignal, ProxyTransport } from '../transport.ts'
+import { reasoningChoices, reasoningIntent, resolveReasoningLevel } from './reasoning.ts'
 import {
-  reasoningChoices,
-  reasoningIntent,
   PROVIDER_ID,
   DISPLAY_NAME,
   OpencodeGoCatalog,
@@ -147,20 +146,6 @@ function assertGoNetwork(snapshot: OpencodeGoConfig, current: OpencodeGoConfig):
     throw new LlmError('OpenCode Go endpoint or proxy changed; prepare the model call again', 'INVALID_PREPARED_CALL')
   }
   if (!current.enabled) throw new LlmError('OpenCode Go is disabled', 'NO_ADAPTER')
-}
-
-function resolveReasoningLevel(
-  model: Model<Api>,
-  effort: GenerateOptions['reasoningEffort'],
-  onWarning?: (reason: string) => void,
-): string | undefined {
-  if (effort === undefined) return undefined
-  const supported = reasoningChoices(model, onWarning).map(choice => choice.id)
-  if (supported.some(level => level === effort)) return effort
-  throw new LlmError(
-    `opencode-go model "${model.id}" does not support reasoning effort "${effort}"`,
-    'UNSUPPORTED_REASONING_EFFORT',
-  )
 }
 
 export class OpencodeGoRequestExecutor {

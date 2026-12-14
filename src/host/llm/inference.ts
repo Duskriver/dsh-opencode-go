@@ -11,7 +11,8 @@ import { accountsOf, DEFAULT_BASE_URL, type OpencodeGoConfig } from '../../share
 import type { Api, Model } from '../../shared/sdk-types.ts'
 import { classifyGatewayError, type ProxyTransport } from '../transport.ts'
 import { assertBaseURL } from '../config.ts'
-import { modelBaseURL, reasoningRequest, type ReasoningIntent } from './catalog.ts'
+import { modelBaseURL } from './directory.ts'
+import { reasoningRequest, type ReasoningIntent } from './reasoning.ts'
 import type { InferenceContext } from './conversion.ts'
 
 const CONNECT_MS = 15_000

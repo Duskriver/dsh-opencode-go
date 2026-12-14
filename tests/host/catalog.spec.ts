@@ -2,12 +2,12 @@ import { expect, it, vi, beforeEach, describe } from 'vitest'
 import { readFile, readdir, writeFile, mkdir, stat } from 'node:fs/promises'
 import { dirname } from 'node:path'
 import { brotliCompressSync, deflateSync, gzipSync } from 'node:zlib'
-import { getSupportedThinkingLevels } from '../../src/host/llm/catalog.ts'
+import { getSupportedThinkingLevels, reasoningBudgetRange, reasoningChoices, reasoningIntent } from '../../src/host/llm/reasoning.ts'
+import { modelBaseURL, readLiveModelIds, readModelDirectory } from '../../src/host/llm/directory.ts'
 import LlmRuntime from '@deepseek-ai/dsh-llm'
 import {
   GoModelsService, GoCatalogManager, discoverSettingsModels, OpencodeGoCatalog,
-  discoverCatalogModels, readLiveModelIds, readModelDirectory, reasoningChoices, modelBaseURL,
-  reasoningBudgetRange, reasoningIntent, probeGatewayEndpoint,
+  discoverCatalogModels, probeGatewayEndpoint,
   catalogCachePath, catalogETag, readCatalogCache, writeCatalogCache, MODEL_LISTING_MAX_BYTES,
 } from '../../src/host/llm/catalog.ts'
 import { OpencodeGoAdapter } from '../../src/host/llm/adapter.ts'

@@ -44,8 +44,8 @@ export {
   PROVIDER_ID,
   OpencodeGoCatalog,
   discoverCatalogModels,
-  readLiveModelIds,
 } from './host/llm/catalog.ts'
+export { readLiveModelIds } from './host/llm/directory.ts'
 
 export { Config, PlainConfig, assertBaseURL } from './host/config.ts'
 
