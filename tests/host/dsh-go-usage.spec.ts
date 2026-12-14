@@ -118,7 +118,7 @@ describe('DSH Go usage history panel', () => {
     sessionAccount.mockReturnValue({ ref: REF_A })
     publish()
     expect(emit.mock.lastCall?.[0].accountLabel).toBe('work')
-    expect(read).toHaveBeenLastCalledWith({ accountRef: REF_A, range: '7d' })
+    expect(read).toHaveBeenLastCalledWith({ accountRef: REF_A, range: '7d' }, expect.any(AbortSignal))
     const id = emit.mock.lastCall?.[0].accountId
     await panel.actions['usage-account'](scope, { value: { value: id } })
     sessionAccount.mockReturnValue({ ref: REF_B })
@@ -140,7 +140,7 @@ describe('DSH Go usage history panel', () => {
     expect(serialized.indexOf('data.notice')).toBeLessThan(serialized.indexOf('data.totals.requests'))
 
     const { emit, close } = await dataOf(panel, { sessionId: 's1' })
-    await vi.waitFor(() => expect(read).toHaveBeenCalledWith({ accountRef: REF_B, range: '7d' }))
+    await vi.waitFor(() => expect(read).toHaveBeenCalledWith({ accountRef: REF_B, range: '7d' }, expect.any(AbortSignal)))
     const data = emit.mock.lastCall?.[0]
     expect(data.accountLabel).toBe('home')
     expect(data.totals.requests).toBe('120')
@@ -158,9 +158,9 @@ describe('DSH Go usage history panel', () => {
     const { panel, read } = await fixture()
     const { emit, close } = await dataOf(panel)
     await panel.actions['usage-range']({}, { value: { value: '30d' }, locale: 'zh-CN' })
-    await vi.waitFor(() => expect(read).toHaveBeenCalledWith({ accountRef: REF_A, range: '30d' }))
+    await vi.waitFor(() => expect(read).toHaveBeenCalledWith({ accountRef: REF_A, range: '30d' }, expect.any(AbortSignal)))
     await panel.actions['usage-account']({}, { value: { value: ID_B }, locale: 'zh-CN' })
-    await vi.waitFor(() => expect(read).toHaveBeenCalledWith({ accountRef: REF_B, range: '30d' }))
+    await vi.waitFor(() => expect(read).toHaveBeenCalledWith({ accountRef: REF_B, range: '30d' }, expect.any(AbortSignal)))
     await panel.actions['usage-metric']({}, { value: { value: 'cost' }, locale: 'zh-CN' })
     await vi.waitFor(() => expect(emit.mock.lastCall?.[0].metric).toBe('cost'))
     expect(emit.mock.lastCall?.[0].chart.unit).toBe('USD')
@@ -201,6 +201,7 @@ describe('DSH Go usage history panel', () => {
       retryable: false, retainPrevious: false, reason: 'missing-credential',
     }))
     context.emit('credentials/reference-updated', REF_A)
+    expect(read.mock.calls[0][1].aborted).toBe(true)
     await vi.waitFor(() => expect(zh.mock.lastCall?.[0].error).toBe('当前账号没有可用的 API Key'))
     old.resolve(report())
     await new Promise(resolve => setImmediate(resolve))
@@ -208,6 +209,19 @@ describe('DSH Go usage history panel', () => {
     expect(en.mock.lastCall?.[0].totals.requests).toBe('—')
     closeZh()
     closeEn()
+  })
+
+  it('cancels pending history and ignores late reports after bridge disposal', async () => {
+    const pending = Promise.withResolvers<AnalyticsReport>()
+    const { context, panel, read } = await fixture({ read: async () => pending.promise })
+    const emit = vi.fn()
+    panel.data({}, emit, { locale: 'en' })
+    await context.fiber.dispose()
+    emit.mockClear()
+    pending.resolve(report())
+    await new Promise(resolve => setImmediate(resolve))
+    expect(emit).not.toHaveBeenCalled()
+    expect(read.mock.calls[0][1].aborted).toBe(true)
   })
 
   it('drops history from a removed credential provider even without a reference update', async () => {
@@ -369,6 +383,6 @@ describe('DSH Go usage history panel', () => {
   it('uses the session account when switching range before explicit account selection', async () => {
     const { panel, read } = await fixture()
     await panel.actions['usage-range']({ sessionId: 's1' }, { value: { value: '30d' }, locale: 'zh-CN' })
-    await vi.waitFor(() => expect(read).toHaveBeenCalledWith({ accountRef: REF_B, range: '30d' }))
+    await vi.waitFor(() => expect(read).toHaveBeenCalledWith({ accountRef: REF_B, range: '30d' }, expect.any(AbortSignal)))
   })
 })

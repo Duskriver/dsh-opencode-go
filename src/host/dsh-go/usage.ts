@@ -144,10 +144,6 @@ export function installDshGoUsage(ctx: Context, options: DshGoUsageOptions): voi
     const analytics = ready.get('opencodeGoAnalytics') as AnalyticsRemote
     const now = options.now ?? (() => Date.now())
     const states = new Map<string, UsageState>()
-    ready.effect(() => () => {
-      for (const state of states.values()) cancelExport(state)
-      states.clear()
-    })
     const stateFor = (scope: Scope): UsageState => {
       const key = scopeKey(scope)
       let state = states.get(key)
@@ -156,7 +152,15 @@ export function installDshGoUsage(ctx: Context, options: DshGoUsageOptions): voi
     }
     const listeners = new Set<Listener>()
     const cache = new Map<string, UsageCache>()
-    const inflight = new Map<string, Promise<void>>()
+    const inflight = new Map<string, { task: Promise<void>; controller: AbortController }>()
+    ready.effect(() => () => {
+      listeners.clear()
+      for (const state of states.values()) cancelExport(state)
+      for (const request of inflight.values()) request.controller.abort()
+      states.clear()
+      inflight.clear()
+      cache.clear()
+    })
 
     const config = (): OpencodeGoConfig => options.current()
     const sessionRef = (scope: Scope): string | undefined => {
@@ -189,13 +193,15 @@ export function installDshGoUsage(ctx: Context, options: DshGoUsageOptions): voi
       const cached = cache.get(key)
       if (!force && cached?.report && now() - cached.at < USAGE_TTL_MS) return Promise.resolve()
       const running = inflight.get(key)
-      if (running) return running
+      if (running) return running.task
       cache.set(key, { ...(cached?.report ? { report: cached.report } : {}), at: cached?.at ?? 0, loading: true })
       notify()
-      const task = analytics.read({ accountRef: ref, range, ...(force ? { refresh: true } : {}) }).then(report => {
-        if (inflight.get(key) === task) cache.set(key, { report, at: now() })
+      const controller = new AbortController()
+      const query = { accountRef: ref, range, ...(force ? { refresh: true } : {}) }
+      const task = analytics.read(query, controller.signal).then(report => {
+        if (inflight.get(key)?.task === task) cache.set(key, { report, at: now() })
       }, error => {
-        if (inflight.get(key) !== task) return
+        if (inflight.get(key)?.task !== task) return
         const details = errorDetails(error)
         const retain = details?.retainPrevious && details.source && details.source === cached?.report?.source
         cache.set(key, {
@@ -204,11 +210,11 @@ export function installDshGoUsage(ctx: Context, options: DshGoUsageOptions): voi
           error: details?.reason ?? 'unknown',
         })
       }).finally(() => {
-        if (inflight.get(key) !== task) return
+        if (inflight.get(key)?.task !== task) return
         inflight.delete(key)
         notify()
       })
-      inflight.set(key, task)
+      inflight.set(key, { controller, task })
       return task
     }
 
@@ -495,6 +501,7 @@ export function installDshGoUsage(ctx: Context, options: DshGoUsageOptions): voi
       for (const key of cache.keys()) {
         if (!networkChanged && !changed.has(key.split('\u0000')[0])) continue
         cache.delete(key)
+        inflight.get(key)?.controller.abort()
         inflight.delete(key)
       }
       notify()

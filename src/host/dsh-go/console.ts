@@ -212,9 +212,15 @@ export function installDshGoConsole(ctx: Context, options: DshGoConsoleOptions):
         refreshInterested()
         notify()
       }, QUOTA_REFRESH_MS)
-      ;(quotaTimer as { unref?: () => void }).unref?.()
+      quotaTimer.unref()
     }
     ready.effect(() => () => {
+      listeners.clear()
+      stripListeners.clear()
+      states.clear()
+      quotaCache.clear()
+      quotaInflight.clear()
+      modelInflight = undefined
       if (quotaTimer !== undefined) { clearInterval(quotaTimer); quotaTimer = undefined }
     })
 

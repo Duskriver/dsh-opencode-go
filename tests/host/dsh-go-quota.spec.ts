@@ -491,6 +491,25 @@ describe('DSH Go native console', () => {
     close()
   })
 
+  it('never publishes delayed quota or models to a disposed bridge', async () => {
+    const { context, consolePanel, strip, readAccount, readModels } = await fixture()
+    const pending = Promise.withResolvers<GoUsage>()
+    const models = Promise.withResolvers<GoModelCatalog>()
+    readAccount.mockReturnValueOnce(pending.promise)
+    readModels.mockReturnValueOnce(models.promise)
+    const { emit } = await consoleData(consolePanel)
+    const feed = vi.fn()
+    strip({}, feed, { locale: 'en' })
+    await context.fiber.dispose()
+    emit.mockClear()
+    feed.mockClear()
+    pending.resolve(usage)
+    models.resolve(catalog)
+    await new Promise(resolve => setImmediate(resolve))
+    expect(emit).not.toHaveBeenCalled()
+    expect(feed).not.toHaveBeenCalled()
+  })
+
   it('evicts previous quota when a forced refresh reports missing credentials', async () => {
     const { consolePanel, readAccount } = await fixture()
     const { emit, close } = await consoleData(consolePanel)
