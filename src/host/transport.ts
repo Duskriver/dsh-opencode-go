@@ -5,7 +5,6 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { Readable, Writable } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
 import { createGunzip } from 'node:zlib'
-import { isContextWindowExceededError, isQuotaExceededError, type LlmError } from '@deepseek-ai/dsh-llm'
 
 export function waitWithSignal<T>(
   work: () => PromiseLike<T>,
@@ -79,35 +78,25 @@ export class ProxyTransport {
 
 const RETRYABLE_CODES = new Set(['ECONNRESET', 'EPIPE', 'UND_ERR_SOCKET', 'EAI_AGAIN'])
 
-function errorCauses(error: unknown): object[] {
-  const causes: object[] = []
-  for (let depth = 0; depth < 5 && error !== null && typeof error === 'object'; depth += 1) {
-    causes.push(error)
+// Do not render the full error chain: connector messages can include credentials.
+function transportCause(error: unknown) {
+  let code: string | undefined
+  for (let depth = 0; depth < 5 && error !== null && typeof error === 'object'; depth++) {
+    if (error instanceof Error && (error.name === 'TimeoutError' || error.name === 'AbortError')) return { timeout: true }
+    if ('code' in error && typeof error.code === 'string') code ??= error.code
     error = 'cause' in error ? error.cause : undefined
   }
-  return causes
+  return { code }
 }
 
 function retryableTransportFailure(error: unknown): boolean {
-  if (error instanceof SyntaxError || error instanceof RangeError) return false
-  for (const cause of errorCauses(error)) {
-    if (cause instanceof Error && (cause.name === 'TimeoutError' || cause.name === 'AbortError')) return false
-    if ('code' in cause && typeof cause.code === 'string') return RETRYABLE_CODES.has(cause.code)
-  }
-  return false
+  return !(error instanceof SyntaxError || error instanceof RangeError) && RETRYABLE_CODES.has(transportCause(error).code ?? '')
 }
 
 export function transportFailure(error: unknown): string {
-  const causes = errorCauses(error)
-  if (causes.some(cause => cause instanceof Error && (cause.name === 'TimeoutError' || cause.name === 'AbortError'))) {
-    return 'request timed out or was aborted'
-  }
-  for (const cause of causes) {
-    if ('code' in cause && typeof cause.code === 'string' && /^[A-Z][A-Z0-9_]+$/.test(cause.code)) {
-      return `network error (${cause.code})`
-    }
-  }
-  return 'network request failed'
+  const { timeout, code } = transportCause(error)
+  if (timeout) return 'request timed out or was aborted'
+  return code && /^[A-Z][A-Z0-9_]+$/.test(code) ? 'network error (' + code + ')' : 'network request failed'
 }
 
 export async function fetchJsonResponse(
@@ -161,29 +150,40 @@ function cancelResponse(response: Response, reason?: unknown): void {
   void response.body?.cancel(reason).catch(() => {})
 }
 
-export async function readBoundedBody(response: Response, maxBytes: number, signal?: AbortSignal): Promise<Buffer> {
-  if (signal?.aborted) { cancelResponse(response, signal.reason); signal.throwIfAborted() }
-  if (response.body === null) return Buffer.alloc(0)
-  const reader = response.body.getReader()
+async function readBody(response: Response, maxBytes: number, signal: AbortSignal | undefined, preview: boolean) {
   const chunks: Uint8Array[] = []
   let size = 0
+  let reader: ReadableStreamDefaultReader<Uint8Array> | undefined
   try {
+    signal?.throwIfAborted()
+    reader = response.body?.getReader()
+    if (!reader) return { bytes: Buffer.alloc(0), incomplete: false }
+    const read = reader.read.bind(reader)
     while (true) {
-      const { done, value } = await waitWithSignal(() => reader.read(), signal)
+      const { done, value } = await waitWithSignal(read, signal)
       signal?.throwIfAborted()
-      if (done) return Buffer.concat(chunks, size)
-      if (value.byteLength > maxBytes - size) {
-        throw new RangeError(`Response body exceeds ${maxBytes} byte limit`)
+      if (done) break
+      const remaining = maxBytes - size
+      if (preview && value.byteLength >= remaining) {
+        chunks.push(value.subarray(0, remaining))
+        void reader.cancel().catch(() => {})
+        return { bytes: Buffer.concat(chunks, maxBytes), incomplete: true }
       }
+      if (value.byteLength > remaining) throw new RangeError(`Response body exceeds ${maxBytes} byte limit`)
       size += value.byteLength
       chunks.push(value)
     }
+    return { bytes: Buffer.concat(chunks, size), incomplete: false }
   } catch (error) {
-    void reader.cancel(error).catch(() => {})
-    throw error
-  } finally {
-    reader.releaseLock()
-  }
+    if (reader) void reader.cancel(error).catch(() => {})
+    else cancelResponse(response, error)
+    if (!preview) throw error
+    return { bytes: Buffer.concat(chunks, size), incomplete: true }
+  } finally { reader?.releaseLock() }
+}
+
+export async function readBoundedBody(response: Response, maxBytes: number, signal?: AbortSignal): Promise<Buffer> {
+  return (await readBody(response, maxBytes, signal, false)).bytes
 }
 
 async function readGzipBody(bytes: Buffer, maxBytes: number, signal?: AbortSignal | null): Promise<Buffer> {
@@ -217,165 +217,16 @@ export async function readJsonResponse(
       throw new SyntaxError('Response is not valid gzip', { cause: error })
     }
   }
-  const body = await (() => {
-    signal?.throwIfAborted()
-    try {
-      return JSON.parse(new TextDecoder().decode(bytes)) as unknown
-    } catch (error) {
-      throw new SyntaxError('Response is not valid JSON', { cause: error })
-    }
-  })()
   signal?.throwIfAborted()
-  return body
-}
-
-interface GatewayContextBudget {
-  contextWindow?: number
-  maxTokens?: number
-  estimatedContextTokens?: number
-}
-
-export function classifyGatewayError(
-  status: number, body: string | Record<string, unknown>, budget: GatewayContextBudget, fallback: string,
-): string {
-  let error: { type?: unknown; code?: unknown; message?: unknown } | undefined
-  let modelOnly = false
   try {
-    const parsed = typeof body === 'string' ? JSON.parse(body) : body
-    error = parsed?.error && typeof parsed.error === 'object' ? parsed.error : parsed
-    modelOnly = parsed !== null && typeof parsed === 'object' && !Array.isArray(parsed)
-      && typeof parsed.model === 'string' && Object.keys(parsed).length === 1
-  } catch {}
-  const types = [error?.type, error?.code].filter((value): value is string => typeof value === 'string')
-    .map(value => value.replace(/[^a-z0-9]/gi, '').toLowerCase())
-  if (types.some(type => ['modelerror', 'modelnotfound', 'unknownmodel'].includes(type))) return 'UNKNOWN_MODEL'
-  if (types.some(type => ['creditserror', 'monthlylimiterror', 'userlimiterror', 'gousagelimiterror',
-    'insufficientquota', 'quotaexceeded'].includes(type))) return 'QUOTA'
-  if (types.some(type => ['autherror', 'authenticationerror', 'invalidapikey', 'invalidkey'].includes(type))) return 'INVALID_CREDENTIAL'
-  if (types.some(type => ['regionerror', 'datapolicyerror', 'permissionerror', 'permissiondenied'].includes(type))) return 'PERMISSION_DENIED'
-  if (types.some(type => ['ratelimiterror', 'ratelimitexceeded'].includes(type))) return 'RATE_LIMIT'
-  const message = typeof error?.message === 'string' ? error.message : typeof body === 'string' ? body : ''
-  if ([401, 402, 403, 429].includes(status) && isQuotaExceededError(message)) return 'QUOTA'
-  if ([401, 402, 403].includes(status)
-    && /(?:invalid|incorrect|expired)[ _-]?(?:api[ _-]?)?key|invalid credential/i.test(message)) return 'INVALID_CREDENTIAL'
-  if (status === 401) return 'AUTH'
-  if (status === 402 || status === 403) return 'PERMISSION_DENIED'
-  if (status === 404) return 'UNKNOWN_MODEL'
-  // A 429 can be a hard account cap. Only the SDK knows all provider-specific quota codes.
-  if (status === 429) return fallback === 'QUOTA' ? fallback : 'RATE_LIMIT'
-  if (status === 408 || status === 504) return 'TIMEOUT'
-  if (status >= 500) return 'SERVER'
-  if (status === 400 || status === 413 || status === 422) {
-    if (fallback === 'CONTEXT_WINDOW_EXCEEDED' || isContextWindowExceededError([error?.type, error?.code, message].join(' '))) return 'CONTEXT_WINDOW_EXCEEDED'
-    const { contextWindow, estimatedContextTokens, maxTokens = 0 } = budget
-    if (status === 400 && modelOnly && contextWindow !== undefined && Number.isFinite(contextWindow) && contextWindow > 0
-      && estimatedContextTokens !== undefined && Number.isFinite(estimatedContextTokens) && estimatedContextTokens >= 0
-      && Number.isFinite(maxTokens) && maxTokens >= 0
-      && estimatedContextTokens + maxTokens >= contextWindow * 0.8) return 'CONTEXT_WINDOW_EXCEEDED'
-    return 'INVALID_REQUEST'
+    return JSON.parse(new TextDecoder().decode(bytes)) as unknown
+  } catch (error) {
+    throw new SyntaxError('Response is not valid JSON', { cause: error })
   }
-  return fallback
 }
 
 const MAX_BODY_BYTES = 16 * 1024
 const BODY_READ_TIMEOUT_MS = 1000
-
-interface BodyPreview {
-  text: string
-  truncated: boolean
-  readFailed: boolean
-}
-
-async function readBodyPreview(response: Response, callerSignal?: AbortSignal): Promise<BodyPreview> {
-  const timeout = AbortSignal.timeout(BODY_READ_TIMEOUT_MS)
-  const signal = callerSignal ? AbortSignal.any([callerSignal, timeout]) : timeout
-  const chunks: Uint8Array[] = []
-  let bytes = 0
-  let truncated = false
-  let readFailed = false
-  let reader: ReadableStreamDefaultReader<Uint8Array> | undefined
-  try {
-    reader = response.body?.getReader()
-    if (reader) {
-      const current = reader
-      while (true) {
-        const { done, value } = await waitWithSignal(() => current.read(), signal)
-        if (done) break
-        const remaining = MAX_BODY_BYTES - bytes
-        const count = Math.min(value.byteLength, remaining)
-        if (count) chunks.push(value.slice(0, count))
-        bytes += count
-        if (bytes === MAX_BODY_BYTES) {
-          truncated = true
-          break
-        }
-      }
-    }
-  } catch {
-    readFailed = true
-  } finally {
-    if (reader) {
-      void reader.cancel().catch(() => {})
-      reader.releaseLock()
-    }
-  }
-  const text = Buffer.concat(chunks, bytes).toString('utf8').replace(/\uFFFD$/, '')
-  return { text, truncated, readFailed }
-}
-
-export interface GatewayDiagnostics extends GatewayContextBudget {
-  provider: string
-  model: string
-  apiKey: string
-  proxyURL?: string
-}
-
-interface HttpFailure {
-  status: number
-  headers: Readonly<Record<string, string>>
-  body?: string
-  retryAfterMs?: number
-}
-
-// The SDK parses retry hints. Correct absolute dates for server clock skew and
-// retain Retry-After on HTTP errors whose SDK reason carries no delay.
-function retryDelay({ headers, retryAfterMs }: HttpFailure): number | undefined {
-  const raw = headers['retry-after']?.trim()
-  if (raw && !headers['retry-after-ms']?.trim() && /^[a-z]/i.test(raw)) {
-    const server = Date.parse(headers.date)
-    const until = Date.parse(raw)
-    if (Number.isFinite(until)) return until - (Number.isFinite(server) ? server : Date.now())
-  }
-  return retryAfterMs ?? (raw && /^\d+$/.test(raw) ? Number(raw) * 1000 : undefined)
-}
-
-// Use the SDK's captured response. Never clone the response stream or expose its
-// raw headers, credentials or body to a DSH client.
-export function gatewayFailure(options: GatewayDiagnostics, failure: LlmError['failure'], http?: HttpFailure): LlmError['failure'] {
-  const prefix = options.provider + '/' + options.model + ': '
-  let message = redact(failure.message, options)
-  if (!http) return { ...failure, message: prefix + message }
-  const { status, body } = http
-  const bytes = Buffer.from((body ?? '').slice(0, MAX_BODY_BYTES + 1))
-  const truncated = bytes.length > MAX_BODY_BYTES
-  const text = bytes.subarray(0, MAX_BODY_BYTES).toString('utf8').replace(/\uFFFD$/, '')
-  const code = classifyGatewayError(status, text, options, failure.code)
-  if (text && message.includes('status code (no body)')) {
-    message = status + ' ' + redact(text, options, truncated).slice(0, 1024)
-  }
-  const presence = text ? 'nonempty' : body === undefined ? 'unavailable' : 'empty'
-  message += ` [HTTP ${status}; response body: ${presence}${truncated ? ', truncated' : ''}${body === undefined ? ', incomplete read' : ''}]`
-  if ([400, 413, 422].includes(status)) {
-    const { maxTokens, contextWindow } = options
-    const allowance = typeof maxTokens === 'number' ? `max_tokens=${maxTokens}` : 'output allowance unavailable'
-    const window = typeof contextWindow === 'number' ? `; context window=${contextWindow}` : ''
-    message += ` [${allowance}${window}. For context capacity failures, compact the conversation (/compact) or lower this model's Max output in OpenCode Go settings, then retry.]`
-  }
-  const delay = retryDelay(http)
-  return { ...failure, code, message: prefix + message, status,
-    ...(delay !== undefined && Number.isSafeInteger(delay) && delay > 0 && { providerRetryAfterMs: delay }) }
-}
-
 const MAX_REASON_CHARS = 256
 
 interface UsageErrorOptions {
@@ -397,9 +248,9 @@ function errorMessage(value: unknown): string | undefined {
 }
 
 export async function readUsageError(response: Response, options: UsageErrorOptions): Promise<string | undefined> {
-  const preview = await readBodyPreview(response, options.signal)
-  const incomplete = !!(preview.readFailed || preview.truncated)
-  let text = preview.text
+  const signal = AbortSignal.any([options.signal, AbortSignal.timeout(BODY_READ_TIMEOUT_MS)])
+  const { bytes, incomplete } = await readBody(response, MAX_BODY_BYTES, signal, true)
+  let text = bytes.toString('utf8').replace(/\uFFFD$/, '')
   try {
     const body: unknown = JSON.parse(text)
     text = errorMessage(body && typeof body === 'object' && 'error' in body ? body.error : undefined)

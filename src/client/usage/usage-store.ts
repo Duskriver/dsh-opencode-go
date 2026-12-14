@@ -2,14 +2,14 @@ import { notifySubscribers } from '@deepseek-ai/dsh-client-store'
 import { previewRefOf, parseAccountSwitch, type GoAccountSwitch, type GoUsage, type OpencodeGoSettings } from '../../shared/contracts.ts'
 import { endpointKeyOf } from '../models/model-catalog-store.ts'
 
-export interface UsageFailure {
+interface UsageFailure {
   message?: string
   retainPrevious: boolean
   source?: string
   lastSwitch?: GoAccountSwitch
 }
 
-export function usageFailure(error: unknown): UsageFailure {
+function usageFailure(error: unknown): UsageFailure {
   if (error && typeof error === 'object' && 'code' in error && error.code === 'opencode-go/usage-unavailable') {
     const details = 'details' in error && error.details && typeof error.details === 'object'
       ? error.details as Record<string, unknown> : {}
@@ -26,12 +26,12 @@ export function usageFailure(error: unknown): UsageFailure {
   return { retainPrevious: false }
 }
 
-export interface UsageReading {
+interface UsageReading {
   readonly usage: GoUsage
   readonly updatedAt: number
 }
 
-export interface UsageSnapshot {
+interface UsageSnapshot {
   readonly reading?: UsageReading
   readonly failure?: UsageFailure
   readonly refreshing: boolean
@@ -99,7 +99,7 @@ export function createSharedUsageStore(
   }
 
   // Network changes retire every generation. Replacing an account id retires
-  // just that reference. Labels, order, display preferences and plans are inert.
+  // just that reference. Labels, order and display preferences are inert.
   const syncSettings = () => {
     if (!readers.settings || disposed) return
     const previous = context

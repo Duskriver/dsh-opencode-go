@@ -1,8 +1,8 @@
 import { credentialRef, normalizeApiKey, type CredentialProvider } from '@deepseek-ai/dsh-credentials'
 import {
-  ACCOUNT_REF_PREFIX, DEFAULT_GO_PLAN, MAX_ACCOUNTS, PROFILE_ENTRY_ID,
-  accountRefOf, accountsOf, moveAccountFirst, usesAccountPool, parseAccountCommand,
-  type AccountCommand, type AccountSettings, type GoAccount, type GoPlan, type SettingsWriteResult,
+  ACCOUNT_REF_PREFIX, MAX_ACCOUNTS, PROFILE_ENTRY_ID,
+  accountRefOf, accountsOf, parseAccountCommand,
+  type AccountCommand, type AccountSettings, type GoAccount, type SettingsWriteResult,
 } from '../../shared/contracts.ts'
 import type { GoAccountHealth } from './health.ts'
 
@@ -19,11 +19,6 @@ function accountSettingsRow(settings: AccountSettingsWriter) {
 export type AccountCredentials = Pick<CredentialProvider, 'describe' | 'resolve' | 'set' | 'unset'>
 
 type Connection = { settings: AccountSettingsWriter; credentials: AccountCredentials }
-
-function syncedPlanPatch(accounts: readonly GoAccount[], previousPlan: GoPlan | undefined): { goPlan: GoPlan } | Record<string, never> {
-  const nextPlan = accounts[0]?.plan ?? (previousPlan && previousPlan !== DEFAULT_GO_PLAN ? DEFAULT_GO_PLAN : undefined)
-  return nextPlan ? { goPlan: nextPlan } : {}
-}
 
 export function ownsAccountCredential(account: GoAccount): boolean {
   return /^[a-f0-9]{32}$/.test(account.id) && account.apiKeyEnv === ACCOUNT_REF_PREFIX + account.id.toUpperCase()
@@ -111,59 +106,14 @@ export class GoAccountCommands {
       this.settingsChanged()
       return 'applied'
     }
-    if (command.kind === 'enable-pool' || command.kind === 'set-account-enabled') {
-      const entries = accountsOf(value)
-      if (command.kind === 'enable-pool' ? usesAccountPool(value)
-        : !usesAccountPool(value) || !entries.some(row => row.apiKeyEnv === command.ref)) return 'rejected'
-      const accounts = entries.map(({ participateInSubagentPool: _legacy, ...entry }) => ({
-        ...entry, enabled: command.kind === 'set-account-enabled' && command.ref === entry.apiKeyEnv
-          ? command.value : entry.enabled !== false,
-      }))
-      return command.kind === 'enable-pool'
-        ? write({ accounts, autoSwitch: false, autoAssignSubagents: false, excludeDefaultFromSubagentPool: false })
-        : write({ accounts })
-    }
-    if (command.kind === 'auto-switch') return write({ autoSwitch: command.value })
-    if (command.kind === 'set-auto-assign-subagents' || command.kind === 'select-eligible-subagent-pool'
-      || command.kind === 'clear-subagent-pool' || command.kind === 'set-subagent-pool') {
-      const accounts = accountsOf(value)
-      const pool = this.health.pool(value)
-      const enable = command.kind === 'set-auto-assign-subagents'
-      if (enable) {
-        if (!command.value) return write({ autoAssignSubagents: false })
-        if (pool.configuredCount < 2) return 'rejected'
-        if (pool.ready) return write({ autoAssignSubagents: true })
-      }
-      const selected = new Set<string>()
-      if (command.kind === 'set-subagent-pool') {
-        for (const id of command.ids) {
-          const account = accounts.find(entry => entry.id === id)
-          if (!account || pool.accounts.some(row => row.ref === account.apiKeyEnv && row.duplicateOf)) return 'rejected'
-          selected.add(account.apiKeyEnv)
-        }
-      } else if (command.kind !== 'clear-subagent-pool') {
-        const excluded = value.excludeDefaultFromSubagentPool ? accountRefOf(value) : undefined
-        for (const row of pool.accounts) {
-          if (row.state === 'configured' && !row.duplicateOf && row.ref !== excluded) selected.add(row.ref)
-        }
-        if (!selected.size) return 'rejected'
-      }
-      return write({
-        accounts: accounts.map(entry => ({ ...entry, participateInSubagentPool: selected.has(entry.apiKeyEnv) })),
-        ...(enable ? { autoAssignSubagents: true } : {}),
-      })
-    }
-    if (command.kind === 'set-exclude-default-from-subagent-pool') return write({ excludeDefaultFromSubagentPool: command.value })
     if (command.kind === 'add') {
       const ref = ACCOUNT_REF_PREFIX + command.id.toUpperCase()
       if (value.accounts?.some(account => account.id === command.id && account.apiKeyEnv === ref)) return 'applied'
-      const previousRef = accountRefOf(value)
       const accounts = accountsOf(value)
       const conflicts = (rows: readonly GoAccount[]) => rows.length >= MAX_ACCOUNTS
         || rows.some(account => account.id === command.id || account.apiKeyEnv === ref)
       if (conflicts(accounts)) return 'rejected'
-      const [target, ...configured] = await Promise.all([ref, ...accounts.map(entry => entry.apiKeyEnv)]
-        .map(ref => credentials.describe(credentialRef(ref))))
+      const target = await credentials.describe(credentialRef(ref))
       if (target.configured || !target.writable || conflicts(accountsOf(this.read(connection).value))) return 'rejected'
       await credentials.set(credentialRef(ref), command.key.trim())
       try {
@@ -176,17 +126,13 @@ export class GoAccountCommands {
         const added: GoAccount = {
           id: command.id,
           name: command.name.trim(),
-          ...(usesAccountPool(value) ? { enabled: true } : {}),
+          enabled: true,
           apiKeyEnv: ref,
-          ...(command.plan ? { plan: command.plan } : {}),
-          ...(command.participate ? { participateInSubagentPool: true } : {}),
         }
-        const selected = accountRefOf(value) === previousRef && configured.every(info => !info.configured) ? ref : accountRefOf(value)
-        const next = [...moveAccountFirst([...retained, added], selected)]
+        const next = [...retained, added]
         const result = await write({
           accounts: next,
-          apiKeyEnv: next[0]!.apiKeyEnv,
-          ...(command.plan ? syncedPlanPatch(next, value.goPlan) : {}),
+          apiKeyEnv: retained.length ? accountRefOf(value) : ref,
         })
         this.publishCredential(ref, command.key)
         return result
@@ -199,11 +145,9 @@ export class GoAccountCommands {
     }
     const account = accountsOf(value).find(account => account.apiKeyEnv === command.ref)
     if (!account) return 'rejected'
-    if (command.kind === 'set-subagent-pool-participation') {
-      if (command.value && this.health.pool(value).accounts.some(entry => entry.ref === command.ref && entry.duplicateOf !== undefined)) return 'rejected'
+    if (command.kind === 'set-account-enabled') {
       return write({
-        accounts: accountsOf(value).map(entry => entry.id === account.id ? { ...entry, participateInSubagentPool: command.value } : entry),
-        apiKeyEnv: accountRefOf(value),
+        accounts: accountsOf(value).map(entry => entry.id === account.id ? { ...entry, enabled: command.value } : entry),
       })
     }
     if (command.kind === 'replace-key') {
@@ -234,7 +178,6 @@ export class GoAccountCommands {
         const result = await write({
           accounts: [...accounts],
           apiKeyEnv: accounts[0]?.apiKeyEnv ?? accountRefOf(value),
-          ...(accounts.length > 0 ? syncedPlanPatch(accounts, value.goPlan) : {}),
         })
         this.health.forget(command.ref)
         return result
@@ -245,33 +188,9 @@ export class GoAccountCommands {
         throw error
       }
     }
-    const accounts = [...accountsOf(value)]
-    if (command.kind === 'rename') return write({
-      accounts: accounts.map(account => account.apiKeyEnv === command.ref ? { ...account, name: command.name.trim() } : account),
-    })
-    if (command.kind === 'set-plan') {
-      return write({
-        accounts: accounts.map(entry => entry.apiKeyEnv === command.ref ? { ...entry, plan: command.plan } : entry),
-        ...(command.ref === accountRefOf(value) ? { goPlan: command.plan } : {}),
-      })
-    }
-    if (command.kind === 'select') {
-      const next = [...moveAccountFirst(accounts, command.ref)]
-      return write({
-        accounts: next,
-        apiKeyEnv: command.ref,
-        ...syncedPlanPatch(next, value.goPlan),
-      })
-    }
-    const from = accounts.findIndex(account => account.apiKeyEnv === command.ref)
-    if (from < 0 || command.toIndex >= accounts.length) return 'rejected'
-    if (from === command.toIndex) return 'applied'
-    const [moved] = accounts.splice(from, 1)
-    accounts.splice(command.toIndex, 0, moved!)
+    const accounts = accountsOf(value)
     return write({
-      accounts,
-      apiKeyEnv: accounts[0]!.apiKeyEnv,
-      ...syncedPlanPatch(accounts, value.goPlan),
+      accounts: accounts.map(account => account.apiKeyEnv === command.ref ? { ...account, name: command.name.trim() } : account),
     })
   }
 }

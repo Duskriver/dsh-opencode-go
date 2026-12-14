@@ -1,6 +1,5 @@
 import type { InjectFace } from '@deepseek-ai/dsh-client-ui-slots'
 import type {
-  AnalyticsExport,
   AnalyticsQuery,
   AnalyticsReport,
 } from '../../shared/contracts.ts'
@@ -27,7 +26,6 @@ export interface PageReaders {
   analyticsReady?: import('@deepseek-ai/dsh-client-store').SnapshotStore<boolean>
   usageStore?: SharedUsageStore
   readAnalytics?: (query: AnalyticsQuery, signal?: AbortSignal) => Promise<AnalyticsReport>
-  exportAnalytics?: (query: AnalyticsQuery, signal?: AbortSignal) => Promise<AnalyticsExport>
 }
 
 export interface PageInjected extends OpencodeGoSectionInjected {

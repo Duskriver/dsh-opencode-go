@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import {
   evaluateMultiplierBreakdown,
-  evaluatePriceMultiplier,
+  formatQuotaMultiplier,
+  modelPriceMultiplier,
   nextCatalogMultiplierTransitionMs,
   readModelCost,
 } from '../../src/shared/pricing.ts'
@@ -70,12 +71,12 @@ describe('gateway multiplier validation', () => {
     expect(readModelCost({ ...zeroCost(), multipliers })).toBeUndefined()
   })
   it('evaluates weekday UTC hours and date-based multiplier schedules', () => {
-    expect(evaluatePriceMultiplier(peakMultipliers, Date.parse('2026-11-16T02:30:00Z'))).toBe(2)
-    expect(evaluatePriceMultiplier(peakMultipliers, Date.parse('2026-11-16T05:30:00Z'))).toBe(1)
-    expect(evaluatePriceMultiplier(peakMultipliers, Date.parse('2026-11-14T02:30:00Z'))).toBe(1)
+    expect(evaluateMultiplierBreakdown(peakMultipliers, Date.parse('2026-11-16T02:30:00Z')).total).toBe(2)
+    expect(evaluateMultiplierBreakdown(peakMultipliers, Date.parse('2026-11-16T05:30:00Z')).total).toBe(1)
+    expect(evaluateMultiplierBreakdown(peakMultipliers, Date.parse('2026-11-14T02:30:00Z')).total).toBe(1)
     const scheduled = [{ when: { date: { gte: '2026-12-01' } }, factor: 2 }]
-    expect(evaluatePriceMultiplier(scheduled, Date.parse('2026-11-30T23:59:00Z'))).toBe(1)
-    expect(evaluatePriceMultiplier(scheduled, Date.parse('2026-12-01T00:00:00Z'))).toBe(2)
+    expect(evaluateMultiplierBreakdown(scheduled, Date.parse('2026-11-30T23:59:00Z')).total).toBe(1)
+    expect(evaluateMultiplierBreakdown(scheduled, Date.parse('2026-12-01T00:00:00Z')).total).toBe(2)
 
     expect(evaluateMultiplierBreakdown(scheduled, Date.parse('2026-11-30T23:59:00Z'))).toEqual({
       total: 1,
@@ -154,5 +155,44 @@ describe('TTL-keyed cache write pricing', () => {
   })
   it.each([{}, { '5m': -1 }, { forever: 1 }, { '0m': 1 }])('rejects invalid cache.write TTL maps: %j', write => {
     expect(readModelCost({ text: { input: { price: 1, cache: { write } }, output: { price: 2 } } })).toBeUndefined()
+  })
+})
+
+describe('relative model price', () => {
+  const price = { input: 0.66, output: 1.98, cacheRead: 0.022, cacheWrite: 0 }
+  const model = { id: 'priced', price, goMonthlyUsage: 15, pricingMultipliers: peakMultipliers }
+
+  it('uses fixed weights, normalizes to Go and stacks date and peak factors', () => {
+    const before = Date.parse('2026-11-15T02:00:00Z')
+    const peak = Date.parse('2026-11-16T02:00:00Z')
+    const scheduled = { ...model, pricingMultipliers: [
+      ...peakMultipliers, { when: { date: { gte: '2026-11-16' } }, factor: 3 },
+    ] }
+    const base = (1_000 * 0.66 + 44_000 * 0.022 + 450 * 1.98) / 1_000_000 * 50_000 / 15
+    expect(modelPriceMultiplier(scheduled, before)).toMatchObject({
+      kind: 'go', isPeak: false, multiplier: expect.closeTo(base, 8), peakFactor: 2,
+      upcomingDateChange: { date: '2026-11-16', factor: 3 },
+    })
+    expect(modelPriceMultiplier(scheduled, peak)).toMatchObject({
+      isPeak: true, base: expect.closeTo(base * 3, 8), multiplier: expect.closeTo(base * 6, 8),
+    })
+  })
+
+  it('uses the input rate without a cache price and applies tiers strictly above their threshold', () => {
+    const tier = { input: 2, output: 3, cacheRead: 0, cacheWrite: 0 }
+    const resolve = (inputTokensAbove: number) => modelPriceMultiplier({
+      id: 'tiered', goMonthlyUsage: 15, price: { ...price, tiers: [{ ...tier, inputTokensAbove }] },
+    })
+    expect(resolve(44_999)).toMatchObject({ multiplier: expect.closeTo((45_000 * 2 + 450 * 3) / 300, 8) })
+    expect(resolve(45_000)).toMatchObject({ multiplier: expect.closeTo(8.39666667, 8) })
+  })
+
+  it('formats quota multipliers with compact precision tiers', () => {
+    expect(formatQuotaMultiplier(0.004)).toBe('<0.01×')
+    expect(formatQuotaMultiplier(0.304)).toBe('0.30×')
+    expect(formatQuotaMultiplier(8.396)).toBe('8.40×')
+    expect(formatQuotaMultiplier(9.996)).toBe('10.0×')
+    expect(formatQuotaMultiplier(42.14)).toBe('42.1×')
+    expect(formatQuotaMultiplier(99.96)).toBe('100×')
   })
 })

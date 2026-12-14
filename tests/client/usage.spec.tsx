@@ -8,7 +8,6 @@ import { createSnapshotStore } from '@deepseek-ai/dsh-client-store'
 import type { ModelDirectoryState } from '@deepseek-ai/dsh-client-ui-model-selection/client'
 import type { GoUsage, AnalyticsQuery, GoSessionAccount, OpencodeGoTheme } from '../../src/shared/contracts.ts'
 import { createSharedUsageStore } from '../../src/client/usage/usage-store.ts'
-import { createSharedModelCatalog } from '../../src/client/models/model-catalog-store.ts'
 import { UsagePill } from '../../src/client/usage/UsagePill.tsx'
 import { SidebarQuota, SidebarQuotaOverlay } from '../../src/client/usage/SidebarQuota.tsx'
 import { createSidebarQuotaPlacement } from '../../src/client/usage/sidebar-quota-placement.ts'
@@ -1221,7 +1220,7 @@ describe("conversation usage", () => {
     expect(selectAccount).not.toHaveBeenCalled()
     expect(within(sidebarQuota()).queryByRole('button', { name: en.sidebarReturnToMain })).toBeNull()
     expect(within(sidebarQuota()).getByText(en.accountSessionMain, { selector: `.${sidebar.sidebarBadgeTag}` })).toBeTruthy()
-    expect(within(sidebarQuota()).queryByText(en.sidebarFollowingAccount)).toBeNull()
+    expect(within(sidebarQuota()).queryByText('Following main account')).toBeNull()
     const callsBefore = readAccountUsage.mock.calls.length
     await act(async () => {
       fireEvent.click(within(sidebarQuota()).getByRole('button', { name: en.usageRefresh }))
@@ -1962,75 +1961,6 @@ describe("conversation usage", () => {
     showDetails()
     expect(openPanel()).toBeTruthy()
   })
-
-  it('shows remaining estimated calls only for the currently selected Go model and halves during 2x peak hours', async () => {
-    vi.setSystemTime(Date.parse('2026-11-16T05:00:00Z'))
-    const readModels = vi.fn().mockResolvedValue({
-      stale: false,
-      models: [
-        {
-          id: 'kimi-k3', name: 'Kimi K3',
-          price: { input: 3, output: 15, cacheRead: 0.3, cacheWrite: 3 },
-          goMonthlyUsage: { go: 15, 'go-plus': 60, 'go-teams': 20 },
-        },
-        {
-          id: 'deepseek-v4-pro', name: 'DeepSeek V4 Pro',
-          price: { input: 0.66, output: 1.98, cacheRead: 0.022, cacheWrite: 0 },
-          goMonthlyUsage: { go: 15, 'go-plus': 60, 'go-teams': 20 },
-          pricingMultipliers: [{
-            when: { utc_days: { in: ['mon'] }, utc_hours: { gte: '01:00', lt: '04:00' } },
-            factor: 2,
-          }],
-        },
-      ],
-    })
-    const catalog = createSharedModelCatalog(readModels, () => 'default')
-    await act(async () => {
-      render(<UsagePill settings={settings} directory={directory('dsh-opencode-go')}
-        usageStore={testUsageStore(vi.fn().mockResolvedValue(usage))} catalog={catalog} t={t} />)
-    })
-    await act(async () => {
-      fireEvent.click(trigger())
-      await Promise.resolve()
-    })
-    expect(readModels).toHaveBeenCalledOnce()
-    expect(screen.getByText('DeepSeek V4 Pro')).toBeTruthy()
-    expect(screen.queryByText('Kimi K3')).toBeNull()
-    const offPeakBadge = screen.getByText('Off-peak')
-    expect(offPeakBadge.getAttribute('title')).toBe('Off-peak hours (1× standard usage).')
-    expect(screen.getByText('~1,190 calls left')).toBeTruthy()
-
-    cleanup()
-    vi.setSystemTime(Date.parse('2026-11-16T02:00:00Z'))
-    await act(async () => {
-      render(<UsagePill settings={settings} directory={directory('dsh-opencode-go')}
-        usageStore={testUsageStore(vi.fn().mockResolvedValue(usage))} catalog={catalog} t={t} />)
-    })
-    await act(async () => {
-      fireEvent.click(trigger())
-      await Promise.resolve()
-    })
-    const peakBadge = screen.getByText('Peak')
-    expect(peakBadge.getAttribute('title')).toBe('Peak hours (2× usage): estimated remaining calls are reduced accordingly.')
-    expect(screen.getByText('~595 calls left')).toBeTruthy()
-
-    cleanup()
-    const flatDirectory = createSnapshotStore<ModelDirectoryState>({
-      current: { provider: 'dsh-opencode-go', model: 'kimi-k3' }, routable: true,
-      groups: [], failures: [], status: 'ready', error: null,
-    })
-    await act(async () => {
-      render(<UsagePill settings={settings} directory={flatDirectory}
-        usageStore={testUsageStore(vi.fn().mockResolvedValue(usage))} catalog={catalog} t={t} />)
-    })
-    await act(async () => {
-      fireEvent.click(trigger())
-      await Promise.resolve()
-    })
-    expect(screen.getByText('Kimi K3')).toBeTruthy()
-    expect(screen.queryByText('Peak')).toBeNull()
-    expect(screen.queryByText('Off-peak')).toBeNull()
-  })
 })
 
 describe('Native and Classic presentation', () => {
@@ -2043,7 +1973,7 @@ describe('Native and Classic presentation', () => {
     const style = themeStyle(GO_THEME_TOKENS.native.dark) as Record<string, string>
     const properties = {
       bg: '--go-bg', surface: '--go-surface', surface2: '--go-surface-2', border: '--go-border',
-      text: '--go-text', muted: '--go-muted', accent: '--go-accent', accent2: '--go-accent-2',
+      text: '--go-text', muted: '--go-muted', accent: '--go-accent',
       success: '--go-success', warning: '--go-warning', danger: '--go-danger',
     } as const
     for (const [key, property] of Object.entries(properties)) {

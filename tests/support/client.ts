@@ -74,7 +74,7 @@ export function sectionController(form: ConfigForm<OpencodeGoSettings>, override
   return new OpencodeGoSectionController(form, {
     catalog, usage,
     describeCredentials: async () => ({ ok: true, value: {} }),
-    readSubagentPool: async () => ({ ok: true, value: { accounts: [], eligibleRefs: [], configuredCount: 0, ready: false } }),
+    readPool: async () => ({ ok: true, value: { accounts: [], eligibleRefs: [], configuredCount: 0, ready: false } }),
     execute: async () => 'unknown',
     ...overrides,
   })
@@ -161,7 +161,6 @@ export function sectionStateOf(overrides: Partial<OpencodeGoSectionState> = {}):
     usagePillStyle: field('badge'),
     usagePillBorder: field('true'),
     appearanceTheme: field('native'),
-    goPlan: field('go'),
     showSidebarQuota: field('true'),
     showModelMultiplier: field('true'),
     transport: field('websocket'),
@@ -175,8 +174,6 @@ export function sectionStateOf(overrides: Partial<OpencodeGoSectionState> = {}):
     retryMaxRetries: field('5'),
     retryMaxDelayMs: field('30000'),
     retryInitialDelayMs: 500,
-    modelLimits: { overridden: false, invalid: false },
-    modelLimitDraft: {},
     models: { status: 'idle' },
     accounts: accountsStateOf([]),
     ...overrides,
@@ -184,7 +181,7 @@ export function sectionStateOf(overrides: Partial<OpencodeGoSectionState> = {}):
 }
 
 export function pageStateOf(overrides: Partial<OpencodeGoSectionState> = {}) {
-  return sectionStateOf({ sidebarEntry: false, accounts: accountsStateOf([], { autoSwitch: true }), ...overrides })
+  return sectionStateOf({ sidebarEntry: false, accounts: accountsStateOf([]), ...overrides })
 }
 
 export function accountsStateOf(
@@ -194,9 +191,6 @@ export function accountsStateOf(
   return {
     entries,
     activeRef: entries[0]?.apiKeyEnv ?? 'OPENCODE_API_KEY',
-    autoSwitch: false,
-    autoAssignSubagents: false,
-    excludeDefaultFromSubagentPool: false,
     busy: false,
     blocked: false,
     refreshing: false,
@@ -216,7 +210,6 @@ export function modelsOf(entries: readonly GoModel[]): OpencodeGoModels {
 export function sectionActions() {
   return {
     edit: vi.fn(),
-    editModelLimits: vi.fn(),
     resetField: vi.fn(),
     save: vi.fn(),
     discard: vi.fn(),
@@ -227,17 +220,11 @@ export function sectionActions() {
     loadAccounts: vi.fn(),
     addAccount: vi.fn(async () => true),
     resetAddition: vi.fn(),
-    setAutoAssignSubagents: vi.fn(async () => true),
-    setExcludeDefaultFromSubagentPool: vi.fn(async () => true),
-    selectEligibleSubagentPool: vi.fn(async () => true),
-    setSubagentPoolParticipation: vi.fn(async () => true),
-    setAccountPlan: vi.fn(async () => true),
+    setAccountEnabled: vi.fn(async () => true),
+    refreshPool: vi.fn(),
     renameAccount: vi.fn(async () => true),
     removeAccount: vi.fn(async () => true),
-    selectAccount: vi.fn(async () => true),
-    setAutoSwitch: vi.fn(async () => true),
     replaceAccountKey: vi.fn(async () => true),
-    moveAccount: vi.fn(async () => true),
   }
 }
 
@@ -260,9 +247,6 @@ export const analyticsCounts: AnalyticsTotals = {
   tokens: '6500', costMicroCents: '123400000',
 }
 
-const emptyCounts = { ...analyticsCounts }
-for (const key of Object.keys(emptyCounts) as (keyof AnalyticsTotals)[]) emptyCounts[key] = '0'
-
 export function createAnalyticsReport(query: Partial<AnalyticsQuery> = {}, overrides: Partial<AnalyticsReport> = {}): AnalyticsReport {
   return {
     accountRef: query.accountRef ?? 'OPENCODE_API_KEY', source: 'fixture-identity',
@@ -270,7 +254,6 @@ export function createAnalyticsReport(query: Partial<AnalyticsQuery> = {}, overr
     range: { from: Date.UTC(2026, 10, 5), to: Date.UTC(2026, 10, 6, 12) }, timeZone: 'UTC',
     totals: { ...analyticsCounts },
     byModel: [{ provider: 'opencode-go', model: 'deepseek-v4.1-flash', ...analyticsCounts }],
-    byDay: [{ day: '2026-11-05', ...analyticsCounts }, { day: '2026-11-06', ...emptyCounts }],
     ...overrides,
   }
 }
@@ -292,7 +275,6 @@ export function readersOf(overrides: Partial<PageReaders> = {}): PageReaders {
   return {
     usageStore: testUsageStore(usage),
     readAnalytics: vi.fn(async (query: AnalyticsQuery) => createAnalyticsReport(query)),
-    exportAnalytics: vi.fn(async () => ({ filename: 'usage.csv', csv: 'date,requests\n2026-11-05,12\n' })),
     ...overrides,
   }
 }

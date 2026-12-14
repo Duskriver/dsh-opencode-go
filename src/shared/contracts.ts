@@ -1,6 +1,5 @@
 import type { BackoffConfig, RetryPolicyConfig } from '@deepseek-ai/dsh-llm'
-import type { GoAccount, GoPlan } from './accounts.ts'
-import type { OpencodeGoModelLimits } from './models.ts'
+import type { GoAccount } from './accounts.ts'
 
 export { validReleaseDate, type PriceMultiplier } from './pricing.ts'
 export * from './accounts.ts'
@@ -44,7 +43,7 @@ export function assertProxyURL(raw: string | undefined): string {
 
 export const USAGE_DISPLAY_MODES = ['auto', 'always', 'off'] as const
 
-export type UsageDisplayMode = typeof USAGE_DISPLAY_MODES[number]
+type UsageDisplayMode = typeof USAGE_DISPLAY_MODES[number]
 
 export const DEFAULT_USAGE_DISPLAY: UsageDisplayMode = 'auto'
 
@@ -82,9 +81,9 @@ export const DEFAULT_RETRY_INITIAL_DELAY_MS = 500
 
 export const DEFAULT_RETRY_MAX_DELAY_MS = 30_000
 
-export const DEFAULT_RETRY_JITTER_RATIO = 0.1
+const DEFAULT_RETRY_JITTER_RATIO = 0.1
 
-export const DEFAULT_RETRYABLE_CODES = ['EMPTY_RESPONSE', 'RATE_LIMIT', 'SERVER', 'TIMEOUT', 'TRANSPORT'] as const
+const DEFAULT_RETRYABLE_CODES = ['EMPTY_RESPONSE', 'RATE_LIMIT', 'SERVER', 'TIMEOUT', 'TRANSPORT'] as const
 
 export function defaultGoRetryPolicy(): RetryPolicyConfig {
   return {
@@ -99,7 +98,7 @@ export function defaultGoRetryPolicy(): RetryPolicyConfig {
   }
 }
 
-export interface ResolvedGoRetryFields {
+interface ResolvedGoRetryFields {
   mode: RetryMode
   maxRetries: number
   initialDelayMs: number
@@ -157,13 +156,9 @@ export interface OpencodeGoConfig {
   usagePillStyle: UsagePillStyle
   usagePillBorder: boolean
   appearanceTheme: OpencodeGoTheme
-  goPlan: GoPlan
   modelVisibility?: Record<string, boolean>
   apiKeyEnv: string
   accounts: GoAccount[]
-  autoSwitch?: boolean
-  autoAssignSubagents?: boolean
-  excludeDefaultFromSubagentPool?: boolean
   baseURL: string
   proxyURL: string
   refreshMinutes: number
@@ -171,7 +166,6 @@ export interface OpencodeGoConfig {
   requestPreparationTimeoutMs?: number
   requestTimeoutMs?: number
   retryPolicy?: RetryPolicyConfig
-  modelLimits: OpencodeGoModelLimits
 }
 
 export type OpencodeGoSettings = Partial<OpencodeGoConfig>

@@ -2,8 +2,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import type { RemoteResult } from '@deepseek-ai/dsh-typert-protocol'
 import { createSnapshotStore } from '@deepseek-ai/dsh-client-store'
 import {
-  parseAnalyticsExport, parseAnalyticsReport, parseGoModelCatalog, parseGoUsage, parseProbeEndpointResult,
-  parseSessionAccount, parseSubagentPoolStatus, parseWriteResult,
+  sessionAccountCodec,
   type AnalyticsQuery, type ConnectionProbeInput, type GoSessionAccount, type OpencodeGoSettings,
 } from '../shared/contracts.ts'
 import type { PageReaders } from './pages/types.ts'
@@ -11,9 +10,9 @@ import type { ExecuteAccountCommand } from './settings/account-actions.ts'
 import { createSharedModelCatalog, endpointKeyOf } from './models/model-catalog-store.ts'
 import { createSharedUsageStore } from './usage/usage-store.ts'
 
-function decode<T>(result: RemoteResult<T>, parse: (value: unknown) => T): T {
+function unwrap<T>(result: RemoteResult<T>): T {
   if (!result.ok) throw result.error
-  return parse(result.value)
+  return result.value
 }
 
 export function createGoRemotes(ctx: Context, mounted: Promise<unknown>, settings: () => OpencodeGoSettings | undefined) {
@@ -28,30 +27,29 @@ export function createGoRemotes(ctx: Context, mounted: Promise<unknown>, setting
     await mounted
     if (!live) return 'unknown'
     const result = await ctx.remote.opencodeGoAccounts.execute(command)
-    return result.ok ? parseWriteResult(result.value) : 'unknown'
+    return result.ok ? result.value : 'unknown'
   }
-  const readSubagentPool = async () => {
+  const readPool = async () => {
     await ready()
-    const result = await ctx.remote.opencodeGoAccounts.readSubagentPool()
-    return result.ok ? { ok: true as const, value: parseSubagentPoolStatus(result.value) } : result
+    return ctx.remote.opencodeGoAccounts.readPool()
   }
   const readModels = async () => {
     await ready()
-    return decode(await ctx.remote.opencodeGoModels.read(), parseGoModelCatalog)
+    return unwrap(await ctx.remote.opencodeGoModels.read())
   }
   const probeConnection = async (input: ConnectionProbeInput) => {
     await ready()
-    return decode(await ctx.remote.opencodeGoModels.probe(input), parseProbeEndpointResult)
+    return unwrap(await ctx.remote.opencodeGoModels.probe(input))
   }
   const usage = createSharedUsageStore({
     settings,
     readActive: async () => {
       await ready()
-      return decode(await ctx.remote.opencodeGoUsage.read(), parseGoUsage)
+      return unwrap(await ctx.remote.opencodeGoUsage.read())
     },
     readAccount: async ref => {
       await ready()
-      return decode(await ctx.remote.opencodeGoUsage.readAccount(ref), parseGoUsage)
+      return unwrap(await ctx.remote.opencodeGoUsage.readAccount(ref))
     },
   })
 
@@ -75,19 +73,15 @@ export function createGoRemotes(ctx: Context, mounted: Promise<unknown>, setting
     analyticsReady, usageStore: usage,
     readAnalytics: async (query: AnalyticsQuery, signal?: AbortSignal) => {
       await ready()
-      const report = decode(await analyticsService().read(query, signal), parseAnalyticsReport)
+      const report = unwrap(await analyticsService().read(query, signal))
       if (report.accountRef !== query.accountRef || report.period !== query.range) throw new Error('Analytics identity mismatch')
       return report
-    },
-    exportAnalytics: async (query: AnalyticsQuery, signal?: AbortSignal) => {
-      await ready()
-      return decode(await analyticsService().exportCsv(query, signal), parseAnalyticsExport)
     },
   } satisfies PageReaders
   const describeCredentials: Context['remote']['credentials']['describe'] = refs => ctx.remote.credentials.describe(refs)
   return {
     readers, usage, catalog: createSharedModelCatalog(readModels, () => endpointKeyOf(settings())),
-    probeConnection, describeCredentials, readSubagentPool, execute, sessions: createSessionRemote(ctx, mounted),
+    probeConnection, describeCredentials, readPool, execute, sessions: createSessionRemote(ctx, mounted),
   }
 }
 
@@ -107,7 +101,8 @@ export function createSessionRemote(ctx: Context, mounted: Promise<unknown>) {
       })
       for await (const frame of stream) {
         if (closed || frame.signal.aborted) continue
-        const snapshot = parseSessionAccount(frame.value)
+        // Stream frames bypass Typert's unary decoder. Validate before acknowledging.
+        const snapshot = sessionAccountCodec.decode(frame.value)
         frame.accept()
         receive(snapshot)
       }
@@ -122,7 +117,7 @@ export function createSessionRemote(ctx: Context, mounted: Promise<unknown>) {
     await mounted
     const result = await ctx.remote.opencodeGoAccounts.selectSession(sessionId, ref)
     // Only the stream may publish a selection. A late acknowledgement can be obsolete.
-    return result.ok && parseSessionAccount(result.value).ref === ref
+    return result.ok && result.value.ref === ref
   }
   return { follow, select }
 }

@@ -2,17 +2,19 @@ import type { Context } from '@deepseek-ai/cordis'
 import { attributionHeaders } from '@deepseek-ai/dsh-llm'
 import { TypertRemoteService, RemoteError } from '@deepseek-ai/dsh-typert-protocol'
 import { randomUUID } from 'node:crypto'
-import { assertProxyURL, parseGoUsage, type GoAccountSwitch, type GoUsage } from '../shared/contracts.ts'
-import { assertBaseURL } from './config.ts'
+import { parseGoUsage, type GoAccountSwitch, type GoUsage } from '../shared/contracts.ts'
+import {
+  accountKey, accountNetwork, accountTransport, sameNetwork, temporaryStatus,
+  type AccountConnection, type AccountNetwork,
+} from './account-access.ts'
 import { diagnosticURL } from './redaction.ts'
-import { fetchJsonResponse, transportFailure, ProxyTransport, readUsageError } from './transport.ts'
+import { fetchJsonResponse, transportFailure, type ProxyTransport, readUsageError } from './transport.ts'
 
 const USAGE_MAX_BYTES = 1024 * 1024
 
-interface UsageOptions {
-  baseURL: () => string
-  proxyURL?: () => string
-  transport?: ProxyTransport
+interface Identity extends AccountNetwork { key: string; source: string }
+
+interface UsageOptions extends AccountConnection {
   resolveApiKey: (ref?: string) => Promise<string | undefined>
   activeRef?: () => string
   accountRefs?: () => readonly string[]
@@ -21,14 +23,13 @@ interface UsageOptions {
 }
 
 export class GoUsageService extends TypertRemoteService {
-  private readonly identities = new Map<string, { baseURL: string; proxyURL: string; key: string; source: string }>()
+  private readonly identities = new Map<string, Identity>()
   private readonly pending = new Map<string, Promise<GoUsage>>()
   private readonly transport: ProxyTransport
 
   constructor(ctx: Context, private readonly options: UsageOptions) {
     super(ctx, 'opencodeGoUsage')
-    this.transport = options.transport ?? new ProxyTransport()
-    if (!options.transport) ctx.effect(() => () => this.transport.dispose())
+    this.transport = accountTransport(ctx, options.transport)
   }
 
   async read(): Promise<GoUsage> {
@@ -59,43 +60,41 @@ export class GoUsageService extends TypertRemoteService {
     if (refs) for (const saved of this.identities.keys()) {
       if (saved && !refs.includes(saved)) this.identities.delete(saved)
     }
-    const baseURL = assertBaseURL(this.options.baseURL()).replace(/\/$/, '')
-    const proxyURL = assertProxyURL(this.options.proxyURL?.())
-    let key: string | undefined
-    try {
-      key = await this.options.resolveApiKey(ref)
-    } catch (error: unknown) {
+    const network = accountNetwork(this.options)
+    const credential = await accountKey(() => this.options.resolveApiKey(ref))
+    if ('missing' in credential) {
       this.identities.delete(identityKey)
-      const missing = error instanceof Error && 'code' in error && error.code === 'MISSING_CREDENTIAL'
+      const { missing, cause } = credential
       throw new RemoteError('opencode-go/usage-unavailable', missing
         ? 'OpenCode Go API key is not configured' : 'Could not resolve the OpenCode Go API key', {
         retryable: !missing, retainPrevious: false, ...(missing ? { missingCredential: true } : {}),
-      }, { cause: error })
+      }, { cause })
     }
-    if (!key) {
+    if (!sameNetwork(network, accountNetwork(this.options)) || (ref && this.options.accountRefs && !this.options.accountRefs().includes(ref))) {
       this.identities.delete(identityKey)
-      throw new RemoteError('opencode-go/usage-unavailable', 'OpenCode Go API key is not configured', {
-        retryable: false, retainPrevious: false, missingCredential: true,
+      throw new RemoteError('opencode-go/usage-unavailable', 'The OpenCode account or connection changed', {
+        retryable: true, retainPrevious: false,
       })
     }
+    const { key } = credential
     let identity = this.identities.get(identityKey)
-    if (identity?.baseURL !== baseURL || identity.proxyURL !== proxyURL || identity.key !== key) {
-      identity = { baseURL, proxyURL, key, source: randomUUID() }
+    if (identity?.key !== key || !sameNetwork(identity, network)) {
+      identity = { ...network, key, source: randomUUID() }
       this.identities.set(identityKey, identity)
     }
     const { source } = identity
     const shared = this.pending.get(source)
     if (shared) return shared
-    const pending = this.fetchUsage(baseURL, key, source, proxyURL, this.transport.forProxy(proxyURL))
+    const pending = this.fetchUsage(identity)
     this.pending.set(source, pending)
     try {
       const usage = await pending
-      if (ref && this.identities.get(identityKey) === identity) this.options.onUsage?.(ref, key, baseURL, usage)
+      if (ref && this.identities.get(identityKey) === identity) this.options.onUsage?.(ref, key, network.baseURL, usage)
       return usage
     } finally { this.pending.delete(source) }
   }
 
-  private async fetchUsage(baseURL: string, key: string, source: string, proxyURL: string, fetcher?: typeof globalThis.fetch): Promise<GoUsage> {
+  private async fetchUsage({ baseURL, key, source, proxyURL }: Identity): Promise<GoUsage> {
     const endpoint = diagnosticURL(`${baseURL}/usage`)
     const signal = AbortSignal.timeout(10_000)
     let result: Awaited<ReturnType<typeof fetchJsonResponse>>
@@ -104,7 +103,7 @@ export class GoUsageService extends TypertRemoteService {
         headers: { ...attributionHeaders(), Authorization: `Bearer ${key}`, Accept: 'application/json' },
         signal,
         redirect: 'error',
-      }, USAGE_MAX_BYTES, 'identity', fetcher,
+      }, USAGE_MAX_BYTES, 'identity', this.transport.forProxy(proxyURL),
       response => readUsageError(response, { apiKey: key, baseURL, proxyURL, signal }))
     } catch (error: unknown) {
       const invalid = error instanceof SyntaxError || error instanceof RangeError
@@ -117,7 +116,7 @@ export class GoUsageService extends TypertRemoteService {
     }
     const { response, body } = result
     if (!response.ok) {
-      const temporary = response.status === 408 || response.status === 429 || response.status >= 500
+      const temporary = temporaryStatus(response.status)
       const hint = response.status === 403 ? '. Check your API key and Go subscription permissions.' : ''
       const reason = typeof body === 'string' && body ? ` Upstream: ${body}` : ''
       throw new RemoteError('opencode-go/usage-unavailable', `OpenCode Go usage unavailable (HTTP ${response.status})${hint}${reason}`, {

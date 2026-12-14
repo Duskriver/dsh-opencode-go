@@ -9,12 +9,12 @@ import { configOf } from '../support/host.ts'
 describe('account failover decisions', () => {
   it('orders a sticky primary before the eligible pool and does not broaden an empty pool', () => {
     const accounts = ['A', 'B', 'C'].map(id => ({ id, name: id, apiKeyEnv: id }))
-    const config = configOf('https://test.invalid', { accounts, apiKeyEnv: 'A', autoSwitch: true })
-    const bound = { revision: 1, source: 'subagent-pool' as const, ref: 'B' }
+    const config = configOf('https://test.invalid', { accounts, apiKeyEnv: 'A' })
+    const bound = { revision: 1, ref: 'B' }
     expect(accountCandidates(config, bound, ['C', 'B']).ordered).toEqual(['B', 'C'])
     expect(accountCandidates(config, { ...bound, ref: undefined }, []).ordered).toEqual([])
-    expect(accountCandidates(config, { ...bound, source: 'manual' }, []).ordered).toEqual(['B', 'A', 'C'])
-    expect(accountCandidates({ ...config, autoSwitch: false }, bound, ['C']).ordered).toEqual(['B'])
+    expect(accountCandidates(config, undefined, ['C', 'A']).ordered).toEqual(['C', 'A'])
+    expect(accountCandidates(config, bound, ['C']).ordered).toEqual(['B', 'C'])
   })
 
   it('treats tool identity, whitespace tokens and nonempty authoritative blocks as output', () => {
@@ -52,8 +52,8 @@ describe('account failover decisions', () => {
     const earlier = preferFailure(first, limited(1_000), 4_000)
     expect(earlier.retryUntil).toBe(5_000)
     const skipped = preferCooldown({ reason: 'quota', until: 4_100 }, { reason: 'rate-limit', until: 5_000 })
-    expect(finalAccountFailure(earlier, skipped, false, 4_500)).toBe(earlier)
-    expect(finalAccountFailure(first, skipped, false, 4_500)).toMatchObject({
+    expect(finalAccountFailure(earlier, skipped, 4_500)).toBe(earlier)
+    expect(finalAccountFailure(first, skipped, 4_500)).toMatchObject({
       error: { code: 'RATE_LIMIT', failure: { providerRetryAfterMs: 500 } },
     })
   })

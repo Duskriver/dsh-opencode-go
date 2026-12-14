@@ -156,7 +156,7 @@ describe("requests and deadlines", () => {
 
     it.each([
       { maxTokens: undefined, expected: 65_536, guidance: 'Compact the context (/compact)' },
-      { maxTokens: 512, expected: 512, guidance: 'Increase this model\'s "max output"' },
+      { maxTokens: 512, expected: 512, guidance: 'Retry with a larger output allowance' },
     ])('reports empty length completions with guidance for the $expected-token allowance', async ({ maxTokens, expected, guidance }) => {
       const gateway = await mockGateway({ status: 200, body: listingBody(fullLiveListing()) })
       gateway.pushCompletions({ events: [
@@ -175,12 +175,12 @@ describe("requests and deadlines", () => {
     })
 
     it('suggests compaction when the SDK clamps a large allowance to one token', async () => {
-      const gateway = await mockGateway({ status: 200, body: listingBody(fullLiveListing()) })
+      const gateway = await mockGateway({ status: 200, body: modelsDocument({ 'deepseek-v4.1-flash': modelEntry({ limit: { context: 4096, output: 131072 } }) }) })
       gateway.pushCompletions({ events: [
         JSON.stringify({ choices: [{ delta: {}, index: 0, finish_reason: 'length' }] }), '[DONE]',
       ] })
       const adapter = new OpencodeGoAdapter({
-        config: () => configOf(gateway.url, { modelLimits: { 'deepseek-v4.1-flash': { contextWindow: 4_096 } } }),
+        config: () => configOf(gateway.url),
         resolveApiKey: async () => 'test-key',
       })
       const chunks = await drain(adapter.stream(requestOf()))
@@ -192,8 +192,8 @@ describe("requests and deadlines", () => {
     })
 
     it.each([200, 400])('clamps a Chinese conversation above 80 percent from replayed usage for HTTP %s', async status => {
-      const gateway = await mockGateway({ status: 200, body: listingBody(fullLiveListing()) })
       const contextWindow = 131_072
+      const gateway = await mockGateway({ status: 200, body: modelsDocument({ 'deepseek-v4.1-flash': modelEntry({ limit: { context: contextWindow, output: 131072 } }) }) })
       gateway.pushCompletions({ events: [
         textEvents[0]!, textEvents[1]!,
         JSON.stringify({ choices: [{ delta: {}, index: 0, finish_reason: 'stop' }], usage: {
@@ -204,7 +204,7 @@ describe("requests and deadlines", () => {
         ? { status, body: '{"model":"deepseek-v4.1-flash"}' }
         : { events: textEvents })
       const adapter = new OpencodeGoAdapter({
-        config: () => configOf(gateway.url, { modelLimits: { 'deepseek-v4.1-flash': { contextWindow } } }),
+        config: () => configOf(gateway.url),
         resolveApiKey: async () => 'test-key',
       })
       const first = requestOf({ messages: [createUserMessage({
@@ -215,6 +215,7 @@ describe("requests and deadlines", () => {
       const previous = JSON.parse(JSON.stringify(assembler.message({
         provider: PROVIDER_ID, model: first.model, replayState: assembler.replayState,
       })))
+      expect(previous.source.replayState.response).not.toHaveProperty('usageContext')
       expect(previous.source.replayState.response.usage).toEqual({
         input: 98_000, output: 1_024, cacheRead: 12_000, cacheWrite: 0, totalTokens: 111_024,
       })
@@ -229,7 +230,7 @@ describe("requests and deadlines", () => {
 
     it.each(['compaction', 'pruning', 'system', 'tools', 'response', 'legacy'] as const)(
       'discards stale context usage after %s instead of clamping a short request to one token', async change => {
-        const gateway = await mockGateway({ status: 200, body: listingBody(fullLiveListing()) })
+        const gateway = await mockGateway({ status: 200, body: modelsDocument({ 'deepseek-v4.1-flash': modelEntry({ limit: { context: 131072, output: 131072 } }) }) })
         gateway.pushCompletions({ events: [
           textEvents[0]!, textEvents[1]!,
           JSON.stringify({ choices: [{ delta: {}, index: 0, finish_reason: 'stop' }], usage: {
@@ -238,7 +239,7 @@ describe("requests and deadlines", () => {
         ] })
         gateway.pushCompletions({ events: textEvents })
         const adapter = new OpencodeGoAdapter({
-          config: () => configOf(gateway.url, { modelLimits: { 'deepseek-v4.1-flash': { contextWindow: 131_072 } } }),
+          config: () => configOf(gateway.url),
           resolveApiKey: async () => 'test-key',
         })
         const user = (text: string) => createUserMessage({
@@ -257,7 +258,7 @@ describe("requests and deadlines", () => {
             provider: PROVIDER_ID, model: first.model, replayState: assembler.replayState,
           })))
           expect(previous.source.replayState.response.usage.totalTokens).toBe(127_072)
-          if (change === 'legacy') delete previous.source.replayState.response.usageContext
+          if (change === 'legacy') delete previous.source.replayState.response.contextChars
           if (change === 'response') previous.content[0].text = 'Edited answer.'
           const next = {
             ...first,
@@ -313,28 +314,25 @@ describe("requests and deadlines", () => {
       expect(gateway.paths.filter(path => path === '/chat/completions')).toHaveLength(1)
     })
 
-    it('omits the reasoning option for the off effort', async () => {
+    it('rejects a synthetic off value even for a model with a toggle', async () => {
       const gateway = await mockGateway({ status: 200, body: listingBody(fullLiveListing()) })
-      gateway.pushCompletions({ events: textEvents })
       const adapter = await adapterFor(gateway.url)
-
-      await drain(adapter.stream(requestOf({ model: 'deepseek-v4-pro', reasoningEffort: ReasoningEffortId('off') })))
-
-      expect(gateway.bodies[0]).toMatchObject({ thinking: { type: 'disabled' } })
-      expect(gateway.bodies[0]).not.toHaveProperty('reasoning_effort')
+      await expect(drain(adapter.stream(requestOf({ model: 'deepseek-v4-pro', reasoningEffort: ReasoningEffortId('off') }))))
+        .rejects.toMatchObject({ code: 'UNSUPPORTED_REASONING_EFFORT' })
+      expect(gateway.bodies).toHaveLength(0)
     })
 
-    it.each(['stream', 'prepare'] as const)('refuses GenerateOptions.stop as unsupported through %s', async operation => {
+    it.each(['stream', 'prepare'] as const)('forwards GenerateOptions.stop to Chat Completions through %s', async operation => {
       const gateway = await mockGateway({ status: 200, body: listingBody(fullLiveListing()) })
       const adapter = await adapterFor(gateway.url)
 
-      const request = requestOf({ stop: ['now'] })
+      gateway.pushCompletions({ events: textEvents })
+      const request = requestOf({ stop: ['now', 'end'] })
       const stream = operation === 'prepare'
         ? (await adapter.prepareCall(PROVIDER_ID, request.model)).stream(request)
         : adapter.stream(request)
-      await expect(drain(stream)).rejects.toMatchObject({ code: 'UNSUPPORTED_OPTION' })
-      if (operation === 'stream') expect(gateway.paths).toEqual([])
-      expect(gateway.bodies).toHaveLength(0)
+      expect((await drain(stream)).at(-1)).toMatchObject({ type: 'finish', reason: { kind: 'stop' } })
+      expect(gateway.bodies).toMatchObject([{ stop: ['now', 'end'] }])
     })
 
     it('reports an abort mid-stream as aborted, not as a server fault', async () => {
@@ -712,57 +710,23 @@ describe("requests and deadlines", () => {
       expect(internals.versions.size).toBeLessThanOrEqual(64)
     })
 
-    it('reports configured thinking budgets it ignores without failing resolution', async () => {
-      const gateway = await mockGateway({ status: 200, body: modelsDocument({
-        budgeted: modelEntry({
-          api: { 'chat-completions': { base_url: 'https://opencode.ai/inference/go/openai/v1' } },
-          limit: { context: 10_000, output: 5_000 },
-          capabilities: { reasoning: { supported: true, toggle: true, budget: { min: 1024, max: 4096 } } },
-        }),
+    it('captures the gateway efforts and limits together for prepared calls', async () => {
+      const id = 'declared'
+      const listing = (effort: string, output: number) => modelsDocument({ [id]: modelEntry({
+        limit: { context: 100000, output }, capabilities: { reasoning: { supported: true, effort: [effort] } },
       }) })
-      const warnings: { model: string; reason: string }[] = []
-      const adapter = new OpencodeGoAdapter({
-        config: () => configOf(gateway.url, { modelLimits: { budgeted: { thinkingBudgets: [60_000, 3000] } } }),
-        resolveApiKey: () => Promise.resolve('test-key'),
-        onModelWarning: detail => warnings.push(detail),
-      })
-
-      const resolved = await adapter.resolveModel(PROVIDER_ID, 'budgeted')
-
-      const ids = resolved.reasoning?.efforts.map(effort => String(effort.id)) ?? []
-      expect(ids).toContain('budget:3000')
-      expect(ids).not.toContain('budget:60000')
-      expect(warnings).toHaveLength(1)
-      expect(warnings[0]).toMatchObject({ model: 'budgeted' })
-      expect(warnings[0]!.reason).toContain('60000')
-      expect(warnings[0]!.reason).toContain('1024-3976')
-
-      const quiet = new OpencodeGoAdapter({
-        config: () => configOf(gateway.url, { modelLimits: { budgeted: { thinkingBudgets: [3000] } } }),
-        resolveApiKey: () => Promise.resolve('test-key'),
-        onModelWarning: detail => warnings.push(detail),
-      })
-      await quiet.resolveModel(PROVIDER_ID, 'budgeted')
-      expect(warnings).toHaveLength(1)
-    })
-
-    it('applies and removes capacities immediately without dropping the catalog cache', async () => {
-      const gateway = await mockGateway({ status: 200, body: listingBody(fullLiveListing()) })
-      let modelLimits: Record<string, { contextWindow?: number; maxTokens?: number }> = {}
-      const adapter = new OpencodeGoAdapter({
-        config: () => configOf(gateway.url, { modelLimits }),
-        resolveApiKey: () => Promise.resolve('test-key'),
-      })
-
-      const advertised = (await adapter.resolveModel(PROVIDER_ID, 'deepseek-v4.1-flash')).context!.contextWindow
-      expect(advertised).toBeGreaterThan(0)
-
-      modelLimits = { 'deepseek-v4.1-flash': { contextWindow: 123_456, maxTokens: 5_432 } }
-      expect((await adapter.resolveModel(PROVIDER_ID, 'deepseek-v4.1-flash')).context?.contextWindow).toBe(123_456)
-
-      modelLimits = {}
-      expect((await adapter.resolveModel(PROVIDER_ID, 'deepseek-v4.1-flash')).context?.contextWindow).toBe(advertised)
-      expect(gateway.modelListings).toBe(1)
+      const gateway = await mockGateway({ status: 200, body: listing('low', 4096) })
+      const config = configOf(gateway.url)
+      const adapter = new OpencodeGoAdapter({ config: () => config, resolveApiKey: async () => 'key' })
+      const prepared = await adapter.prepareCall(PROVIDER_ID, id)
+      gateway.setModelListing(200, listing('max', 8192))
+      await adapter.catalogOf(config).snapshot(true)
+      const request = requestOf({ model: id, reasoningEffort: ReasoningEffortId('low') })
+      gateway.pushCompletions({ events: textEvents })
+      await drain(prepared.stream(request))
+      expect(gateway.bodies[0]).toMatchObject({ max_tokens: 4096, reasoning_effort: 'low' })
+      await expect(drain(adapter.stream(request))).rejects.toMatchObject({ code: 'UNSUPPORTED_REASONING_EFFORT' })
+      expect((await adapter.resolveModel(PROVIDER_ID, id)).reasoning?.efforts).toEqual([{ id: 'max', name: 'max' }])
     })
   })
 
@@ -822,7 +786,7 @@ describe("requests and deadlines", () => {
     const release = Promise.withResolvers<string>()
     const accounts = [{ id: 'a', name: 'A', apiKeyEnv: 'ACCOUNT_A' }, { id: 'b', name: 'B', apiKeyEnv: 'ACCOUNT_B' }]
     const adapter = new OpencodeGoAdapter({ config: () => configOf(gateway.url, {
-      accounts, autoSwitch: true, apiKeyEnv: 'ACCOUNT_A', requestTimeoutMs: 250, requestPreparationTimeoutMs: 1000,
+      accounts, apiKeyEnv: 'ACCOUNT_A', requestTimeoutMs: 250, requestPreparationTimeoutMs: 1000,
     }), resolveApiKey: async config => {
       if (config.apiKeyEnv === 'ACCOUNT_A') {
         await new Promise(resolve => setTimeout(resolve, 45))
@@ -1074,22 +1038,21 @@ describe("host and wire capacity alignment", () => {
   afterEach(closeMockGateways)
 
   it.each([
-    { configured: undefined, requested: undefined, expected: 65_536 },
-    { configured: 131_072, requested: undefined, expected: 131_072 },
-    { configured: undefined, requested: 98_304, expected: 98_304 },
-    { configured: 32_768, requested: 98_304, expected: 32_768 },
-  ])('aligns the host reservation with the wire allowance ($configured, $requested)', async ({ configured, requested, expected }) => {
+    { requested: undefined, expected: 65_536 },
+    { requested: 98_304, expected: 98_304 },
+    { requested: 200_000, expected: 131_072 },
+  ])('bounds the request by the catalog output ($requested)', async ({ requested, expected }) => {
     const model = 'deepseek-v4.1-flash'
     const gateway = await mockGateway({ status: 200, body: listingBody([model]) })
     gateway.pushCompletions({ events: textEvents })
-    const config = configOf(gateway.url, { modelLimits: configured === undefined ? {} : { [model]: { maxTokens: configured } } })
+    const config = configOf(gateway.url)
     const adapter = new OpencodeGoAdapter({ config: () => config, resolveApiKey: async () => 'test-key' })
     const ctx = new Context()
     await ctx.plugin(LlmRuntime)
     ctx.llm.registerAdapter(['dsh-opencode-go'], adapter)
     try {
       const info = await adapter.resolveModel('dsh-opencode-go', model)
-      expect(info.defaultMaxTokens).toBe(configured ?? 65_536)
+      expect(info.defaultMaxTokens).toBe(65_536)
       const prepared = await ctx.llm.prepareCall({ provider: 'dsh-opencode-go', model,
         ...requested === undefined ? {} : { maxTokens: requested } })
       expect(prepared.config.maxTokens).toBe(requested ?? info.defaultMaxTokens)
@@ -1115,7 +1078,7 @@ describe("host and wire capacity alignment", () => {
   })
 
   it.each(['deepseek-v4-pro', 'deepseek-v4.1-flash-vision-exp', 'kimi-k3', 'future-model'])(
-    'caps large model defaults uniformly and preserves explicit caller allowances: %s', async model => {
+    'bounds explicit caller allowances by the gateway output limit: %s', async model => {
     const original = globalThis.fetch
     vi.stubGlobal('fetch', (input: string | URL | Request, init?: RequestInit) => String(input).endsWith('/models')
       ? Promise.resolve(Response.json(modelsDocument({ [model]: modelEntry() })))
@@ -1134,23 +1097,12 @@ describe("host and wire capacity alignment", () => {
       for await (const chunk of prepared.stream({ provider: 'dsh-opencode-go', model, messages: [], ...prepared.config })) void chunk
       expect(gateway.bodies[0]).toMatchObject({ max_tokens: 65_536 })
       for await (const chunk of adapter.stream({ provider: 'dsh-opencode-go', model, messages: [], maxTokens: 196_608 })) void chunk
-      expect(gateway.bodies[1]).toMatchObject({ max_tokens: 196_608 })
+      expect(gateway.bodies[1]).toMatchObject({ max_tokens: 131_072 })
     } finally { await ctx.fiber.dispose() }
   })
 
-  it('preserves an explicit output override for other models', async () => {
-    const model = 'deepseek-v4-pro'
-    const gateway = await mockGateway({ status: 200, body: listingBody([model]) })
-    gateway.pushCompletions({ events: textEvents })
-    const adapter = new OpencodeGoAdapter({ config: () => configOf(gateway.url, {
-      modelLimits: { [model]: { maxTokens: 98_304 } },
-    }), resolveApiKey: async () => 'test-key' })
-    for await (const chunk of adapter.stream({ provider: 'dsh-opencode-go', model, messages: [] })) void chunk
-    expect(gateway.bodies[0]).toMatchObject({ max_tokens: 98_304 })
-  })
-
   it.each([undefined, 'high'])('caps large Anthropic default allowances with reasoning=%s', async effort => {
-    const model = 'minimax-m3'
+    const model = 'claude-haiku-5-5'
     const gateway = await mockGateway({ status: 200, body: listingBody([model]) })
     gateway.pushCompletions({ status: 400, body: '{"message":"fixture rejection"}' })
     const adapter = new OpencodeGoAdapter({ config: () => configOf(gateway.url), resolveApiKey: async () => 'test-key' })
@@ -1160,65 +1112,21 @@ describe("host and wire capacity alignment", () => {
       ...effort === undefined ? {} : { reasoningEffort: ReasoningEffortId(effort) },
     })) void chunk
     expect(gateway.paths.at(-1)).toMatch(/\/messages(?:\?|$)/)
-    expect(gateway.bodies[0]).toMatchObject({ max_tokens: effort === undefined ? 65536 : 81920 })
-    if (effort) expect(gateway.bodies[0]).toHaveProperty('thinking.budget_tokens', 16384)
+    expect(gateway.bodies[0]).toMatchObject({ max_tokens: 65536 })
+    expect(gateway.bodies[0]).not.toHaveProperty('thinking.budget_tokens')
   })
 
-  it('keeps original catalog references when runtime capacities are overridden', async () => {
-    const gateway = await mockGateway({ status: 200, body: listingBody(['deepseek-v4.1-flash']) })
-    const config = configOf(gateway.url, { modelLimits: { 'deepseek-v4.1-flash': { contextWindow: 123456, maxTokens: 5432 } } })
-    const adapter = new OpencodeGoAdapter({ config: () => config, resolveApiKey: async () => 'test-key' })
-    expect((await adapter.resolveModel('dsh-opencode-go', 'deepseek-v4.1-flash')).context?.contextWindow).toBe(123456)
-    expect(await discoverCatalogModels(adapter.catalogOf(config))).toContainEqual(expect.objectContaining({
-      id: 'deepseek-v4.1-flash', contextWindow: 262144, maxTokens: 131072,
-    }))
-  })
-
-  it.each([undefined, 8192, 512])('caps explicit and default request output (%s)', async (requested) => {
-    const gateway = await mockGateway({ status: 200, body: listingBody(['deepseek-v4.1-flash']) })
-    gateway.pushCompletions({ events: textEvents })
-    const config = configOf(gateway.url, { modelLimits: { 'deepseek-v4.1-flash': { maxTokens: 1024 } } })
-    const adapter = new OpencodeGoAdapter({ config: () => config, resolveApiKey: async () => 'test-key' })
-    for await (const chunk of adapter.stream({ provider: 'dsh-opencode-go', model: 'deepseek-v4.1-flash', messages: [],
-      ...(requested === undefined ? {} : { maxTokens: requested }),
-    })) void chunk
-    const body = gateway.bodies[0] as Record<string, number>
-    expect(body.max_tokens ?? body.max_completion_tokens).toBe(Math.min(requested ?? 1024, 1024))
-  })
-
-  it('retains last known online metadata when limits change during an outage', async () => {
+  it('retains last known online metadata during an outage', async () => {
     const gateway = await mockGateway({ status: 200, body: listingBody(['union-alpha']) })
-    let config = configOf(gateway.url)
+    const config = configOf(gateway.url)
     const adapter = new OpencodeGoAdapter({ config: () => config, resolveApiKey: async () => 'test-key' })
     expect((await adapter.resolveModel('dsh-opencode-go', 'union-alpha')).context?.contextWindow).toBe(262144)
     gateway.setModelListing(503, {})
-    config = { ...config, modelLimits: { 'union-alpha': { contextWindow: 123456 } } }
-    await expect(adapter.resolveModel('dsh-opencode-go', 'union-alpha')).resolves.toMatchObject({ context: { contextWindow: 123456 } })
     expect((await discoverSettingsModels(adapter.catalogOf(config))).models).toContainEqual(expect.objectContaining({
       id: 'union-alpha', contextWindow: 262144,
     }))
     expect(gateway.modelListings).toBe(2)
-    config = { ...config, modelLimits: {} }
     expect((await adapter.resolveModel('dsh-opencode-go', 'union-alpha')).context?.contextWindow).toBe(262144)
-  })
-
-  it('keeps capacities captured before an in-flight fetch across a settings change', async () => {
-    const gateway = await mockGateway({ status: 200, body: listingBody(['deepseek-v4.1-flash']) })
-    let config = configOf(gateway.url, { modelLimits: { 'deepseek-v4.1-flash': { contextWindow: 123456 } } })
-    const adapter = new OpencodeGoAdapter({ config: () => config, resolveApiKey: async () => 'test-key' })
-    const priorFetch = globalThis.fetch
-    let release!: () => void
-    const gate = new Promise<void>(resolve => { release = resolve })
-    vi.stubGlobal('fetch', async (input: string | URL | Request, init?: RequestInit) => {
-      if (String(input).endsWith('/models')) await gate
-      return priorFetch(input, init)
-    })
-    const pending = adapter.resolveModel('dsh-opencode-go', 'deepseek-v4.1-flash')
-    config.modelLimits['deepseek-v4.1-flash']!.contextWindow = 42
-    config = { ...config }
-    release()
-    expect((await pending).context?.contextWindow).toBe(123456)
-    expect((await adapter.resolveModel('dsh-opencode-go', 'deepseek-v4.1-flash')).context?.contextWindow).toBe(42)
   })
 })
 

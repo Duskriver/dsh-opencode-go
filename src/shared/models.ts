@@ -1,28 +1,16 @@
 import type { RemoteResult } from '@deepseek-ai/dsh-typert-protocol'
-import { parsePricingMultipliers, validReleaseDate, type PriceMultiplier } from './pricing.ts'
-import { GO_PLANS, type GoMonthlyUsage } from './accounts.ts'
-
-export const MAX_THINKING_BUDGET_TOKENS = 1_000_000
-
-export interface OpencodeGoModelLimit {
-  contextWindow?: number | null
-  maxTokens?: number | null
-  thinkingBudgets?: number[] | null
-}
-
-export type OpencodeGoModelLimits = Record<string, OpencodeGoModelLimit | null>
+import { parseGoMonthlyUsage, parsePricingMultipliers, validReleaseDate, type PriceMultiplier } from './pricing.ts'
 
 export interface GoModel {
   id: string
   name?: string
   contextWindow?: number
   maxTokens?: number
-  reasoningBudget?: ThinkingBudgetRange
   deprecated?: boolean
   releaseDate?: string
   inputModalities?: readonly InputModality[]
   price?: GoModelPrice
-  goMonthlyUsage?: GoMonthlyUsage
+  goMonthlyUsage?: number
   pricingMultipliers?: readonly PriceMultiplier[]
   configurationMissing?: boolean
 }
@@ -42,11 +30,6 @@ export interface GoModelPriceTier {
   output: number
   cacheRead: number
   cacheWrite: number
-}
-
-export interface ThinkingBudgetRange {
-  min: number
-  max: number
 }
 
 const PRICE_RATES = ['input', 'output', 'cacheRead', 'cacheWrite'] as const
@@ -77,18 +60,6 @@ function parseGoModelPrice(value: unknown): GoModelPrice | undefined {
     price.tiers = tiers
   }
   return price
-}
-
-export function parseGoMonthlyUsage(value: unknown): GoMonthlyUsage | undefined {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined
-  const row = value as Record<string, unknown>
-  const parsed = {} as GoMonthlyUsage
-  for (const plan of GO_PLANS) {
-    const limit = row[plan]
-    if (typeof limit !== 'number' || !Number.isFinite(limit) || limit <= 0) return undefined
-    parsed[plan] = limit
-  }
-  return parsed
 }
 
 export const INPUT_MODALITIES = ['text', 'image', 'audio', 'video', 'pdf'] as const
@@ -137,7 +108,7 @@ export function sortModels(models: readonly GoModel[], now = Date.now()): GoMode
     || (isNewModel(a, now) && isNewModel(b, now) ? b.releaseDate!.localeCompare(a.releaseDate!) : 0))
 }
 
-export function parseGoModels(value: unknown): GoModel[] {
+function parseGoModels(value: unknown): GoModel[] {
   if (!Array.isArray(value)) throw new Error('Invalid OpenCode Go model list')
   return value.map((entry: unknown) => {
     if (!entry || typeof entry !== 'object') throw new Error('Invalid OpenCode Go model')
@@ -147,11 +118,6 @@ export function parseGoModels(value: unknown): GoModel[] {
     if (typeof row.name === 'string') model.name = row.name
     for (const key of ['contextWindow', 'maxTokens'] as const) {
       if (typeof row[key] === 'number' && Number.isSafeInteger(row[key]) && row[key] > 0) model[key] = row[key]
-    }
-    if (row.reasoningBudget !== null && typeof row.reasoningBudget === 'object') {
-      const { min, max } = row.reasoningBudget as Record<string, unknown>
-      if (typeof min === 'number' && Number.isSafeInteger(min) && min > 0
-        && typeof max === 'number' && Number.isSafeInteger(max) && max >= min) model.reasoningBudget = { min, max }
     }
     if (typeof row.deprecated === 'boolean') model.deprecated = row.deprecated
     if (typeof row.configurationMissing === 'boolean') model.configurationMissing = row.configurationMissing

@@ -1,7 +1,7 @@
 import { createSnapshotStore, type ObservableSnapshot } from '@deepseek-ai/dsh-client-store'
 import type { GoModel, GoModelCatalog, OpencodeGoSettings } from '../../shared/contracts.ts'
 
-export const DEFAULT_CACHE_TTL_MS = 5 * 60_000
+const DEFAULT_CACHE_TTL_MS = 5 * 60_000
 const FAILURE_COOLDOWN_MS = 15_000
 
 export function endpointKeyOf(value: OpencodeGoSettings | undefined): string {

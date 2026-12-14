@@ -24,10 +24,6 @@ export function consumeUsageAccount(request: ReturnType<typeof usageNavigation.g
   }
 }
 
-export function resetPageTab(): void {
-  setPageTab('overview')
-}
-
 export function usePageTab(): PageTab {
   return useSyncExternalStore(pageTabStore.subscribe, pageTabStore.getSnapshot, pageTabStore.getSnapshot)
 }

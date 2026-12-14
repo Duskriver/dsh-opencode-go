@@ -1,14 +1,12 @@
 import LlmRuntime, { createAssistantMessage, createUserMessage, createToolResultMessage, ReasoningEffortId, ToolCallId, type GenerateOptions, type StreamChunk, BlockAssembler, userAgent } from '@deepseek-ai/dsh-llm'
 import { Context } from '@deepseek-ai/cordis'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { getSupportedThinkingLevels, reasoningBudgetRange, reasoningChoices, reasoningIntent, reasoningRequest } from '../../src/host/llm/reasoning.ts'
 import { AI, Message } from '@opencode/ai'
 import { model as google } from '@opencode/ai/providers/google'
 import { AttachmentId } from '@deepseek-ai/dsh-attachment'
 import { OpencodeGoAdapter } from '../../src/host/llm/adapter.ts'
 import { discoverSettingsModels } from '../../src/host/llm/catalog.ts'
 import { modelBaseURL, readModelDirectory } from '../../src/host/llm/directory.ts'
-import { PlainConfig } from '../../src/host/config.ts'
 import { configOf, drain, requestOf } from '../support/host.ts'
 import { closeMockGateways, listingBody, mockGateway, textEvents, googleTextEvents } from '../support/gateway.ts'
 import { modelsDocument, modelEntry, protocolEntry } from '../support/data.ts'
@@ -25,51 +23,21 @@ const anthropicEvents = (id: string) => [
 ].map(event => JSON.stringify(event))
 
 describe('reasoning declarations', () => {
-  it.each(['mimo-v2.6-flash', 'future-model'])('offers no invented levels for intrinsically reasoning %s', id => {
-    const model = readModelDirectory(modelsDocument({ [id]: modelEntry({ capabilities: { reasoning: { supported: true } } }) }), 'https://gateway.example/v1').models.get(id)!
-    expect(model.reasoning).toBe(true)
-    expect(getSupportedThinkingLevels(model)).toEqual([])
-    expect(reasoningChoices(model)).toEqual([])
-    expect(model.thinkingLevelMap?.off).toBeNull()
+  it.each([
+    { supported: true }, { supported: true, toggle: true }, { supported: true, budget: { min: 1024 } },
+    { supported: false, effort: ['low'] },
+  ])('does not synthesize levels for %j', reasoning => {
+    expect(parsed(modelEntry({ family: 'deepseek', capabilities: { reasoning } })).efforts).toEqual([])
   })
-  it('maps only advertised efforts, including none, and does not inherit levels from family siblings', () => {
-    const result = readModelDirectory(modelsDocument({
-      full: modelEntry({ family: 'mimo', capabilities: { reasoning: { supported: true, effort: ['none', 'low', 'medium', 'high'] } } }),
-      empty: modelEntry({ family: 'mimo', capabilities: { reasoning: { supported: true } } }),
-    }), 'https://gateway.example/v1')
-    expect(getSupportedThinkingLevels(result.models.get('full')!)).toEqual(['off', 'low', 'medium', 'high'])
-    expect(result.models.get('full')?.thinkingLevelMap?.off).toBe('none')
-    expect(getSupportedThinkingLevels(result.models.get('empty')!)).toEqual([])
-  })
-  it('ignores unknown effort spellings and unsupported reasoning', () => {
-    expect(getSupportedThinkingLevels(parsed(modelEntry({ capabilities: { reasoning: { supported: true, effort: ['future', null, 'low'] } } })))).toEqual(['low'])
-    expect(reasoningChoices(parsed(modelEntry({ capabilities: { reasoning: { supported: false, effort: ['low'] } } })))).toEqual([])
-  })
-  it.each(['deepseek', 'qwen', 'glm'])('offers declared native On/Off for family %s without inventing efforts', family => {
-    const model = parsed(modelEntry({ family, capabilities: { reasoning: { supported: true, toggle: true } } }))
-    expect(model.reasoningControl).toBe('toggle')
-    expect(model.thinkingLevelMap).not.toHaveProperty('off')
-    expect(reasoningChoices(model)).toEqual([{ id: 'off', name: 'Off' }, { id: 'high', name: 'On' }])
-  })
-  it('does not synthesize high alongside declared efforts on native toggles', () => {
-    const model = parsed(modelEntry({ family: 'deepseek', capabilities: { reasoning: { supported: true, toggle: true, effort: ['low', 'medium'] } } }))
-    expect(getSupportedThinkingLevels(model)).toEqual(['off', 'low', 'medium'])
-  })
-  it('does not offer a generic toggle without a known wire format', () => {
-    expect(getSupportedThinkingLevels(parsed(modelEntry({ capabilities: { reasoning: { supported: true, toggle: true } } })))).toEqual([])
-  })
-  it('uses adaptive Anthropic thinking for effort controls and token budgets for budget declarations', () => {
-    const adaptive = parsed(modelEntry({ api: protocolEntry('messages'), capabilities: { reasoning: { supported: true, toggle: true, effort: ['low', 'xhigh'] }, temperature: false } }))
-    expect(adaptive.compat).toMatchObject({ forceAdaptiveThinking: true, supportsTemperature: false })
-    expect(adaptive.reasoningBudget).toBeUndefined()
-    const budget = parsed(modelEntry({ api: protocolEntry('messages'), capabilities: { reasoning: { supported: true, toggle: true, budget: { min: 512, max: 10000 } } } }))
-    expect(budget.compat).toMatchObject({ forceAdaptiveThinking: false })
-    expect(budget.reasoningBudget).toEqual({ min: 1024, max: 10000 })
-    expect(budget.reasoningControl).toBe('budget')
+  it('preserves native IDs in gateway order even for new levels and mixed capabilities', () => {
+    const reasoning = { supported: true, effort: ['none', 'future', null, 'low', '', 'future'], budget: {}, toggle: true }
+    expect(parsed(modelEntry({ capabilities: { reasoning } })).efforts).toEqual(['none', 'future', 'low'])
   })
 })
 
 describe('reasoning through Harness and SDK', () => {
+  afterEach(closeMockGateways)
+
   it.each(['chat-completions', 'messages'])('serializes inherited effort with partial %s reasoning capabilities', async protocol => {
     const id = 'partial-reasoning'
     const gateway = await mockGateway({ status: 200, body: modelsDocument({ [id]: modelEntry({
@@ -77,7 +45,7 @@ describe('reasoning through Harness and SDK', () => {
       api: protocolEntry(protocol, { capabilities: { reasoning: { toggle: true } } }),
     }) }) })
     const adapter = new OpencodeGoAdapter({ config: () => configOf(gateway.url), resolveApiKey: async () => 'key' })
-    expect((await adapter.resolveModel('dsh-opencode-go', id)).reasoning?.efforts).toContainEqual({ id: 'high', name: 'High' })
+    expect((await adapter.resolveModel('dsh-opencode-go', id)).reasoning?.efforts).toContainEqual({ id: 'high', name: 'high' })
     gateway.pushCompletions({ events: protocol === 'messages' ? anthropicEvents(id) : textEvents, namedEvents: protocol === 'messages' })
     expect((await drain(adapter.stream(requestOf({ model: id, reasoningEffort: ReasoningEffortId('high') })))).at(-1))
       .toMatchObject({ type: 'finish', reason: { kind: 'stop' } })
@@ -87,53 +55,49 @@ describe('reasoning through Harness and SDK', () => {
       expect(body).not.toHaveProperty('thinking.budget_tokens')
     } else expect(body).toHaveProperty('reasoning_effort', 'high')
   })
-  it.each([false, true])('serializes declared budgets, including persisted selections, with cached outage=%s', async outage => {
-    const id = 'future-budget'
-    const body = modelsDocument({ [id]: modelEntry({ api: protocolEntry('messages'), limit: { context: 100000, output: 32768 },
-      capabilities: { reasoning: { supported: true, toggle: true, budget: { min: 1024, max: 20000 } } } }) })
-    const gateway = await mockGateway({ status: 200, body })
-    let config = configOf(gateway.url, { modelLimits: { [id]: { thinkingBudgets: [4096, 4096] } } })
+  it.each([false, true])('passes original effort IDs through DSH and the SDK, cached outage=%s', async outage => {
+    const id = 'future-effort'
+    const gateway = await mockGateway({ status: 200, body: modelsDocument({ [id]: modelEntry({
+      family: 'kimi', capabilities: { reasoning: { supported: true, effort: ['none', 'future', 'max'], toggle: true, budget: {} },
+        temperature: false },
+    }) }) })
+    const config = configOf(gateway.url)
     const adapter = new OpencodeGoAdapter({ config: () => config, resolveApiKey: async () => 'key' })
     const ctx = new Context(); await ctx.plugin(LlmRuntime); ctx.llm.registerAdapter(['dsh-opencode-go'], adapter)
     try {
       await adapter.catalogOf(config).snapshot(true)
       if (outage) { gateway.setModelListing(503, {}); await adapter.catalogOf(config).snapshot(true) }
       const info = await ctx.llm.resolveModelInfo('dsh-opencode-go', id)
-      expect(info.reasoning?.defaultEffort).toBeUndefined()
-      expect(info.reasoning?.efforts).toEqual([
-        { id: 'off', name: 'Off' }, { id: 'minimal', name: '1,024 tokens' }, { id: 'low', name: '2,048 tokens' },
-        { id: 'budget:4096', name: '4,096 tokens' }, { id: 'medium', name: '8,192 tokens' }, { id: 'high', name: '16,384 tokens' },
-      ])
-      for (const [selection, budget] of [[undefined, undefined], ['off', undefined], ['minimal', 1024], ['low', 2048], ['medium', 8192], ['high', 16384], ['budget:4096', 4096]] as const) {
-        gateway.pushCompletions({ events: anthropicEvents(id), namedEvents: true })
-        const restored = JSON.parse(JSON.stringify(requestOf({ model: id, maxTokens: 2048, ...selection === undefined ? {} : { reasoningEffort: ReasoningEffortId(selection) } })))
-        expect((await drain(ctx.llm.stream(restored))).at(-1)).toMatchObject({ type: 'finish', reason: { kind: 'stop' } })
+      expect(info.reasoning?.efforts).toEqual(['none', 'future', 'max'].map(id => ({ id, name: id })))
+      for (const effort of ['none', 'future', 'max']) {
+        gateway.pushCompletions({ events: textEvents })
+        await drain(ctx.llm.stream(requestOf({ model: id, temperature: 0.5, maxTokens: 2048, reasoningEffort: ReasoningEffortId(effort) })))
         const sent = gateway.bodies.at(-1)
-        if (selection === undefined) expect(sent).not.toHaveProperty('thinking')
-        else if (selection === 'off') expect(sent).toHaveProperty('thinking.type', 'disabled')
-        else expect(sent).toMatchObject({ thinking: { type: 'enabled', budget_tokens: budget }, max_tokens: budget! + 2048 })
-        expect(sent).not.toHaveProperty('reasoning_effort')
-        expect(sent).not.toHaveProperty('output_config')
+        expect(sent).toMatchObject({ reasoning_effort: effort, max_tokens: 2048 })
+        expect(sent).not.toHaveProperty('thinking')
+        expect(sent).not.toHaveProperty('temperature')
       }
-      const shared = (await adapter.catalogOf(config).snapshot()).models.get(id)!
-      expect(shared).not.toHaveProperty('reasoningBudgetPresets')
-      const prepared = await adapter.prepareCall('dsh-opencode-go', id)
-      config = { ...config, modelLimits: { [id]: { thinkingBudgets: [6000] } } }
-      gateway.pushCompletions({ events: anthropicEvents(id), namedEvents: true })
-      await drain(prepared.stream(requestOf({ model: id, maxTokens: 2048, reasoningEffort: ReasoningEffortId('budget:4096') })))
-      expect(gateway.bodies.at(-1)).toHaveProperty('thinking.budget_tokens', 4096)
-      expect((await adapter.resolveModel('dsh-opencode-go', id)).reasoning?.efforts).toContainEqual({ id: 'budget:6000', name: '6,000 tokens' })
-      const count = gateway.bodies.length
-      await expect(drain(adapter.stream(requestOf({ model: id, reasoningEffort: ReasoningEffortId('budget:4096') })))).rejects.toMatchObject({ code: 'UNSUPPORTED_REASONING_EFFORT' })
-      expect(gateway.bodies).toHaveLength(count)
-      config = { ...config, modelLimits: { [id]: { contextWindow: 8192, thinkingBudgets: [6000] } } }
-      gateway.pushCompletions({ events: anthropicEvents(id), namedEvents: true })
-      await drain(adapter.stream(requestOf({ model: id, maxTokens: 2048, reasoningEffort: ReasoningEffortId('budget:6000') })))
-      const clamped = gateway.bodies.at(-1) as { max_tokens: number; thinking: { budget_tokens: number } }
-      expect(clamped.thinking.budget_tokens).toBeLessThan(6000)
-      expect(clamped.thinking.budget_tokens).toBeGreaterThanOrEqual(1024)
-      expect(clamped.max_tokens - clamped.thinking.budget_tokens).toBeGreaterThanOrEqual(1024)
+      for (const effort of ['off', 'high', 'budget:4096']) {
+        const chunks = await drain(ctx.llm.stream(requestOf({ model: id, reasoningEffort: ReasoningEffortId(effort) })))
+        expect(chunks.at(-1)).toMatchObject({ type: 'finish', reason: { kind: 'error', failure: { code: 'UNSUPPORTED_REASONING_EFFORT' } } })
+      }
+      expect(gateway.bodies).toHaveLength(3)
     } finally { await ctx.fiber.dispose() }
+  })
+  it.each([1500, 32768])('leaves a budget-only model to the gateway at %i output tokens', async output => {
+    const gateway = await mockGateway({ status: 200, body: modelsDocument({ budget: modelEntry({
+      api: protocolEntry('messages'), limit: { context: 100000, output },
+      capabilities: { reasoning: { supported: true, toggle: true, budget: { min: 1024, max: 20000 } } },
+    }) }) })
+    const adapter = new OpencodeGoAdapter({ config: () => configOf(gateway.url), resolveApiKey: async () => 'key' })
+    const prepared = await adapter.prepareCall('dsh-opencode-go', 'budget')
+    expect(prepared.model.reasoning).toBeUndefined()
+    gateway.pushCompletions({ events: anthropicEvents('budget'), namedEvents: true })
+    await drain(prepared.stream(requestOf({ model: 'budget', maxTokens: 2048, stop: ['done'] })))
+    expect(gateway.paths.at(-1)?.split('?')[0]).toBe('/messages')
+    expect(gateway.bodies[0]).toMatchObject({ max_tokens: Math.min(output, 2048), stop_sequences: ['done'] })
+    expect(gateway.bodies[0]).not.toHaveProperty('thinking')
+    expect(gateway.bodies[0]).not.toHaveProperty('output_config')
   })
   it.each([false, true])('serializes adaptive thinking for any Anthropic effort model with cached outage=%s', async outage => {
     const id = 'future-anthropic'
@@ -142,16 +106,16 @@ describe('reasoning through Harness and SDK', () => {
     const config = configOf(gateway.url), adapter = new OpencodeGoAdapter({ config: () => config, resolveApiKey: async () => 'key' })
     await adapter.catalogOf(config).snapshot(true)
     if (outage) { gateway.setModelListing(503, {}); await adapter.catalogOf(config).snapshot(true) }
-    for (const effort of [undefined, 'low', 'medium', 'high', 'xhigh', 'max', 'off']) {
+    for (const effort of [undefined, 'low', 'medium', 'high', 'xhigh', 'max']) {
       gateway.pushCompletions({ events: anthropicEvents(id), namedEvents: true })
       const chunks = await drain(adapter.stream(requestOf({ model: id, temperature: 0.5, ...effort === undefined ? {} : { reasoningEffort: ReasoningEffortId(effort) } })))
       expect(chunks.at(-1)).toMatchObject({ type: 'finish', reason: { kind: 'stop' } })
       const body = gateway.bodies.at(-1)
       if (effort === undefined) expect(body).not.toHaveProperty('thinking')
-      else expect(body).toMatchObject({ thinking: { type: effort === 'off' ? 'disabled' : 'adaptive' } })
+      else expect(body).toMatchObject({ thinking: { type: 'adaptive' } })
       expect(body).not.toHaveProperty('thinking.budget_tokens')
       expect(body).not.toHaveProperty('temperature')
-      if (effort === undefined || effort === 'off') expect(body).not.toHaveProperty('output_config')
+      if (effort === undefined) expect(body).not.toHaveProperty('output_config')
       else expect(body).toMatchObject({ output_config: { effort } })
     }
   })
@@ -159,60 +123,19 @@ describe('reasoning through Harness and SDK', () => {
     const gateway = await mockGateway({ status: 200, body: modelsDocument({ [id]: modelEntry({ capabilities: { reasoning: { supported: true, effort: ['none', 'low', 'medium', 'high'] } } }) }) })
     const config = configOf(gateway.url), adapter = new OpencodeGoAdapter({ config: () => config, resolveApiKey: async () => 'key' })
     const shared = (await adapter.catalogOf(config).snapshot()).models.get(id)!
-    const map = shared.thinkingLevelMap
-    for (const effort of [undefined, 'off', 'low', 'medium', 'high', 'off', undefined]) {
+    const map = shared.efforts
+    for (const effort of [undefined, 'none', 'low', 'medium', 'high', 'none', undefined]) {
       gateway.pushCompletions({ events: textEvents })
       expect((await drain(adapter.stream(requestOf({ model: id, ...effort === undefined ? {} : { reasoningEffort: ReasoningEffortId(effort) } })))).at(-1)).toMatchObject({ type: 'finish', reason: { kind: 'stop' } })
       const body = gateway.bodies.at(-1)
       if (effort === undefined) expect(body).not.toHaveProperty('reasoning_effort')
-      else expect(body).toHaveProperty('reasoning_effort', effort === 'off' ? 'none' : effort)
+      else expect(body).toHaveProperty('reasoning_effort', effort)
       expect(body).not.toHaveProperty('thinking'); expect(body).not.toHaveProperty('enable_thinking')
-      expect(shared.thinkingLevelMap).toBe(map)
+      expect(shared.efforts).toBe(map)
     }
     const count = gateway.bodies.length
     for (const level of ['minimal', 'xhigh', 'max']) await expect(drain(adapter.stream(requestOf({ model: id, reasoningEffort: ReasoningEffortId(level) })))).rejects.toMatchObject({ code: 'UNSUPPORTED_REASONING_EFFORT' })
     expect(gateway.bodies).toHaveLength(count)
-  })
-  it('uses declared completion budget fields without an invented effort', async () => {
-    const gateway = await mockGateway({ status: 200, body: { data: [] } })
-    const model = readModelDirectory(modelsDocument({ budget: modelEntry({ family: 'qwen',
-      capabilities: { reasoning: { supported: true, toggle: true, budget: { min: 512, max: 10000 } } },
-      api: protocolEntry('chat-completions', { compatibility: { thinking_budget_field: 'thinking_budget' } }) }) }), gateway.url).models.get('budget')!
-    for (const [selection, budget] of [[undefined, undefined], ['off', undefined], ['low', 2048], ['medium', 8192]] as const) {
-      const { body } = reasoningRequest(model, reasoningIntent(model, selection), model.api, 10000)
-      expect(body).not.toHaveProperty('reasoning_effort')
-      if (selection === undefined || selection === 'off') expect(body).not.toHaveProperty('thinking_budget')
-      else expect(body).toMatchObject({ enable_thinking: true, thinking_budget: budget })
-    }
-  })
-  it('rejects invalid budgets and preserves answer room at the SDK boundary', () => {
-    const model = parsed(modelEntry({ api: protocolEntry('messages'), limit: { context: 10000, output: 5000 },
-      capabilities: { reasoning: { supported: true, toggle: true, budget: { min: 1500, max: 4500 } } } }))
-    expect(reasoningBudgetRange(model)).toEqual({ min: 1500, max: 3976 })
-    expect(reasoningChoices(model).map(choice => choice.name)).toEqual(['Off', '2,048 tokens'])
-    for (const tokens of [1, 1024, 3977, 6000, 1.5, NaN]) {
-      expect(() => reasoningChoices({ ...model, reasoningBudgetPresets: [tokens] })).not.toThrow()
-    }
-    expect(reasoningChoices({ ...model, reasoningBudgetPresets: [1, 1024, 2048, 3977, 6000, 1.5, NaN] }))
-      .toEqual([{ id: 'off', name: 'Off' }, { id: 'low', name: '2,048 tokens' }])
-    for (const tokens of [0, -1, 1.5, NaN]) expect(() => PlainConfig({ modelLimits: { budget: { thinkingBudgets: [tokens] } } })).toThrow()
-    const intent = { kind: 'budget' as const, tokens: 3000, min: 1500 }
-    expect(reasoningRequest(model, intent, model.api, 2000)).toMatchObject({ maxTokens: 5000, body: { thinking: { budget_tokens: 3000 } } })
-    expect(() => reasoningRequest({ ...model, maxTokens: 2100 }, intent, model.api)).toThrow(/space/)
-  })
-  it.each(['deepseek', 'qwen', 'qwen-chat-template', 'zai'] as const)('preserves Default, native On and Off separately with SDK format %s', async format => {
-    const gateway = await mockGateway({ status: 200, body: { data: [] } })
-    const model = { ...readModelDirectory(modelsDocument({ toggle: modelEntry({ family: 'deepseek', capabilities: { reasoning: { supported: true, toggle: true } } }) }), gateway.url).models.get('toggle')!,
-      compat: { thinkingFormat: format } }
-    for (const level of [undefined, 'high', 'off'] as const) {
-      const { body } = reasoningRequest(model, reasoningIntent(model, level), model.api)
-      expect(body).not.toHaveProperty('reasoning_effort')
-      if (level === undefined) {
-        expect(body).not.toHaveProperty('thinking'); expect(body).not.toHaveProperty('enable_thinking'); expect(body).not.toHaveProperty('chat_template_kwargs.enable_thinking')
-      } else if (format === 'qwen') expect(body).toHaveProperty('enable_thinking', level !== 'off')
-      else if (format === 'qwen-chat-template') expect(body).toMatchObject({ chat_template_kwargs: { enable_thinking: level !== 'off', preserve_thinking: true } })
-      else expect(body).toHaveProperty('thinking.type', level === 'off' ? 'disabled' : 'enabled')
-    }
   })
 })
 
@@ -276,12 +199,29 @@ describe('declared Responses routing', () => {
     const replay = JSON.parse(JSON.stringify(assembler.replayState))
     expect(JSON.stringify(replay)).toContain('OPAQUE_REASONING')
   })
+  it.each(['openai', 'openai-compatible'])('leaves default effort unset on %s Responses even for GPT-5 aliases', async provider => {
+    const model = 'gpt-5.6-luna'
+    const gateway = await mockGateway({ status: 200, body: modelsDocument({ [model]: modelEntry({
+      api: protocolEntry('responses', { sdk: { opencodeai: `@opencode/ai/providers/${provider}/responses` } }),
+    }) }) })
+    const adapter = new OpencodeGoAdapter({ config: () => configOf(gateway.url), resolveApiKey: async () => 'key' })
+    try {
+      for (const effort of [undefined, 'high']) {
+        gateway.pushCompletions({ events: responsesEvents() })
+        const result = await drain(adapter.stream(request({ model, ...effort ? { reasoningEffort: ReasoningEffortId(effort) } : {} })))
+        expect(result.at(-1)).toMatchObject({ reason: { kind: 'stop' } })
+        if (effort) expect(gateway.bodies.at(-1)).toHaveProperty('reasoning.effort', effort)
+        else expect(gateway.bodies.at(-1)).not.toHaveProperty('reasoning')
+      }
+    } finally { await adapter.dispose() }
+  })
+
   it.each([undefined, 'low', 'high', 'max'])('serializes declared Responses effort=%s with limits, usage and private replay', async effort => {
     const gateway = await mockGateway({ status: 200, body: modelsDocument({ 'future-responses': modelEntry({ api: protocolEntry('responses') }) }) })
     gateway.pushCompletions({ events: responsesEvents() })
-    const adapter = new OpencodeGoAdapter({ config: () => configOf(gateway.url, { modelLimits: { 'future-responses': { maxTokens: 1234 } } }), resolveApiKey: async () => 'fixture-key' })
+    const adapter = new OpencodeGoAdapter({ config: () => configOf(gateway.url), resolveApiKey: async () => 'fixture-key' })
     expect((await adapter.resolveModel('dsh-opencode-go', 'future-responses')).reasoning?.efforts.map(effort => effort.id)).toEqual(['low', 'high', 'max'])
-    const chunks = await drain(adapter.stream(request({ ...effort === undefined ? {} : { reasoningEffort: ReasoningEffortId(effort) } })))
+    const chunks = await drain(adapter.stream(request({ maxTokens: 1234, ...effort === undefined ? {} : { reasoningEffort: ReasoningEffortId(effort) } })))
     expect(gateway.paths).toEqual(['/models', '/responses'])
     expect(gateway.headers[1]).toMatchObject({ 'x-opencode-session': 'declared-session', 'user-agent': userAgent(), authorization: 'Bearer fixture-key' })
     expect(gateway.headers[1]?.session_id).toBeUndefined()
@@ -292,12 +232,12 @@ describe('declared Responses routing', () => {
     expect(body).not.toHaveProperty('max_tokens')
     expect(chunks).toContainEqual(expect.objectContaining({ type: 'text-delta', text: 'hello' }))
     expect(chunks.find(chunk => chunk.type === 'usage')).toMatchObject({ usage: { inputTokens: 6, cacheReadTokens: 4, outputTokens: 3, totalTokens: 13 } })
-    expect(chunks.at(-1)).toMatchObject({ reason: { kind: 'stop' }, replayState: { response: { api: 'openai-responses' } } })
+    expect(chunks.at(-1)).toMatchObject({ reason: { kind: 'stop' }, replayState: { response: { api: 'responses' } } })
   })
   it.each([undefined, '', '会话\r\n-a', '   '])('shares a safe Responses cache key across account retry, session=%j', async sessionId => {
     const gateway = await mockGateway({ status: 200, body: modelsDocument({ 'future-responses': modelEntry({ api: protocolEntry('responses') }) }) })
     gateway.pushCompletions({ status: 401, body: '{"error":{"message":"Invalid API key"}}' }); gateway.pushCompletions({ events: responsesEvents() })
-    const adapter = new OpencodeGoAdapter({ config: () => configOf(gateway.url, { apiKeyEnv: 'A', autoSwitch: true, accounts: [
+    const adapter = new OpencodeGoAdapter({ config: () => configOf(gateway.url, { apiKeyEnv: 'A', accounts: [
       { id: 'a', name: 'A', apiKeyEnv: 'A' }, { id: 'b', name: 'B', apiKeyEnv: 'B' },
     ] }), resolveApiKey: async config => `${config.apiKeyEnv}-fixture` })
     const input = Object.freeze(request({ sessionId: sessionId as GenerateOptions['sessionId'] }))
@@ -309,6 +249,19 @@ describe('declared Responses routing', () => {
     for (const body of gateway.bodies) expect(body).toHaveProperty('prompt_cache_key', identity)
     expect(input.sessionId).toBe(sessionId)
   })
+  it.each(['responses', 'compatible-responses'])('lets the SDK bound %s cache affinity without shortening the session header', async protocol => {
+    const model = 'long-session', sessionId = 'a'.repeat(96) as GenerateOptions['sessionId']
+    const gateway = await mockGateway({ status: 200, body: modelsDocument({ [model]: modelEntry({ api: protocolEntry(protocol) }) }) })
+    gateway.pushCompletions({ events: responsesEvents() })
+    const adapter = new OpencodeGoAdapter({ config: () => configOf(gateway.url), resolveApiKey: async () => 'fixture-key' })
+    try {
+      const chunks = await drain(adapter.stream(request({ model, sessionId })))
+      expect(chunks.at(-1)).toMatchObject({ reason: { kind: 'stop' }, replayState: { response: { api: protocol } } })
+      expect(gateway.headers.at(-1)?.['x-opencode-session']).toBe(sessionId)
+      expect(gateway.bodies.at(-1)).toHaveProperty('prompt_cache_key', 'a'.repeat(64))
+    } finally { await adapter.dispose() }
+  })
+
   it('normalizes durable image attachments for declared Responses models', async () => {
     const gateway = await mockGateway({ status: 200, body: modelsDocument({ 'future-responses': modelEntry({ api: protocolEntry('responses') }) }) })
     gateway.pushCompletions({ events: responsesEvents() })
@@ -335,12 +288,12 @@ describe('declared Responses routing', () => {
     expect(gateway.paths.at(-1)).toBe('/chat/completions')
     gateway.pushCompletions({ events: responsesEvents() }); await drain(adapter.stream(request()))
     expect(gateway.paths.at(-1)).toBe('/responses')
-    expect(raw.api).toBe('openai-completions')
+    expect(raw.api).toBe('chat-completions')
   })
   it('surfaces an unsupported-protocol rejection without trying another protocol or account', async () => {
     const gateway = await mockGateway({ status: 200, body: modelsDocument({ 'future-responses': modelEntry({ api: protocolEntry('responses') }) }) })
     gateway.pushCompletions({ status: 400, body: '{"error":{"message":"unsupported protocol"}}' })
-    const adapter = new OpencodeGoAdapter({ config: () => configOf(gateway.url, { autoSwitch: true, apiKeyEnv: 'A', accounts: [
+    const adapter = new OpencodeGoAdapter({ config: () => configOf(gateway.url, { apiKeyEnv: 'A', accounts: [
       { id: 'a', name: 'A', apiKeyEnv: 'A' }, { id: 'b', name: 'B', apiKeyEnv: 'B' },
     ] }), resolveApiKey: async () => 'fixture-key' })
     expect((await drain(adapter.stream(request()))).at(-1)).toMatchObject({ type: 'finish', reason: { kind: 'error' } })
@@ -432,20 +385,21 @@ describe("Google transport and replay", () => {
     'https://opencode.ai/zen/go/v1', 'https://opencode.ai/zen/go/v1/',
     'https://opencode.ai/inference/go/v1', 'https://opencode.ai/inference/go/v1/',
   ])('selects the documented protocol base from the official gateway %s', base => {
-    expect(readModelDirectory(metadata, base).models.get(id)?.baseUrl)
+    expect(readModelDirectory(metadata, base).models.get(id)?.baseURL)
       .toBe('https://opencode.ai/inference/go/google/v1beta')
-    expect(modelBaseURL('google-generative-ai', base)).toBe('https://opencode.ai/inference/go/google/v1beta')
-    expect(modelBaseURL('openai-completions', base)).toBe('https://opencode.ai/inference/go/openai/v1')
-    expect(modelBaseURL('openai-responses', base)).toBe('https://opencode.ai/inference/go/openai/v1')
-    expect(modelBaseURL('anthropic-messages', base)).toBe('https://opencode.ai/inference/go/anthropic')
+    expect(modelBaseURL('generate-content', base)).toBe('https://opencode.ai/inference/go/google/v1beta')
+    expect(modelBaseURL('chat-completions', base)).toBe('https://opencode.ai/inference/go/openai/v1')
+    expect(modelBaseURL('responses', base)).toBe('https://opencode.ai/inference/go/openai/v1')
+    expect(modelBaseURL('messages', base)).toBe('https://opencode.ai/inference/go/anthropic/v1')
   })
 
   it('preserves custom gateways for every protocol', () => {
-    expect(modelBaseURL('google-generative-ai', 'https://gateway.example/zen/go/v1')).toBe('https://gateway.example/zen/go/v1')
-    expect(modelBaseURL('google-generative-ai', 'http://127.0.0.1:1234/v1')).toBe('http://127.0.0.1:1234/v1')
-    expect(modelBaseURL('openai-completions', 'https://gateway.example/v1/')).toBe('https://gateway.example/v1')
-    expect(modelBaseURL('openai-responses', 'https://gateway.example/v1/')).toBe('https://gateway.example/v1')
-    expect(modelBaseURL('anthropic-messages', 'https://gateway.example/v1/')).toBe('https://gateway.example')
+    expect(modelBaseURL('generate-content', 'https://gateway.example/zen/go/v1')).toBe('https://gateway.example/zen/go/v1')
+    expect(modelBaseURL('generate-content', 'http://127.0.0.1:1234/v1')).toBe('http://127.0.0.1:1234/v1')
+    expect(modelBaseURL('chat-completions', 'https://gateway.example/v1/')).toBe('https://gateway.example/v1')
+    expect(modelBaseURL('responses', 'https://gateway.example/v1/')).toBe('https://gateway.example/v1')
+    expect(modelBaseURL('messages', 'https://gateway.example/v1/')).toBe('https://gateway.example/v1')
+    expect(modelBaseURL('messages', 'https://gateway.example/custom')).toBe('https://gateway.example/custom')
   })
 
   async function setup(overrides: Parameters<typeof configOf>[1] = {}) {
@@ -555,22 +509,24 @@ describe("Google transport and replay", () => {
     expect(globalThis.fetch).toBe(globalFetch)
   })
 
-  it.each(['unrecognized-google-alias', 'gemini-4-budget-alias'])('uses declared numeric budgets independently of the Google model name: %s', async modelId => {
-    const gateway = await mockGateway({ status: 200, body: modelsDocument({ [modelId]: modelEntry({ api: protocolEntry('generate-content'),
-      limit: { context: 100000, output: 20000 }, capabilities: { reasoning: { supported: true, toggle: true, budget: { min: 512, max: 10000 } } } }) }) })
-    const config = configOf(gateway.url, { modelLimits: { [modelId]: { thinkingBudgets: [4096] } } })
-    const adapter = new OpencodeGoAdapter({ config: () => config, resolveApiKey: async () => 'key' }); adapters.push(adapter)
-    expect((await adapter.resolveModel('dsh-opencode-go', modelId)).reasoning?.efforts).toContainEqual({ id: 'budget:4096', name: '4,096 tokens' })
-    for (const [selection, budget] of [[undefined, undefined], ['off', 0], ['low', 2048], ['medium', 8192], ['budget:4096', 4096]] as const) {
-      gateway.pushCompletions({ events: googleTextEvents })
-      const chunks = await drain(adapter.stream(requestOf({ model: modelId, maxTokens: 10000,
-        ...selection === undefined ? {} : { reasoningEffort: ReasoningEffortId(selection) } })))
-      expect(chunks.at(-1)).toMatchObject({ type: 'finish', reason: { kind: 'stop' } })
-      const body = gateway.bodies.at(-1)
-      if (selection === undefined) expect(body).not.toHaveProperty('generationConfig.thinkingConfig')
-      else expect(body).toHaveProperty('generationConfig.thinkingConfig.thinkingBudget', budget)
-      expect(body).not.toHaveProperty('generationConfig.thinkingConfig.thinkingLevel')
-    }
+  it('streams the recommended Google Interactions endpoint and passes its native effort', async () => {
+    const api = { ...protocolEntry('generate-content'), ...protocolEntry('interactions') }
+    const gateway = await mockGateway({ status: 200, body: modelsDocument({
+      alias: modelEntry({ api, recommended_api: 'interactions' }),
+    }) })
+    const adapter = new OpencodeGoAdapter({ config: () => configOf(gateway.url), resolveApiKey: async () => 'key' })
+    adapters.push(adapter)
+    gateway.pushCompletions({ events: [
+      { event_type: 'step.start', index: 0, step: { type: 'model_output' } },
+      { event_type: 'step.delta', index: 0, delta: { type: 'text', text: 'ok' } },
+      { event_type: 'step.stop', index: 0 },
+      { event_type: 'interaction.completed', interaction: { id: 'test', status: 'completed' } },
+    ].map(event => JSON.stringify(event)) })
+    const chunks = await drain(adapter.stream(requestOf({ model: 'alias', maxTokens: 2048, reasoningEffort: ReasoningEffortId('high') })))
+    expect(gateway.paths.at(-1)).toBe('/interactions')
+    expect(gateway.bodies[0]).toMatchObject({ store: false, generation_config: { thinking_level: 'high', max_output_tokens: 2048 } })
+    expect(chunks).toContainEqual(expect.objectContaining({ type: 'text-delta', text: 'ok' }))
+    expect(chunks.at(-1)).toMatchObject({ reason: { kind: 'stop' } })
   })
 
   it('uses declared Google effort levels for a new alias instead of an SDK-invented token budget', async () => {
@@ -589,14 +545,10 @@ describe("Google transport and replay", () => {
     const gateway = await mockGateway({ status: 200, body: modelsDocument({ [modelId]: modelEntry({ api: protocolEntry('generate-content'),
       capabilities: { reasoning: { supported: true, toggle: true } } }) }) })
     const adapter = new OpencodeGoAdapter({ config: () => configOf(gateway.url), resolveApiKey: async () => 'key' }); adapters.push(adapter)
-    expect((await adapter.resolveModel('dsh-opencode-go', modelId)).reasoning?.efforts).toEqual([{ id: 'off', name: 'Off' }, { id: 'high', name: 'On' }])
-    for (const selection of [undefined, 'off', 'high']) {
-      gateway.pushCompletions({ events: googleTextEvents })
-      expect((await drain(adapter.stream(requestOf({ model: modelId, ...selection === undefined ? {} : { reasoningEffort: ReasoningEffortId(selection) } })))).at(-1)).toMatchObject({ type: 'finish', reason: { kind: 'stop' } })
-      const body = gateway.bodies.at(-1)
-      if (selection === undefined) expect(body).not.toHaveProperty('generationConfig.thinkingConfig')
-      else expect(body).toHaveProperty('generationConfig.thinkingConfig', selection === 'off' ? { thinkingBudget: 0 } : { includeThoughts: true })
-    }
+    expect((await adapter.resolveModel('dsh-opencode-go', modelId)).reasoning).toBeUndefined()
+    gateway.pushCompletions({ events: googleTextEvents })
+    await drain(adapter.stream(requestOf({ model: modelId })))
+    expect(gateway.bodies[0]).not.toHaveProperty('generationConfig.thinkingConfig')
   })
 
   const signatureA = Buffer.from('first-signature').toString('base64')

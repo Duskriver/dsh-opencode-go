@@ -29,7 +29,7 @@ import {
   type SidebarQuotaResizeDirection,
 } from './sidebar-quota-placement.ts'
 
-export interface DragSurfaceHandlers {
+interface DragSurfaceHandlers {
   onPointerDown: (event: ReactPointerEvent<HTMLElement>) => void
   onPointerMove: (event: ReactPointerEvent<HTMLElement>) => void
   onPointerUp: (event: ReactPointerEvent<HTMLElement>) => void
@@ -123,7 +123,7 @@ interface WidthResizeSession {
   deltaX: number
 }
 
-export interface SidebarFloatingFrameProps {
+interface SidebarFloatingFrameProps {
   placement?: SidebarQuotaPlacement
   placementSnapshot?: SidebarQuotaPlacementSnapshot
   appearanceTheme: OpencodeGoTheme

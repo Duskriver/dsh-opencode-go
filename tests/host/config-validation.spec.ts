@@ -1,10 +1,10 @@
 import { describe, expect, it } from 'vitest'
 import { readFile } from 'node:fs/promises'
+import { removeRetiredSettings } from '../../src/host/migrations.ts'
 import { SETTING_LIMITS, type NumericFieldLimit, type NumericSetting } from '../../src/shared/setting-limits.ts'
 import { DEFAULT_CONFIG, PlainConfig, assertBaseURL, validateGoConfig } from '../../src/host/config.ts'
 import {
   DEFAULT_OPENCODE_GO_THEME,
-  MAX_THINKING_BUDGET_TOKENS,
   OPENCODE_GO_THEMES,
   PROFILE_ENTRY_ID,
   SETTINGS_NAMESPACE,
@@ -31,22 +31,27 @@ it.each(Object.keys(SETTING_LIMITS) as NumericSetting[])('matches the shared def
   if (step === 1) expect(() => PlainConfig({ [key]: 1.5 })).toThrow()
 })
 
-describe('subagent account settings', () => {
+describe('account pool settings', () => {
   it('starts with an explicit empty list even with a top-level credential reference', () => {
-    const config = PlainConfig({ autoSwitch: true, apiKeyEnv: 'EXTERNAL' })
-    expect(config).toMatchObject({ accounts: [], autoAssignSubagents: false, excludeDefaultFromSubagentPool: false, autoSwitch: true })
-    expect(accountsOf(config)).toEqual([])
-    expect(PlainConfig({ autoAssignSubagents: true }).autoSwitch).toBe(false)
+    expect(accountsOf(PlainConfig({ apiKeyEnv: 'EXTERNAL' }))).toEqual([])
   })
 
-  it('validates the switches and optional per-account participation as booleans', () => {
-    const account = { id: 'a', name: 'A', apiKeyEnv: 'OPENCODE_API_KEY' }
+  it('validates optional enabled flags and cleans retired settings without rewriting unrelated fields', () => {
+    const account = { id: 'a', name: 'A', apiKeyEnv: 'KEY_A' }
+    const disabled = { id: 'b', name: 'B', apiKeyEnv: 'KEY_B', enabled: false }
+    const raw = {
+      autoSwitch: true, autoAssignSubagents: true, excludeDefaultFromSubagentPool: false,
+      goPlan: 'go-plus',
+      accounts: [{ ...account, participateInSubagentPool: false, plan: 'go' }, { ...disabled, plan: 'go-plus' }], other: 123,
+    }
+    const clean = removeRetiredSettings(raw)
+    expect(clean).toEqual({ accounts: [account, disabled], other: 123 })
+    expect(removeRetiredSettings(clean)).toBe(clean)
+    expect(raw.accounts[1]).toHaveProperty('plan', 'go-plus')
+    expect(raw.accounts[0]).toHaveProperty('participateInSubagentPool', false)
     expect(PlainConfig({ accounts: [account] }).accounts).toEqual([account])
-    expect(PlainConfig({ accounts: [{ ...account, participateInSubagentPool: true }] }).accounts?.[0]?.participateInSubagentPool).toBe(true)
-    expect(() => PlainConfig({ autoAssignSubagents: 'true' as never })).toThrow()
-    expect(() => PlainConfig({ excludeDefaultFromSubagentPool: 1 as never })).toThrow()
-    expect(() => PlainConfig({ accounts: [{ ...account, participateInSubagentPool: 'yes' as never }] })).toThrow()
-    expect(() => assertAccounts([{ ...account, participateInSubagentPool: null as never }])).toThrow()
+    expect(() => PlainConfig({ accounts: [{ ...account, enabled: 'yes' as never }] })).toThrow()
+    expect(() => assertAccounts([{ ...account, enabled: null as never }])).toThrow()
   })
 })
 
@@ -116,18 +121,6 @@ describe('appearance theme configuration', () => {
     expect(PlainConfig({ appearanceTheme: 'classic' }).appearanceTheme).toBe('classic')
     for (const appearanceTheme of ['system', 'Native', '', true, 1]) {
       expect(() => PlainConfig({ appearanceTheme: appearanceTheme as never }), JSON.stringify(appearanceTheme)).toThrow()
-    }
-  })
-})
-
-describe('thinking budget bounds', () => {
-  it('accepts the schema ceiling and rejects values outside it', () => {
-    expect(PlainConfig({ modelLimits: { model: { thinkingBudgets: [MAX_THINKING_BUDGET_TOKENS] } } })
-      .modelLimits.model?.thinkingBudgets).toEqual([MAX_THINKING_BUDGET_TOKENS])
-    expect(() => PlainConfig({ modelLimits: { model: { thinkingBudgets: [MAX_THINKING_BUDGET_TOKENS + 1] } } }))
-      .toThrow()
-    for (const tokens of [0, -1, 1.5, NaN]) {
-      expect(() => PlainConfig({ modelLimits: { model: { thinkingBudgets: [tokens] } } })).toThrow()
     }
   })
 })

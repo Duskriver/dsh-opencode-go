@@ -1,6 +1,6 @@
-import { gatewayFailure, type GatewayDiagnostics } from '../transport.ts'
+import { gatewayFailure, type GatewayDiagnostics } from './errors.ts'
 import { hasPositiveUsage } from './failover.ts'
-import { GeminiSegments, contentKey, usageKey, record, type Segment } from './replay.ts'
+import { GeminiSegments, contentKey, contentChars, record, type Segment } from './replay.ts'
 import {
   LlmError,
   type Message as HistoryMessage,
@@ -12,18 +12,13 @@ import {
   type GenerateOptions,
   type ImageAttachmentAccessResolver,
   type ToolCallId,
-  CONTEXT_WINDOW_EXCEEDED_CODE,
   EMPTY_RESPONSE_CODE,
-  isContextWindowExceededError,
-  isQuotaExceededError,
-  QUOTA_EXCEEDED_CODE,
   type FinishReason,
   type StreamChunk,
   type TokenUsage,
 } from '@deepseek-ai/dsh-llm'
 import { extractTextContent } from '@deepseek-ai/dsh-llm/message'
 import {
-  AIError,
   Message as AIMessage,
   Media,
   tool,
@@ -33,7 +28,7 @@ import {
   type StreamEvent,
   type Usage,
 } from '@opencode/ai'
-import type { Api } from '../../shared/sdk-types.ts'
+import type { Api } from './directory.ts'
 import type { AttachmentId, RequestImageAttachment } from '@deepseek-ai/dsh-attachment'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import { prepareMessageImages, type ImageRequestContext } from './images.ts'
@@ -57,8 +52,7 @@ function replayBlocks(message: HistoryMessage, api: Api, options: GenerateOption
   if (!record(response) || !Array.isArray(blocks)) return degrade('Invalid replay envelope')
   if (response.provider !== source.provider || response.model !== source.model) return degrade('Replay provider or model mismatch')
   if (source.model !== options.model || source.provider !== options.provider || response.api !== api) return []
-  const legacy = response.kind === 'pi-ai' && response.version === 2
-  if (!legacy && !(response.kind === 'opencode-ai' && response.version === 1)) return degrade('Unsupported replay version')
+  if (response.kind !== 'opencode-ai' || response.version !== 1) return degrade('Unsupported replay version')
   if (blocks.length !== message.content.length || !blocks.every((part, index) =>
     record(part) && part.type === message.content[index]?.type
       && (part.segments === undefined || Array.isArray(part.segments) && part.segments.every((piece: unknown) =>
@@ -68,31 +62,19 @@ function replayBlocks(message: HistoryMessage, api: Api, options: GenerateOption
       && (part.native === undefined || record(part.native) && Object.values(part.native).every(record)))) {
     return degrade('Replay blocks do not match assistant content')
   }
-  if (!legacy && response.contentKey !== contentKey(message.content)) return degrade('Edited assistant content')
-  if (!legacy) return blocks as ReplayPart[]
-  // Only portable signatures can be recovered from the previous provider's opaque state.
-  return blocks.map((part): ReplayPart => {
-    if (api === 'anthropic-messages' && part.type === 'reasoning' && typeof part.thinkingSignature === 'string') {
-      return part.redacted ? { type: part.type, native: { anthropic: { data: part.thinkingSignature } } }
-        : { type: part.type, encrypted: part.thinkingSignature }
-    }
-    const signature = part.thoughtSignature ?? part.thinkingSignature ?? part.textSignature
-    if (api === 'google-generative-ai' && typeof signature === 'string') {
-      return { type: part.type, native: { google: { thoughtSignature: signature } } }
-    }
-    return { type: part.type }
-  })
+  if (response.contentKey !== contentKey(message.content)) return degrade('Edited assistant content')
+  return blocks as ReplayPart[]
 }
 
 function replayState(message: AssistantMessage, api: Api, model: string, provider: string, segments: GeminiSegments,
-  key: string | undefined, output: readonly ContentBlock[], usage?: TokenUsage,
+  inputChars: number | undefined, output: readonly ContentBlock[], usage?: TokenUsage,
 ): ReplayEnvelope {
   return {
     response: { kind: 'opencode-ai', version: 1, api, model, provider, contentKey: contentKey(output),
-      ...(usage?.totalTokens && key ? {
+      ...(usage?.totalTokens && inputChars !== undefined ? {
         usage: { input: usage.inputTokens, output: usage.outputTokens, cacheRead: usage.cacheReadTokens ?? 0,
           cacheWrite: usage.cacheWriteTokens ?? 0, totalTokens: usage.totalTokens },
-        usageContext: usageKey(key, output),
+        contextChars: inputChars + contentChars(output),
       } : {}),
     },
     blocks: message.content.map((part, index) => ({
@@ -184,7 +166,7 @@ export async function toContext(options: GenerateOptions, api: Api, images?: Ima
       const parts: AssistantMessage['content'][number][] = []
       message.content.forEach((block, index) => {
         const { native, encrypted, segments } = metadata[index] ?? {}
-        if (api === 'google-generative-ai' && segments && (block.type === 'text' || block.type === 'reasoning')
+        if (api === 'generate-content' && segments && (block.type === 'text' || block.type === 'reasoning')
           && segments.reduce((n, part) => n + part.length, 0) === block.text.length) {
           let start = 0
           for (const { length, signature } of segments) {
@@ -234,43 +216,6 @@ export function mapUsage(usage: Usage): TokenUsage {
   }
 }
 
-function classifyError(error: unknown, message: string): string {
-  if (error instanceof LlmError) return error.code
-  if (error instanceof AIError) {
-    switch (error.reason._tag) {
-      case 'ContextOverflow': return CONTEXT_WINDOW_EXCEEDED_CODE
-      case 'QuotaExceeded': return QUOTA_EXCEEDED_CODE
-      case 'RateLimit': return 'RATE_LIMIT'
-      case 'Authentication': return 'AUTH'
-      case 'Timeout': return 'TIMEOUT'
-      case 'Network': return error.reason.transport === 'http' && error.reason.operation === 'request' ? 'NETWORK' : 'TRANSPORT'
-      case 'Provider': return error.reason.problem === 'internal' ? 'SERVER'
-        : error.reason.problem === 'incomplete-stream' ? 'TRANSPORT' : 'AI_ERROR'
-      case 'InvalidRequest':
-      case 'PayloadTooLarge':
-      case 'InvalidReasoning':
-      case 'MediaLimit': return 'INVALID_REQUEST'
-      default: return 'AI_ERROR'
-    }
-  }
-  // Untyped errors can still come from a custom connector or the caller.
-  if (isContextWindowExceededError(message)) return CONTEXT_WINDOW_EXCEEDED_CODE
-  if (isQuotaExceededError(message)) return QUOTA_EXCEEDED_CODE
-  if (/\b(?:401|403)\b/.test(message)) return 'AUTH'
-  if (/\b429\b|rate.?limit/i.test(message)) return 'RATE_LIMIT'
-  if (/\b413\b|failed to buffer the request body:\s*length limit exceeded|payload too large|request body too large/i.test(message)) return 'INVALID_REQUEST'
-  if (/\b400\b|invalid.?request/i.test(message)) return 'INVALID_REQUEST'
-  if (/\b5\d\d\b/.test(message)) return 'SERVER'
-  if (/\btime(?:d)?\s*out\b|timeout/i.test(message)) return 'TIMEOUT'
-  if (/stream ended (?:before|without)\b/i.test(message)) return 'TRANSPORT'
-  if (/\b(?:network|connection|socket|fetch)\b|\bECONN[A-Z]+\b/i.test(message)
-    || /\b(?:other side closed|HTTP2 request did not get a response|WebSocket closed unexpectedly)\b/i.test(message)
-    || /\bterminated\b|premature close/i.test(message)) {
-    return 'TRANSPORT'
-  }
-  return 'AI_ERROR'
-}
-
 const MIN_ANSWER_ALLOWANCE = 1_024
 
 type Finish = Extract<StreamEvent, { type: 'finish' }>
@@ -297,11 +242,10 @@ function mapStopReason(event: Finish, model: string, contextWindow?: number, res
           failure: {
             message: raiseOutputLimit
               ? `model "${model}" produced no content at its ${reservedMaxTokens}-token output`
-                + ' allowance. Increase this model\'s "max output" in the plugin settings, then retry'
+                + ' allowance. Retry with a larger output allowance'
               : `model "${model}" produced no content at the output cap`
                 + `${contextWindow === undefined ? '' : ` in a ${contextWindow}-token window`}`
-                + '. The prompt may leave too little room for an answer. Compact the context (/compact)'
-                + ' or lower this model\'s "max output" in the plugin settings, then retry',
+                + '. The prompt may leave too little room for an answer. Compact the context (/compact), then retry',
             code: 'INVALID_REQUEST',
           },
         }
@@ -314,9 +258,9 @@ function mapStopReason(event: Finish, model: string, contextWindow?: number, res
 
 export async function* toStreamChunks(
   events: AsyncIterable<StreamEvent>, api: Api,
-  diagnostics: GatewayDiagnostics & { signal?: AbortSignal; key?: string; reservedMaxTokens?: number },
+  diagnostics: GatewayDiagnostics & { signal?: AbortSignal; inputChars?: number; reservedMaxTokens?: number },
 ): AsyncGenerator<StreamChunk> {
-  const { model, provider, signal, contextWindow, reservedMaxTokens, key } = diagnostics
+  const { model, provider, signal, contextWindow, reservedMaxTokens, inputChars } = diagnostics
   const segments = new GeminiSegments()
   const output: ContentBlock[] = []
   const active = new Map<string, { index: number; text: string }>()
@@ -382,10 +326,10 @@ export async function* toStreamChunks(
         }
         case 'finish': {
           const reason = mapStopReason(event, model, contextWindow, reservedMaxTokens)
-          if (reason.kind === 'error') reason.failure = gatewayFailure(diagnostics, reason.failure)
+          if (reason.kind === 'error') reason.failure = gatewayFailure(diagnostics, LlmError.fromFailure(reason.failure))
           const usage = event.usage && mapUsage(event.usage)
           if (usage && (reason.kind !== 'error' || hasPositiveUsage(usage))) yield { type: 'usage', usage }
-          yield { type: 'finish', reason, replayState: event.message && replayState(event.message, api, model, provider, segments, key, output, usage) }
+          yield { type: 'finish', reason, replayState: event.message && replayState(event.message, api, model, provider, segments, inputChars, output, usage) }
           return
         }
       }
@@ -393,14 +337,6 @@ export async function* toStreamChunks(
     throw new LlmError('OpenCode stream ended without finish', 'STREAM_CLOSED')
   } catch (error) {
     signal?.throwIfAborted()
-    const message = error instanceof Error ? error.message : String(error)
-    const failure = { code: classifyError(error, message), message }
-    const sdk = error instanceof AIError ? error : undefined
-    const http = sdk?.reason.http
-    const evidence = sdk && http && http.status >= 400 ? {
-      status: http.status, headers: http.headers, body: sdk.reason.body, retryAfterMs: sdk.retryAfterMs,
-    } : undefined
-    yield { type: 'finish', reason: { kind: 'error',
-      failure: gatewayFailure(diagnostics, failure, evidence) } }
+    yield { type: 'finish', reason: { kind: 'error', failure: gatewayFailure(diagnostics, error) } }
   }
 }

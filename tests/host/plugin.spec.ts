@@ -5,14 +5,15 @@ import {
   createMessage,
   createUserMessage,
   isAgentLoopRequest,
-  LlmAdapter,
   markAgentLoopRequest,
+  LlmAdapter,
   ReasoningEffortId,
   type GenerateOptions,
   type StreamChunk,
   MessageId,
   userAgent,
 } from '@deepseek-ai/dsh-llm'
+import { SessionId } from '@deepseek-ai/dsh-session'
 import * as OpencodeGo from '../../src/index.ts'
 import { apply } from '../../src/index.ts'
 import { configOf, context, mountRemotes, invokeRemote, requestOf } from '../support/host.ts'
@@ -33,7 +34,8 @@ import {
   type SaveImageAttachment,
   type StoredImageAttachment,
 } from '@deepseek-ai/dsh-attachment'
-import { Config, DEFAULT_CONFIG, normalizeConfig, type LiveConfig, type OpencodeGoConfig } from '../../src/host/config.ts'
+import { Config, DEFAULT_CONFIG, type LiveConfig, type OpencodeGoConfig } from '../../src/host/config.ts'
+import { OpencodeGoAdapter } from '../../src/host/llm/adapter.ts'
 import { OpencodeGoCatalog } from '../../src/host/llm/catalog.ts'
 import { ProxyTransport } from '../../src/host/transport.ts'
 import { modelsDocument, modelEntry, pricedGoEntry, protocolEntry } from '../support/data.ts'
@@ -41,260 +43,63 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { LocalCredentialProvider } from '@deepseek-ai/dsh-credentials-local'
-import { appendDescriptor, mountAgents } from '../support/agents.ts'
-import { createSession, prepareSession } from '../support/sessions.ts'
-import { agentEvents, type Agent, type SessionStartSource } from '@deepseek-ai/dsh-agent'
-import { SessionId, SessionLogOffset } from '@deepseek-ai/dsh-session'
-import { installSubagentRouting, routeSubagentSteps } from '../../src/host/accounts/subagent-routing.ts'
 
-describe('subagent route eligibility', () => {
-  const accountRows = ['A', 'B', 'D', 'C'].map(id => ({ id, name: id, apiKeyEnv: `KEY_${id}`, participateInSubagentPool: id !== 'D' }))
+describe("route lifecycle", () => {
+  const HOST_IMAGE_PATH = '/host/.dsh/attachments/objects/aa/object'
 
-  async function routingHost(autoAssignSubagents: boolean, autoSwitch: boolean, excludeDefaultFromSubagentPool = false,
-    beforeApply?: (ctx: Context) => void, overrides: Partial<OpencodeGoConfig> = {},
-  ) {
+  const MODEL_IMAGE_PATH = '/model/.dsh/attachments/objects/aa/object'
+
+  async function waitForRoute(ctx: Context): Promise<void> {
+    await expect.poll(() => ctx.llm.listProviders(), { timeout: 10_000 }).toContainEqual({ id: 'dsh-opencode-go', name: 'DSH OpenCode Go' })
+  }
+
+  class MappedFileSystem extends Service {
+    constructor(ctx: Context) {
+      super(ctx, 'fs')
+    }
+
+    processPathFromHostPath(hostPath: string): string | undefined {
+      return hostPath === HOST_IMAGE_PATH ? MODEL_IMAGE_PATH : undefined
+    }
+  }
+
+  afterEach(async () => {
+    vi.unstubAllEnvs()
+    await closeMockGateways()
+  })
+
+  it('balances eight sessions 3/3/2 without agent services and preserves cooldowns across preview changes', async () => {
     const ctx = context()
     await ctx.plugin(LlmRuntime)
-    await mountAgents(ctx)
     await mountRemotes(ctx, false)
-    const gateway = await mockGateway({ status: 200, body: listingBody(['deepseek-v4.1-flash']) })
-    for (const { id, apiKeyEnv } of accountRows) vi.stubEnv(apiKeyEnv, `fixture-${id}`)
-    beforeApply?.(ctx)
-    let config = configOf(gateway.url, { apiKeyEnv: 'KEY_A', accounts: accountRows, autoSwitch, autoAssignSubagents,
-      excludeDefaultFromSubagentPool, ...overrides })
+    const gateway = await mockGateway({ status: 200, body: listingBody([requestOf().model]) })
+    const accounts = ['A', 'B', 'C'].map(id => ({ id, name: id, apiKeyEnv: 'KEY_' + id }))
+    for (const account of accounts) vi.stubEnv(account.apiKeyEnv, 'fixture-' + account.id)
+    const config = configOf(gateway.url, { accounts, apiKeyEnv: 'KEY_C' })
     const live = Object.fromEntries(Object.keys(Config()).map(key =>
       [key, { get: () => config[key as keyof OpencodeGoConfig] }])) as LiveConfig
     apply(ctx, live)
-    const setConfig = (patch: Partial<OpencodeGoConfig>) => {
-      config = { ...config, ...patch }
-      ctx.emit('loader/volatile-update', [])
-    }
-    const publish = async (id: string, owner?: Agent, source: SessionStartSource = 'startup') => {
-      const session = await createSession(ctx, SessionId(id), owner ? { meta: { origin: 'subagent', parentSession: owner.id } } : undefined)
-      if (owner) appendDescriptor(session)
-      const agent = { id: session.id, session, ctx } as Agent
-      ctx.agents.enter(agent)
-      await ctx.agents.announce(agent, source)
-      return agent
-    }
-    const parent = await publish('parent')
-    const propose = (agent: Agent, signal: AbortSignal, step = 1) => agentEvents(ctx, agent)
-      .waterfall('agent/request', { turn: 1, step, signal }, async () => ({ provider: 'dsh-opencode-go', model: 'deepseek-v4.1-flash' }))
-    const goStep = async (agent: Agent, signal = new AbortController().signal, step = 1) => {
-      const proposal = await propose(agent, signal, step)
-      const call = await ctx.llm.prepareCall(proposal, signal)
-      return {
-        run: () => Array.fromAsync(call.stream(markAgentLoopRequest(requestOf({ ...call.config, sessionId: agent.id, signal })))),
-      }
-    }
-    const readSession = (agent: Agent) => invokeRemote(ctx, { namespace: 'opencodeGoAccounts', method: 'readSession', args: { sessionId: agent.id } })
-    return { ctx, parent, gateway, publish, propose, goStep, readSession, setConfig }
-  }
+    const pool = () => invokeRemote(ctx, { namespace: 'opencodeGoAccounts', method: 'readPool', args: {} })
+    await expect.poll(pool).toMatchObject({ eligibleRefs: ['KEY_A', 'KEY_B', 'KEY_C'] })
+    const prepare = () => ctx.llm.prepareCall({ provider: requestOf().provider, model: requestOf().model })
+    const ids = [0, 1, 2, 3, 4, 5, 6, 7, 0]
+    const calls = await Promise.all(ids.map(prepare))
+    for (const _id of ids) gateway.pushCompletions({ events: textEvents })
+    const results = await Promise.all(calls.map((call, i) => Array.fromAsync(call.stream(
+      requestOf({ ...call.config, sessionId: SessionId(`pool-${ids[i]}`) }),
+    ))))
+    for (const chunks of results) expect(chunks.at(-1)).toMatchObject({ reason: { kind: 'stop' } })
+    expect(await pool()).toMatchObject({ loads: [3, 3, 2].map(sessions => ({ inFlight: 0, sessions })) })
+    expect(gateway.headers.filter(h => h['x-opencode-session'] === 'pool-0').map(h => h.authorization))
+      .toEqual(['Bearer fixture-A', 'Bearer fixture-A'])
 
-  it('binds eight fresh model steps in 3/3/2 order and shares a reservation for concurrent steps of one child', async () => {
-    const { ctx, parent, gateway, publish, goStep, readSession } = await routingHost(true, false)
-    const children = await Promise.all(Array.from({ length: 8 }, (_, index) => publish(`child-${index}`, parent)))
-    const restored = await publish('restored', parent, 'resume')
+    gateway.pushCompletions({ status: 429, body: JSON.stringify({ error: { type: 'RateLimitError', message: 'denied' } }) })
     gateway.pushCompletions({ events: textEvents })
-    await Array.fromAsync(ctx.llm.stream(requestOf({ sessionId: children[1]!.id, purpose: 'session-title' })))
-    const prepared = await Promise.all([...children, children[0]!].map(agent => goStep(agent)))
-    expect(await readSession(children[1]!)).toEqual({ ref: 'KEY_A' })
-    for (const call of prepared) {
-      gateway.pushCompletions({ events: textEvents })
-      expect((await call.run()).at(-1)).toMatchObject({ reason: { kind: 'stop' } })
-    }
-    const expected = ['A', 'B', 'C', 'A', 'B', 'C', 'A', 'B']
-    expect(await Promise.all(children.map(readSession))).toEqual(expected.map(id => ({ ref: `KEY_${id}` })))
-    expect(gateway.headers.filter(header => header.authorization).map(header => header.authorization))
-      .toEqual(['A', ...expected, 'A'].map(id => `Bearer fixture-${id}`))
-    for (const agent of [parent, restored, children[1]!]) {
-      gateway.pushCompletions({ events: textEvents })
-      await (await goStep(agent, new AbortController().signal, 2)).run()
-    }
-    expect(gateway.headers.slice(-3).map(header => header.authorization)).toEqual(['Bearer fixture-A', 'Bearer fixture-A', 'Bearer fixture-B'])
-  })
-
-  it.each([
-    { assign: false, fallback: false, expected: ['A'] },
-    { assign: false, fallback: true, expected: ['A', 'B'] },
-    { assign: true, fallback: false, expected: ['B'] },
-    { assign: true, fallback: true, expected: ['B', 'C'] },
-  ])('keeps assignment $assign and failover $fallback independent', async ({ assign, fallback, expected }) => {
-    const { parent, gateway, publish, goStep, readSession } = await routingHost(assign, fallback, true)
-    const child = await publish('child', parent)
-    gateway.pushCompletions({ status: 429, body: JSON.stringify({ error: { message: 'Monthly usage limit exceeded' } }) })
-    if (fallback) gateway.pushCompletions({ events: textEvents })
-    const chunks = await (await goStep(child)).run()
-    expect(chunks.at(-1)).toMatchObject({ reason: { kind: fallback ? 'stop' : 'error' } })
-    expect(gateway.headers.filter(header => header.authorization).map(header => header.authorization)).toEqual(expected.map(id => `Bearer fixture-${id}`))
-    expect(await readSession(child)).toEqual({ ref: `KEY_${expected.at(-1)}`,
-      ...(fallback ? { notice: { fromRef: `KEY_${expected[0]}`, toRef: `KEY_${expected[1]}`, reason: 'quota', at: expect.any(Number) } } : {}) })
-  })
-
-  it('keeps a new child inside a cooling pool and allows a manual binding to use dedicated failover', async () => {
-    const { ctx, parent, gateway, publish, goStep, readSession } = await routingHost(true, true, true)
-    const limited = { status: 429, headers: { 'retry-after': '20' }, body: JSON.stringify({ error: { message: 'Too many requests' } }) }
-    gateway.pushCompletions(limited)
-    gateway.pushCompletions(limited)
-    const first = await publish('first', parent)
-    expect((await (await goStep(first)).run()).at(-1)).toMatchObject({ reason: { kind: 'error', failure: { code: 'RATE_LIMIT' } } })
-    expect(await readSession(first)).toEqual({ ref: 'KEY_B' })
-    const second = await publish('second', parent)
-    expect((await (await goStep(second)).run()).at(-1)).toMatchObject({ reason: { kind: 'error', failure: { code: 'RATE_LIMIT' } } })
-    expect(gateway.headers.filter(header => header.authorization).map(header => header.authorization)).toEqual(['Bearer fixture-B', 'Bearer fixture-C'])
-    await invokeRemote(ctx, { namespace: 'opencodeGoAccounts', method: 'selectSession', args: { sessionId: second.id, ref: 'KEY_A' } })
-    gateway.pushCompletions({ status: 429, body: JSON.stringify({ error: { message: 'Monthly usage limit exceeded' } }) })
-    gateway.pushCompletions({ events: textEvents })
-    expect((await (await goStep(second, new AbortController().signal, 2)).run()).at(-1)).toMatchObject({ reason: { kind: 'stop' } })
-    expect(gateway.headers.slice(-2).map(header => header.authorization)).toEqual(['Bearer fixture-A', 'Bearer fixture-D'])
-    expect(await readSession(second)).toMatchObject({ ref: 'KEY_D', notice: { fromRef: 'KEY_A', toRef: 'KEY_D', reason: 'quota' } })
-  })
-
-  it('releases a provisional account when an outer hook routes elsewhere or the step is cancelled', async () => {
-    let rewrite = true
-    const { ctx, parent, gateway, publish, propose, goStep, readSession } = await routingHost(true, false, true, ctx => {
-      ctx.on('agent/request', async (_step, next) => {
-        const request = await next()
-        return rewrite ? { ...request, provider: 'other-provider' } : request
-      })
-    })
-    const child = await publish('rewritten', parent)
-    const signal = new AbortController().signal
-    const proposal = await propose(child, signal)
-    expect(proposal.provider).toBe('other-provider')
-    await Array.fromAsync(ctx.llm.stream(markAgentLoopRequest(requestOf({ ...proposal, sessionId: child.id, signal }))))
-    expect(await readSession(child)).toEqual({ ref: 'KEY_A' })
-    rewrite = false
-    const cancelled = await publish('cancelled', parent)
-    const abort = new AbortController()
-    await propose(cancelled, abort.signal)
-    abort.abort()
-    expect(await readSession(cancelled)).toEqual({ ref: 'KEY_A' })
-    gateway.pushCompletions({ events: textEvents })
-    await (await goStep(child, new AbortController().signal, 2)).run()
-    expect(await readSession(child)).toEqual({ ref: 'KEY_B' })
-  })
-
-  it('discards an unused reservation at the host step end even when the turn signal is still live', async () => {
-    const { ctx, parent, gateway, publish, propose, readSession } = await routingHost(true, false, true)
-    const child = await publish('ended', parent)
-    const signal = new AbortController().signal
-    child.session.append('turn/start', { turn: 1 })
-    child.session.append('step/start', { turn: 1, step: 1 })
-    await propose(child, signal)
-    child.session.append('step/end', { turn: 1, step: 1 })
-    child.session.append('turn/end', { turn: 1, reason: { kind: 'completed' } })
-    gateway.pushCompletions({ events: textEvents })
-    const chunks = await Array.fromAsync(ctx.llm.stream(markAgentLoopRequest(requestOf({ sessionId: child.id, signal }))))
-    expect(chunks.at(-1)).toMatchObject({ reason: { kind: 'stop' } })
-    expect(await readSession(child)).toEqual({ ref: 'KEY_A' })
-    expect(gateway.headers.at(-1)?.authorization).toBe('Bearer fixture-A')
-  })
-
-  it('does not settle-lock a fresh child whose unbound stream had no proposed step', async () => {
-    const { ctx, parent, gateway, publish, goStep, readSession } = await routingHost(true, false, true)
-    const child = await publish('unbound', parent)
-    const signal = new AbortController().signal
-    gateway.pushCompletions({ events: textEvents })
-    await Array.fromAsync(ctx.llm.stream(markAgentLoopRequest(requestOf({ sessionId: child.id, signal }))))
-    expect(await readSession(child)).toEqual({ ref: 'KEY_A' })
-
-    gateway.pushCompletions({ events: textEvents })
-    expect((await (await goStep(child, new AbortController().signal, 2)).run()).at(-1)).toMatchObject({ reason: { kind: 'stop' } })
-    expect(await readSession(child)).toEqual({ ref: 'KEY_B' })
-  })
-
-  const limited = (retry = '20') => ({ status: 429, headers: { 'retry-after': retry },
-    body: JSON.stringify({ error: { message: 'Too many requests' } }) })
-
-  it('never binds the excluded default while the whole pool cools, then reassigns from the pool after expiry', async () => {
-    const { ctx, parent, gateway, publish, propose, goStep, readSession } = await routingHost(true, false, true)
-    const now = Date.now()
-    const clock = vi.spyOn(Date, 'now').mockReturnValue(now)
-    try {
-      const first = await publish('first', parent)
-      const second = await publish('second', parent)
-      gateway.pushCompletions(limited())
-      expect((await (await goStep(first)).run()).at(-1)).toMatchObject({ reason: { kind: 'error', failure: { code: 'RATE_LIMIT' } } })
-      gateway.pushCompletions(limited())
-      expect((await (await goStep(second)).run()).at(-1)).toMatchObject({ reason: { kind: 'error', failure: { code: 'RATE_LIMIT' } } })
-
-      const third = await publish('third', parent)
-      const signal = new AbortController().signal
-      const proposal = await propose(third, signal)
-      const attempt = async () => {
-        const call = await ctx.llm.prepareCall(proposal, signal)
-        return Array.fromAsync(call.stream(markAgentLoopRequest(requestOf({ ...call.config, sessionId: third.id, signal }))))
-      }
-      const before = gateway.headers.length
-      const cooled = await attempt()
-      expect(cooled.at(-1)).toMatchObject({ reason: { kind: 'error',
-        failure: { code: 'RATE_LIMIT', providerRetryAfterMs: 20_000 } } })
-      expect(gateway.headers).toHaveLength(before)
-      expect(await readSession(third)).toEqual({ ref: 'KEY_A' })
-      expect(gateway.headers.filter(header => header.authorization).map(header => header.authorization))
-        .toEqual(['Bearer fixture-B', 'Bearer fixture-C'])
-
-      clock.mockReturnValue(now + 21_000)
-      gateway.pushCompletions({ events: textEvents })
-      expect((await attempt()).at(-1)).toMatchObject({ reason: { kind: 'stop' } })
-      expect(await readSession(third)).toMatchObject({ ref: 'KEY_B' })
-      expect(gateway.headers.filter(header => header.authorization).map(header => header.authorization))
-        .toEqual(['Bearer fixture-B', 'Bearer fixture-C', 'Bearer fixture-B'])
-    } finally { clock.mockRestore() }
-  })
-
-  it('uses the default route while the pool is not ready and enters the pool once it is', async () => {
-    const { parent, gateway, publish, goStep, readSession, setConfig } = await routingHost(true, false, true, undefined, {
-      accounts: [{ ...accountRows[0]! }],
-    })
-    const first = await publish('first', parent)
-    gateway.pushCompletions({ events: textEvents })
-    expect((await (await goStep(first)).run()).at(-1)).toMatchObject({ reason: { kind: 'stop' } })
-    expect(await readSession(first)).toEqual({ ref: 'KEY_A' })
-    expect(gateway.headers.at(-1)?.authorization).toBe('Bearer fixture-A')
-
-    setConfig({ accounts: [accountRows[0]!, accountRows[1]!] })
-    const second = await publish('second', parent)
-    gateway.pushCompletions({ events: textEvents })
-    expect((await (await goStep(second)).run()).at(-1)).toMatchObject({ reason: { kind: 'stop' } })
-    expect(await readSession(second)).toEqual({ ref: 'KEY_B' })
-    expect(gateway.headers.at(-1)?.authorization).toBe('Bearer fixture-B')
-  })
-
-  it('uses the default route when no pool account participates and enters the pool after opt-in', async () => {
-    const inactive = [accountRows[0]!, accountRows[1]!].map(account => ({ ...account, participateInSubagentPool: false }))
-    const { parent, gateway, publish, goStep, readSession, setConfig } = await routingHost(true, false, true, undefined, {
-      accounts: inactive,
-    })
-    const first = await publish('first', parent)
-    gateway.pushCompletions({ events: textEvents })
-    expect((await (await goStep(first)).run()).at(-1)).toMatchObject({ reason: { kind: 'stop' } })
-    expect(await readSession(first)).toEqual({ ref: 'KEY_A' })
-    expect(gateway.headers.at(-1)?.authorization).toBe('Bearer fixture-A')
-
-    setConfig({ accounts: [accountRows[0]!, accountRows[1]!] })
-    const second = await publish('second', parent)
-    gateway.pushCompletions({ events: textEvents })
-    expect((await (await goStep(second)).run()).at(-1)).toMatchObject({ reason: { kind: 'stop' } })
-    expect(await readSession(second)).toEqual({ ref: 'KEY_B' })
-    expect(gateway.headers.at(-1)?.authorization).toBe('Bearer fixture-B')
-  })
-
-  it('re-reads the pool at dispatch when a proposed step waits into another account cooldown', async () => {
-    const { ctx, parent, gateway, publish, propose, goStep, readSession } = await routingHost(true, false, true)
-    const target = await publish('target', parent)
-    const signal = new AbortController().signal
-    const proposal = await propose(target, signal)
-    const first = await publish('first', parent)
-    gateway.pushCompletions(limited())
-    expect((await (await goStep(first)).run()).at(-1)).toMatchObject({ reason: { kind: 'error', failure: { code: 'RATE_LIMIT' } } })
-    gateway.pushCompletions({ events: textEvents })
-    const call = await ctx.llm.prepareCall(proposal, signal)
-    expect((await Array.fromAsync(call.stream(markAgentLoopRequest(requestOf({ ...call.config, sessionId: target.id, signal }))))).at(-1))
-      .toMatchObject({ reason: { kind: 'stop' } })
-    expect(await readSession(target)).toMatchObject({ ref: 'KEY_C' })
-    expect(gateway.headers.at(-1)?.authorization).toBe('Bearer fixture-C')
+    expect((await Array.fromAsync(ctx.llm.stream(requestOf({ sessionId: SessionId('pool-0') })))).at(-1)).toMatchObject({ reason: { kind: 'stop' } })
+    expect(await pool()).toMatchObject({ coolingRefs: ['KEY_A'] })
+    config.apiKeyEnv = 'KEY_A'
+    ctx.emit('loader/volatile-update', [])
+    expect(await pool()).toMatchObject({ coolingRefs: ['KEY_A'] })
   })
 
   it('preserves the loop identity at the host stream seam and leaves auxiliary calls unmarked', async () => {
@@ -322,162 +127,6 @@ describe('subagent route eligibility', () => {
     ])
   })
 
-  it('observes real scoped agent events only for fresh, locally owned Go model steps', async () => {
-    const ctx = context()
-    await mountAgents(ctx)
-    const observe = vi.fn()
-    const makeAgent = async (id: string, parent?: Agent, kind: 'subagent' | 'fork' = 'subagent', seeded = false): Promise<Agent> => {
-      const session = await prepareSession(ctx, SessionId(id), {
-        ...(parent ? { meta: { ...(kind === 'subagent' ? { origin: kind } : {}), parentSession: parent.id, isSeeded: seeded } } : {}),
-        ...(seeded ? { seed: [], inheritedEventCount: SessionLogOffset(0) } : {}),
-      })
-      return { id: session.id, session, ctx } as Agent
-    }
-    const publish = async (agent: Agent, owner?: Agent, source: SessionStartSource = 'startup') => {
-      const leave = ctx.sessions.enter(agent.session)
-      ctx.sessions.announce(agent.session)
-      if (owner) appendDescriptor(agent.session)
-      const detach = ctx.agents.enter(agent)
-      await ctx.agents.announce(agent, source)
-      return () => { detach(); leave() }
-    }
-    const request = (agent: Agent, provider = 'dsh-opencode-go', signal = new AbortController().signal) =>
-      agentEvents(ctx, agent).waterfall('agent/request', { turn: 1, step: 1, signal }, async () => ({ provider, model: 'test' }))
-
-    const parent = await makeAgent('parent')
-    await publish(parent)
-    const alreadyRunning = await makeAgent('previous-mount', parent)
-    await publish(alreadyRunning, parent)
-    installSubagentRouting(ctx, observe)
-    const child = await makeAgent('child', parent, 'subagent', true)
-    const disposeChild = await publish(child, parent)
-    const fork = await makeAgent('fork', parent, 'fork', true)
-    const external = await makeAgent('external-with-lineage', parent)
-    const noId = { ...await makeAgent('missing-id', parent), id: '' } as Agent
-    await publish(fork, parent)
-    await publish(external)
-    await agentEvents(ctx, noId).serial('agent/created', { source: 'startup' })
-    for (const source of ['resume', 'clear', 'compact'] as const) {
-      const restored = await makeAgent(source, parent)
-      await publish(restored, parent, source)
-      await request(restored)
-    }
-    for (const agent of [parent, alreadyRunning, fork, external, noId]) await request(agent)
-    await request(child, 'dsh-opencode-free')
-    await request(child, 'dsh-opencode-go', AbortSignal.abort())
-    expect(observe).not.toHaveBeenCalled()
-
-    const resolved = Promise.withResolvers<{ provider: string; model: string }>()
-    const inWaterfall = agentEvents(ctx, child).waterfall('agent/request', { turn: 1, step: 1, signal: new AbortController().signal }, () => resolved.promise)
-    expect(observe).not.toHaveBeenCalled()
-    const proposal = { provider: 'dsh-opencode-go', model: 'test' }
-    resolved.resolve(proposal)
-    expect(await inWaterfall).toBe(proposal)
-    expect(observe).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ agent: child, turn: 1, step: 1 }))
-
-    disposeChild()
-    const replacement = await makeAgent('child', parent)
-    await publish(replacement, parent, 'resume')
-    await request(child)
-    await request(replacement)
-    expect(observe).toHaveBeenCalledTimes(1)
-  })
-
-  it('requires a locally written continuable descriptor on hosts with the projection contract', async () => {
-    const ctx = context()
-    await mountAgents(ctx)
-    const observe = vi.fn()
-    installSubagentRouting(ctx, observe)
-    const parentSession = await createSession(ctx, SessionId('parent'))
-    const makeAgent = (session: Agent['session']) => ({ id: session.id, session, ctx }) as Agent
-    const parent = makeAgent(parentSession)
-    ctx.agents.enter(parent)
-    await ctx.agents.announce(parent, 'startup')
-
-    async function child(id: string, descriptor: 'own' | 'inherited' | 'one-shot' | 'missing') {
-      const first = descriptor === 'inherited' ? appendDescriptor(parentSession) : parentSession.append('test/seed' as never, {} as never)
-      const session = await createSession(ctx, SessionId(id), {
-        meta: { origin: 'subagent', parentSession: parent.id, isSeeded: true },
-        seed: [{ ...first, seq: 0 }] as never, inheritedEventCount: SessionLogOffset(1),
-      })
-      const agent = makeAgent(session)
-      ctx.agents.enter(agent)
-      await ctx.agents.announce(agent, 'startup')
-      if (descriptor === 'own' || descriptor === 'one-shot') appendDescriptor(session, descriptor === 'own' ? 'continuable' : 'one-shot')
-      await agentEvents(ctx, agent).waterfall('agent/request', { turn: 1, step: 1, signal: new AbortController().signal },
-        async () => ({ provider: 'dsh-opencode-go', model: 'test' }))
-      return agent
-    }
-    await child('inherited', 'inherited')
-    await child('one-shot', 'one-shot')
-    await child('missing', 'missing')
-    const local = await child('local', 'own')
-    expect(observe).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ agent: local }))
-  })
-
-  it('forwards return(value) and throw(error) through the model-step iterator wrapper', async () => {
-    const ctx = context()
-    const steps = routeSubagentSteps(ctx)
-    const options = markAgentLoopRequest(requestOf({ sessionId: SessionId('child'), signal: new AbortController().signal }))
-    const downstream = {
-      next: vi.fn(async () => ({ done: true as const, value: undefined })),
-      return: vi.fn(async (value?: unknown) => {
-        expect(steps.isModelStep(options)).toBe(true)
-        return { done: true as const, value }
-      }),
-      throw: vi.fn(async (error?: unknown) => {
-        expect(steps.isModelStep(options)).toBe(true)
-        throw error
-      }),
-    }
-    const iterable = ctx.waterfall(ctx as never, 'llm/stream', options,
-      () => ({ [Symbol.asyncIterator]: () => downstream }) as AsyncIterable<StreamChunk>)
-    const iterator = iterable[Symbol.asyncIterator]()
-    await expect(iterator.return?.(42)).resolves.toEqual({ done: true, value: 42 })
-    expect(downstream.return).toHaveBeenCalledWith(42)
-    const failure = new Error('downstream failure')
-    await expect(iterator.throw?.(failure)).rejects.toBe(failure)
-    expect(downstream.throw).toHaveBeenCalledWith(failure)
-
-    const fallback = {
-      next: vi.fn(async () => ({ done: true as const, value: undefined })),
-      return: vi.fn(async (value?: unknown) => {
-        expect(steps.isModelStep(options)).toBe(true)
-        return { done: true as const, value }
-      }),
-    }
-    const closing = ctx.waterfall(ctx as never, 'llm/stream', options,
-      () => ({ [Symbol.asyncIterator]: () => fallback }) as AsyncIterable<StreamChunk>)[Symbol.asyncIterator]()
-    const fallbackFailure = new Error('fallback failure')
-    await expect(closing.throw?.(fallbackFailure)).rejects.toBe(fallbackFailure)
-    expect(fallback.return).toHaveBeenCalledTimes(1)
-  })
-})
-
-describe("route lifecycle", () => {
-  const HOST_IMAGE_PATH = '/host/.dsh/attachments/objects/aa/object'
-
-  const MODEL_IMAGE_PATH = '/model/.dsh/attachments/objects/aa/object'
-
-  async function waitForRoute(ctx: Context): Promise<void> {
-    await expect.poll(() => ctx.llm.listProviders(), { timeout: 10_000 }).toContainEqual({ id: 'dsh-opencode-go', name: 'DSH OpenCode Go' })
-  }
-
-  class MappedFileSystem extends Service {
-    constructor(ctx: Context) {
-      super(ctx, 'fs')
-    }
-
-    processPathFromHostPath(hostPath: string): string | undefined {
-      return hostPath === HOST_IMAGE_PATH ? MODEL_IMAGE_PATH : undefined
-    }
-  }
-
-  afterEach(async () => {
-    vi.unstubAllEnvs()
-    await closeMockGateways()
-  })
-
   class StubAdapter extends LlmAdapter {
     override async *stream(_options: GenerateOptions): AsyncIterable<StreamChunk> {
       throw new Error('stub')
@@ -485,6 +134,13 @@ describe("route lifecycle", () => {
   }
 
   describe('llm-opencode-go plugin mount', () => {
+    it('exposes only the DSH plugin contract and configuration helpers', () => {
+      expect(Object.keys(OpencodeGo).sort()).toEqual([
+        'Config', 'PlainConfig', 'NS', 'name', 'inject', 'apply', 'PROVIDER_ID', 'DISPLAY_NAME',
+        'DEFAULT_BASE_URL', 'assertBaseURL', 'assertProxyURL',
+      ].sort())
+    })
+
 
     it('notifies the host picker when a disk-backed startup finishes refreshing metadata', async () => {
       const id = 'persisted-model'
@@ -501,12 +157,16 @@ describe("route lifecycle", () => {
       await ctx.plugin(LlmRuntime)
       apply(ctx, configOf(gateway.url))
       const updated = vi.fn()
-      ctx.on('llm/adapters-updated', updated)
+      const routes = vi.fn()
+      ctx.on('llm/models-updated', updated)
+      ctx.on('llm/adapters-updated', routes)
       try {
         expect((await ctx.llm.listModels('dsh-opencode-go')).map(model => model.id)).toEqual([id])
         expect(updated).not.toHaveBeenCalled()
         metadata.resolve(Response.json(modelsDocument({ [id]: modelEntry(), 'new-model': modelEntry() })))
         await expect.poll(() => updated.mock.calls.length).toBe(1)
+        expect(updated).toHaveBeenCalledWith('dsh-opencode-go')
+        expect(routes).not.toHaveBeenCalled()
         expect((await ctx.llm.listModels('dsh-opencode-go')).map(model => model.id)).toEqual([id, 'new-model'])
       } finally {
         metadata.resolve(Response.json(modelsDocument()))
@@ -1082,7 +742,7 @@ describe("Loader composition", () => {
       await expect.poll(() => ctx.llm.listProviders())
         .toContainEqual({ id: 'dsh-opencode-go', name: 'DSH OpenCode Go' })
       expect((await ctx.llm.resolveModelInfo('dsh-opencode-go', 'deepseek-v4.1-flash')).context?.contextWindow)
-        .toBe(123456)
+        .toBe(262144)
       expect(gateway.paths).toEqual(['/models'])
     })
 
@@ -1163,15 +823,15 @@ describe('profile forms and live configuration', () => {
     ctx.provide('credentials', { describe: async () => ({ configured: true }), resolve } as never)
     apply(ctx, configOf('https://gateway.invalid/v1', { accounts: [
       { id: 'a', name: 'Primary', apiKeyEnv: 'OPENCODE_API_KEY' },
-      { id: 'b', name: 'Backup', apiKeyEnv: 'BACKUP_KEY', participateInSubagentPool: true },
+      { id: 'b', name: 'Backup', apiKeyEnv: 'BACKUP_KEY' },
     ] }))
-    const pool = () => invokeRemote(ctx, { namespace: 'opencodeGoAccounts', method: 'readSubagentPool', args: {} })
+    const pool = () => invokeRemote(ctx, { namespace: 'opencodeGoAccounts', method: 'readPool', args: {} })
     try {
       await expect.poll(() => resolve.mock.calls).toContainEqual(['BACKUP_KEY'])
-      await expect.poll(pool).toMatchObject({ accounts: [{ state: 'configured' }, { state: 'unknown' }], ready: false })
+      await expect.poll(pool).toMatchObject({ accounts: [{ state: 'configured' }, { state: 'unknown' }], ready: true })
       phase = 'rotated'
       ctx.emit('credentials/reference-updated', 'BACKUP_KEY')
-      await expect.poll(pool).toMatchObject({ configuredCount: 2, eligibleRefs: ['BACKUP_KEY'], ready: true })
+      await expect.poll(pool).toMatchObject({ configuredCount: 2, eligibleRefs: ['OPENCODE_API_KEY', 'BACKUP_KEY'], ready: true })
       oldKey.resolve({ value: 'shared-fixture-key', source: 'test' })
       await new Promise<void>(done => setImmediate(done))
       expect(await pool()).toMatchObject({ configuredCount: 2, ready: true })
@@ -1187,7 +847,7 @@ describe('profile forms and live configuration', () => {
     const gateway = await mockGateway({ status: 200, body: listingBody(['deepseek-v4.1-flash']) })
     const { ctx } = await profile(gateway.url)
     await expect.poll(() => ctx.llm.listProviders()).toContainEqual({ id: 'dsh-opencode-go', name: 'DSH OpenCode Go' })
-    const pool = () => invokeRemote(ctx, { namespace: 'opencodeGoAccounts', method: 'readSubagentPool', args: {} })
+    const pool = () => invokeRemote(ctx, { namespace: 'opencodeGoAccounts', method: 'readPool', args: {} })
     await expect(invokeRemote(ctx, {
       namespace: 'opencodeGoAccounts', method: 'execute',
       args: { command: { kind: 'replace-key', ref: 'OPENCODE_API_KEY', key: 'replacement-valid-key' } },
@@ -1214,9 +874,9 @@ describe('profile forms and live configuration', () => {
     ctx.provide('credentials', { describe, resolve } as never)
     apply(ctx, configOf('https://gateway.invalid/v1', { accounts: [
       { id: 'a', name: 'Primary', apiKeyEnv: 'OPENCODE_API_KEY' },
-      { id: 'b', name: 'Backup', apiKeyEnv: 'BACKUP_KEY', participateInSubagentPool: true },
+      { id: 'b', name: 'Backup', apiKeyEnv: 'BACKUP_KEY' },
     ] }))
-    const pool = () => invokeRemote(ctx, { namespace: 'opencodeGoAccounts', method: 'readSubagentPool', args: {} })
+    const pool = () => invokeRemote(ctx, { namespace: 'opencodeGoAccounts', method: 'readPool', args: {} })
     await expect.poll(pool).toMatchObject({ configuredCount: 2, ready: true })
     describe.mockClear()
     resolve.mockClear()
@@ -1257,16 +917,16 @@ describe('profile forms and live configuration', () => {
 
   it('defaults sidebar quota on and preserves an explicit false', () => {
     expect(DEFAULT_CONFIG).toMatchObject({ showSidebarQuota: true, showComposerQuota: true, sidebarEntry: false, usagePillStyle: 'badge', usagePillBorder: true })
-    expect(normalizeConfig()).toMatchObject({ showSidebarQuota: true, showComposerQuota: true, usagePillStyle: 'badge', usagePillBorder: true })
-    expect(normalizeConfig({ showSidebarQuota: false })).toMatchObject({ showSidebarQuota: false })
-    expect(normalizeConfig({ showComposerQuota: false })).toMatchObject({ showComposerQuota: false })
-    expect(normalizeConfig({ showSidebarQuota: true, usagePillStyle: 'concentric', usagePillBorder: false }))
+    expect(OpencodeGo.PlainConfig()).toMatchObject({ showSidebarQuota: true, showComposerQuota: true, usagePillStyle: 'badge', usagePillBorder: true })
+    expect(OpencodeGo.PlainConfig({ showSidebarQuota: false })).toMatchObject({ showSidebarQuota: false })
+    expect(OpencodeGo.PlainConfig({ showComposerQuota: false })).toMatchObject({ showComposerQuota: false })
+    expect(OpencodeGo.PlainConfig({ showSidebarQuota: true, usagePillStyle: 'concentric', usagePillBorder: false }))
       .toMatchObject({ showSidebarQuota: true, usagePillStyle: 'concentric', usagePillBorder: false })
-    expect(() => normalizeConfig({ usagePillStyle: 'plain' as never })).toThrow()
+    expect(() => OpencodeGo.PlainConfig({ usagePillStyle: 'plain' as never })).toThrow()
     expect(DEFAULT_CONFIG).toMatchObject({ showSidebarQuota: true, usagePillStyle: 'badge', usagePillBorder: true })
-    expect(() => normalizeConfig({ usagePillStyle: 'neon' as never })).toThrow()
-    expect(() => normalizeConfig({ usagePillBorder: 'false' as never })).toThrow()
-    expect(() => normalizeConfig({ showSidebarQuota: 'true' as never })).toThrow()
+    expect(() => OpencodeGo.PlainConfig({ usagePillStyle: 'neon' as never })).toThrow()
+    expect(() => OpencodeGo.PlainConfig({ usagePillBorder: 'false' as never })).toThrow()
+    expect(() => OpencodeGo.PlainConfig({ showSidebarQuota: 'true' as never })).toThrow()
   })
 
   async function profile(baseURL: string, saved: Record<string, unknown> = {}) {
@@ -1318,7 +978,7 @@ describe('profile forms and live configuration', () => {
     expect(view().value).toMatchObject({ modelVisibility: { untouched: true } })
   })
 
-  it('exposes one custom form and changes activation, model visibility and capacities without remounting', async () => {
+  it('exposes one custom form and changes activation, model visibility without remounting', async () => {
     const gateway = await mockGateway({ status: 200, body: listingBody(['deepseek-v4.1-flash']) })
     const { ctx, entry, fiber, view } = await profile(gateway.url)
     await expect.poll(() => ctx.llm.listProviders()).toContainEqual({ id: 'dsh-opencode-go', name: 'DSH OpenCode Go' })
@@ -1330,9 +990,9 @@ describe('profile forms and live configuration', () => {
     await ctx.settings.update('opencode-go', { enabled: true, modelVisibility: { 'deepseek-v4.1-flash': false } })
     await expect.poll(() => ctx.llm.listProviders()).toHaveLength(1)
     expect(await ctx.llm.listModels('dsh-opencode-go')).toEqual([])
-    await ctx.settings.update('opencode-go', { modelVisibility: {}, modelLimits: { 'deepseek-v4.1-flash': { contextWindow: 123456, maxTokens: 2048 } } })
+    await ctx.settings.update('opencode-go', { modelVisibility: {} })
     const resolved = await ctx.llm.resolveModelInfo('dsh-opencode-go', 'deepseek-v4.1-flash')
-    expect(resolved).toMatchObject({ context: { contextWindow: 123456 }, defaultMaxTokens: 2048 })
+    expect(resolved).toMatchObject({ context: { contextWindow: 262144 }, defaultMaxTokens: 65536 })
     await expect(ctx.settings.update('opencode-go', { proxyURL: 'ftp://bad-proxy' })).rejects.toThrow(/proxy/)
     await expect(ctx.settings.update('opencode-go', { refreshMinutes: 0 })).rejects.toThrow()
     await expect(ctx.settings.update('opencode-go', { enabled: false }, before.revision)).rejects.toMatchObject({ code: 'SETTINGS_CONFLICT' })
@@ -1341,40 +1001,18 @@ describe('profile forms and live configuration', () => {
     expect(gateway.modelListings).toBe(1)
   })
 
-  it('warns once about an ignored configured thinking budget and keeps the model usable', async () => {
-    const gateway = await mockGateway({ status: 200, body: modelsDocument({
-      budgeted: modelEntry({ api: protocolEntry('messages'), limit: { context: 10_000, output: 5_000 },
-        capabilities: { reasoning: { supported: true, toggle: true, budget: { min: 1024, max: 4096 } } } }),
-    }) })
-    const { ctx } = await profile(gateway.url)
-    const warnings: string[] = []
-    ctx.logger.warn = ((message: string) => { warnings.push(message) }) as typeof ctx.logger.warn
-    const budgetWarnings = () => warnings.filter(message => message.includes('thinking budget'))
-
-    await ctx.settings.update('opencode-go', { modelLimits: { budgeted: { thinkingBudgets: [60_000, 3000] } } })
-    const resolved = await ctx.llm.resolveModelInfo('dsh-opencode-go', 'budgeted')
-    expect(String(resolved.reasoning?.efforts.map(effort => effort.id))).not.toContain('budget:60000')
-    await ctx.llm.resolveModelInfo('dsh-opencode-go', 'budgeted')
-
-    expect(budgetWarnings()).toHaveLength(1)
-    expect(budgetWarnings()[0]).toContain('budgeted')
-    expect(budgetWarnings()[0]).toContain('60000')
-
-    await ctx.settings.update('opencode-go', { modelLimits: { budgeted: { thinkingBudgets: [3000] } } })
-    await ctx.llm.resolveModelInfo('dsh-opencode-go', 'budgeted')
-    expect(budgetWarnings()).toHaveLength(1)
-  })
-
   it('upgrades a previous profile and persists transport without remounting or enabling a legacy route', async () => {
     const gateway = await mockGateway({ status: 200, body: listingBody(['deepseek-v4.1-flash']) })
     const { ctx, entry, fiber, view } = await profile(gateway.url, {
+      autoSwitch: false, autoAssignSubagents: true, excludeDefaultFromSubagentPool: true,
+      accounts: [{ id: 'primary', name: 'Primary', apiKeyEnv: 'OPENCODE_API_KEY', participateInSubagentPool: false, plan: 'go' }], goPlan: 'go',
       freeEnabled: true, freeBaseURL: 'https://retired.invalid/v1',
       maxImages: 2, maxRequestImageBytes: 4096, requestImagePixelBudget: 1024, requestImageMaxBytes: 512,
       modelLimits: { 'dsh-opencode-free/old': { contextWindow: 4096 }, active: { contextWindow: 8192 } },
       modelVisibility: { 'dsh-opencode-free/old': true, active: false },
     })
     await vi.waitFor(() => expect(entry.options.config).toEqual({
-      baseURL: gateway.url, accounts: [{ id: 'primary', name: 'Primary', apiKeyEnv: 'OPENCODE_API_KEY' }], modelLimits: { active: { contextWindow: 8192 } }, modelVisibility: { active: false },
+      baseURL: gateway.url, accounts: [{ id: 'primary', name: 'Primary', apiKeyEnv: 'OPENCODE_API_KEY' }], modelVisibility: { active: false },
     }))
     expect(view().value).toMatchObject({ transport: 'websocket' })
     await ctx.settings.update('opencode-go', { transport: 'http' }, view().revision)
@@ -1382,7 +1020,7 @@ describe('profile forms and live configuration', () => {
     expect(entry.options.config).toMatchObject({ transport: 'http' })
     expect(entry.fiber).toBe(fiber)
     await expect.poll(() => ctx.llm.listProviders().map(provider => provider.id)).toEqual(['dsh-opencode-go'])
-    for (const key of ['freeEnabled', 'maxImages', 'maxRequestImageBytes', 'requestImagePixelBudget', 'requestImageMaxBytes']) {
+    for (const key of ['goPlan', 'autoSwitch', 'autoAssignSubagents', 'excludeDefaultFromSubagentPool', 'participateInSubagentPool', 'freeEnabled', 'maxImages', 'maxRequestImageBytes', 'requestImagePixelBudget', 'requestImageMaxBytes']) {
       expect(JSON.stringify(view().schema)).not.toContain(key)
       expect(view().value).not.toHaveProperty(key)
     }
@@ -1413,7 +1051,7 @@ describe('profile forms and live configuration', () => {
     const gateway = await mockGateway({ status: 200, body: listingBody(['deepseek-v4.1-flash']) })
     const { ctx, entry, view, secrets } = await profile(gateway.url)
     const command = (command: unknown) => invokeRemote(ctx, { namespace: 'opencodeGoAccounts', method: 'execute', args: { command } })
-    const pool = () => invokeRemote(ctx, { namespace: 'opencodeGoAccounts', method: 'readSubagentPool', args: {} })
+    const pool = () => invokeRemote(ctx, { namespace: 'opencodeGoAccounts', method: 'readPool', args: {} })
     const first = 'OPENCODE_API_KEY'
     const ref = 'DSH_OPENCODE_GO_ACCOUNT_' + 'A'.repeat(32)
     expect(entry.options.config).toEqual({ baseURL: gateway.url, accounts: [{ id: 'primary', name: 'Primary', apiKeyEnv: first }] })
@@ -1430,11 +1068,10 @@ describe('profile forms and live configuration', () => {
     expect(await command({ kind: 'set-account-enabled', ref: first, value: true })).toBe('applied')
     await expect.poll(pool).toMatchObject({ configuredCount: 2, eligibleRefs: [first, ref], ready: true })
     expect(await command({ kind: 'rename', ref, name: 'Renamed' })).toBe('applied')
-    expect(await command({ kind: 'set-plan', ref, plan: 'go-plus' })).toBe('applied')
     expect(await command({ kind: 'replace-key', ref, key: 'profile-key' })).toBe('applied')
     await expect.poll(pool).toMatchObject({ configuredCount: 1, eligibleRefs: [first], ready: true,
       accounts: [{ ref: first }, { ref, duplicateOf: first }] })
-    expect(view().value).toMatchObject({ autoAssignSubagents: false, accounts: [{ enabled: true }, { enabled: true }] })
+    expect(view().value).toMatchObject({ accounts: [{ enabled: true }, { enabled: true }] })
     expect(JSON.stringify([view(), await pool()])).not.toMatch(/profile-key|different-fixture-key|[0-9a-f]{64}/)
     expect(await command({ kind: 'remove', ref })).toBe('applied')
     expect(secrets.has(ref)).toBe(false)
@@ -1448,15 +1085,15 @@ describe('profile forms and live configuration', () => {
     expect(await command({ kind: 'add', id: 'a'.repeat(32), name: 'Backup', key: 'backup-fixture-key' })).toBe('applied')
     const ref = 'DSH_OPENCODE_GO_ACCOUNT_' + 'A'.repeat(32)
     expect(secrets.get(ref)).toBe('backup-fixture-key')
-    expect(await command({ kind: 'select', ref })).toBe('applied')
-    expect(view().value).toMatchObject({ apiKeyEnv: ref, accounts: [expect.objectContaining({ name: 'Backup' }), expect.objectContaining({ apiKeyEnv: 'OPENCODE_API_KEY' })] })
+    expect(await command({ kind: 'set-account-enabled', ref, value: false })).toBe('applied')
+    expect(view().value).toMatchObject({ apiKeyEnv: 'OPENCODE_API_KEY', accounts: [{ apiKeyEnv: 'OPENCODE_API_KEY' }, { name: 'Backup', enabled: false }] })
     expect(JSON.stringify([view(), entry.options.config])).not.toContain('backup-fixture-key')
     expect(await command({ kind: 'replace-key', ref, key: 'rotated-fixture-key' })).toBe('applied')
     expect(await command({ kind: 'remove', ref })).toBe('applied')
     expect(secrets.has(ref)).toBe(false)
     expect(view().value).toMatchObject({ apiKeyEnv: 'OPENCODE_API_KEY' })
     expect(entry.fiber).toBe(fiber)
-    await expect(command({ kind: 'select', ref: 'invalid reference' })).rejects.toMatchObject({ code: 'gateway/input-invalid' })
+    await expect(command({ kind: 'remove', ref: 'invalid reference' })).rejects.toMatchObject({ code: 'gateway/input-invalid' })
   })
 
   it('reads and switches a session account through the real owner RPC without rewriting the profile', async () => {
@@ -1475,7 +1112,7 @@ describe('profile forms and live configuration', () => {
     expect(view()).toMatchObject({ value: initial.value, revision: initial.revision })
   })
 
-  it('sends a prepared call with the new default credential when the account was added after preparation', async () => {
+  it('routes a prepared call to the only enabled account added after preparation', async () => {
     const gateway = await mockGateway({ status: 200, body: listingBody(['deepseek-v4.1-flash']) })
     const { ctx } = await profile(gateway.url)
     const request = requestOf()
@@ -1483,10 +1120,9 @@ describe('profile forms and live configuration', () => {
     const prepared = await ctx.llm.prepareCall({ provider: request.provider, model: request.model })
     const execute = (command: unknown) =>
       invokeRemote(ctx, { namespace: 'opencodeGoAccounts', method: 'execute', args: { command } })
-    const ref = 'DSH_OPENCODE_GO_ACCOUNT_' + 'B'.repeat(32)
     await expect(execute({ kind: 'add', id: 'b'.repeat(32), name: 'New default', key: 'new-account-fixture' }))
       .resolves.toBe('applied')
-    await expect(execute({ kind: 'select', ref })).resolves.toBe('applied')
+    await expect(execute({ kind: 'set-account-enabled', ref: 'OPENCODE_API_KEY', value: false })).resolves.toBe('applied')
     gateway.pushCompletions({ events: textEvents })
     await Array.fromAsync(prepared.stream({ ...request, ...prepared.config }))
     expect(gateway.headers.filter(row => row.authorization).map(row => row.authorization))
@@ -1497,20 +1133,18 @@ describe('profile forms and live configuration', () => {
     const first = await mockGateway({ status: 200, body: listingBody(['deepseek-v4.1-flash']) })
     const second = await mockGateway({ status: 200, body: listingBody(['deepseek-v4.1-flash']) })
     const { ctx, entry, fiber } = await profile(first.url)
-    const adapter = new OpencodeGo.OpencodeGoAdapter({ config: () => OpencodeGo.PlainConfig(ctx.settings.describe()[0]!.value), resolveApiKey: async config => config.apiKeyEnv })
+    const adapter = new OpencodeGoAdapter({ config: () => OpencodeGo.PlainConfig(ctx.settings.describe()[0]!.value), resolveApiKey: async config => config.apiKeyEnv })
     try {
-      await ctx.settings.update('opencode-go', { modelLimits: { 'deepseek-v4.1-flash': { maxTokens: 1024 } } })
       const prepared = await adapter.prepareCall('dsh-opencode-go', 'deepseek-v4.1-flash')
-      const options = requestOf()
+      const options = requestOf({ maxTokens: 1024 })
       first.pushCompletions({ events: textEvents })
-      await ctx.settings.update('opencode-go', { modelLimits: { 'deepseek-v4.1-flash': { maxTokens: 1536 } } })
       await Array.fromAsync(prepared.stream(options))
       const stale = await adapter.prepareCall('dsh-opencode-go', 'deepseek-v4.1-flash')
-      await ctx.settings.update('opencode-go', { baseURL: second.url, apiKeyEnv: 'SECOND_KEY', accounts: [{ id: 'second', name: 'Second', apiKeyEnv: 'SECOND_KEY' }], modelLimits: { 'deepseek-v4.1-flash': { maxTokens: 2048 } } })
+      await ctx.settings.update('opencode-go', { baseURL: second.url, apiKeyEnv: 'SECOND_KEY', accounts: [{ id: 'second', name: 'Second', apiKeyEnv: 'SECOND_KEY' }] })
       second.pushCompletions({ events: textEvents })
       await expect(Array.fromAsync(stale.stream(options))).rejects.toMatchObject({ code: 'INVALID_PREPARED_CALL' })
       expect(first.bodies).toHaveLength(1)
-      for await (const _ of adapter.stream(options)) {}
+      for await (const _ of adapter.stream({ ...options, maxTokens: 2048 })) {}
       const allowance = (body: any) => body.max_tokens ?? body.max_completion_tokens
       expect(allowance(first.bodies[0])).toBe(1024)
       expect(allowance(second.bodies[0])).toBe(2048)
@@ -1655,7 +1289,8 @@ describe("independent provider identity and durable continuation", () => {
     await ctx.plugin(LlmRuntime)
     try {
       apply(ctx, configOf(`${gateway.url}/v1`))
-      const request = { provider: route, model: modelId, messages: [user()], reasoningEffort: ReasoningEffortId('high') }
+      const request = { provider: route, model: modelId, messages: [user()],
+        ...modelId === 'minimax-m3' ? {} : { reasoningEffort: ReasoningEffortId('high') } }
       const chunks = await drain(ctx, request)
       const finish = chunks.find(chunk => chunk.type === 'finish')
       expect(finish).toMatchObject({ reason: { kind: 'stop' }, replayState: { response: {
@@ -1711,7 +1346,7 @@ describe("independent provider identity and durable continuation", () => {
     }
   })
 
-  it('asks open pickers to reread the catalog when a tariff window flips, the multiplier switch or the active plan changes', async () => {
+  it('asks open pickers to reread the catalog when a tariff window flips or the multiplier switch changes', async () => {
     vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] })
     vi.setSystemTime(Date.parse('2026-11-16T00:59:30Z'))
     vi.stubEnv('OPENCODE_API_KEY', 'test-key')
@@ -1722,9 +1357,7 @@ describe("independent provider identity and durable continuation", () => {
     const base = configOf('https://gateway.example/v1')
     const live = Config(base) as LiveConfig
     let showModelMultiplier = true
-    let goPlan: OpencodeGo.OpencodeGoConfig['goPlan'] = 'go'
     live.showModelMultiplier = { get: () => showModelMultiplier }
-    live.goPlan = { get: () => goPlan }
     const ctx = new Context()
     await ctx.plugin(LlmRuntime)
     const stale = vi.fn()
@@ -1744,16 +1377,16 @@ describe("independent provider identity and durable continuation", () => {
       expect(refreshed).toHaveBeenCalledTimes(before)
       showModelMultiplier = false
       ctx.emit('loader/volatile-update', [['showModelMultiplier']])
-      expect(refreshed).toHaveBeenCalledTimes(before + 1)
+      expect(stale).toHaveBeenCalledTimes(2)
       showModelMultiplier = true
-      goPlan = 'go-plus'
-      ctx.emit('loader/volatile-update', [['goPlan']])
-      expect(refreshed).toHaveBeenCalledTimes(before + 2)
+      ctx.emit('loader/volatile-update', [['showModelMultiplier']])
+      expect(stale).toHaveBeenCalledTimes(3)
+      expect(refreshed).toHaveBeenCalledTimes(before)
     } finally {
       await ctx.fiber.dispose()
     }
     await vi.advanceTimersByTimeAsync(3 * 60 * 60_000)
-    expect(stale).toHaveBeenCalledTimes(1)
+    expect(stale).toHaveBeenCalledTimes(3)
   })
 })
 

@@ -3,7 +3,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import type { RemoteResult } from '@deepseek-ai/dsh-typert-protocol'
 import type { ConfigForm } from '@deepseek-ai/dsh-client-ui-settings/client'
 import {
-  accountRefOf, accountsOf, usesAccountPool, previewRefOf, type AccountCommand, type GoAccount, type GoUsage, type OpencodeGoSettings, type SubagentPoolStatus,
+  accountsOf, previewRefOf, type AccountCommand, type GoAccount, type GoUsage, type OpencodeGoSettings, type AccountPoolStatus,
 } from '../../shared/contracts.ts'
 import type { SharedUsageStore } from '../usage/usage-store.ts'
 import { createAccountActions, type ExecuteAccountCommand } from './account-actions.ts'
@@ -12,7 +12,7 @@ export interface AccountServices {
   usage: SharedUsageStore
   describeCredentials: Context['remote']['credentials']['describe']
   execute: ExecuteAccountCommand
-  readSubagentPool: () => Promise<RemoteResult<SubagentPoolStatus>>
+  readPool: () => Promise<RemoteResult<AccountPoolStatus>>
 }
 
 export interface GoAccountView extends GoAccount {
@@ -27,46 +27,20 @@ export interface GoAccountView extends GoAccount {
 }
 
 export interface GoAccountsState {
-  unified: boolean
   entries: readonly GoAccountView[]
   activeRef: string
-  autoSwitch: boolean
-  autoAssignSubagents: boolean
-  excludeDefaultFromSubagentPool: boolean
-  subagentPool?: SubagentPoolStatus
+  pool?: AccountPoolStatus
   busy: boolean
   blocked: boolean
   refreshing: boolean
   failure?: 'write' | 'remove' | 'read'
 }
 
-export function subagentPoolBlocker(state: GoAccountsState, writable: boolean) {
-  if (!writable) return 'subagentPoolReadOnly' as const
-  const pool = state.subagentPool
-  if (!pool || pool.accounts.some(account => account.state === 'unknown')) return 'subagentPoolPending' as const
-  if (pool.configuredCount < 2) return 'subagentPoolNeedsAccounts' as const
-  return undefined
-}
-
-export function subagentPoolProblem(state: GoAccountsState, writable: boolean) {
-  const blocker = subagentPoolBlocker(state, writable)
-  if (blocker !== undefined) return blocker
-  if (state.subagentPool!.ready) return undefined
-  return 'subagentPoolNeedsSelection' as const
-}
-
-export function subagentPoolCooling(state: GoAccountsState): boolean {
-  const pool = state.subagentPool
-  return state.autoAssignSubagents && pool?.ready === true && pool.coolingRefs?.length === pool.eligibleRefs.length
-}
-
-// Only project rows when they still describe this exact account order. The
-// first account for a duplicate key may change after reordering or selection.
-function poolSelection(pool: SubagentPoolStatus, accounts: readonly GoAccount[], excluded?: string) {
+// Loads and duplicate markers are indexed by the current roster.
+function poolSelection(pool: AccountPoolStatus, accounts: readonly GoAccount[]) {
   if (!shallowEqual(pool.accounts.map(row => row.ref), accounts.map(account => account.apiKeyEnv))) return undefined
-  const unified = usesAccountPool({ accounts })
   return pool.accounts.flatMap((row, index) => row.state === 'configured' && row.duplicateOf === undefined
-    && (unified ? accounts[index]?.enabled !== false : row.ref !== excluded && accounts[index]?.participateInSubagentPool) ? [row.ref] : [])
+    && accounts[index]?.enabled !== false ? [row.ref] : [])
 }
 
 export class SectionAccounts {
@@ -78,8 +52,7 @@ export class SectionAccounts {
   private accountsIdentity = ''
   private accountsLoaded = false
   private poolRequest = 0
-  private poolIdentity = ''
-  private poolStatus: SubagentPoolStatus | undefined
+  private poolStatus: AccountPoolStatus | undefined
   private poolRetry: ReturnType<typeof setTimeout> | undefined
   private disposed = false
   private replacing: string | undefined
@@ -94,7 +67,7 @@ export class SectionAccounts {
   }
 
   readonly actions = createAccountActions(command => this.run(command), () => { void this.refresh(this.accountsLoaded) },
-    () => { if (!this.disposed) this.refreshSubagentPool() })
+    () => { if (!this.disposed) this.refreshPool() })
 
   get busy() { return this.accountBusy }
 
@@ -118,10 +91,8 @@ export class SectionAccounts {
           ...(failure?.message ? { problem: failure.message } : {}),
         }
       }),
-      unified: usesAccountPool(config), activeRef: previewRefOf(config), autoSwitch: config.autoSwitch === true,
-      autoAssignSubagents: config.autoAssignSubagents === true,
-      excludeDefaultFromSubagentPool: config.excludeDefaultFromSubagentPool === true,
-      ...(this.poolStatus ? { subagentPool: this.poolStatus } : {}),
+      activeRef: previewRefOf(config),
+      ...(this.poolStatus ? { pool: this.poolStatus } : {}),
       busy: this.accountBusy, blocked: this.blocked(), refreshing: this.accountRefreshing, failure: this.accountFailure,
     }
   }
@@ -129,39 +100,12 @@ export class SectionAccounts {
   sync(): void {
     const config = this.scope.getSnapshot().value ?? {}
     const accounts = accountsOf(config)
-    const poolIdentity = JSON.stringify([accounts.map(account => [account.id, account.apiKeyEnv, account.enabled, account.participateInSubagentPool === true]),
-      config.excludeDefaultFromSubagentPool === true, config.autoAssignSubagents === true])
-    const poolChanged = poolIdentity !== this.poolIdentity
-    if (poolChanged) {
-      this.poolIdentity = poolIdentity
-      if (usesAccountPool(config)) this.poolStatus = undefined
-      if (this.poolStatus) {
-        const excluded = config.excludeDefaultFromSubagentPool ? accountRefOf(config) : undefined
-        const eligibleRefs = poolSelection(this.poolStatus, accounts, excluded)
-        if (eligibleRefs) {
-          const coolingRefs = this.poolStatus.coolingRefs?.filter(ref => eligibleRefs.includes(ref))
-          const { coolingRefs: _droppedCooling, ...restPool } = this.poolStatus
-          this.poolStatus = {
-            ...restPool,
-            eligibleRefs,
-            ready: this.poolStatus.configuredCount >= 2 && eligibleRefs.length > 0,
-            ...(coolingRefs?.length ? { coolingRefs } : {}),
-          }
-        } else {
-          this.poolStatus = undefined
-        }
-      }
-    }
     const identity = JSON.stringify([
-      accounts.map(account => [account.id, account.apiKeyEnv, account.enabled !== false] as const)
-        .sort((left, right) => left[1] < right[1] ? -1 : left[1] > right[1] ? 1 : 0),
+      accounts.map(account => [account.id, account.apiKeyEnv, account.enabled !== false]),
       config.baseURL,
       config.proxyURL,
     ])
-    if (identity === this.accountsIdentity) {
-      if (poolChanged && this.accountsLoaded) this.refreshSubagentPool()
-      return
-    }
+    if (identity === this.accountsIdentity) return
     this.poolStatus = undefined
     this.accountsIdentity = identity
     this.accountEpoch++
@@ -185,7 +129,7 @@ export class SectionAccounts {
   async refresh(force = true): Promise<void> {
     if (this.disposed) return
     this.accountsLoaded = true
-    this.refreshSubagentPool()
+    this.refreshPool()
     const epoch = ++this.accountEpoch
     const accounts = [...accountsOf(this.scope.getSnapshot().value ?? {})]
     this.accountRefreshing = true
@@ -223,16 +167,15 @@ export class SectionAccounts {
     this.poolRetry = undefined
   }
 
-  private refreshSubagentPool(): void {
+  private refreshPool(): void {
     const request = ++this.poolRequest
     this.cancelPoolRetry()
     const config = this.scope.getSnapshot().value ?? {}
     const accounts = accountsOf(config)
-    const excluded = config.excludeDefaultFromSubagentPool ? accountRefOf(config) : undefined
     const delays = [150, 500, 1200]
     const read = async (attempt: number): Promise<void> => {
       try {
-        const result = await this.services.readSubagentPool()
+        const result = await this.services.readPool()
         if (this.disposed || request !== this.poolRequest) return
         const delay = delays[attempt]
         if (!result.ok) {
@@ -241,7 +184,7 @@ export class SectionAccounts {
           return
         }
         const pool = result.value
-        const expected = poolSelection(pool, accounts, excluded)
+        const expected = poolSelection(pool, accounts)
         const matching = expected && shallowEqual(pool.eligibleRefs, expected)
         this.poolStatus = matching ? pool : undefined
         this.publish()

@@ -11,7 +11,7 @@
   <a href="README.md">简体中文</a> · <a href="#-highlights">Highlights</a> · <a href="#-quick-start">Quick Start</a> · <a href="#-sidebar-console-7-sub-pages">Console</a> · <a href="#️-architecture--verification">Architecture</a> · <a href="#-faq">FAQ</a>
 </p>
 
-**OpenCode Go provider, live quota visibility, smart request-budget estimation, and multi-account failover** for [DeepSeek Harness (DSH)](https://github.com/deepseek-ai/deepseek-harness). Built on Cordis, this plugin delivers full protocol conversion alongside an **in-conversation quota pill, pre-output account failover, session-level prompt-cache affinity, an official workspace history dashboard**, and an **all-in-one sidebar console**.
+**OpenCode Go provider, live quota visibility, relative model pricing, and multi-account failover** for [DeepSeek Harness (DSH)](https://github.com/deepseek-ai/deepseek-harness). Built on Cordis, this plugin delivers full protocol conversion alongside an **in-conversation quota pill, pre-output account failover, session-level prompt-cache affinity, an official workspace history dashboard**, and an **all-in-one sidebar console**.
 
 > Supports Chinese and English, following DSH's interface language. The screenshots below show the default **DSH Native (Dark)** theme in Chinese (real redacted DSH Desktop captures alongside real plugin component views with sample data); you can switch to **OpenCode Go Classic** at any time under **Appearance**, and both themes follow the Host's light/dark scheme.
 
@@ -21,12 +21,12 @@
 
 ## ✨ Highlights
 
-- 🧭 **Sidebar Console (7 Sub-pages, opt-in)**: Enable **Sidebar entry** to add a hand-drawn `go` stone entry right after the plugin market in DSH's sidebar, opening a full-page console (**Overview / Usage / Accounts / Models / Appearance / Advanced / About**) with 0-account onboarding, inline account switching, and an interactive 7-day bar chart, sharing one state controller with Settings. Off by default; older hosts automatically stay on Settings + the in-place history dialog.
-- 🧮 **Smart Per-Model Call Estimation & Workload Profiles**: Assign each account's OpenCode Go tier (`Go ($10)` / `Go Plus ($40)` / `Go Teams ($20)`). Combining gateway `/models` rates, monthly tier caps, and the three quota windows, the plugin lets you compare **Light Q&A / Coding / Long Agent** workload profiles and subscription plans in the model detail card, surfaces bottleneck windows and `Peak` / `Off-peak` multipliers inside the composer popover, and shows a monthly alert badge when monthly usage reaches `≥ 80%` or hits a limit.
+- 🧭 **Sidebar Console (7 Sub-pages, opt-in)**: Enable **Sidebar entry** to add a hand-drawn `go` stone entry right after the plugin market in DSH's sidebar, opening a full-page console (**Overview / Usage / Accounts / Models / Appearance / Advanced / About**) with 0-account onboarding, per-account quota previews, and today’s usage totals, sharing one state controller with Settings. Off by default; older hosts automatically stay on Settings + the in-place history dialog.
+- 🧮 **Relative model prices** use the same token weights for every account. Model details show unit prices, context tiers, and peak and off-peak rates.
 - 📊 **5 Input Quota Pill Styles + Standalone Live Preview + Bento Theme Previews**: Keep subscription usage beside the chat composer in **Badge (default), Concentric rings, Level fill, Dual mini-bars, or Minimal rings** with an independent **Show border** toggle, rich Native / Classic Bento previews, a standalone live preview strip above the 5 style cards, viewport collision clamping, and lazy per-account quota previews in the switcher.
 - 🛡️ **Account pool**. Enable or disable up to 20 accounts individually. New sessions and agents share the load while existing sessions keep their account whenever possible.
-- 💰 **Official Workspace History Dashboard**: Powered directly by OpenCode Console's daily CSV across all clients in the selected workspace (UTC calendar days), with today / 7 / 30 / 90-day ranges, **Token breakdown (interactive clickable legend filtering) / Request count / Usage amount** trend modes, a sticky-column detail table with **Cache hit rate**, distribution cross-highlighting, and CSV export.
-- **Go model directory** with live capabilities, pricing, multipliers, batch visibility controls and overrides for context and thinking budgets. Zero-price models retain the Free badge.
+- 💰 **Official workspace history** shows requests, tokens, cache hit rate and spend for today or the last 7, 30 or 90 UTC days. Select an account and sort the table by model usage.
+- **Go model directory** with live capabilities, pricing, multipliers, batch visibility controls and published limits and reasoning levels. Zero-price models retain the Free badge.
 - ⚡ **Connection Probe, Prompt-Cache Affinity & Single Save Gesture**: Test draft gateway and proxy latency directly from **Advanced** via keyless `/models` discovery, read human-friendly unit conversions (`≈ 5 min`, `≈ 20.0 MB`, `≈ 4.2 MP`), reset individual fields, copy credential-free Markdown diagnostics from **About**, and keep every non-advanced edit applied immediately.
 
 ---
@@ -55,24 +55,24 @@ This release supports only DSH `0.3.0-rc.1` and `0.3.0-rc.2`. Before upgrading, 
 ### 2. First-time setup
 
 1. After restarting, open **Settings → OpenCode Go** and verify the version reads `0.7.0-alpha.1`.
-2. Under **Accounts**, click **Add account**, enter a name and your OpenCode Go API key, and select your **Subscription plan** (for display-only request-count estimates).
+2. Under **Accounts**, click **Add account**, enter a name and your OpenCode Go API key.
 3. *(Optional)* Under **Overview**, enable **Sidebar entry** to add the hand-drawn `go` row to DSH's sidebar and unlock the full 7-tab console.
 4. Select any model under **DSH OpenCode Go** in a conversation and check live usage right beside the composer.
 
 **Headless and existing profiles**
 
-Declare each account in the `accounts` array. If the profile only sets a top-level `apiKeyEnv`, add a row as shown in the [Headless example](examples/headless.patch.yml). Set `enabled: true` or `enabled: false` on each account. Any explicit value activates pooling, with omitted values treated as enabled. Older multi-account profiles without this field retain legacy routing. Removing an external account preserves the shared credential.
+Declare each account in the `accounts` array. If the profile only sets a top-level `apiKeyEnv`, add a row as shown in the [Headless example](examples/headless.patch.yml). All accounts share one pool. Accounts with no `enabled` field are enabled by default. Set `enabled: false` to disable an account. Removing an external account preserves the shared credential.
 
 ## 📱 DSH Go app (0.7.0-alpha.1)
 
 The native panels require the latest DSH Go app with the full v2 component set.
 
 - A compact line **`account 5h xx% · W xx% · M xx%`** is kept above the composer (account name plus the three quota windows, on by default; separators tighten automatically when 100% values would exceed 24 characters); tap it to open the native console. The line uses the plugin's own transparent monochrome mark (native secondary-icon look).
-- **Go console** shows **Quota / Account pool / Models** when pooling is active.
+- **Go console** shows **Quota / Account pool / Models**.
   - **Quota** previews usage windows and lets you select an account for the current session.
-  - **Account pool** lets you add, enable, disable, rename and remove accounts, set plans and rotate keys. Owners of older profiles can choose **Pool all accounts** and reopen the panel.
+  - **Account pool** lets you add, enable, disable, rename and remove accounts and rotate keys.
   - Use **Models** to toggle one model at a time or enable and disable all filtered models.
-- A separate **Go usage** native panel adds today / 7 / 30 / 90-day ranges, a 2×2 KPI grid with sparkline trends for requests, tokens and spend, a daily trend and model ranking. Small CSVs can be copied directly; larger ones point back to the Web exporter.
+- The native **Go usage** panel lets you switch accounts and date ranges, refresh the report, and review four totals and a per-model table.
 - New native entries: **Accounts** and **Usage** in the composer's plus panel, **Go accounts** and **Go usage** in the conversation info sidebar, plus chat plugin sheet / conversation plugin tab / plugin detail placements.
 - The native settings form keeps **Keep the Go quota above the composer** (on by default). Turning it off hides only the composer line; the console capsule, plus-panel entries and the Web usage pill are unaffected.
 - The native settings page still hides Web-only appearance/style fields and the account/pool/model-visibility fields now managed by the console, while connection, proxy and timeout settings remain editable.
@@ -94,10 +94,10 @@ Enabling **Settings → OpenCode Go → Overview → Sidebar entry** (`sidebarEn
 
 | Tab | What it covers |
 | :--- | :--- |
-| **Overview** | Today's UTC requests, tokens, cache hit rate and spend, per-account quota preview, pool load, Go service status and seven-day usage |
-| **Usage** | Full-page official workspace history dashboard with daily stacked token/request charts, model distribution rankings, detail table, and official CSV export |
-| **Accounts** | Manage the pool, enable or disable accounts, check all three quota windows and routing status, and edit plans or credentials |
-| **Models** | Go model search & filters, one-click **Enable all / Disable all**, full-capacity request estimates, gateway pricing details, and context / max-output / thinking-budget overrides |
+| **Overview** | Today's UTC requests, tokens, cache hit rate and spend, per-account quota preview, pool load, and Go service status |
+| **Usage** | Workspace totals and a sortable model table with account, date range and refresh controls |
+| **Accounts** | Manage the pool, enable or disable accounts, check all three quota windows and routing status, and rotate keys |
+| **Models** | Go model search & filters, one-click **Enable all / Disable all**, relative price multipliers, gateway pricing details, and published context and output limits |
 | **Appearance** | Live **DSH Native / OpenCode Go Classic** theme preview, usage display mode, 5 input pill styles + border toggle preview, and sidebar quota toggle |
 | **Advanced** | Go gateway URL and transport, HTTP(S)/SOCKS5 proxy, catalog refresh, timeouts, and retry policy (the only tab backed by the Save/Discard bar) |
 | **About** | Version, package & host metadata, sidebar slot status, live runtime diagnostics (service, history, account count, last refresh), and project links |
@@ -106,19 +106,13 @@ Enabling **Settings → OpenCode Go → Overview → Sidebar entry** (`sidebarEn
 
 ---
 
-## 🧮 Smart Per-Model Call Estimation
+## 🧮 Relative model prices
 
-OpenCode Go shares **percentage-based quotas across three windows** (5-hour, weekly, and monthly). Using gateway-published tariffs, tier caps, and live multiplier schedules, the plugin translates percentages into concrete request estimates across three views:
+The plugin weights 1,000 input, 44,000 cache-read and 450 output tokens for every model. It uses the price tier for a 45,000-token input context and falls back to the input rate when the cache-read rate is missing or zero.
 
-1. **Per-account subscription tier (display-only)**: Under **Accounts**, choose `Go ($10)`, `Go Plus ($40)`, or `Go Teams ($20)`. Strictly for UI conversion — never alters requests or upstream billing.
-2. **Full-capacity request budgets in the Model card**: Selecting any Go model under **Models** shows estimated full-capacity calls across the 5-hour (`20%`), weekly (`50%`), and monthly (`100%`) caps using a **typical cached coding-agent request profile** (`1K input + 44K cache read + 450 output`), plus peak-hour multiplier notes when scheduled multipliers apply.
-3. **Live remaining calls in the composer Usage Pill popover**: Computes `~N calls left` (or `0 calls left`) for the **active Go model** based on the tightest bottleneck window and any active UTC time-of-day multiplier (showing a `Peak` or `Off-peak` badge with multiplier details on hover).
+A weighted cost of 1/50,000 of the Go monthly allowance (`go.monthly_usage.go`) corresponds to `1.00×`. The plugin then applies the current `cost.multipliers` from the gateway. For example, a model priced at `0.30×` shows a warning badge of `0.60×` during a double-rate peak. Switching accounts leaves this comparison unchanged.
 
-<p align="center">
-  <img src="assets/readme/usage-pill-popover.png" alt="Expanded composer usage pill popover showing three quota windows and live remaining call estimation for the active model" width="480">
-</p>
-
-> Actual call counts vary with conversation length and prompt-cache hit rates; treat estimates as practical planning guidance.
+The composer popover shows official usage percentages and reset times for the five-hour, weekly and monthly windows.
 
 ---
 
@@ -130,9 +124,9 @@ Open **Appearance** (in the console or Settings — all changes apply immediatel
 
 - **5 input quota styles + independent border toggle**: Choose from **Badge (default)**, **Concentric rings**, **Level fill**, **Dual mini-bars**, and **Minimal rings** with live previews, and combine any style with **Show border** (framed pill fill vs. borderless transparent look).
 - **Quota display modes.** Auto shows the pill only for DSH OpenCode Go models. Always keeps it visible across providers. Off hides it and stops its quota requests. While visible, the pill refreshes every minute and pauses in the background. The sidebar and pill share readings for the same account.
-- **Conversation account updates.** The Host pushes manual switches, temporary fallback notices and backup promotions. The sidebar can follow the conversation even with the pill hidden. After reconnecting, the client starts from a fresh snapshot.
+- **Conversation account updates.** The Host pushes manual switches, temporary fallback notices and new session bindings after failover. The sidebar can follow the conversation even with the pill hidden. After reconnecting, the client starts from a fresh snapshot.
 - **Independent sidebar quota card (docked by default)**: The bottom-left corner shows the three-window card when expanded, or a compact icon when collapsed. Without a configured key, both the card and the icon offer **Configure account** and open **Settings → OpenCode Go** on Overview instead of drawing empty progress bars; the normal readings return automatically after a key is configured. The float button detaches the board inside the DSH window: drag directly by its header (arrow keys supported), resize horizontally from its left or right edge (260–480 px while height stays natural to content), or collapse it via the header button or double-click into a compact single-row floating pill. Press dock to return it to the sidebar; position, width, and collapsed state are remembered locally across reloads. The board docks automatically if the window cannot fit its chrome, and hosts without `shell.overlay` keep it docked and hide the float action. To turn it off: **Settings → OpenCode Go → Appearance → Show quota in the sidebar**.
-- **Two cohesive themes (`appearanceTheme`)**: **DSH Native (default)** follows DSH and third-party themes via public Host semantic tokens while keeping strong control borders and chart series on WCAG 1.4.11 (≥ 3:1) contrast values; **OpenCode Go Classic** keeps warm paper / charcoal surfaces and terracotta accents while following the Host's light/dark scheme.
+- **Two cohesive themes (`appearanceTheme`)**: **DSH Native (default)** follows DSH and third-party themes via public Host semantic tokens while keeping strong control borders on WCAG 1.4.11 (≥ 3:1) contrast values; **OpenCode Go Classic** keeps warm paper / charcoal surfaces and terracotta accents while following the Host's light/dark scheme.
 
 ---
 
@@ -142,27 +136,25 @@ Manage up to 20 accounts in **Settings → OpenCode Go → Overview** or the **A
 
 ![Pool preview with sample requests, cooldown and three quota windows](assets/readme/account-pool.png)
 
-- **Migration**. New installations and single accounts need no setup. Legacy profiles keep their previous behavior until you choose **Add all accounts to pool**. Former backups can then serve everyday requests. Disabling an account keeps its key. Disabling all accounts pauses routing. Duplicate keys count once.
+- **Account availability**. After an upgrade, all accounts can serve everyday requests unless explicitly disabled. This includes former backups. Disabling an account keeps its key. Disabling all accounts pauses routing. Duplicate keys count once.
 - **New sessions**. Conversations and agents share the same pool. The host prefers fewer in-flight requests, then fewer sessions active in the last five minutes. With fresh readings for all candidates it compares the highest usage percentage across the three windows. Ties rotate.
-- **Cache affinity**. Sessions keep their account when possible, with a manual override. The host caches up to 4,096 hashed bindings locally for restart recovery. Sidebar previews leave routing unchanged. Average remaining quota weights each distinct enabled and configured key equally. Actual capacity varies by plan.
+- **Cache affinity**. Sessions keep their account when possible, with a manual override. The host caches up to 4,096 hashed bindings locally for restart recovery. Sidebar previews leave routing unchanged. Average remaining quota weights each distinct enabled and configured key equally. Actual capacity varies by account.
 - **Failover**. A transient rate limit permits a temporary switch. A successful replacement after a quota or credential failure becomes the session binding. No replay after output, positive usage, cancellation or uncertain delivery. The host handles retries if all accounts are unavailable.
 
 ---
 
 ## 💰 Official Workspace History Dashboard
 
-Open the **Usage** tab in the sidebar console for the full-page view (or click **Usage history** in the composer pill to open the built-in dialog when the sidebar entry is off or unsupported):
+Open the **Usage** tab in the sidebar console for the full-page view (or click **Usage history** in the composer pill to open the built-in dialog when the sidebar entry is off or unsupported).
 
-![Full-page official workspace history dashboard with KPIs, daily stacked chart, and model breakdown (sample data)](assets/readme/console-usage.png)
-
-- **Single official CSV source**: Requests, input/output/cache tokens, official usage amount (summed directly from `cost_micro_cents`, where `1 USD = 100,000,000` units — not an extra Go charge), daily charts, and model tables all come from OpenCode Console's daily UTC CSV across **Today / 7 / 30 / 90 days**, with one-click **Export CSV**.
-- **Independent viewing & privacy-first**: Defaults to the active inference account and covers all clients in that key's workspace; switching the viewed account updates the three quota bars without changing your conversation account. Fetches on demand (30-second Host cache, no background polling); keys never leave the Host, and regular reports send only aggregate figures and `provider / model / day` to the browser.
+- **Official data source** The host reads the daily CSV from OpenCode Console and filters by UTC date. It sums `cost_micro_cents` exactly, with 100,000,000 units per USD. Refer to your bill for actual charges.
+- **Account and privacy** The report covers all clients in the selected workspace. Switching the viewed account leaves the conversation account unchanged. The host caches data for 30 seconds. The browser receives totals and model rows without member details or API keys.
 
 ---
 
 ## Inference and incremental WebSocket transport
 
-This preview pins `@opencode/ai@0.0.0-dev-1450`. Go's live `/models` directory supplies protocol declarations, capabilities, prices, multipliers and context limits. The plugin supports Chat Completions, Responses, Anthropic Messages and Google Generate Content. Older conversations keep readable history and recoverable signatures. Unsupported private state is discarded. Conversations from the retired provider never switch automatically to paid Go requests.
+This preview pins `@opencode/ai@0.0.0-dev-1450`. Go's live `/models` directory supplies protocol declarations, capabilities, prices, multipliers and context limits. The plugin supports Chat Completions, Responses, Anthropic Messages, Google Generate Content and Google Interactions. Older conversations keep readable history and recoverable signatures. Unsupported private state is discarded. Conversations from the retired provider never switch automatically to paid Go requests.
 
 Choose **Advanced → Transport** and select **Save** to apply the change or **Discard** to cancel it. The native DSH Go setting uses the same `transport` field. New installations and existing profiles without a transport setting default to `websocket`. An explicit `http` selection is preserved.
 
@@ -183,13 +175,14 @@ With a 16 KiB ASCII first message, the three HTTP SSE requests measured 16,618, 
 
 ## ⚙️ Model Overrides & Advanced Settings
 
-### Model Catalog & Capacity Overrides
+### Model Catalog & Reasoning Levels
 
 Manage the Go directory under **Models**.
 
-- **Visibility & batch toggles**: Non-deprecated models are enabled by default and deprecated ones default to disabled. Search by name/ID, filter by **New in 7 days / Customized / Deprecated**, and use **Enable all / Disable all** for atomic single-click updates across the current view (skipping `configurationMissing` models).
-- **Pricing & capacity edits**: Inspect `/models` input / output / cache-read / cache-write rates, context-tier pricing, and multiplier notes in the detail card (Zero-price models display **Free**). Override context window, max output, and custom thinking budgets live with no restart.
-- **Default output safety cap**: Any model advertising an output capacity above `65,536` defaults to **`65,536 tokens`** unless overridden by caller or settings (reported to DSH for compaction budgeting); smaller models use the published output limit.
+- **Visibility & batch toggles**: Non-deprecated models are enabled by default and deprecated ones default to disabled. Search by name/ID, filter by **New in 7 days / Deprecated**, and use **Enable all / Disable all** for atomic single-click updates across the current view (skipping `configurationMissing` models).
+- **Pricing and limits** come from the gateway. Model details show the context window, maximum output, rates and multipliers. Upgrades ignore retired `modelLimits` overrides and remove them from writable profiles.
+- **Reasoning levels** follow the original IDs and order of Go's `reasoning.effort` list, including `none`. Leaving the choice unset uses the gateway default, as do models with only a toggle or a numeric budget. For older conversations with an obsolete selection or a custom budget, select the default or a current level in the model picker.
+- **Output allowance** defaults to at most 65,536 tokens when the caller omits it. DSH receives the default reservation for large models. The model's output limit and remaining context bound each request.
 
 ### Grouped Advanced Settings (the only Save-gated tab)
 
@@ -217,13 +210,13 @@ The Web UI subscribes to session accounts and switch notices through the DSH Typ
 | Source path | Responsibility |
 | :--- | :--- |
 | `src/index.ts` | Host entry point, service and adapter registration |
-| `src/host/accounts/` | Account commands, session selection, credential health and subagent routing |
+| `src/host/accounts/` | Account commands, session binding, credential health and load balancing |
 | `src/host/llm/` | Model discovery, reasoning, images, failover, transport, conversion and replay |
 | `src/host/dsh-go/` | Native DSH Go console and usage panels |
 | `src/host/config.ts`, `migrations.ts`, `route-sync.ts` | Validation, settings migration, credential checks and live route updates |
-| `src/host/usage.ts`, `analytics.ts` | Live quota, historical usage and CSV export |
+| `src/host/usage.ts`, `analytics.ts` | Live quota, historical usage aggregation |
 | `src/host/transport.ts`, `redaction.ts` | Proxies, bounded response reads, diagnostics and redaction |
-| `src/shared/` | RPC contracts, setting limits, pricing, quota estimates, badges and formatting |
+| `src/shared/` | RPC contracts, setting limits, relative prices, badges and formatting |
 | `src/client/index.ts`, `remotes.ts` | Browser registration, RPC response validation and session subscriptions |
 | `src/client/i18n/`, `theme/`, `format.ts` | Localized copy, host theme and display formatting |
 | `src/client/pages/` | Console navigation, overview, usage and about pages |
@@ -261,9 +254,9 @@ The npm registry may lag behind the repository. Download [`dsh-opencode-go-0.7.0
 </details>
 
 <details>
-<summary><strong>Q: Why don't I see estimated call counts on a model or in the composer popover?</strong></summary>
+<summary><strong>Why do some models lack a price multiplier?</strong></summary>
 
-Estimates apply to **Go channel** models with published `/models` prices and monthly tier caps (zero-price or unpriced models omit estimates). The composer popover shows live remaining calls only when the active conversation model is a **DSH OpenCode Go** model and quota readings succeed. Verify each account's subscription plan under **Accounts**.
+Paid models require valid unit prices and a positive Go monthly allowance. Models with zero prices across all tiers show a Free badge. If the picker has no badges, check the multiplier switch under Appearance.
 </details>
 
 <details>
@@ -281,7 +274,7 @@ The sidebar entry is opt-in and off by default. Enable **Settings → OpenCode G
 <details>
 <summary><strong>Q: Why does a long conversation return HTTP 400?</strong></summary>
 
-Context plus output allowance likely exceeded the model's context window. Run `/compact` in the conversation or lower **Max output** under **Models**. Explicit context overflow errors are handed back to DSH's native recovery flow.
+Context plus output allowance likely exceeded the model's context window. Run `/compact` in the conversation. Explicit context overflow errors are handed back to DSH's native recovery flow.
 </details>
 
 <details>

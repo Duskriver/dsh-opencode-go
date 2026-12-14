@@ -63,7 +63,7 @@ export function apply(ctx: Context): void {
 
 function mountWeb(ctx: Context, settings: ConfigForm<OpencodeGoSettings>, mounted: Promise<unknown>): void {
   const remote = createGoRemotes(ctx, mounted, () => settings.getSnapshot().value)
-  const { readers, catalog, probeConnection } = remote
+  const { readers, probeConnection } = remote
   const controller = new OpencodeGoSectionController(settings, remote)
   ctx.effect(() => () => controller.dispose())
 
@@ -88,14 +88,14 @@ function mountWeb(ctx: Context, settings: ConfigForm<OpencodeGoSettings>, mounte
   const placement = createSidebarQuotaPlacement()
   const { activeConversation, ConversationUsage } = createConversationUsage(remote.sessions, settings)
   const usageProps: Omit<UsagePillProps, 'directory'> = {
-    ...readers, catalog, settings, getLocale, hostScheme,
+    ...readers, settings, getLocale, hostScheme,
     openUsagePage: accountRef => openPage('usage', accountRef),
     t: (key, params) => t(key as OpencodeGoKey, params),
   }
   const sidebarProps: Omit<SidebarQuotaProps, 'wide' | 'surface'> = {
     ...usageProps, activeConversation, placement,
     readPool: async () => {
-      const result = await remote.readSubagentPool()
+      const result = await remote.readPool()
       if (!result.ok) throw result.error
       return result.value
     },

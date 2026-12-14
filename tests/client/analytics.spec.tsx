@@ -43,7 +43,7 @@ describe('official history dashboard', () => {
     expect(screen.getByText('66.7')).toBeTruthy()
     expect(screen.getAllByText('$1.23').length).toBeGreaterThan(0)
     expect(screen.getByText(en.analyticsAmountHint)).toBeTruthy()
-    expect(document.querySelectorAll('[data-day]')).toHaveLength(2)
+    expect(screen.getByRole('table')).toBeTruthy()
     expect(document.body.textContent).not.toMatch(/Scanning|unsettled|unpriced|session coverage/i)
   })
 
@@ -77,16 +77,10 @@ describe('official history dashboard', () => {
     render(<AnalyticsDialog {...props({ t: translate, getLocale: () => 'zh' })} />)
     await screen.findAllByText('deepseek-v4.1-flash')
     expect(screen.getByText(zh.analyticsSubtitle)).toBeTruthy()
-    expect(screen.getByText(zh.analyticsByDay)).toBeTruthy()
-    expect(screen.getByText(zh.analyticsByModel)).toBeTruthy()
     expect(screen.getByText(zh.analyticsDetails)).toBeTruthy()
     expect(screen.getByText(zh.analyticsQuota)).toBeTruthy()
-    expect(screen.getByRole('group', { name: zh.analyticsChartHelp })).toBeTruthy()
     expect(screen.queryByText(en.analyticsSubtitle)).toBeNull()
-    expect(translate).toHaveBeenCalledWith('analyticsSubtitle')
-    expect(translate).toHaveBeenCalledWith('analyticsByDay')
-    expect(translate).toHaveBeenCalledWith('analyticsByModel')
-    expect(translate).toHaveBeenCalledWith('analyticsChartHelp')
+    expect(translate).toHaveBeenCalledWith('analyticsDetails')
   })
 
   it('switches viewing account, clears old data immediately and reads that account’s quota', async () => {
@@ -100,7 +94,7 @@ describe('official history dashboard', () => {
     await waitFor(() => expect(read).toHaveBeenLastCalledWith({ accountRef: 'ACCOUNT_B', range: '30d' }, expect.any(AbortSignal)))
     expect(p.readQuota).toHaveBeenLastCalledWith('ACCOUNT_B')
     await act(async () => { resolveNext(createAnalyticsReport({ accountRef: 'ACCOUNT_B' }, { byModel: [{ ...analyticsCounts, provider: 'opencode', model: 'research-model' }] })) })
-    expect(await screen.findAllByText('research-model')).toHaveLength(2)
+    expect(await screen.findAllByText('research-model')).toHaveLength(1)
     expect(accounts[0].apiKeyEnv).toBe('ACCOUNT_A')
   })
 
@@ -148,7 +142,7 @@ describe('official history dashboard', () => {
     render(<AnalyticsDialog {...props({ readQuota: async () => { throw new Error('no quota') }, t: key => zh[key], getLocale: () => 'zh-CN' })} />)
     expect(await screen.findByText(zh.analyticsQuotaFailed)).toBeTruthy()
     expect(screen.getByText(zh.analyticsSubtitle)).toBeTruthy()
-    expect(screen.getAllByText('deepseek-v4.1-flash')).toHaveLength(2)
+    expect(screen.getAllByText('deepseek-v4.1-flash')).toHaveLength(1)
   })
 
   it('still shows official allowance when the key lacks history permission', async () => {
@@ -157,26 +151,7 @@ describe('official history dashboard', () => {
     expect(screen.getByRole('progressbar', { name: en.usage_monthly }).getAttribute('value')).toBe('82')
   })
 
-  it('supports keyboard and pointer/touch selection, including zero-activity days', async () => {
-    render(<AnalyticsDialog {...props()} />)
-    await screen.findAllByText('deepseek-v4.1-flash')
-    const days = Array.from(document.querySelectorAll<HTMLButtonElement>('button[data-day]'))
-    days[1].focus()
-    fireEvent.keyDown(days[1], { key: 'Home' })
-    expect(document.activeElement).toBe(days[0])
-    fireEvent.keyDown(days[0], { key: 'ArrowRight' })
-    expect(document.activeElement).toBe(days[1])
-    fireEvent.click(days[1])
-    expect(days[1].getAttribute('aria-pressed')).toBe('true')
-    fireEvent.pointerLeave(document.querySelector(`.${css.plot}`)!)
-    expect(document.querySelector(`.${css.dayDetail}`)?.textContent).toContain('$0.0000')
-    fireEvent.keyDown(days[1], { key: 'Escape' })
-    expect(screen.getByText(en.analyticsSelectDay)).toBeTruthy()
-    fireEvent.pointerEnter(days[0])
-    expect(document.querySelector(`.${css.dayDetail}`)?.textContent).toContain('$1.23')
-  })
-
-  it('leaves Escape unhandled when focus is outside the chart so the Host dialog can close', async () => {
+  it('lets Escape reach the Host and close the usage dialog', async () => {
     const onClose = vi.fn()
     render(<AnalyticsDialog {...props({ onClose })} />)
     await screen.findAllByText('deepseek-v4.1-flash')
@@ -192,103 +167,20 @@ describe('official history dashboard', () => {
     } finally { document.removeEventListener('keydown', atDocument) }
   })
 
-  it('consumes Escape to clear a pinned day, then lets the next Escape close the Host dialog', async () => {
-    const onClose = vi.fn()
-    render(<AnalyticsDialog {...props({ onClose })} />)
-    await screen.findAllByText('deepseek-v4.1-flash')
-    const days = Array.from(document.querySelectorAll<HTMLButtonElement>('button[data-day]'))
-    days[1].focus()
-    fireEvent.click(days[1])
-    expect(days[1].getAttribute('aria-pressed')).toBe('true')
-    const atDocument = vi.fn()
-    document.addEventListener('keydown', atDocument)
-    try {
-      fireEvent.keyDown(days[1], { key: 'Escape' })
-      expect(atDocument).not.toHaveBeenCalled()
-      expect(onClose).not.toHaveBeenCalled()
-      expect(screen.getByText(en.analyticsSelectDay)).toBeTruthy()
-      fireEvent.keyDown(days[1], { key: 'Escape' })
-      expect(atDocument).toHaveBeenCalledTimes(1)
-      expect(onClose).toHaveBeenCalledTimes(1)
-    } finally { document.removeEventListener('keydown', atDocument) }
-  })
-
-  it('consumes Escape for a focused, unpinned day so keyboard users clear the inspector first', async () => {
-    const onClose = vi.fn()
-    render(<AnalyticsDialog {...props({ onClose })} />)
-    await screen.findAllByText('deepseek-v4.1-flash')
-    const days = Array.from(document.querySelectorAll<HTMLButtonElement>('button[data-day]'))
-    const atDocument = vi.fn()
-    document.addEventListener('keydown', atDocument)
-    try {
-      act(() => { days[0].focus() })
-      expect(document.activeElement).toBe(days[0])
-      expect(screen.queryByText(en.analyticsSelectDay)).toBeNull()
-      fireEvent.keyDown(days[0], { key: 'Escape' })
-      expect(atDocument).not.toHaveBeenCalled()
-      expect(onClose).not.toHaveBeenCalled()
-      expect(screen.getByText(en.analyticsSelectDay)).toBeTruthy()
-      fireEvent.keyDown(days[0], { key: 'Escape' })
-      expect(atDocument).toHaveBeenCalledTimes(1)
-      expect(onClose).toHaveBeenCalledTimes(1)
-    } finally { document.removeEventListener('keydown', atDocument) }
-  })
-
-  it('switches trend metrics and ranks distinct providers without conflating the same model', async () => {
+  it('sorts distinct providers without conflating the same model', async () => {
     const read = vi.fn(async query => createAnalyticsReport(query, { byModel: [
       { ...analyticsCounts, model: 'shared-model', provider: 'opencode-go' },
       { ...analyticsCounts, model: 'shared-model', provider: 'opencode', requests: '500' },
     ] }))
     render(<AnalyticsDialog {...props({ readAnalytics: read })} />)
     await screen.findAllByText('shared-model')
-    const trend = screen.getByRole('group', { name: en.analyticsByDay })
-    fireEvent.click(within(trend).getByRole('button', { name: en.analyticsRequestsMode }))
-    expect(within(trend).getByRole('button', { name: en.analyticsRequestsMode }).getAttribute('aria-pressed')).toBe('true')
-    const ranking = screen.getByRole('group', { name: en.analyticsByModel })
-    fireEvent.click(within(ranking).getByRole('button', { name: en.analyticsRequests }))
-    expect(document.querySelector(`.${css.rankIdentity}`)?.textContent).toContain('opencode')
     const table = screen.getByRole('table')
     expect(within(table).getAllByText('shared-model')).toHaveLength(2)
     fireEvent.click(within(table).getByRole('button', { name: en.analyticsRequests }))
     expect(within(table).getByRole('columnheader', { name: /Requests/ }).getAttribute('aria-sort')).toBe('descending')
   })
 
-  it.each(['account', 'range', 'close'] as const)('cancels an in-progress CSV export on %s changes', async change => {
-    const pending = Promise.withResolvers<{ filename: string; csv: string }>()
-    const exporter = vi.fn((_query: AnalyticsQuery, _signal?: AbortSignal) => pending.promise)
-    const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
-    const p = props({ exportAnalytics: exporter })
-    const view = render(<AnalyticsDialog {...p} />)
-    await screen.findAllByText('deepseek-v4.1-flash')
-    fireEvent.click(screen.getByRole('button', { name: en.analyticsExport }))
-    const signal = exporter.mock.calls[0]![1]!
-    expect(signal.aborted).toBe(false)
-    if (change === 'close') view.rerender(<AnalyticsDialog {...p} open={false} />)
-    if (change === 'range') fireEvent.click(screen.getByRole('button', { name: en.analyticsRange7d }))
-    if (change === 'account') fireEvent.change(screen.getByRole('combobox', { name: en.analyticsAccount }), { target: { value: 'ACCOUNT_B' } })
-    expect(signal.aborted).toBe(true)
-    await act(async () => pending.resolve({ filename: 'obsolete.csv', csv: 'obsolete' }))
-    expect(click).not.toHaveBeenCalled()
-    expect(screen.queryByRole('button', { name: en.analyticsExported })).toBeNull()
-  })
-
-  it('exports only the selected account and period and releases the download URL', async () => {
-    const createUrl = vi.fn(() => 'blob:fixture'), revoke = vi.fn()
-    Object.defineProperty(URL, 'createObjectURL', { configurable: true, value: createUrl })
-    Object.defineProperty(URL, 'revokeObjectURL', { configurable: true, value: revoke })
-    const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
-    const exporter = vi.fn(async () => ({ filename: 'official.csv', csv: 'day,requests\r\n2026-11-06,12\r\n' }))
-    render(<AnalyticsDialog {...props({ exportAnalytics: exporter })} />)
-    await screen.findAllByText('deepseek-v4.1-flash')
-    fireEvent.click(screen.getByRole('button', { name: en.analyticsExport }))
-    await waitFor(() => expect(click).toHaveBeenCalledTimes(1))
-    expect(screen.getByRole('button', { name: en.analyticsExported })).toBeTruthy()
-    expect(exporter).toHaveBeenCalledWith({ accountRef: 'ACCOUNT_A', range: '30d' }, expect.any(AbortSignal))
-    expect(createUrl).toHaveBeenCalledWith(expect.any(Blob))
-    await waitFor(() => expect(revoke).toHaveBeenCalledWith('blob:fixture'), { timeout: 2000 })
-  })
-
-  it('supports usage-amount trend mode, interactive legend filtering, cache-hit table column and distribution cross-highlighting', async () => {
+  it('shows the cache hit rate for each model', async () => {
     const read = vi.fn(async query => createAnalyticsReport(query, {
       byModel: [
         { ...analyticsCounts, model: 'alpha-model', provider: 'opencode-go', inputTokens: '100', cacheReadTokens: '900', cacheWriteTokens: '0' },
@@ -298,30 +190,11 @@ describe('official history dashboard', () => {
     render(<AnalyticsDialog {...props({ readAnalytics: read })} />)
     await screen.findAllByText('alpha-model')
 
-    const yAxisBefore = document.querySelector(`.${css.yAxis}`)?.textContent
-    const legend = document.querySelector(`.${css.legend}`) as HTMLElement
-    const cacheReadBtn = within(legend).getByRole('button', { name: en.analyticsCacheRead })
-    fireEvent.click(cacheReadBtn)
-    expect(cacheReadBtn.getAttribute('aria-pressed')).toBe('false')
-    expect(document.querySelector(`.${css.yAxis}`)?.textContent).not.toBe(yAxisBefore)
-    fireEvent.click(cacheReadBtn)
-    expect(cacheReadBtn.getAttribute('aria-pressed')).toBe('true')
-
-    const trend = screen.getByRole('group', { name: en.analyticsByDay })
-    fireEvent.click(within(trend).getByRole('button', { name: en.analyticsSpendMode }))
-    expect(within(trend).getByRole('button', { name: en.analyticsSpendMode }).getAttribute('aria-pressed')).toBe('true')
-    expect(document.querySelector(`.${css.yAxis}`)?.textContent).toContain('$')
-
     const table = screen.getByRole('table')
     expect(within(table).getByRole('columnheader', { name: en.analyticsCacheHit })).toBeTruthy()
     expect(table.querySelectorAll('tbody th[scope="row"]')).toHaveLength(2)
     expect(within(table).getByText('90.0%')).toBeTruthy()
     expect(within(table).getByText('10.0%')).toBeTruthy()
-
-    const rankButtons = Array.from(document.querySelectorAll<HTMLButtonElement>(`.${css.rankRow}`))
-    fireEvent.click(rankButtons[0]!)
-    expect(rankButtons[0]!.getAttribute('aria-pressed')).toBe('true')
-    expect(table.querySelectorAll('tbody tr[data-highlighted="true"]')).toHaveLength(1)
   })
 
   it('clears a removed account and resets identity when credentials change while remaining open', async () => {

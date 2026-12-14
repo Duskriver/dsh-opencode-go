@@ -21,7 +21,7 @@ import { contextBudget } from '../../src/host/llm/replay.ts'
 import { requestOf } from '../support/host.ts'
 
 const convert = (options: ReturnType<typeof requestOf>, access?: ImageRequestContext) =>
-  toContext(options, 'openai-completions', access)
+  toContext(options, 'chat-completions', access)
 
 const imageTarget = { width: 2048, height: 2048, maxImageBytes: 1024, imageTargetBytes: 1024 }
 
@@ -36,7 +36,7 @@ function images(readImageRequest = vi.fn()): ImageRequestContext {
 describe('OpenCode stream outcomes', () => {
   async function chunks(...events: unknown[]) {
     async function* stream() { yield* events as StreamEvent[] }
-    return Array.fromAsync(toStreamChunks(stream(), 'openai-completions', { model: 'test', provider: 'dsh-opencode-go', apiKey: 'fixture-key' }))
+    return Array.fromAsync(toStreamChunks(stream(), 'chat-completions', { model: 'test', provider: 'dsh-opencode-go', apiKey: 'fixture-key' }))
   }
 
   it('reports non-overlapping token components and preserves thinking tokens', () => {
@@ -74,11 +74,12 @@ describe('OpenCode stream outcomes', () => {
   it.each([
     [new LlmError('received HTTP 429', 'AMBIGUOUS_DELIVERY'), 'AMBIGUOUS_DELIVERY'],
     [new AIError({ reason: new AIError.RateLimit({ message: 'HTTP 401' }) }), 'RATE_LIMIT'],
+    [new AIError({ reason: new AIError.Authentication({ message: 'denied', code: 'invalid_api_key' }) }), 'INVALID_CREDENTIAL'],
     [new Error('HTTP 401'), 'AUTH'],
     [new Error('socket terminated'), 'TRANSPORT'],
   ] as const)('prefers typed stream failures to message heuristics for %s', async (error, code) => {
     async function* failed(): AsyncGenerator<StreamEvent> { throw error }
-    const events = await Array.fromAsync(toStreamChunks(failed(), 'openai-completions', { model: 'test', provider: 'dsh-opencode-go', apiKey: 'fixture-key' }))
+    const events = await Array.fromAsync(toStreamChunks(failed(), 'chat-completions', { model: 'test', provider: 'dsh-opencode-go', apiKey: 'fixture-key' }))
     expect(events).toMatchObject([{ type: 'finish', reason: { kind: 'error', failure: { code } } }])
   })
 
@@ -149,23 +150,26 @@ describe('current history roles and durable replay', () => {
     expect(result.messages[0]?.content[2]).toMatchObject({ input: {} })
   })
 
-  it.each(['anthropic-messages', 'google-generative-ai'] as const)('recovers portable %s signatures from legacy v2 history', async api => {
+  it.each(['messages', 'generate-content'] as const)('ignores signatures from an unsupported %s replay version', async api => {
     const { model, provider } = requestOf()
     const previous = createAssistantMessage({
       content: [{ type: 'reasoning', text: 'think' }, { type: 'text', text: 'hi' }],
-      source: { model, provider, replayState: { response: { kind: 'pi-ai', version: 2, model, provider, api, stopReason: 'stop' },
+      source: { model, provider, replayState: { response: { kind: 'opencode-ai', version: 2, model, provider, api, stopReason: 'stop' },
         blocks: [{ type: 'reasoning', thinkingSignature: 'signed' }, { type: 'text' }] } },
     })
     const options = requestOf({ messages: [previous] })
-    expect(JSON.stringify((await toContext(options, api)).messages)).toContain('signed')
+    const warn = vi.fn()
+    const result = await toContext(options, api, undefined, warn)
+    expect(warn).toHaveBeenCalledWith('Unsupported replay version')
+    expect(JSON.stringify(result.messages)).not.toContain('signed')
     expect(JSON.stringify((await toContext({ ...options, model: 'another' }, api)).messages)).not.toContain('signed')
   })
 
-  it.each([null, {}, { response: { kind: 'pi-ai', version: 99 } }, { response: {}, blocks: [] }])('degrades malformed replay %j', async replayState => {
+  it.each([null, {}, { response: { kind: 'opencode-ai', version: 99 } }, { response: {}, blocks: [] }])('degrades malformed replay %j', async replayState => {
     const previous = structuredClone(assistant())
     Object.assign(previous.source, { replayState })
     const warn = vi.fn()
-    const result = await toContext(requestOf({ messages: [previous] }), 'openai-completions', undefined, warn)
+    const result = await toContext(requestOf({ messages: [previous] }), 'chat-completions', undefined, warn)
     expect(warn).toHaveBeenCalledOnce()
     expect(result.messages[0]?.content[1]).toMatchObject({ text: 'checking' })
   })
@@ -197,8 +201,8 @@ describe('image attachments and durable offloading', () => {
 
   it('invalidates the context measurement when an image is offloaded', () => {
     const image = ref()
-    const key = (offloaded: boolean) => contextBudget(requestOf({ messages: [user([{ type: 'image', attachment: image, offloaded }])] })).key
-    expect(key(true)).not.toBe(key(false))
+    const estimate = (offloaded: boolean) => contextBudget(requestOf({ messages: [user([{ type: 'image', attachment: image, offloaded }])] })).tokens
+    expect(estimate(true)).toBeLessThan(estimate(false))
   })
 
   it('prepares a repeated attachment once, preserving every occurrence and the adapter target', async () => {

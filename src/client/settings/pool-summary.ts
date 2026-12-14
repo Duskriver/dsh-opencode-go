@@ -2,7 +2,7 @@ import type { Translate } from '../i18n/index.ts'
 import type { GoAccountsState } from './account-status.ts'
 
 export function poolSummary(state: GoAccountsState, t: Translate) {
-  const pool = state.subagentPool
+  const pool = state.pool
   const available = pool?.eligibleRefs.filter(ref => !pool.coolingRefs?.includes(ref)).length
   const enabled = state.entries.some(entry => entry.enabled !== false)
   return {
@@ -18,8 +18,8 @@ export function poolSummary(state: GoAccountsState, t: Translate) {
 
 export function rowStatus(state: GoAccountsState, index: number, t: Translate) {
   const row = state.entries[index]!
-  const health = state.subagentPool?.accounts[index]
-  const load = state.subagentPool?.loads?.[index]
+  const health = state.pool?.accounts[index]
+  const load = state.pool?.loads?.[index]
   const cooldown = load?.cooldown
   const original = state.entries.find(entry => entry.apiKeyEnv === health?.duplicateOf)
   const activity = load && state.entries.length > 1 && (load.inFlight || load.sessions)
@@ -32,6 +32,8 @@ export function rowStatus(state: GoAccountsState, index: number, t: Translate) {
     const seconds = Math.max(0, Math.ceil((cooldown.until - Date.now()) / 1000))
     return { tone: cooldown.reason === 'credential' ? 'error' : 'warning', text: t(key, { seconds }), load: activity }
   }
+  if (row.failed && row.configured === undefined) return { tone: 'warning', text: t('accountsStatusUnknown') }
+  if (row.loading && !row.usage) return { tone: 'muted', text: t('usageLoading'), load: activity }
   if (health?.state !== 'configured') return { tone: 'muted', text: t('accountsStatusUnknown') }
   return { tone: 'ready', text: t(load?.inFlight ? 'poolBusy' : 'poolIdle'), load: activity }
 }

@@ -17,7 +17,7 @@ async function host(resolve: (ref: string) => Promise<Credential | undefined>, c
     inject: ['llm'],
     apply: child => apply(child, configOf('https://gateway.invalid/v1', { accounts: accounts.slice(0, count) })),
   })
-  const pool = () => invokeRemote(ctx, { namespace: 'opencodeGoAccounts', method: 'readSubagentPool', args: {} })
+  const pool = () => invokeRemote(ctx, { namespace: 'opencodeGoAccounts', method: 'readPool', args: {} })
   const active = () => ctx.llm.listProviders().some(row => row.id === PROVIDER_ID)
   return { ctx, plugin, pool, active, release }
 }

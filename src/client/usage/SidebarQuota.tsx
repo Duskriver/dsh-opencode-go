@@ -2,7 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExter
 import type { RefObject } from 'react'
 import type { SnapshotStore } from '@deepseek-ai/dsh-client-store'
 import {
-  enabledAccounts, usesAccountPool, type SubagentPoolStatus,
+  enabledAccounts, type AccountPoolStatus,
   previewRefOf,
   DEFAULT_OPENCODE_GO_THEME,
   DEFAULT_SHOW_SIDEBAR_QUOTA,
@@ -28,13 +28,13 @@ import {
 import { SidebarSetup, SidebarQuotaCard, type SidebarVariant } from './SidebarQuotaCard.tsx'
 
 export type SidebarQuotaProps = QuotaSurfaceSharedProps & {
-  readPool?: () => Promise<SubagentPoolStatus>
+  readPool?: () => Promise<AccountPoolStatus>
   wide: boolean
   activeConversation?: SnapshotStore<{ id: string; account?: GoSessionAccount } | undefined>
   surface?: 'docked' | 'overlay'
 }
 
-export type SidebarQuotaOverlayProps = Omit<SidebarQuotaProps, 'wide' | 'surface'>
+type SidebarQuotaOverlayProps = Omit<SidebarQuotaProps, 'wide' | 'surface'>
 
 const noConversation = () => undefined
 const noSubscription = () => () => {}
@@ -246,7 +246,7 @@ function SidebarQuotaBoard({
       readAnalytics={props.readAnalytics}
       t={props.t}
       getLocale={props.getLocale}
-      readPool={usesAccountPool(config.value ?? {}) ? props.readPool : undefined}
+      readPool={props.readPool}
       accounts={displayAccounts}
       activeRef={activeRef}
       callingRef={callingRef}
@@ -262,7 +262,7 @@ function SidebarQuotaBoard({
       rootRef={rootRef} />
     {props.readAnalytics ? <AnalyticsDialog open={analyticsOpen} onClose={() => { setAnalyticsOpen(false) }}
       analyticsReady={props.analyticsReady}
-      readAnalytics={props.readAnalytics} exportAnalytics={props.exportAnalytics} usageStore={usageStore}
+      readAnalytics={props.readAnalytics} usageStore={usageStore}
       accounts={displayAccounts} activeRef={activeRef}
       contextKey={JSON.stringify([credentialRevision, config.value?.baseURL, config.value?.proxyURL])}
       theme={appearanceTheme} t={props.t} getLocale={props.getLocale} /> : null}

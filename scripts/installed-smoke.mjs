@@ -54,11 +54,7 @@ try {
   ctx.baseUrl = pathToFileURL(resolve(consumer, 'package.json')).href
   await ctx.plugin(Loader)
   await ctx.loader.create({ name: '@deepseek-ai/dsh-llm' })
-  const { GoAccountHealth } = await import(pathToFileURL(entry).href)
   const accounts = [{ id: 'smoke', name: 'Smoke', apiKeyEnv: 'OPENCODE_GO_INSTALL_TEST_KEY' }]
-  const health = new GoAccountHealth()
-  health.reconcile({ accounts })
-  assert.equal(health.pool({ accounts }).configuredCount, 0)
   const adapterId = await ctx.loader.create({
     name: 'dsh-opencode-go',
     config: { accounts, baseURL: `http://127.0.0.1:${server.address().port}`, streamIdleTimeoutMs: 5000 },
@@ -72,6 +68,7 @@ try {
   for (const sessionId of ['standalone-session-a', 'standalone-session-a', 'standalone-session-b']) {
     const chunks = []
     for await (const chunk of ctx.llm.stream({ provider: 'dsh-opencode-go', model: 'deepseek-v4.1-flash', messages: [createUserMessage({ content: [{ type: 'text', text: 'hello' }], source: { kind: 'plugin', plugin: 'installed-smoke' } })], sessionId })) chunks.push(chunk)
+    assert.equal(chunks.at(-1)?.reason?.kind, 'stop', JSON.stringify(chunks))
     assert.ok(chunks.some(chunk => chunk.type === 'text-delta' && chunk.text === 'standalone-ok'), JSON.stringify(chunks))
   }
   const completions = requests.filter(request => request.path === '/chat/completions')

@@ -4,11 +4,11 @@ import { createSnapshotStore, type SnapshotStore } from '@deepseek-ai/dsh-client
 import type { ConfigForm } from '@deepseek-ai/dsh-client-ui-settings/client'
 import {
   DEFAULT_OPENCODE_GO_THEME, SETTINGS_NAMESPACE, type OpencodeGoConfig,
-  type OpencodeGoModelLimits, type OpencodeGoSettings, type OpencodeGoTheme,
+  type OpencodeGoSettings, type OpencodeGoTheme,
 } from '../../shared/contracts.ts'
 import {
   editDraft, isImmediateTextField, parseField, planDraft,
-  type Draft, type EditableField, type FieldState, type FieldWrite, type ImmediateField, type StagedTextField, type TextField,
+  type Draft, type FieldState, type FieldWrite, type ImmediateTextField, type StagedTextField, type TextField,
 } from './advanced-draft.ts'
 import { SectionAccounts, type AccountServices, type GoAccountsState } from './account-status.ts'
 import type { GoAccountsActions } from './account-actions.ts'
@@ -16,22 +16,21 @@ import type { GoAccountsActions } from './account-actions.ts'
 export type { GoAccountsActions } from './account-actions.ts'
 export type { GoAccountsState, GoAccountView } from './account-status.ts'
 export {
-  IMMEDIATE_TEXT_FIELDS, NUMERIC_FIELD_LIMITS, STAGED_TEXT_FIELDS, TEXT_FIELDS, editableKeys,
-  type EditableField, type FieldState, type ImmediateField, type ImmediateTextField, type StagedTextField, type TextField,
+  IMMEDIATE_TEXT_FIELDS, NUMERIC_FIELD_LIMITS, STAGED_TEXT_FIELDS, TEXT_FIELDS,
+  type ImmediateTextField, type StagedTextField, type TextField,
 } from './advanced-draft.ts'
-export type { OpencodeGoSettings, OpencodeGoModelLimit, OpencodeGoModelLimits } from '../../shared/contracts.ts'
+export type { OpencodeGoSettings } from '../../shared/contracts.ts'
 
 export const OPENCODE_GO_NS = SETTINGS_NAMESPACE
 
-export interface FormActions {
+interface FormActions {
   edit(field: TextField, text: string): void
-  editModelLimits(value: OpencodeGoModelLimits): void
-  resetField(field: EditableField): void
+  resetField(field: TextField): void
   save(): void
   discard(): void
 }
 
-export type SettingsStatus = 'loading' | 'ready' | 'unavailable'
+type SettingsStatus = 'loading' | 'ready' | 'unavailable'
 
 interface FormShell {
   status: SettingsStatus
@@ -53,16 +52,14 @@ export interface OpencodeGoSectionState extends FormShell, Record<TextField, Fie
   enabled: boolean
   sidebarEntry: boolean
   sidebarEntryFailed: boolean
-  writeFailed?: ImmediateField
+  writeFailed?: ImmediateTextField
   appliedAppearanceTheme: OpencodeGoTheme
   modelVisibility: Readonly<Record<string, boolean>>
   pickerSaving: boolean
   pickerFailed: boolean
   enabledFailed: boolean
   models: OpencodeGoModels
-  modelLimits: Omit<FieldState, 'text'>
   retryInitialDelayMs: number
-  modelLimitDraft: OpencodeGoModelLimits
 }
 
 export interface OpencodeGoSectionFace extends FormActions, GoAccountsActions {
@@ -83,7 +80,7 @@ export class OpencodeGoSectionController {
   private pickerFailed = false
   private enabledFailed = false
   private sidebarEntryFailed = false
-  private writeFailed: ImmediateField | undefined
+  private writeFailed: ImmediateTextField | undefined
   private immediateSaving = 0
   private face: OpencodeGoSectionFace | undefined
   private syncing = false
@@ -136,8 +133,6 @@ export class OpencodeGoSectionController {
       modelVisibility: snapshot.value?.modelVisibility ?? {}, pickerSaving: this.pickerSaving, pickerFailed: this.pickerFailed,
       enabledFailed: this.enabledFailed,
       models: this.services.catalog.getSnapshot(),
-      modelLimits: plan.modelLimits,
-      modelLimitDraft: plan.modelLimitDraft,
     }
   }
 
@@ -161,7 +156,7 @@ export class OpencodeGoSectionController {
     this.publish()
   }
 
-  private async writeImmediate(field: ImmediateField, write: FieldWrite): Promise<void> {
+  private async writeImmediate(field: ImmediateTextField, write: FieldWrite): Promise<void> {
     if (!this.scope.getSnapshot().writable) return
     this.immediateSaving++
     if (this.writeFailed === field) this.writeFailed = undefined
@@ -169,7 +164,7 @@ export class OpencodeGoSectionController {
     try {
       const accepted = write.kind === 'clear'
         ? await this.scope.unset(field)
-        : await this.scope.set(field, write.value as OpencodeGoConfig[ImmediateField])
+        : await this.scope.set(field, write.value as OpencodeGoConfig[ImmediateTextField])
       if (!accepted) this.writeFailed = field
     } catch {
       this.writeFailed = field
@@ -179,12 +174,8 @@ export class OpencodeGoSectionController {
     }
   }
 
-  editModelLimits(value: OpencodeGoModelLimits): void {
-    void this.writeImmediate('modelLimits', { kind: 'set', value: structuredClone(value) })
-  }
-
-  private resetField(field: EditableField): void {
-    if (field === 'modelLimits' || isImmediateTextField(field)) {
+  private resetField(field: TextField): void {
+    if (isImmediateTextField(field)) {
       void this.writeImmediate(field, { kind: 'clear' })
       return
     }
@@ -258,7 +249,6 @@ export class OpencodeGoSectionController {
       setSidebarEntry: next => { void this.setSidebarEntry(next) },
       setModelEnabled: (id, next) => this.setModelEnabled(id, next),
       edit: (field, text) => this.edit(field, text),
-      editModelLimits: value => this.editModelLimits(value),
       resetField: field => this.resetField(field), save: () => { void this.save() },
       discard: () => { this.drafts.clear(); this.failed = false; this.publish() },
       ...this.accounts.actions,

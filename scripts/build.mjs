@@ -50,35 +50,32 @@ async function compile(output) {
     entryPoints: ['src/index.ts'], outdir: output, splitting: true, chunkNames: 'chunk-[hash]',
     external: hostExternals, format: 'esm', platform: 'node', target: 'node22',
   })
-  const declarations = await rollup({
-    input: {
-      index: 'src/index.ts',
-      'client/index': 'src/client/index.ts',
-      'shared/contracts': 'src/shared/contracts.ts',
-    },
-    external: id => !id.startsWith('.') && !isAbsolute(id),
-    plugins: [dts({ respectExternal: true })],
-    onwarn(warning, warn) {
-      if (warning.code === 'UNRESOLVED_IMPORT') throw new Error(warning.message)
-      warn(warning)
-    },
-  })
-  try {
-    const printer = ts.createPrinter({ removeComments: true, newLine: ts.NewLineKind.LineFeed })
-    await declarations.write({
-      dir: join(output, 'types'),
-      format: 'es',
-      entryFileNames: '[name].d.ts',
-      chunkFileNames: '[name].d.ts',
-      plugins: [{
-        name: 'strip-declaration-comments',
-        renderChunk(code, chunk) {
-          return printer.printFile(ts.createSourceFile(chunk.fileName, code, ts.ScriptTarget.Latest))
-        },
-      }],
+  // Keep each exported declaration self-contained without a private contracts entry.
+  for (const entry of ['index', 'client/index']) {
+    const declarations = await rollup({
+      input: 'src/' + entry + '.ts',
+      external: id => !id.startsWith('.') && !isAbsolute(id),
+      plugins: [dts({ respectExternal: true })],
+      onwarn(warning, warn) {
+        if (warning.code === 'UNRESOLVED_IMPORT') throw new Error(warning.message)
+        warn(warning)
+      },
     })
-  } finally {
-    await declarations.close()
+    try {
+      const printer = ts.createPrinter({ removeComments: true, newLine: ts.NewLineKind.LineFeed })
+      await declarations.write({
+        file: join(output, 'types', entry + '.d.ts'),
+        format: 'es',
+        plugins: [{
+          name: 'strip-declaration-comments',
+          renderChunk(code, chunk) {
+            return printer.printFile(ts.createSourceFile(chunk.fileName, code, ts.ScriptTarget.Latest))
+          },
+        }],
+      })
+    } finally {
+      await declarations.close()
+    }
   }
   const external = ['react', 'react/jsx-runtime', 'react-dom', '@deepseek-ai/cordis', '@deepseek-ai/dsh-client-store', '@deepseek-ai/dsh-client-ui-slots', '@deepseek-ai/dsh-client-ui-primitives/client']
   const cssPlugin = {

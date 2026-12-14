@@ -37,7 +37,7 @@ describe("seamless account fallback", () => {
     const gateway = await mockGateway({ status: 200, body: listingBody([request().model]) })
     const rejection = { status: 401, body: JSON.stringify({ error: { message: 'Invalid API key' } }) }
     gateway.pushCompletions(rejection)
-    const config = configOf(gateway.url, { accounts, apiKeyEnv: 'ACCOUNT_A', autoSwitch: true })
+    const config = configOf(gateway.url, { accounts, apiKeyEnv: 'ACCOUNT_A' })
     let backupKey = 'same-test-key'
     const resolveApiKey = vi.fn(async (config: OpencodeGoConfig) => config.apiKeyEnv === 'ACCOUNT_A' ? 'same-test-key' : backupKey)
     const adapter = new OpencodeGoAdapter({ config: () => config, resolveApiKey })
@@ -62,7 +62,7 @@ describe("seamless account fallback", () => {
     ['RateLimitError', 'rate-limit', 'ACCOUNT_A'],
   ])('settles the correct session primary after HTTP 429 %s', async (type, reason, ref) => {
     const gateway = await mockGateway({ status: 200, body: listingBody([request().model]) })
-    const host = accountHarness(configOf(gateway.url, { accounts, apiKeyEnv: 'ACCOUNT_A', autoSwitch: true }))
+    const host = accountHarness(configOf(gateway.url, { accounts, apiKeyEnv: 'ACCOUNT_A' }))
     const adapter = new OpencodeGoAdapter({
       config: host.value, accountRouter: createGoAccountRouter(host.manager), resolveApiKey: async cfg => cfg.apiKeyEnv,
     })
@@ -79,11 +79,10 @@ describe("seamless account fallback", () => {
   it('skips an unverified backup that resolves to the primary credential already cooling down', async () => {
     const gateway = await mockGateway({ status: 200, body: listingBody([request().model]) })
     gateway.pushCompletions({ status: 429, headers: { 'retry-after': '20' }, body: JSON.stringify({ error: { message: 'Too many requests' } }) })
-    let config = configOf(gateway.url, { accounts, apiKeyEnv: 'ACCOUNT_A' })
+    const config = configOf(gateway.url, { accounts, apiKeyEnv: 'ACCOUNT_A' })
     const adapter = new OpencodeGoAdapter({ config: () => config, resolveApiKey: async () => 'shared-test-key' })
     try {
       expect((await drain(adapter.stream(request()))).at(-1)).toMatchObject({ reason: { kind: 'error', failure: { code: 'RATE_LIMIT' } } })
-      config = { ...config, autoSwitch: true }
       await expect(drain(adapter.stream(request()))).rejects.toMatchObject({ code: 'RATE_LIMIT', failure: { providerRetryAfterMs: expect.any(Number) } })
       expect(gateway.bodies).toHaveLength(1)
     } finally { await adapter.dispose() }
@@ -93,7 +92,7 @@ describe("seamless account fallback", () => {
     const gateway = await mockGateway({ status: 200, body: listingBody([request().model]) })
     const now = Date.now()
     vi.spyOn(Date, 'now').mockReturnValue(now)
-    const config = configOf(gateway.url, { accounts, apiKeyEnv: 'ACCOUNT_A', autoSwitch: true })
+    const config = configOf(gateway.url, { accounts, apiKeyEnv: 'ACCOUNT_A' })
     const adapter = new OpencodeGoAdapter({ config: () => config, resolveApiKey: async cfg => cfg.apiKeyEnv })
     try {
       for (const retry of ['8', '20']) gateway.pushCompletions({ status: 429, headers: { 'retry-after': retry },
@@ -107,7 +106,7 @@ describe("seamless account fallback", () => {
   it('checks cooling again after a backup credential is resolved asynchronously', async () => {
     const gateway = await mockGateway({ status: 200, body: listingBody([request().model]) })
     const health = new GoAccountHealth()
-    const config = configOf(gateway.url, { accounts: [...accounts, { id: 'c', name: 'Third', apiKeyEnv: 'ACCOUNT_C' }], apiKeyEnv: 'ACCOUNT_A', autoSwitch: true })
+    const config = configOf(gateway.url, { accounts: [...accounts, { id: 'c', name: 'Third', apiKeyEnv: 'ACCOUNT_C' }], apiKeyEnv: 'ACCOUNT_A' })
     const blocked = Promise.withResolvers<string>()
     const resolveBackup = Promise.withResolvers<void>()
     const adapter = new OpencodeGoAdapter({ config: () => config, accountRouter: testAccountRouter({ health }),
@@ -117,7 +116,7 @@ describe("seamless account fallback", () => {
         return blocked.promise
       },
     })
-    const concurrent = new OpencodeGoAdapter({ config: () => ({ ...config, apiKeyEnv: 'ACCOUNT_B', autoSwitch: false }),
+    const concurrent = new OpencodeGoAdapter({ config: () => ({ ...config, accounts: [accounts[1]!], apiKeyEnv: 'ACCOUNT_B' }),
       accountRouter: testAccountRouter({ health }), resolveApiKey: async cfg => cfg.apiKeyEnv,
     })
     const rejection = { status: 429, body: JSON.stringify({ error: { message: 'Too many requests' } }) }
@@ -138,7 +137,7 @@ describe("seamless account fallback", () => {
   it('fences a resolved credential rotated during request preparation', async () => {
     const gateway = await mockGateway({ status: 200, body: listingBody([request().model]) })
     const health = new GoAccountHealth()
-    const config = configOf(gateway.url, { accounts, apiKeyEnv: 'ACCOUNT_A', autoSwitch: false })
+    const config = configOf(gateway.url, { accounts: [accounts[0]!], apiKeyEnv: 'ACCOUNT_A' })
     const old = Promise.withResolvers<string>()
     const waiting = Promise.withResolvers<void>()
     let rotated = false
@@ -175,14 +174,14 @@ describe("seamless account fallback", () => {
     health.remember('ACCOUNT_A', a, gateway, 1_000, 'rate-limit')
     expect(health.cooldown('ACCOUNT_B', gateway)).toEqual(first)
     expect(health.cooldown('ACCOUNT_A', 'https://other.example/v1')).toBeUndefined()
-    expect(health.fallbackRefs(config, 'ACCOUNT_B')).toEqual(['ACCOUNT_B'])
+    expect(health.candidates(config, gateway)).toEqual(['ACCOUNT_A'])
     health.forget('ACCOUNT_A')
     health.remember('ACCOUNT_A', a, gateway, 50_000, 'quota')
     health.publish('ACCOUNT_A', a, { key: 'same-test-key' })
     expect(health.cooldown('ACCOUNT_B', gateway)).toEqual(first)
     expect(health.pool(config)).toMatchObject({ configuredCount: 1, accounts: [{ state: 'unknown' }, { state: 'configured' }] })
     health.publish('ACCOUNT_A', health.version('ACCOUNT_A'), { key: 'different-test-key' })
-    expect(health.fallbackRefs(config, 'ACCOUNT_B')).toEqual(['ACCOUNT_B', 'ACCOUNT_A'])
+    expect(health.candidates(config, gateway)).toEqual(['ACCOUNT_A', 'ACCOUNT_B'])
     health.reconcile({ ...config, accounts: [] })
     health.reconcile(config)
     health.publish('ACCOUNT_B', b, { key: 'same-test-key' })
@@ -194,7 +193,7 @@ describe("seamless account fallback", () => {
     const now = Date.now()
     const clock = vi.spyOn(Date, 'now').mockReturnValue(now)
     const health = new GoAccountHealth()
-    const config = configOf(gateway.url, { accounts, apiKeyEnv: 'ACCOUNT_A', autoSwitch: true })
+    const config = configOf(gateway.url, { accounts, apiKeyEnv: 'ACCOUNT_A' })
     const url = accountGateway(config)
     const a = health.version('ACCOUNT_A')
     const b = health.version('ACCOUNT_B')
@@ -214,7 +213,7 @@ describe("seamless account fallback", () => {
 
   it('keeps a primary rate limit when a backup key is rejected', async () => {
     const gateway = await mockGateway({ status: 200, body: listingBody([request().model]) })
-    const config = configOf(gateway.url, { accounts, apiKeyEnv: 'ACCOUNT_A', autoSwitch: true })
+    const config = configOf(gateway.url, { accounts, apiKeyEnv: 'ACCOUNT_A' })
     gateway.pushCompletions({ status: 429, headers: { 'retry-after': '20' }, body: JSON.stringify({ error: { message: 'Too many requests' } }) })
     gateway.pushCompletions({ status: 401, body: JSON.stringify({ error: { message: 'Invalid API key' } }) })
     const adapter = new OpencodeGoAdapter({ config: () => config, resolveApiKey: async cfg => cfg.apiKeyEnv })
@@ -229,7 +228,7 @@ describe("seamless account fallback", () => {
 
   it('lets a retryable backup rate limit override a failed missing credential', async () => {
     const gateway = await mockGateway({ status: 200, body: listingBody([request().model]) })
-    const config = configOf(gateway.url, { accounts, apiKeyEnv: 'ACCOUNT_A', autoSwitch: true })
+    const config = configOf(gateway.url, { accounts, apiKeyEnv: 'ACCOUNT_A' })
     gateway.pushCompletions({ status: 429, headers: { 'retry-after': '20' }, body: JSON.stringify({ error: { message: 'Too many requests' } }) })
     const adapter = new OpencodeGoAdapter({ config: () => config,
       resolveApiKey: async cfg => {
@@ -245,69 +244,34 @@ describe("seamless account fallback", () => {
     } finally { await adapter.dispose() }
   })
 
-  it('keeps a binding-time cooldown snapshot retryable after it expires before dispatch', async () => {
+  it('rechecks live cooldowns on prepared calls and resumes only the account whose rate limit expired', async () => {
     const gateway = await mockGateway({ status: 200, body: listingBody([request().model]) })
-    const first = { ...accounts[0]!, participateInSubagentPool: true }
-    const second = { ...accounts[1]!, participateInSubagentPool: true }
-    const host = accountHarness({ baseURL: gateway.url, accounts: [first, second], apiKeyEnv: 'ACCOUNT_A',
-      autoAssignSubagents: true, excludeDefaultFromSubagentPool: true })
-    const publish = (ref: string, key: string) => host.health.publish(ref, host.health.version(ref), { key })
-    publish(first.apiKeyEnv, 'first-fixture-key')
-    publish(second.apiKeyEnv, 'second-fixture-key')
+    const host = accountHarness({ baseURL: gateway.url, accounts })
+    const adapter = new OpencodeGoAdapter({
+      config: host.value, accountRouter: createGoAccountRouter(host.manager), resolveApiKey: async cfg => cfg.apiKeyEnv,
+    })
     const now = Date.now()
     const clock = vi.spyOn(Date, 'now').mockReturnValue(now)
-    const url = accountGateway(host.value())
-    host.health.remember(second.apiKeyEnv, host.health.version(second.apiKeyEnv), url, 5_000, 'rate-limit')
-    const route = host.manager.bindSubagentSession('boundary-child')
-    expect(route).toMatchObject({ revision: 0, source: 'subagent-pool',
-      cooldowns: [{ ref: second.apiKeyEnv, cooldown: { reason: 'rate-limit' } }] })
-    clock.mockReturnValue(now + 5_001)
-    const adapter = new OpencodeGoAdapter({ config: host.value,
-      accountRouter: testAccountRouter({ health: host.health, session: () => route }), resolveApiKey: async cfg => cfg.apiKeyEnv })
     try {
-      await expect(drain(adapter.stream(request()))).rejects.toMatchObject({
-        code: 'RATE_LIMIT', failure: { providerRetryAfterMs: 1 },
+      const prepared = await adapter.prepareCall(request().provider, request().model)
+      const url = accountGateway(host.value())
+      host.health.remember('ACCOUNT_A', host.health.version('ACCOUNT_A'), url, 60_000, 'quota')
+      host.health.remember('ACCOUNT_B', host.health.version('ACCOUNT_B'), url, 5_000, 'rate-limit')
+      await expect(drain(prepared.stream(request()))).rejects.toMatchObject({
+        code: 'RATE_LIMIT', failure: { providerRetryAfterMs: 5_000 },
       })
-      expect(gateway.headers.filter(header => header.authorization)).toHaveLength(0)
-    } finally { clock.mockRestore(); await adapter.dispose() }
-  })
-
-  it('prefers a mixed snapshot rate-limit over a live quota cooldown', async () => {
-    const gateway = await mockGateway({ status: 200, body: listingBody([request().model]) })
-    const third = { id: 'c', name: 'Third', apiKeyEnv: 'ACCOUNT_C', participateInSubagentPool: true }
-    const host = accountHarness({ baseURL: gateway.url, accounts: [
-      { ...accounts[0]!, participateInSubagentPool: true },
-      { ...accounts[1]!, participateInSubagentPool: true },
-      third,
-    ], apiKeyEnv: 'ACCOUNT_A', autoAssignSubagents: true, excludeDefaultFromSubagentPool: true })
-    const publish = (ref: string, key: string) => host.health.publish(ref, host.health.version(ref), { key })
-    for (const account of host.value().accounts!) publish(account.apiKeyEnv, `key-${account.apiKeyEnv}`)
-    const now = Date.now()
-    const clock = vi.spyOn(Date, 'now').mockReturnValue(now)
-    const url = accountGateway(host.value())
-    host.health.remember('ACCOUNT_B', host.health.version('ACCOUNT_B'), url, 5_000, 'rate-limit')
-    host.health.remember('ACCOUNT_C', host.health.version('ACCOUNT_C'), url, 60_000, 'quota')
-    const route = host.manager.bindSubagentSession('mixed-child')
-    expect(route).toMatchObject({ revision: 0, source: 'subagent-pool',
-      cooldowns: expect.arrayContaining([
-        expect.objectContaining({ ref: 'ACCOUNT_B', cooldown: expect.objectContaining({ reason: 'rate-limit' }) }),
-        expect.objectContaining({ ref: 'ACCOUNT_C', cooldown: expect.objectContaining({ reason: 'quota' }) }),
-      ]) })
-    clock.mockReturnValue(now + 5_001)
-    const adapter = new OpencodeGoAdapter({ config: host.value,
-      accountRouter: testAccountRouter({ health: host.health, session: () => route }), resolveApiKey: async cfg => cfg.apiKeyEnv })
-    try {
-      await expect(drain(adapter.stream(request()))).rejects.toMatchObject({
-        code: 'RATE_LIMIT', failure: { providerRetryAfterMs: 1 },
-      })
-      expect(gateway.headers.filter(header => header.authorization)).toHaveLength(0)
+      expect(gateway.bodies).toHaveLength(0)
+      clock.mockReturnValue(now + 5_001)
+      gateway.pushCompletions({ events: textEvents })
+      expect((await drain(prepared.stream(request()))).at(-1)).toMatchObject({ reason: { kind: 'stop' } })
+      expect(gateway.headers.filter(h => h.authorization).map(h => h.authorization)).toEqual(['Bearer ACCOUNT_B'])
     } finally { clock.mockRestore(); await adapter.dispose() }
   })
 
   it('keeps a primary quota cooldown over a failed missing backup credential', async () => {
     const gateway = await mockGateway({ status: 200, body: listingBody([request().model]) })
     const health = new GoAccountHealth()
-    const config = configOf(gateway.url, { accounts, apiKeyEnv: 'ACCOUNT_A', autoSwitch: true })
+    const config = configOf(gateway.url, { accounts: [accounts[0]!], apiKeyEnv: 'ACCOUNT_A' })
     const url = accountGateway(config)
     const version = health.version('ACCOUNT_A')
     health.publish('ACCOUNT_A', version, { key: 'quota-key' })
@@ -330,7 +294,7 @@ describe("seamless account fallback", () => {
   ] as const)('uses a distinct %s cooldown message', async (reason, code, message) => {
     const gateway = await mockGateway({ status: 200, body: listingBody([request().model]) })
     const health = new GoAccountHealth()
-    const config = configOf(gateway.url, { accounts, apiKeyEnv: 'ACCOUNT_A' })
+    const config = configOf(gateway.url, { accounts: [accounts[0]!], apiKeyEnv: 'ACCOUNT_A' })
     const url = accountGateway(config)
     const version = health.version('ACCOUNT_A')
     health.publish('ACCOUNT_A', version, { key: 'cooling-key' })
@@ -471,8 +435,8 @@ describe("seamless account fallback", () => {
     gateway.pushCompletions({ status, body: JSON.stringify({ error }) })
     gateway.pushCompletions({ events: textEvents })
     const onAccountSettled = vi.fn()
-    const adapter = new OpencodeGoAdapter({ config: () => configOf(gateway.url, { accounts, apiKeyEnv: 'ACCOUNT_A', autoSwitch: true }),
-      resolveApiKey: async config => config.apiKeyEnv, accountRouter: testAccountRouter({ settle: onAccountSettled }) })
+    const adapter = new OpencodeGoAdapter({ config: () => configOf(gateway.url, { accounts, apiKeyEnv: 'ACCOUNT_A' }),
+      resolveApiKey: async config => config.apiKeyEnv, accountRouter: testAccountRouter({ session: () => ({ ref: 'ACCOUNT_A', revision: 1 }), settle: onAccountSettled }) })
     expect((await drain(adapter.stream(request()))).at(-1)).toMatchObject({ reason: { kind: 'error', failure: {
       code: 'PERMISSION_DENIED', message: expect.stringContaining(error.message),
     } } })
@@ -500,7 +464,7 @@ describe("seamless account fallback", () => {
     const gateway = await mockGateway({ status: 200, body: listingBody([request().model]) })
     gateway.pushCompletions({ status: failure.status, body: JSON.stringify({ error: { message: failure.message } }) })
     gateway.pushCompletions({ events: textEvents })
-    const config = configOf(gateway.url, { accounts, apiKeyEnv: 'ACCOUNT_A', autoSwitch: true })
+    const config = configOf(gateway.url, { accounts, apiKeyEnv: 'ACCOUNT_A' })
     const switched = vi.fn()
     const adapter = new OpencodeGoAdapter({
       config: () => config, resolveApiKey: async config => `${config.apiKeyEnv}-secret`,
@@ -530,7 +494,7 @@ describe("seamless account fallback", () => {
     const gateway = await mockGateway({ status: 200, body: listingBody([request().model]) })
     gateway.pushCompletions({ status: 401, body: JSON.stringify({ error: { message: 'Invalid API key' } }) })
     gateway.pushCompletions({ events: textEvents })
-    const config = configOf(gateway.url, { accounts, apiKeyEnv: 'ACCOUNT_A', autoSwitch: true })
+    const config = configOf(gateway.url, { accounts, apiKeyEnv: 'ACCOUNT_A' })
     const adapter = new OpencodeGoAdapter({ config: () => config, resolveApiKey: async config => `${config.apiKeyEnv}-secret` })
     const input = Object.freeze({ ...request(), sessionId: sessionId as GenerateOptions['sessionId'] })
     try {
@@ -551,27 +515,22 @@ describe("seamless account fallback", () => {
     } finally { await adapter.dispose() }
   })
 
-  it('leaves automatic fallback off by default and bounds all-rejected attempts to the number of accounts', async () => {
+  it('bounds all-rejected attempts to the number of accounts', async () => {
     const gateway = await mockGateway({ status: 200, body: listingBody([request().model]) })
     const rejection = { status: 401, body: JSON.stringify({ error: { message: 'Invalid API key' } }) }
-    gateway.pushCompletions(rejection)
-    let config = configOf(gateway.url, { accounts, apiKeyEnv: 'ACCOUNT_A' })
+    const config = configOf(gateway.url, { accounts, apiKeyEnv: 'ACCOUNT_A' })
     const adapter = new OpencodeGoAdapter({ config: () => config, resolveApiKey: async config => config.apiKeyEnv })
-    expect((await drain(adapter.stream(request()))).at(-1)).toMatchObject({ reason: { kind: 'error' } })
-    expect(gateway.bodies).toHaveLength(1)
-    config = { ...config, autoSwitch: true }
-    adapter.forgetRejectedKey('ACCOUNT_A')
     gateway.pushCompletions(rejection)
     gateway.pushCompletions(rejection)
     const chunks = await drain(adapter.stream(request()))
-    expect(gateway.bodies).toHaveLength(3)
+    expect(gateway.bodies).toHaveLength(2)
     expect(chunks.filter(chunk => chunk.type === 'finish')).toHaveLength(1)
   })
 
   it('does not replay a partially emitted response on another account', async () => {
     const gateway = await mockGateway({ status: 200, body: listingBody([request().model]) })
     gateway.pushCompletions({ events: textEvents.slice(0, 2) })
-    const adapter = new OpencodeGoAdapter({ config: () => configOf(gateway.url, { accounts, apiKeyEnv: 'ACCOUNT_A', autoSwitch: true }),
+    const adapter = new OpencodeGoAdapter({ config: () => configOf(gateway.url, { accounts, apiKeyEnv: 'ACCOUNT_A' }),
       resolveApiKey: async config => config.apiKeyEnv })
     const chunks = await drain(adapter.stream(request()))
     expect(chunks.some(chunk => chunk.type === 'text-delta')).toBe(true)
@@ -582,7 +541,7 @@ describe("seamless account fallback", () => {
   it('waits for real content or a normal finish before announcing a backup', async () => {
     const gateway = await mockGateway({ status: 200, body: listingBody([request().model]) })
     const settled = vi.fn()
-    const config = configOf(gateway.url, { accounts, apiKeyEnv: 'ACCOUNT_A', autoSwitch: true })
+    const config = configOf(gateway.url, { accounts, apiKeyEnv: 'ACCOUNT_A' })
     const adapter = new OpencodeGoAdapter({
       config: () => config, resolveApiKey: async cfg => cfg.apiKeyEnv,
       accountRouter: testAccountRouter({ settle: settled }),
@@ -605,7 +564,7 @@ describe("seamless account fallback", () => {
 
   it.each(['finish', 'throw'])('does not retry billed work after usage is received and the attempt fails by %s', async failureMode => {
     const gateway = await mockGateway({ status: 200, body: listingBody([request().model]) })
-    const adapter = new OpencodeGoAdapter({ config: () => configOf(gateway.url, { accounts, apiKeyEnv: 'ACCOUNT_A', autoSwitch: true }),
+    const adapter = new OpencodeGoAdapter({ config: () => configOf(gateway.url, { accounts, apiKeyEnv: 'ACCOUNT_A' }),
       resolveApiKey: async config => config.apiKeyEnv })
     const attempt = vi.spyOn(OpencodeGoRequestExecutor.prototype, 'stream').mockImplementation(async function* (): AsyncIterable<StreamChunk> {
       yield { type: 'usage', usage: { inputTokens: 3, outputTokens: 0, totalTokens: 3 } }
@@ -626,7 +585,7 @@ describe("seamless account fallback", () => {
     gateway.pushCompletions({ status: 401, body: JSON.stringify({ error: { message: 'Invalid API key' } }) })
     gateway.pushCompletions({ events: textEvents })
     const three = [...accounts, { id: 'c', name: 'Third', apiKeyEnv: 'ACCOUNT_C' }]
-    const config = configOf(gateway.url, { accounts: three, apiKeyEnv: 'ACCOUNT_A', autoSwitch: true })
+    const config = configOf(gateway.url, { accounts: three, apiKeyEnv: 'ACCOUNT_A' })
     const switched = vi.fn()
     const adapter = new OpencodeGoAdapter({
       config: () => config, resolveApiKey: async config => config.apiKeyEnv,
@@ -644,7 +603,7 @@ describe("seamless account fallback", () => {
     const rejection = { status: 401, body: JSON.stringify({ error: { message: 'Invalid API key' } }) }
     gateway.pushCompletions(rejection)
     gateway.pushCompletions({ events: textEvents })
-    const config = configOf(gateway.url, { accounts, apiKeyEnv: 'ACCOUNT_A', autoSwitch: true })
+    const config = configOf(gateway.url, { accounts, apiKeyEnv: 'ACCOUNT_A' })
     const adapter = new OpencodeGoAdapter({ config: () => config, resolveApiKey: async config => config.apiKeyEnv })
     expect((await drain(adapter.stream(request()))).at(-1)).toMatchObject({ reason: { kind: 'stop' } })
     expect(gateway.bodies).toHaveLength(2)
@@ -675,7 +634,7 @@ describe("seamless account fallback", () => {
         return fetcher(input, init)
       })
       let keyA = 'old-key', generation = 0
-      const config = configOf(gateway.url, { accounts, apiKeyEnv: 'ACCOUNT_A', autoSwitch: true })
+      const config = configOf(gateway.url, { accounts, apiKeyEnv: 'ACCOUNT_A' })
       const adapter = new OpencodeGoAdapter({ config: () => config, accountRouter: testAccountRouter({ capture: () => generation }),
         resolveApiKey: async config => config.apiKeyEnv === 'ACCOUNT_A' ? keyA : 'backup-key' })
       const old = drain(adapter.stream(request()))
@@ -700,8 +659,9 @@ describe("seamless account fallback", () => {
     const second = await mockGateway({ status: 200, body: listingBody([request().model]) })
     first.pushCompletions({ status: 401, body: JSON.stringify({ error: { message: 'Invalid API key' } }) })
     first.pushCompletions({ events: textEvents })
-    let config = configOf(first.url, { accounts, apiKeyEnv: 'ACCOUNT_A', autoSwitch: true })
-    const adapter = new OpencodeGoAdapter({ config: () => config, resolveApiKey: async config => config.apiKeyEnv })
+    let config = configOf(first.url, { accounts, apiKeyEnv: 'ACCOUNT_A' })
+    const adapter = new OpencodeGoAdapter({ config: () => config, resolveApiKey: async config => config.apiKeyEnv,
+      accountRouter: testAccountRouter({ session: () => ({ ref: 'ACCOUNT_A', revision: 1 }) }) })
     expect((await drain(adapter.stream(request()))).at(-1)).toMatchObject({ reason: { kind: 'stop' } })
 
     config = { ...config, baseURL: second.url }
@@ -719,8 +679,9 @@ describe("seamless account fallback", () => {
 
   it('invalidates a changed credential on every gateway where it was rejected', async () => {
     const gateways = await Promise.all([0, 1].map(() => mockGateway({ status: 200, body: listingBody([request().model]) })))
-    let config = configOf(gateways[0]!.url, { accounts, apiKeyEnv: 'ACCOUNT_A', autoSwitch: true })
-    const adapter = new OpencodeGoAdapter({ config: () => config, resolveApiKey: async config => config.apiKeyEnv })
+    let config = configOf(gateways[0]!.url, { accounts, apiKeyEnv: 'ACCOUNT_A' })
+    const adapter = new OpencodeGoAdapter({ config: () => config, resolveApiKey: async config => config.apiKeyEnv,
+      accountRouter: testAccountRouter({ session: () => ({ ref: 'ACCOUNT_A', revision: 1 }) }) })
     for (const gateway of gateways) {
       config = { ...config, baseURL: gateway.url }
       gateway.pushCompletions({ status: 401, body: JSON.stringify({ error: { message: 'Invalid API key' } }) })
@@ -748,7 +709,7 @@ describe("seamless account fallback", () => {
       if (config.apiKeyEnv === 'ACCOUNT_A') throw new LlmError('missing', 'MISSING_CREDENTIAL')
       return 'backup-secret'
     })
-    const adapter = new OpencodeGoAdapter({ config: () => configOf(gateway.url, { accounts, apiKeyEnv: 'ACCOUNT_A', autoSwitch: true }), resolveApiKey: resolve })
+    const adapter = new OpencodeGoAdapter({ config: () => configOf(gateway.url, { accounts, apiKeyEnv: 'ACCOUNT_A' }), resolveApiKey: resolve })
     expect((await drain(adapter.stream(request()))).at(-1)).toMatchObject({ reason: { kind: 'stop' } })
     cancel = true
     resolve.mockClear()
@@ -781,7 +742,7 @@ describe("seamless account fallback", () => {
     const gateway = await mockGateway({ status: 200, body: listingBody([request().model]) })
     gateway.pushCompletions({ status: 429, body: JSON.stringify({ error: { message: 'Monthly usage limit exceeded' } }) })
     gateway.pushCompletions({ events: textEvents })
-    const config = configOf(gateway.url, { accounts, apiKeyEnv: 'ACCOUNT_A', autoSwitch: true })
+    const config = configOf(gateway.url, { accounts, apiKeyEnv: 'ACCOUNT_A' })
     const settled = vi.fn()
     const adapter = new OpencodeGoAdapter({
       config: () => config, resolveApiKey: async config => config.apiKeyEnv,
@@ -798,7 +759,7 @@ describe("seamless account fallback", () => {
   it('settles a preferred-account success once without a fallback notice', async () => {
     const gateway = await mockGateway({ status: 200, body: listingBody([request().model]) })
     gateway.pushCompletions({ events: textEvents })
-    const config = configOf(gateway.url, { accounts, apiKeyEnv: 'ACCOUNT_A', autoSwitch: true })
+    const config = configOf(gateway.url, { accounts, apiKeyEnv: 'ACCOUNT_A' })
     const settled = vi.fn()
     const adapter = new OpencodeGoAdapter({
       config: () => config, resolveApiKey: async config => config.apiKeyEnv,
@@ -818,7 +779,7 @@ describe("seamless account fallback", () => {
     gateway.pushCompletions(rejection)
     const settled = vi.fn()
     const adapter = new OpencodeGoAdapter({
-      config: () => configOf(gateway.url, { accounts, apiKeyEnv: 'ACCOUNT_A', autoSwitch: true }),
+      config: () => configOf(gateway.url, { accounts, apiKeyEnv: 'ACCOUNT_A' }),
       resolveApiKey: async config => config.apiKeyEnv, accountRouter: testAccountRouter({ settle: settled }),
     })
     expect((await drain(adapter.stream(request()))).at(-1)).toMatchObject({ reason: { kind: 'error' } })
@@ -828,7 +789,7 @@ describe("seamless account fallback", () => {
   it('keeps the first-output settlement when the response later fails', async () => {
     const gateway = await mockGateway({ status: 200, body: listingBody([request().model]) })
     gateway.pushCompletions({ events: textEvents.slice(0, 2) })
-    const config = configOf(gateway.url, { accounts, apiKeyEnv: 'ACCOUNT_A', autoSwitch: true })
+    const config = configOf(gateway.url, { accounts, apiKeyEnv: 'ACCOUNT_A' })
     const settled = vi.fn()
     const adapter = new OpencodeGoAdapter({
       config: () => config, resolveApiKey: async config => config.apiKeyEnv,
@@ -847,11 +808,11 @@ describe("seamless account fallback", () => {
     const gateway = await mockGateway({ status: 200, body: listingBody([request().model]) })
     gateway.pushCompletions({ status: 401, body: JSON.stringify({ error: { message: 'Invalid API key' } }) })
     gateway.pushCompletions({ events: textEvents })
-    const config = configOf(gateway.url, { accounts, apiKeyEnv: 'ACCOUNT_A', autoSwitch: true })
+    const config = configOf(gateway.url, { accounts, apiKeyEnv: 'ACCOUNT_A' })
     const settled = vi.fn()
     const adapter = new OpencodeGoAdapter({
       config: () => config, resolveApiKey: async config => config.apiKeyEnv,
-      accountRouter: testAccountRouter({ capture: () => 7, settle: settled }),
+      accountRouter: testAccountRouter({ session: () => ({ ref: 'ACCOUNT_A', revision: 1 }), capture: () => 7, settle: settled }),
     })
     expect((await drain(adapter.stream(request()))).at(-1)).toMatchObject({ reason: { kind: 'stop' } })
     expect(settled).toHaveBeenCalledExactlyOnceWith({
@@ -874,8 +835,8 @@ describe("seamless account fallback", () => {
     gateway.pushCompletions({ status: 401, body: JSON.stringify({ error: { type: 'ModelError', message: 'Model not supported' } }) })
     gateway.pushCompletions({ events: textEvents })
     const switched = vi.fn()
-    const adapter = new OpencodeGoAdapter({ config: () => configOf(gateway.url, { accounts, apiKeyEnv: 'ACCOUNT_A', autoSwitch: true }),
-      resolveApiKey: async config => config.apiKeyEnv, accountRouter: testAccountRouter({ settle: switched }) })
+    const adapter = new OpencodeGoAdapter({ config: () => configOf(gateway.url, { accounts, apiKeyEnv: 'ACCOUNT_A' }),
+      resolveApiKey: async config => config.apiKeyEnv, accountRouter: testAccountRouter({ session: () => ({ ref: 'ACCOUNT_A', revision: 1 }), settle: switched }) })
     expect((await drain(adapter.stream(request()))).at(-1)).toMatchObject({ reason: { kind: 'error', failure: { code: 'UNKNOWN_MODEL' } } })
     expect(gateway.bodies).toHaveLength(1)
     expect(switched).not.toHaveBeenCalled()
@@ -887,7 +848,7 @@ describe("seamless account fallback", () => {
     const gateway = await mockGateway({ status: 200, body: listingBody([request().model]) })
     gateway.pushCompletions({ status: 500, body: JSON.stringify({ error: { message: 'Previous request had insufficient credits' } }) })
     const switched = vi.fn(), trace = vi.fn()
-    const adapter = new OpencodeGoAdapter({ config: () => configOf(gateway.url, { accounts, apiKeyEnv: 'ACCOUNT_A', autoSwitch: true }),
+    const adapter = new OpencodeGoAdapter({ config: () => configOf(gateway.url, { accounts, apiKeyEnv: 'ACCOUNT_A' }),
       resolveApiKey: async config => config.apiKeyEnv, accountRouter: testAccountRouter({ settle: switched }) })
     expect((await drain(adapter.stream(request()))).at(-1)).toMatchObject({ reason: { kind: 'error', failure: { code: 'SERVER' } } })
     expect(gateway.bodies).toHaveLength(1)
@@ -896,28 +857,22 @@ describe("seamless account fallback", () => {
   })
 })
 
-describe('serialized account commands and primary selection', () => {
+describe('serialized account commands and session binding', () => {
   const addition = (id = 'a'.repeat(32), name = 'Work'): AccountCommand => ({ kind: 'add', id, name, key: 'synthetic-key-' + id[0] })
   const primary = { id: 'primary', name: 'Primary', apiKeyEnv: 'PRIMARY_KEY' }
   const backup = { id: 'backup', name: 'Backup', apiKeyEnv: 'BACKUP_KEY' }
 
-  it('validates new commands strictly and writes participation on the serialized profile', async () => {
-    const host = accountHarness({ autoSwitch: true, accounts: [{ id: 'a', name: 'A', apiKeyEnv: 'OPENCODE_API_KEY' }] })
+  it.each([
+    { kind: 'enable-pool' }, { kind: 'select', ref: 'A' }, { kind: 'move', ref: 'A', toIndex: 0 },
+    { kind: 'auto-switch', value: true }, { kind: 'select-eligible-subagent-pool' }, { kind: 'clear-subagent-pool' },
+    { kind: 'set-subagent-pool', ids: ['a'] }, { kind: 'set-auto-assign-subagents', value: true },
+    { kind: 'set-exclude-default-from-subagent-pool', value: false },
+    { kind: 'set-subagent-pool-participation', ref: 'A', value: true },
+    { ...addition(), participate: true },
+  ])('rejects retired command shapes before any side effect: %j', command => {
+    const host = accountHarness()
+    expect(() => host.manager.execute(command as never)).toThrow('Invalid account command')
     expect(host.settings.mutate).not.toHaveBeenCalled()
-    for (const invalid of [
-      { kind: 'set-auto-assign-subagents', value: 'true' },
-      { kind: 'set-exclude-default-from-subagent-pool' },
-      { kind: 'set-subagent-pool-participation', value: true },
-      { kind: 'set-subagent-pool-participation', ref: 'OPENCODE_API_KEY', value: true, extra: 1 },
-    ]) expect(() => parseAccountCommand(invalid)).toThrow()
-    expect(await host.manager.execute({ kind: 'set-subagent-pool-participation', ref: 'ABSENT', value: true })).toBe('rejected')
-    await expect(Promise.all([
-      host.manager.execute({ kind: 'set-subagent-pool-participation', ref: 'OPENCODE_API_KEY', value: true }),
-      host.manager.execute({ kind: 'set-auto-assign-subagents', value: true }),
-      host.manager.execute({ kind: 'set-exclude-default-from-subagent-pool', value: true }),
-    ])).resolves.toEqual(['applied', 'rejected', 'applied'])
-    expect(host.value()).toMatchObject({ autoSwitch: true, autoAssignSubagents: false, excludeDefaultFromSubagentPool: true,
-      accounts: [{ apiKeyEnv: 'OPENCODE_API_KEY', participateInSubagentPool: true }] })
     expect(host.credentials.set).not.toHaveBeenCalled()
   })
 
@@ -925,58 +880,53 @@ describe('serialized account commands and primary selection', () => {
     const host = accountHarness({ accounts: [primary, backup] })
     const results = await Promise.all([
       host.manager.execute({ kind: 'rename', ref: backup.apiKeyEnv, name: 'Edited' }),
-      host.manager.execute({ kind: 'set-subagent-pool', ids: [backup.id] }),
+      host.manager.execute({ kind: 'set-account-enabled', ref: backup.apiKeyEnv, value: false }),
     ])
     expect(results).toEqual(['applied', 'applied'])
     expect(host.settings.mutate.mock.calls.map(call => call[2])).toEqual([0, 1])
-    expect(host.value().accounts[1]).toMatchObject({ name: 'Edited', participateInSubagentPool: true })
-    expect(await host.manager.execute({ kind: 'set-subagent-pool', ids: ['gone'] })).toBe('rejected')
+    expect(host.value().accounts[1]).toMatchObject({ name: 'Edited', enabled: false })
+    expect(await host.manager.execute({ kind: 'set-account-enabled', ref: 'gone', value: true })).toBe('rejected')
     expect(host.revision()).toBe(2)
-    expect(await host.manager.execute({ kind: 'set-subagent-pool', ids: [] })).toBe('applied')
-    expect(host.value().accounts.some(row => row.participateInSubagentPool)).toBe(false)
-    for (const ids of [null, 'a', ['a', 2], [''], ['a', 'a'], Array(21).fill('a')]) {
-      expect(() => parseAccountCommand({ kind: 'set-subagent-pool', ids })).toThrow()
-    }
+
   })
 
-  it('enables, fills, clears and selects the pool in one revision per gesture', async () => {
+  it('recomputes distinct usable credentials in one revision per toggle', async () => {
     const duplicate = { id: 'dup', name: 'Duplicate', apiKeyEnv: 'DUPLICATE' }
     const missing = { id: 'missing', name: 'Missing', apiKeyEnv: 'MISSING' }
-    const host = accountHarness({ accounts: [primary, backup, duplicate, missing], excludeDefaultFromSubagentPool: true })
+    const host = accountHarness({ accounts: [primary, backup, duplicate, missing] })
     for (const [ref, key] of [[primary.apiKeyEnv, 'a'], [backup.apiKeyEnv, 'b'], [duplicate.apiKeyEnv, 'b']]) {
       host.health.publish(ref, host.health.version(ref), { key })
     }
     host.health.publish(missing.apiKeyEnv, host.health.version(missing.apiKeyEnv), 'unavailable')
-    const selected = () => host.value().accounts.filter(row => row.participateInSubagentPool).map(row => row.id)
-    expect(await host.manager.execute({ kind: 'set-auto-assign-subagents', value: true })).toBe('applied')
-    expect(selected()).toEqual([backup.id])
-    expect(host.value().autoAssignSubagents).toBe(true)
-    expect(await host.manager.execute({ kind: 'clear-subagent-pool' })).toBe('applied')
-    expect(selected()).toEqual([])
-    expect(await host.manager.execute({ kind: 'select-eligible-subagent-pool' })).toBe('applied')
-    expect(selected()).toEqual([backup.id])
-    expect(await host.manager.execute({ kind: 'set-subagent-pool', ids: [duplicate.id] })).toBe('rejected')
+    expect(host.manager.readPool().eligibleRefs).toEqual([primary.apiKeyEnv, backup.apiKeyEnv])
+    const toggle = (ref: string, value: boolean) => host.manager.execute({ kind: 'set-account-enabled', ref, value })
+    expect(await toggle(backup.apiKeyEnv, false)).toBe('applied')
+    expect(host.manager.readPool().eligibleRefs).toEqual([primary.apiKeyEnv, duplicate.apiKeyEnv])
+    expect(await toggle(duplicate.apiKeyEnv, false)).toBe('applied')
+    expect(host.manager.readPool().eligibleRefs).toEqual([primary.apiKeyEnv])
+    expect(await toggle(backup.apiKeyEnv, true)).toBe('applied')
+    expect(host.manager.readPool().eligibleRefs).toEqual([primary.apiKeyEnv, backup.apiKeyEnv])
     expect(host.settings.mutate).toHaveBeenCalledTimes(3)
     expect(host.revision()).toBe(3)
   })
 
-  it('adds a participant atomically and never retries a stale revision with a newer revision number', async () => {
+  it('adds an enabled account atomically and never retries a stale revision with a newer revision number', async () => {
     const host = accountHarness()
     expect(() => parseAccountCommand({ ...addition(), participate: 'true' })).toThrow()
-    expect(await host.manager.execute({ ...addition(), kind: 'add', participate: true })).toBe('applied')
-    expect(host.value().accounts[0]).toMatchObject({ participateInSubagentPool: true })
+    expect(await host.manager.execute(addition())).toBe('applied')
+    expect(host.value().accounts[0]).toMatchObject({ enabled: true })
     expect(host.revision()).toBe(1)
     const mutate = host.settings.mutate.getMockImplementation()!
     host.settings.mutate.mockImplementationOnce(async (...args) => {
       host.externalEdit({ accounts: host.value().accounts.map(account => ({ ...account, name: 'Changed' })) })
       await mutate(...args)
     })
-    expect(await host.manager.execute({ kind: 'clear-subagent-pool' })).not.toBe('applied')
-    expect(host.value().accounts[0]).toMatchObject({ name: 'Changed', participateInSubagentPool: true })
+    expect(await host.manager.execute({ kind: 'set-account-enabled', ref: host.value().accounts[0]!.apiKeyEnv, value: false })).not.toBe('applied')
+    expect(host.value().accounts[0]).toMatchObject({ name: 'Changed', enabled: true })
     expect(host.settings.mutate).toHaveBeenCalledTimes(2)
   })
 
-  it('adds, renames, reorders, selects, rotates and removes accounts without storing keys in settings', async () => {
+  it('adds, renames, rotates and removes accounts without storing keys in settings', async () => {
     const host = accountHarness()
     expect(await host.manager.execute(addition())).toBe('applied')
     expect(await host.manager.execute(addition('b'.repeat(32), 'Backup'))).toBe('applied')
@@ -984,13 +934,8 @@ describe('serialized account commands and primary selection', () => {
     expect(await host.manager.execute(addition())).toBe('applied')
     expect(host.credentials.set).toHaveBeenCalledTimes(2)
     expect(await host.manager.execute({ kind: 'rename', ref: b!.apiKeyEnv, name: ' Personal ' })).toBe('applied')
-    expect(await host.manager.execute({ kind: 'move', ref: b!.apiKeyEnv, toIndex: 0 })).toBe('applied')
-    expect(host.value().accounts?.map(account => account.name)).toEqual(['Personal', 'Work'])
-    expect(host.value().apiKeyEnv).toBe(b!.apiKeyEnv)
-    expect(await host.manager.execute({ kind: 'select', ref: a!.apiKeyEnv })).toBe('applied')
+    expect(host.value().accounts?.map(account => account.name)).toEqual(['Work', 'Personal'])
     expect(await host.manager.execute({ kind: 'replace-key', ref: a!.apiKeyEnv, key: ' rotated-key ' })).toBe('applied')
-    expect(await host.manager.execute({ kind: 'auto-switch', value: true })).toBe('applied')
-    expect(host.value().autoSwitch).toBe(true)
     expect(host.secrets.get(a!.apiKeyEnv)).toBe('rotated-key')
     expect(await host.manager.execute({ kind: 'remove', ref: a!.apiKeyEnv })).toBe('applied')
     expect(host.value().accounts).toEqual([{ ...b!, name: 'Personal' }])
@@ -1003,7 +948,7 @@ describe('serialized account commands and primary selection', () => {
   it('does not synthesize or allow selecting an undeclared environment credential', async () => {
     const host = accountHarness({ apiKeyEnv: 'OPENCODE_API_KEY' })
     host.secrets.set('OPENCODE_API_KEY', 'external')
-    expect(await host.manager.execute({ kind: 'select', ref: 'OPENCODE_API_KEY' })).toBe('rejected')
+    expect(() => host.manager.selectSession('s', 'OPENCODE_API_KEY')).toThrow()
     expect(await host.manager.execute(addition())).toBe('applied')
     expect(host.value().accounts).toHaveLength(1)
     expect(host.value().apiKeyEnv).toBe(ACCOUNT_REF_PREFIX + 'A'.repeat(32))
@@ -1014,7 +959,7 @@ describe('serialized account commands and primary selection', () => {
     const accounts = Array.from({ length: MAX_ACCOUNTS }, (_, i) => ({ id: String(i), name: `Account ${i}`, apiKeyEnv: `ACCOUNT_${i}` }))
     const host = accountHarness({ accounts, apiKeyEnv: accounts[0]!.apiKeyEnv })
     expect(await host.manager.execute(addition())).toBe('rejected')
-    expect(await host.manager.execute({ kind: 'select', ref: 'MISSING_KEY' })).toBe('rejected')
+    expect(await host.manager.execute({ kind: 'remove', ref: 'MISSING_KEY' })).toBe('rejected')
     expect(host.credentials.set).not.toHaveBeenCalled()
     expect(host.settings.mutate).not.toHaveBeenCalled()
   })
@@ -1023,33 +968,14 @@ describe('serialized account commands and primary selection', () => {
     { kind: 'add', id: 'not-an-id', name: 'Work', key: 'key' },
     { kind: 'add', id: 'a'.repeat(32), name: '', key: 'key' },
     { kind: 'replace-key', ref: 'A', key: ' ' },
-    { kind: 'select', ref: 'bad reference' },
-    { kind: 'move', ref: 'A', toIndex: -1 },
-    { kind: 'auto-switch', value: 'yes' },
+    { kind: 'remove', ref: 'bad reference' },
+    { kind: 'set-account-enabled', ref: 'A', value: false, extra: 1 },
+    { kind: 'set-account-enabled', ref: 'A', value: 'yes' },
     { kind: 'remove', ref: 'A', key: 'unexpected' },
-    { kind: 'set-plan', ref: 'A', plan: 'enterprise' },
+    { kind: 'set-plan', ref: 'A', plan: 'go' },
+    { kind: 'add', id: 'a'.repeat(32), name: 'Work', key: 'key', plan: 'go' },
   ])('rejects malformed commands before any side effect: %j', command => {
     expect(() => parseAccountCommand(command)).toThrow()
-  })
-
-  it('stores per-account display plans and syncs the selected plan', async () => {
-    const multi = accountHarness({
-      apiKeyEnv: 'ACCOUNT_A',
-      accounts: [
-        { id: 'a', name: 'Primary', apiKeyEnv: 'ACCOUNT_A' },
-        { id: 'b', name: 'Backup', apiKeyEnv: 'ACCOUNT_B' },
-      ],
-    })
-    expect(await multi.manager.execute({ kind: 'set-plan', ref: 'ACCOUNT_B', plan: 'go-teams' })).toBe('applied')
-    expect(multi.value().accounts?.find(a => a.apiKeyEnv === 'ACCOUNT_B')?.plan).toBe('go-teams')
-    expect(await multi.manager.execute({ kind: 'set-plan', ref: 'ACCOUNT_A', plan: 'go-plus' })).toBe('applied')
-    expect(multi.value().goPlan).toBe('go-plus')
-    expect(await multi.manager.execute({ kind: 'add', id: 'c'.repeat(32), name: 'Third', key: 'synthetic-key-c' })).toBe('applied')
-    const thirdRef = multi.value().accounts?.find(a => a.id === 'c'.repeat(32))?.apiKeyEnv
-    expect(thirdRef).toBeTruthy()
-    expect(await multi.manager.execute({ kind: 'select', ref: thirdRef! })).toBe('applied')
-    expect(multi.value().goPlan).toBe('go')
-    expect(await multi.manager.execute({ kind: 'set-plan', ref: 'MISSING', plan: 'go' })).toBe('rejected')
   })
 
   it('serializes actual storage writes while callers add accounts concurrently', async () => {
@@ -1207,14 +1133,14 @@ describe('serialized account commands and primary selection', () => {
   })
 
   it('promotes only the current session and fences late outcomes after a manual switch', () => {
-    const host = accountHarness({ accounts: [primary, backup], apiKeyEnv: primary.apiKeyEnv, autoSwitch: true })
+    const host = accountHarness({ accounts: [primary, backup], apiKeyEnv: primary.apiKeyEnv })
     const sessionId = 'session-a'
     const notice = { fromRef: primary.apiKeyEnv, toRef: backup.apiKeyEnv, reason: 'quota' as const, at: Date.now() }
-    const outcome = { seq: 2, generation: host.manager.capture(), config: host.value(), ref: backup.apiKeyEnv, notice, sessionId, sessionRevision: host.manager.captureSession(sessionId).revision }
+    const outcome = { seq: 2, generation: host.manager.capture(), config: host.value(), ref: backup.apiKeyEnv, notice, sessionId, sessionRevision: host.manager.bindPoolSession(sessionId).revision }
     host.manager.settle(outcome)
     expect(host.manager.sessionAccount(sessionId)).toMatchObject({ ref: backup.apiKeyEnv, notice })
     expect(host.manager.sessionAccount('another-session').ref).toBe(primary.apiKeyEnv)
-    const pendingRevision = host.manager.captureSession(sessionId).revision
+    const pendingRevision = host.manager.bindPoolSession(sessionId).revision
     host.manager.selectSession(sessionId, primary.apiKeyEnv)
     host.manager.settle({ ...outcome, seq: 3, sessionRevision: pendingRevision })
     expect(host.manager.sessionAccount(sessionId).ref).toBe(primary.apiKeyEnv)
@@ -1224,10 +1150,9 @@ describe('serialized account commands and primary selection', () => {
   })
 
   it('rescans a fully cooling pool at dispatch and binds after the cooldown expires', () => {
-    const first = { ...primary, participateInSubagentPool: true }
-    const second = { ...backup, participateInSubagentPool: true }
-    const host = accountHarness({ accounts: [first, second], apiKeyEnv: first.apiKeyEnv,
-      autoAssignSubagents: true, excludeDefaultFromSubagentPool: true })
+    const first = { ...primary, enabled: false }
+    const second = backup
+    const host = accountHarness({ accounts: [first, second], apiKeyEnv: first.apiKeyEnv })
     const publish = (ref: string, key: string) => host.health.publish(ref, host.health.version(ref), { key })
     publish(first.apiKeyEnv, 'first-fixture-key')
     publish(second.apiKeyEnv, 'second-fixture-key')
@@ -1236,12 +1161,11 @@ describe('serialized account commands and primary selection', () => {
     try {
       const gateway = accountGateway(host.value())
       host.health.remember(second.apiKeyEnv, host.health.version(second.apiKeyEnv), gateway, 5_000, 'rate-limit')
-      expect(host.manager.bindSubagentSession('cooling-child')).toMatchObject({ revision: 0, source: 'subagent-pool' })
-      expect(host.manager.sessionAccount('cooling-child')).toEqual({ ref: first.apiKeyEnv, revision: 0 })
+      expect(host.manager.readPool().coolingRefs).toEqual([second.apiKeyEnv])
+      expect(host.manager.readPool().eligibleRefs).toEqual([second.apiKeyEnv])
       clock.mockReturnValue(now + 5_001)
-      expect(host.manager.bindSubagentSession('cooling-child')).toMatchObject({
-        ref: second.apiKeyEnv, source: 'subagent-pool',
-      })
+      expect(host.manager.readPool().coolingRefs).toEqual([])
+      expect(host.manager.bindPoolSession('cooling-child').ref).toBe(second.apiKeyEnv)
     } finally { clock.mockRestore() }
   })
 
@@ -1267,40 +1191,18 @@ describe('serialized account commands and primary selection', () => {
     expect(host.health.credentialState(ref)).toBe('unavailable')
   })
 
-  it('preserves pool provenance through participant changes, key rotation and replacement of the bound row', () => {
-    const first = { ...primary, participateInSubagentPool: true }
-    const second = { ...backup, participateInSubagentPool: true }
-    const host = accountHarness({ accounts: [first, second], apiKeyEnv: first.apiKeyEnv, autoAssignSubagents: true, autoSwitch: true })
-    const { health, manager } = host
-    const publish = (ref: string, key: string) => health.publish(ref, health.version(ref), { key })
-    publish(first.apiKeyEnv, 'first-fixture-key')
-    publish(second.apiKeyEnv, 'second-fixture-key')
-    const sessionId = 'assigned'
-    const initial = manager.bindSubagentSession(sessionId)
-    expect(manager.bindSubagentSession(sessionId)).toEqual(initial)
-    const settle = (version: number, route = initial) => manager.settle({ generation: manager.capture(), config: host.value(),
-      seq: 3, sessionId, sessionRevision: route.revision, credentialVersion: version, ref: second.apiKeyEnv,
-      notice: { fromRef: first.apiKeyEnv, toRef: second.apiKeyEnv, reason: 'quota', at: Date.now() },
-    })
-    const oldVersion = health.version(second.apiKeyEnv)
-    host.externalEdit({ accounts: [first, { ...second, participateInSubagentPool: false }] })
-    settle(oldVersion)
-    expect(manager.captureSession(sessionId)).toEqual(initial)
-    host.externalEdit({ accounts: [first, second], autoAssignSubagents: false })
-    health.forget(second.apiKeyEnv)
-    publish(second.apiKeyEnv, 'rotated-fixture-key')
-    settle(oldVersion)
-    expect(manager.captureSession(sessionId)).toEqual(initial)
-
-    host.externalEdit({ accounts: [{ ...first, id: 'different-row' }, second] })
-    const removed = manager.captureSession(sessionId)
-    expect(removed).toMatchObject({ ref: first.apiKeyEnv, source: 'subagent-pool', primaryRemoved: true })
-    expect(removed.revision).not.toBe(initial.revision)
-    settle(health.version(second.apiKeyEnv))
-    expect(manager.captureSession(sessionId)).toEqual(removed)
-    settle(health.version(second.apiKeyEnv), removed)
-    expect(manager.captureSession(sessionId)).toMatchObject({ ref: second.apiKeyEnv, source: 'subagent-pool' })
-    expect(manager.captureSession(sessionId).primaryRemoved).toBeUndefined()
+  it('keeps bindings through key rotation but fences a replacement reusing the same reference', () => {
+    const host = accountHarness({ accounts: [primary, backup] })
+    const { manager } = host
+    const initial = manager.bindPoolSession('s')
+    expect(initial.ref).toBe(primary.apiKeyEnv)
+    host.health.forget(primary.apiKeyEnv)
+    manager.credentialChanged()
+    expect(manager.bindPoolSession('s')).toEqual(initial)
+    host.externalEdit({ accounts: [{ ...primary, id: 'replacement' }, backup] })
+    expect(manager.isSessionCurrent('s', initial.revision)).toBe(false)
+    expect(manager.isSessionBound('s')).toBe(false)
+    expect(manager.bindPoolSession('s').revision).toBeGreaterThan(initial.revision)
   })
 
   it('uses a new settlement sequence and live account policy for each prepared dispatch', async () => {
@@ -1328,9 +1230,9 @@ describe('serialized account commands and primary selection', () => {
   })
 
   it('keeps a pending fallback valid when a session is removed', () => {
-    const host = accountHarness({ accounts: [primary, backup], apiKeyEnv: primary.apiKeyEnv, autoSwitch: true })
+    const host = accountHarness({ accounts: [primary, backup], apiKeyEnv: primary.apiKeyEnv })
     const generation = host.manager.capture()
-    const sessionRevision = host.manager.captureSession('session-a').revision
+    const sessionRevision = host.manager.bindPoolSession('session-a').revision
     host.manager.selectSession('session-b', backup.apiKeyEnv)
     host.manager.removeSession('session-b')
     const notice = { fromRef: primary.apiKeyEnv, toRef: backup.apiKeyEnv, reason: 'quota' as const, at: Date.now() }
@@ -1343,10 +1245,10 @@ describe('serialized account commands and primary selection', () => {
   })
 
   it('ignores pending outcomes from a removed session even if its ID is reused', () => {
-    const host = accountHarness({ accounts: [primary, backup], apiKeyEnv: primary.apiKeyEnv, autoSwitch: true })
+    const host = accountHarness({ accounts: [primary, backup], apiKeyEnv: primary.apiKeyEnv })
     const generation = host.manager.capture()
     const sessionId = 'session-a'
-    const sessionRevision = host.manager.captureSession(sessionId).revision
+    const sessionRevision = host.manager.bindPoolSession(sessionId).revision
     const notice = { fromRef: primary.apiKeyEnv, toRef: backup.apiKeyEnv, reason: 'quota' as const, at: Date.now() }
     const outcome = { seq: 1, generation, config: host.value(), ref: backup.apiKeyEnv, notice, sessionId, sessionRevision }
 
@@ -1354,7 +1256,7 @@ describe('serialized account commands and primary selection', () => {
     host.manager.settle(outcome)
     expect(host.manager.sessionAccount(sessionId).ref).toBe(primary.apiKeyEnv)
 
-    const freshRevision = host.manager.captureSession(sessionId).revision
+    const freshRevision = host.manager.bindPoolSession(sessionId).revision
     host.manager.settle(outcome)
     expect(host.manager.sessionAccount(sessionId).ref).toBe(primary.apiKeyEnv)
     host.manager.settle({ ...outcome, seq: 2, sessionRevision: freshRevision })
@@ -1364,7 +1266,7 @@ describe('serialized account commands and primary selection', () => {
   it('tries the manually selected second account, then scans the configured order', async () => {
     const gateway = await mockGateway({ status: 200, body: listingBody(['deepseek-v4.1-flash']) })
     const third = { id: 'third', name: 'Third', apiKeyEnv: 'THIRD_KEY' }
-    const host = accountHarness({ baseURL: gateway.url, accounts: [primary, backup, third], apiKeyEnv: primary.apiKeyEnv, autoSwitch: true })
+    const host = accountHarness({ baseURL: gateway.url, accounts: [primary, backup, third], apiKeyEnv: primary.apiKeyEnv })
     const adapter = new OpencodeGoAdapter({
       config: host.value, resolveApiKey: async config => config.apiKeyEnv,
       accountRouter: createGoAccountRouter(host.manager),
@@ -1385,7 +1287,7 @@ describe('serialized account commands and primary selection', () => {
   })
 
   it('rejects a stale fallback settlement after an external A -> C -> A edit without a capture in between', async () => {
-    const host = accountHarness({ accounts: [primary, backup], apiKeyEnv: primary.apiKeyEnv, autoSwitch: true })
+    const host = accountHarness({ accounts: [primary, backup], apiKeyEnv: primary.apiKeyEnv })
     const generation = host.manager.capture()
     const config = host.value()
     const describe = vi.spyOn(host.settings, 'describe')
@@ -1410,7 +1312,7 @@ describe('serialized account commands and primary selection', () => {
     const gateway = await mockGateway({ status: 200, body: listingBody(['deepseek-v4.1-flash']) })
     gateway.pushCompletions({ status: failure.status, body: JSON.stringify({ error: { message: failure.message } }) })
     gateway.pushCompletions({ events: textEvents })
-    const host = accountHarness({ baseURL: gateway.url, accounts: [primary, backup], apiKeyEnv: primary.apiKeyEnv, autoSwitch: true })
+    const host = accountHarness({ baseURL: gateway.url, accounts: [primary, backup], apiKeyEnv: primary.apiKeyEnv })
     const adapter = new OpencodeGoAdapter({
       config: host.value, resolveApiKey: async config => config.apiKeyEnv,
       accountRouter: createGoAccountRouter(host.manager),
@@ -1443,7 +1345,7 @@ describe('serialized account commands and primary selection', () => {
   ])('expires the cooldown ($ttlMs ms) for HTTP $status ($message) without replaying a rejected key during the window', async ({ status, message, headers, ttlMs }) => {
     const gateway = await mockGateway({ status: 200, body: listingBody(['deepseek-v4.1-flash']) })
     const now = Date.now(), clock = vi.spyOn(Date, 'now').mockReturnValue(now)
-    const config = configOf(gateway.url, { accounts: [primary, backup], apiKeyEnv: primary.apiKeyEnv, autoSwitch: true })
+    const config = configOf(gateway.url, { accounts: [primary, backup], apiKeyEnv: primary.apiKeyEnv })
     const adapter = new OpencodeGoAdapter({ config: () => config, resolveApiKey: async config => config.apiKeyEnv })
     try {
       expect(gatewayKeyRejectionTtlMs({ code: 'RATE_LIMIT', providerRetryAfterMs: 8_000 })).toBe(8_000)

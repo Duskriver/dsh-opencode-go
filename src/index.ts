@@ -3,10 +3,10 @@ import type {} from '@deepseek-ai/dsh-settings'
 import type {} from '@deepseek-ai/dsh-typert-registry'
 import type { Context } from '@deepseek-ai/cordis'
 import { resolveImageAttachmentAccess } from '@deepseek-ai/dsh-llm'
-import { join, dirname } from 'node:path'
+import { registerGoRemotes } from './host/remotes.ts'
 import { SessionAffinity } from './host/accounts/affinity.ts'
 import { OpencodeGoAdapter } from './host/llm/adapter.ts'
-import { catalogCachePath, PROVIDER_ID, GoModelsService, GoCatalogManager } from './host/llm/catalog.ts'
+import { GoModelsService, GoCatalogManager } from './host/llm/catalog.ts'
 import {
   Config,
   readConfig,
@@ -18,42 +18,24 @@ import {
 import { GoUsageService } from './host/usage.ts'
 import { createGoAccountRouter, GoAccountManager, GoAccountsService } from './host/accounts/index.ts'
 import { accountGateway, GoAccountHealth } from './host/accounts/health.ts'
-import { routeSubagentSteps } from './host/accounts/subagent-routing.ts'
 import { GoAnalyticsService } from './host/analytics.ts'
 import { installDshGoConsole } from './host/dsh-go/console.ts'
 import { installDshGoUsage } from './host/dsh-go/usage.ts'
 import { installRouteSync, PLUGIN_NAME, resolveGoApiKey } from './host/route-sync.ts'
-import { accountsOf, previewRefOf, PROFILE_ENTRY_ID, SETTINGS_NAMESPACE, goRemote } from './shared/contracts.ts'
+import { accountsOf, previewRefOf, PROFILE_ENTRY_ID, SETTINGS_NAMESPACE } from './shared/contracts.ts'
 import { ProxyTransport } from './host/transport.ts'
-import type { SessionId } from '@deepseek-ai/dsh-api-remotes/client'
+import type { Branded } from '@deepseek-ai/dsh-brand'
 
 declare module '@deepseek-ai/cordis' {
   interface Events {
-    'api-session/removed'(sessionId: SessionId): void
+    'api-session/removed'(sessionId: Branded<'SessionId'>): void
     'loader/volatile-update'(paths: readonly (readonly string[])[]): void
     'llm/models-updated'(provider: string): void
   }
 }
 
-export { GoAccountHealth } from './host/accounts/health.ts'
-export { OpencodeGoAdapter } from './host/llm/adapter.ts'
-
-export type { OpencodeGoAdapterOptions } from './host/llm/adapter.ts'
-export type { OpencodeGoImageAccess } from './host/llm/images.ts'
-export type { GoAccountRouter, GoAccountSettlement, GoSessionRoute } from './host/accounts/index.ts'
-
-export {
-  DEFAULT_BASE_URL,
-  DISPLAY_NAME,
-  PROVIDER_ID,
-  OpencodeGoCatalog,
-  discoverCatalogModels,
-} from './host/llm/catalog.ts'
-export { readLiveModelIds } from './host/llm/directory.ts'
-
+export { DEFAULT_BASE_URL, DISPLAY_NAME, PROVIDER_ID, assertProxyURL } from './shared/contracts.ts'
 export { Config, PlainConfig, assertBaseURL } from './host/config.ts'
-
-export { assertProxyURL } from './shared/contracts.ts'
 
 export type { OpencodeGoConfig } from './host/config.ts'
 
@@ -70,10 +52,9 @@ export function apply(ctx: Context, raw?: OpencodeGoConfig | LiveConfig): void {
 
   const resolveApiKey = (cfg: OpencodeGoConfig) => resolveGoApiKey(ctx, cfg)
   registerGoRemotes(ctx)
-  const affinity = new SessionAffinity(join(dirname(catalogCachePath()), 'go.sessions.json'))
+  const affinity = new SessionAffinity()
   ctx.effect(() => () => affinity.flush())
   const accountManager = new GoAccountManager(current, ctx.logger, new GoAccountHealth(), id => adapter.closeSession(id), affinity)
-  const subagents = routeSubagentSteps(ctx)
   ctx.on('api-session/removed', sessionId => { accountManager.removeSession(String(sessionId)); adapter.closeSession(String(sessionId)) })
   ctx.plugin(GoAccountsService, { manager: accountManager })
   ctx.inject(['settings', 'credentials'], ready => {
@@ -112,7 +93,6 @@ export function apply(ctx: Context, raw?: OpencodeGoConfig | LiveConfig): void {
       ctx.logger.warn(`llm-opencode-go: gateway models with unusable declarations: ${ids.join(', ')}`)
     },
   }
-  const warnedModelSettings = new Set<string>()
   const catalogs = new GoCatalogManager({
     transport, onFallback: logger.fallback, onOmitted: logger.omitted,
     onWarning: warning => { ctx.logger.warn(`llm-opencode-go: ${warning}`) },
@@ -122,7 +102,7 @@ export function apply(ctx: Context, raw?: OpencodeGoConfig | LiveConfig): void {
     transport,
     config: current,
     resolveApiKey,
-    accountRouter: createGoAccountRouter(accountManager, subagents),
+    accountRouter: createGoAccountRouter(accountManager),
     catalog: config => catalogs.forConfig(config),
     imageAccess: {
       resolveAttachments: () => ctx.get('attachments'),
@@ -135,14 +115,7 @@ export function apply(ctx: Context, raw?: OpencodeGoConfig | LiveConfig): void {
     onReplayDegrade: reason => {
       ctx.logger.warn(`llm-opencode-go: unusable replay state on assistant history; sending provider-neutral content (${reason})`)
     },
-    onBadgeStale: () => { ctx.emit('llm/models-updated', PROVIDER_ID) },
-    onModelWarning: detail => {
-      const key = detail.model + '\u0000' + detail.reason
-      if (warnedModelSettings.has(key)) return
-      if (warnedModelSettings.size >= 64) warnedModelSettings.clear()
-      warnedModelSettings.add(key)
-      ctx.logger.warn(`llm-opencode-go: model "${detail.model}": ${detail.reason}`)
-    },
+    onBadgeStale: () => refreshPickers(),
   })
   const refreshPickers = installRouteSync(ctx, { current, adapter, accountManager, catalogs })
   ctx.plugin(GoModelsService, {
@@ -153,11 +126,4 @@ export function apply(ctx: Context, raw?: OpencodeGoConfig | LiveConfig): void {
   })
   ctx.plugin(GoAnalyticsService, accountServiceOptions)
   installHostSettings(ctx)
-}
-
-export function registerGoRemotes(ctx: Context): void {
-  ctx.inject(['typert'], scope => {
-    scope.effect(() => scope.typert.register({ package: goRemote.package, face: 'host', schemas: [],
-      model: { services: [], events: [], objects: [] }, invocations: goRemote.descriptors }))
-  })
 }

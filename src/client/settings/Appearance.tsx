@@ -6,7 +6,7 @@ import { Switch } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { Translate } from '../i18n/index.ts'
 import { GO_THEME_TOKENS, themeStyle } from '../theme/tokens.ts'
 import { useHostScheme } from '../theme/host-scheme.ts'
-import type { TextField, EditableField, OpencodeGoSectionState } from './controller.ts'
+import type { TextField, OpencodeGoSectionState } from './controller.ts'
 import {
   USAGE_DISPLAY_MODES,
   USAGE_PILL_STYLES,
@@ -31,7 +31,7 @@ export function AppearanceSettings({ state, t, disabled, saving, onEdit, resetFi
   disabled: boolean
   saving: boolean
   onEdit: (field: TextField, text: string) => void
-  resetField: (field: EditableField) => void
+  resetField: (field: TextField) => void
   surface?: 'settings' | 'page'
 }) {
   const scheme = useHostScheme()

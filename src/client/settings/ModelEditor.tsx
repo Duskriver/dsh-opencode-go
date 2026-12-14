@@ -8,14 +8,13 @@ import {
 } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { en, Translate } from '../i18n/index.ts'
 import { useEffect, useMemo, useRef, useState } from 'react'
-import type { OpencodeGoModelLimits } from './controller.ts'
-import { isModelEnabled, isNewModel, type GoModel, type GoPlan } from '../../shared/contracts.ts'
-import { estimateModelQuota } from '../../shared/quota-estimate.ts'
+import { isModelEnabled, isNewModel, type GoModel } from '../../shared/contracts.ts'
+import { modelPriceMultiplier } from '../../shared/pricing.ts'
 import { resolveModelMultiplierBadge } from '../models/quota-badge.ts'
-import { hasCapacityOverride, ModelDetails } from './ModelDetails.tsx'
+import { ModelDetails } from './ModelDetails.tsx'
 
 export type ModelSortMode = 'default' | 'multiplier' | 'context' | 'release'
-export type ModelFilterMode = 'all' | 'enabled' | 'disabled' | 'new' | 'custom' | 'deprecated'
+export type ModelFilterMode = 'all' | 'enabled' | 'disabled' | 'new' | 'deprecated'
 
 export interface BatchUndoState {
   keys: readonly string[]
@@ -44,24 +43,21 @@ export function filterAndSortModels(input: {
   filter: ModelFilterMode
   sortMode: ModelSortMode
   now: number
-  draft: OpencodeGoModelLimits
   modelVisibility: Readonly<Record<string, boolean>>
-  plan: GoPlan
 }): GoModel[] {
-  const { all, query, filter, sortMode, now, draft, modelVisibility, plan } = input
+  const { all, query, filter, sortMode, now, modelVisibility } = input
   const normalized = query.trim().toLocaleLowerCase()
   const filtered = all.filter(model => `${model.name ?? ''} ${model.id}`.toLocaleLowerCase().includes(normalized)
     && (filter === 'all'
       || filter === 'enabled' && isModelEnabled(model, modelVisibility)
       || filter === 'disabled' && !isModelEnabled(model, modelVisibility)
       || filter === 'new' && isNewModel(model, now)
-      || filter === 'custom' && hasCapacityOverride(draft[model.id])
       || filter === 'deprecated' && model.deprecated))
   if (sortMode === 'default') return filtered
   if (sortMode === 'context') {
     return filtered.sort((a, b) => {
-      const ca = draft[a.id]?.contextWindow ?? a.contextWindow ?? 0
-      const cb = draft[b.id]?.contextWindow ?? b.contextWindow ?? 0
+      const ca = a.contextWindow ?? 0
+      const cb = b.contextWindow ?? 0
       return cb - ca
     })
   }
@@ -69,9 +65,9 @@ export function filterAndSortModels(input: {
     return filtered.sort((a, b) => (b.releaseDate ?? '').localeCompare(a.releaseDate ?? ''))
   }
   const rateOf = (entry: GoModel): number => {
-    const est = estimateModelQuota({ model: entry, plan, nowMs: now })
-    if (!est) return Number.POSITIVE_INFINITY
-    return est.kind === 'free' ? 0 : est.quotaMultiplier
+    const price = modelPriceMultiplier(entry, now)
+    if (!price) return Number.POSITIVE_INFINITY
+    return price.kind === 'free' ? 0 : price.multiplier
   }
   return filtered.sort((a, b) => rateOf(a) - rateOf(b))
 }
@@ -100,16 +96,13 @@ export function useDisclosurePopover(open: boolean, onClose: () => void) {
   return { wrapRef, triggerRef }
 }
 
-export function ModelEditor({ draft, modelVisibility, t, locale, disabled, visibilitySaving, onEdit, onModelEnabled, plan, view }: {
-  draft: OpencodeGoModelLimits
+export function ModelEditor({ modelVisibility, t, locale, disabled, visibilitySaving, onModelEnabled, view }: {
   modelVisibility: Readonly<Record<string, boolean>>
   t: Translate
   locale?: string
   disabled: boolean
   visibilitySaving: boolean
-  onEdit: (next: OpencodeGoModelLimits) => void
   onModelEnabled: (id: string | readonly string[], enabled: boolean) => Promise<boolean>
-  plan: GoPlan
   view: ModelViewState
 }) {
   const { all, entries, now, query, setQuery, filter, setFilter, sortMode, setSortMode, batchUndo, setBatchUndo } = view
@@ -117,7 +110,6 @@ export function ModelEditor({ draft, modelVisibility, t, locale, disabled, visib
   const [selected, setSelected] = useState<string>()
   const filterPopover = useDisclosurePopover(filterMenuOpen, () => { setFilterMenuOpen(false) })
   const normalized = query.trim().toLocaleLowerCase()
-  const customized = useMemo(() => all.filter(entry => hasCapacityOverride(draft[entry.id])).length, [all, draft])
   const enabledCount = useMemo(() => all.filter(entry => isModelEnabled(entry, modelVisibility)).length, [all, modelVisibility])
   const quickFilters = useMemo(() => [
     ['all', 'filterAll', all.length],
@@ -126,9 +118,8 @@ export function ModelEditor({ draft, modelVisibility, t, locale, disabled, visib
   ] as const, [all.length, enabledCount])
   const extraFilters = useMemo(() => [
     ['new', 'filterNew', all.filter(entry => isNewModel(entry, now)).length],
-    ['custom', 'filterCustom', customized],
     ['deprecated', 'filterDeprecated', all.filter(entry => entry.deprecated).length],
-  ] as const, [all, now, customized])
+  ] as const, [all, now])
   const model = entries.find(entry => entry.id === selected) ?? entries[0]
   const listRef = useRef<HTMLDivElement | null>(null)
   const detailsRef = useRef<HTMLElement | null>(null)
@@ -149,10 +140,9 @@ export function ModelEditor({ draft, modelVisibility, t, locale, disabled, visib
     {isNewModel(entry, now) ? <span className={css.newBadge} title={t('newHint')}>{t('newBadge')}</span> : null}
     {entry.deprecated ? <Tag tone="warning">{t('deprecatedBadge')}</Tag> : null}
   </>
-  const isExtraFilter = filter === 'new' || filter === 'custom' || filter === 'deprecated'
+  const isExtraFilter = filter === 'new' || filter === 'deprecated'
   const extraFilterLabel = filter === 'new' ? t('filterNew')
-    : filter === 'custom' ? t('filterCustom')
-      : filter === 'deprecated' ? t('filterDeprecated') : undefined
+    : filter === 'deprecated' ? t('filterDeprecated') : undefined
   const activeSortShort = sortMode === 'default' ? undefined : t(`modelSortShort_${sortMode}`)
   const filterSortActive = isExtraFilter || sortMode !== 'default'
   const filterSortText = filterSortActive
@@ -219,23 +209,19 @@ export function ModelEditor({ draft, modelVisibility, t, locale, disabled, visib
         <div className={css.modelLayout}>
           <div ref={listRef} className={css.modelList} role="group" aria-label={t('modelsLabel')}>
             {entries.map(entry => {
-              const multiplierBadge = resolveModelMultiplierBadge({ model: entry, plan, t, locale, nowMs: now })
-              const overridden = hasCapacityOverride(draft[entry.id])
+              const multiplierBadge = resolveModelMultiplierBadge({ model: entry, t, locale, nowMs: now })
               const hasBadges = Boolean(entry.configurationMissing || isNewModel(entry, now) || entry.deprecated)
-              const hasRowMeta = Boolean(multiplierBadge || hasBadges || overridden)
+              const hasRowMeta = Boolean(multiplierBadge || hasBadges)
               return <div key={entry.id}
                 className={entry.id === model.id ? `${css.modelRow} ${css.modelRowSelected}` : css.modelRow}>
                 <button type="button" className={css.modelChoice}
                   aria-pressed={entry.id === model.id} onClick={() => { setSelected(entry.id) }}>
                   <span className={css.modelName}>{entry.name ?? entry.id}</span>
                   {hasRowMeta ? <>{' '}<span className={css.modelRowMeta}>
-                    {multiplierBadge ? <Tooltip label={multiplierBadge.title} side="left" maxWidth={280}>
+                    {multiplierBadge ? <Tooltip label={multiplierBadge.lines.join('\n')} side="left" maxWidth={280}>
                       <span className={css.modelMultiplier} data-tone={multiplierBadge.tone}>{multiplierBadge.text}</span>
                     </Tooltip> : null}
                     {hasBadges ? badges(entry) : null}
-                    {overridden
-                      ? <span className={css.overrideDot} title={t('overridden')} aria-hidden="true" />
-                      : null}
                   </span></> : null}
                 </button>
                 <Switch label={t('modelVisibleLabel', { name: entry.name ?? entry.id })}
@@ -257,14 +243,12 @@ export function ModelEditor({ draft, modelVisibility, t, locale, disabled, visib
             </div>
             {model.configurationMissing ? <p className={shared.hint}>{t('configurationMissingHint')}</p> : <>
               {model.deprecated ? <p className={shared.hint}>{t('deprecatedHint')}</p> : null}
-              <ModelDetails model={model} plan={plan} draft={draft} onEdit={onEdit}
-                disabled={disabled} t={t} locale={locale} now={now} />
+              <ModelDetails model={model} t={t} locale={locale} now={now} />
             </>}
           </section>
         </div>
       ) : all.length > 0 ? <p className={shared.hint}>{t('limitsNoMatches', { query })}</p> : null}
       <div className={css.limitsFoot}>
-        <span className={css.limitsSummary}>{t('limitsSummary', { count: customized })}</span>
         <span className={css.limitsFootNote}>{t('visibilityHint')}</span>
       </div>
     </div>

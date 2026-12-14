@@ -6,7 +6,7 @@ import { themeStyle } from '../theme/tokens.ts'
 import { useEffect, useRef, useState } from 'react'
 import type { OpencodeGoSectionFace, OpencodeGoSectionState } from './controller.ts'
 import { STAGED_TEXT_FIELDS } from './controller.ts'
-import { type ConnectionProbeInput, type ProbeEndpointResult, resolveGoPlan } from '../../shared/contracts.ts'
+import { type ConnectionProbeInput, type ProbeEndpointResult } from '../../shared/contracts.ts'
 import type { InjectFace } from '@deepseek-ai/dsh-client-ui-slots'
 import { AccountsCard } from './Accounts.tsx'
 import { AdvancedSettings } from './Advanced.tsx'
@@ -31,13 +31,13 @@ export type OpencodeGoSectionProps = Partial<SectionProps>
 
 export function hasSectionProps(props: OpencodeGoSectionProps): props is SectionProps {
   return typeof props.useOpencodeGo === 'function' && typeof props.t === 'function'
-    && typeof props.edit === 'function' && typeof props.editModelLimits === 'function' && typeof props.resetField === 'function'
+    && typeof props.edit === 'function' && typeof props.resetField === 'function'
     && typeof props.save === 'function' && typeof props.discard === 'function'
     && typeof props.loadModels === 'function' && typeof props.setEnabled === 'function' && typeof props.setSidebarEntry === 'function'
     && typeof props.setModelEnabled === 'function'
     && typeof props.loadAccounts === 'function' && typeof props.addAccount === 'function' && typeof props.renameAccount === 'function'
-    && typeof props.removeAccount === 'function' && typeof props.selectAccount === 'function' && typeof props.setAutoSwitch === 'function'
-    && typeof props.replaceAccountKey === 'function' && typeof props.moveAccount === 'function'
+    && typeof props.removeAccount === 'function' && typeof props.setAccountEnabled === 'function'
+    && typeof props.replaceAccountKey === 'function' && typeof props.refreshPool === 'function'
 }
 
 export function useLoadModels(state: OpencodeGoSectionState, loadModels?: () => void) {
@@ -60,10 +60,10 @@ export function SettingsContent({ tab, state, actions, locale, surface }: {
   switch (tab) {
     case 'accounts':
       return <AccountsCard state={state.accounts} actions={actions} writable={state.writable} t={t} locale={locale}
-        fallbackPlan={resolveGoPlan(state.goPlan?.text)} surface={surface} />
+        surface={surface} />
     case 'models':
       return <ModelsSettings state={state} t={t} locale={locale} disabled={disabled} surface={surface}
-        onEdit={actions.editModelLimits} setModelEnabled={actions.setModelEnabled} loadModels={actions.loadModels}
+        setModelEnabled={actions.setModelEnabled} loadModels={actions.loadModels}
         />
     case 'appearance':
       return <AppearanceSettings state={state} t={t} disabled={disabled} saving={state.saving}

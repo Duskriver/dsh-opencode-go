@@ -1,5 +1,5 @@
 import { isTokenDelta, LlmError, type StreamChunk, type TokenUsage } from '@deepseek-ai/dsh-llm'
-import { usesAccountPool, accountRefOf, accountsOf, assertProxyURL, type GoAccountSwitch, type OpencodeGoConfig } from '../../shared/contracts.ts'
+import { accountsOf, assertProxyURL, type GoAccountSwitch, type OpencodeGoConfig } from '../../shared/contracts.ts'
 import { accountGateway, type GoCooldown } from '../accounts/health.ts'
 import type { GoAccountSettlement, GoSessionRoute } from '../accounts/index.ts'
 
@@ -10,17 +10,13 @@ export type AccountTrace = Pick<GoAccountSwitch, 'fromRef' | 'reason'>
 export function accountCandidates(
   config: OpencodeGoConfig, session: GoSessionRoute | undefined, eligible: readonly string[],
 ) {
-  const unified = usesAccountPool(config)
-  const pooled = unified || session?.source === 'subagent-pool'
-  const preferred = unified ? session?.ref ?? eligible[0] : pooled ? session?.ref : session?.ref ?? accountRefOf(config)
+  const preferred = session?.ref ?? eligible[0]
   const roster = new Map(accountsOf(config).map(account => [account.apiKeyEnv, account.id]))
-  const fallback = (unified || config.autoSwitch === true) && preferred !== undefined
-  const backups = pooled ? eligible : [...roster.keys()]
-  const ordered = preferred === undefined ? [] : [preferred, ...(fallback ? backups.filter(ref => ref !== preferred) : [])]
-  return { pooled, preferred, roster, fallback, ordered }
+  const ordered = preferred === undefined ? [] : [preferred, ...eligible.filter(ref => ref !== preferred)]
+  return { preferred, roster, ordered }
 }
 
-type AccountSkip = { cooldown: GoCooldown } | 'missing' | 'ineligible' | 'duplicate'
+type AccountSkip = { cooldown: GoCooldown } | 'missing' | 'duplicate'
 export class GoAttemptSkipped extends Error {
   constructor(readonly reason: AccountSkip) { super('OpenCode Go account became unavailable during preparation') }
 }
@@ -135,14 +131,12 @@ export function preferCooldown(current: GoCooldown | undefined, next: GoCooldown
 }
 
 export function finalAccountFailure(
-  attempt: AttemptFailure | undefined, cooldown: GoCooldown | undefined, primaryRemoved: boolean, now: number,
+  attempt: AttemptFailure | undefined, cooldown: GoCooldown | undefined, now: number,
 ): AttemptFailure {
   if (cooldown && (!attempt || shouldReplace(
     failureRank(failureOf(attempt)?.code), attempt.retryUntil, cooldownRank(cooldown), cooldown.until,
   ))) return { error: cooldownFailure(cooldown, now) }
-  return attempt ?? { error: new LlmError(primaryRemoved
-    ? 'The session account was removed; select an OpenCode Go account'
-    : 'OpenCode Go has no usable credential for this request', 'MISSING_CREDENTIAL') }
+  return attempt ?? { error: new LlmError('OpenCode Go has no usable credential for this request', 'MISSING_CREDENTIAL') }
 }
 
 export function sameAccountEndpoint(

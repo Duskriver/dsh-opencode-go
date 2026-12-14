@@ -1,22 +1,34 @@
-import type { Api, Model, ModelThinkingLevel } from '../../shared/sdk-types.ts'
 import {
   normalizeInputModalities,
   validReleaseDate,
   type GoModel,
-  parseGoMonthlyUsage,
+  type GoModelPrice,
   DEFAULT_BASE_URL,
 } from '../../shared/contracts.ts'
 import { assertBaseURL } from '../config.ts'
-import { readModelCost } from '../../shared/pricing.ts'
-import { THINKING_LEVELS, supportsThinkingBudget, unsupportedThinkingLevels } from './reasoning.ts'
+import { isFreePrice, parseGoMonthlyUsage, readModelCost } from '../../shared/pricing.ts'
 
-const NATIVE_THINKING_FLAGS: ReadonlySet<string> = new Set(['deepseek', 'zai', 'qwen', 'qwen-chat-template'])
+const PROTOCOLS = ['chat-completions', 'responses', 'compatible-responses', 'messages', 'generate-content', 'interactions'] as const
+export type Api = typeof PROTOCOLS[number]
 
-export type ModelDetails = Pick<GoModel, 'deprecated' | 'releaseDate' | 'inputModalities' | 'goMonthlyUsage' | 'pricingMultipliers'>
-  & { readonly costKnown?: false }
+export interface DirectoryModel {
+  id: string
+  name: string
+  baseURL: string
+  api: Api
+  contextWindow: number
+  maxTokens: number
+  input: ('text' | 'image')[]
+  price?: GoModelPrice
+  efforts: readonly string[]
+  temperature?: boolean
+  reasoningField?: string
+}
+
+type ModelDetails = Pick<GoModel, 'deprecated' | 'releaseDate' | 'inputModalities' | 'goMonthlyUsage' | 'pricingMultipliers'>
 
 export interface ModelDirectory {
-  readonly models: ReadonlyMap<string, Model<Api>>
+  readonly models: ReadonlyMap<string, DirectoryModel>
   readonly details: ReadonlyMap<string, ModelDetails>
   readonly errors: ReadonlyMap<string, string>
   readonly warning?: string
@@ -34,77 +46,40 @@ function positiveInteger(value: unknown, field: string): number {
   return value
 }
 
-const PROTOCOLS = {
-  'chat-completions': 'openai-completions',
-  responses: 'openai-responses',
-  messages: 'anthropic-messages',
-  'generate-content': 'google-generative-ai',
-} as const
-
 export function modelBaseURL(api: Api, baseURL: string, declared?: unknown): string {
   const base = assertBaseURL(baseURL)
-  const official = base === DEFAULT_BASE_URL
-  let endpoint = base
-  if (official) {
-    if (typeof declared === 'string') endpoint = assertBaseURL(declared)
-    else {
-      const prefix = base.replace(/\/v1$/, '')
-      endpoint = api === 'anthropic-messages' ? `${prefix}/anthropic/v1`
-        : api === 'google-generative-ai' ? `${prefix}/google/v1beta` : `${prefix}/openai/v1`
-    }
-  }
-  return api === 'anthropic-messages' ? endpoint.replace(/\/v1$/, '') : endpoint
+  if (base !== DEFAULT_BASE_URL) return base
+  if (typeof declared === 'string') return assertBaseURL(declared)
+  const path = api === 'messages' ? 'anthropic/v1'
+    : api === 'generate-content' || api === 'interactions' ? 'google/v1beta' : 'openai/v1'
+  return new URL(path, base).href
 }
 
-function compatibility(api: Api, data: Record<string, unknown>, endpoint: Record<string, unknown>): Model<Api>['compat'] {
-  const capabilities = record(data.capabilities)
-  const reasoning = record(capabilities.reasoning)
-  if (api === 'openai-completions') {
-    const family = `${String(data.family ?? '')} ${String(data.canonical_id ?? '')}`.toLowerCase()
-    const wire = { ...record(data.compatibility), ...record(endpoint.compatibility) }
-    const format = /deepseek|moonshot|kimi|longcat|meituan/.test(family) ? 'deepseek'
-      : /zhipu|\bglm/.test(family) ? 'zai' : /qwen|alibaba/.test(family) ? 'qwen' : 'openai'
-    const field = wire.thinking_budget_field
-    const budgetField = field === 'thinking_budget' || field === 'thinking_budget_tokens' || field === 'thinking_token_budget'
-      ? field : object(reasoning.budget) ? 'thinking_token_budget' : undefined
-    return {
-      thinkingFormat: format,
-      ...(budgetField === undefined ? {} : { thinkingTokenBudgetField: budgetField }),
-    }
-  }
-  if (api === 'anthropic-messages') return {
-    forceAdaptiveThinking: reasoning.supported === true && Array.isArray(reasoning.effort) && reasoning.effort.length > 0 && !object(reasoning.budget),
-    supportsTemperature: capabilities.temperature !== false,
-  }
-  return undefined
-}
-
-function reasoningControls(api: Api, data: Record<string, unknown>, compat: Model<Api>['compat']): Pick<Model<Api>, 'reasoning' | 'thinkingLevelMap' | 'reasoningControl' | 'reasoningBudget'> {
-  const reasoning = record(record(data.capabilities).reasoning)
-  const map = unsupportedThinkingLevels()
-  if (reasoning.supported !== true) return { reasoning: false, thinkingLevelMap: map }
-  const efforts = Array.isArray(reasoning.effort) ? reasoning.effort : []
-  for (const value of efforts) {
-    const level = value === 'none' ? 'off' : value
-    if (THINKING_LEVELS.includes(level as ModelThinkingLevel)) map[level as ModelThinkingLevel] = String(value)
-  }
-  const format = compat?.thinkingFormat
-  const native = api === 'anthropic-messages' || api === 'google-generative-ai' || NATIVE_THINKING_FLAGS.has(format ?? '')
-  const budget = object(reasoning.budget)
-  const tokenBudget = budget !== undefined && supportsThinkingBudget(api, compat)
-  if (efforts.length === 0 && (native && reasoning.toggle === true || tokenBudget)) map.high = 'high'
-  if (native && reasoning.toggle === true && map.off === null) delete map.off
-  return { reasoning: true, thinkingLevelMap: map,
-    reasoningControl: tokenBudget && efforts.length === 0 ? 'budget'
-      : native && efforts.length === 0 && reasoning.toggle === true ? 'toggle' : 'effort',
-    ...tokenBudget ? { reasoningBudget: {
-      min: Math.max(api === 'anthropic-messages' ? 1024 : 1, budget.min === undefined ? 1 : positiveInteger(budget.min, 'reasoning budget minimum')),
-      max: budget.max === undefined ? Number.MAX_SAFE_INTEGER : positiveInteger(budget.max, 'reasoning budget maximum'),
-    } } : {},
+function readEndpoint(data: Record<string, unknown>) {
+  const entries = record(data.api)
+  const supported = (name: unknown): name is Api =>
+    typeof name === 'string' && PROTOCOLS.some(protocol => protocol === name) && object(entries[name]) !== undefined
+  const protocol = supported(data.recommended_api) ? data.recommended_api : Object.keys(entries).find(supported)
+  if (!protocol) throw new Error('missing or unsupported model protocol')
+  const endpoint = record(entries[protocol])
+  // Only select installed SDK modules. A listing never supplies executable imports.
+  const sdk = record(endpoint.sdk).opencodeai
+  const api: Api = protocol === 'responses' && sdk === '@opencode/ai/providers/openai-compatible/responses'
+    ? 'compatible-responses' : protocol
+  const modelCaps = record(data.capabilities), apiCaps = record(endpoint.capabilities)
+  const reasoning = { ...record(modelCaps.reasoning), ...record(apiCaps.reasoning) }
+  const efforts = reasoning.supported === true && Array.isArray(reasoning.effort)
+    ? [...new Set(reasoning.effort.filter((id): id is string => typeof id === 'string' && id.trim().length > 0))]
+    : []
+  const temperature = apiCaps.temperature ?? modelCaps.temperature
+  const field = record(endpoint.compatibility).reasoning_field ?? record(data.compatibility).reasoning_field
+  return { api, endpoint, efforts,
+    ...typeof temperature === 'boolean' ? { temperature } : {},
+    ...api === 'chat-completions' && typeof field === 'string' && field ? { reasoningField: field } : {},
   }
 }
 
-function listingRows(body: unknown, onInvalidRows?: (warning: string) => void): Record<string, unknown>[] {
+function listingRows(body: unknown) {
   const data = record(body).data
   if (!Array.isArray(data)) throw new Error('the model listing has no "data" array')
   const rows: Record<string, unknown>[] = [], invalid: number[] = []
@@ -114,52 +89,38 @@ function listingRows(body: unknown, onInvalidRows?: (warning: string) => void): 
     else invalid.push(index + 1)
   }
   if (data.length > 0 && rows.length === 0) throw new Error('the nonempty model listing has no valid model ids')
-  if (invalid.length > 0) onInvalidRows?.(`Model listing ignored ${invalid.length} of ${data.length} rows with invalid model ids (rows ${invalid.slice(0, 8).join(', ')}${invalid.length > 8 ? ', …' : ''}); the listing may be incomplete`)
-  return rows
-}
-
-export function readLiveModelIds(body: unknown, onInvalidRows?: (warning: string) => void): readonly string[] {
-  return [...new Set(listingRows(body, onInvalidRows).filter(row => row.type === 'chat').map(row => row.id as string))]
+  const warning = invalid.length === 0 ? undefined : `Model listing ignored ${invalid.length} of ${data.length} rows with invalid model ids (rows ${invalid.slice(0, 8).join(', ')}${invalid.length > 8 ? ', …' : ''}); the listing may be incomplete`
+  return { rows, warning }
 }
 
 export function readModelDirectory(body: unknown, baseURL: string): ModelDirectory {
-  const models = new Map<string, Model<Api>>(), details = new Map<string, ModelDetails>(), errors = new Map<string, string>()
-  let warning: string | undefined
-  for (const data of listingRows(body, value => { warning = value })) {
+  const models = new Map<string, DirectoryModel>(), details = new Map<string, ModelDetails>(), errors = new Map<string, string>()
+  const { rows, warning } = listingRows(body)
+  for (const data of rows) {
     if (data.type !== 'chat') continue
     const id = data.id as string, pricing = readModelCost(data.cost)
     if (details.has(id)) continue
     const input = normalizeInputModalities(record(data.modalities).input)
-    const goMonthlyUsage = parseGoMonthlyUsage(record(data.go).monthly_usage)
+    const goMonthlyUsage = parseGoMonthlyUsage(record(record(data.go).monthly_usage).go)
     details.set(id, { deprecated: data.status === 'deprecated' || data.deprecated === true,
       ...validReleaseDate(data.release_date) ? { releaseDate: data.release_date } : {},
       ...input === undefined ? {} : { inputModalities: input },
-      ...pricing === undefined ? { costKnown: false } : {},
       ...goMonthlyUsage === undefined ? {} : { goMonthlyUsage },
       ...pricing?.multipliers?.length ? { pricingMultipliers: pricing.multipliers } : {},
     })
     try {
-      const declaration = record(data.api)
-      const selected = Object.keys(declaration).find(key => Object.hasOwn(PROTOCOLS, key) && object(declaration[key])) as keyof typeof PROTOCOLS | undefined
-      if (!selected) throw new Error('missing or unsupported model protocol')
-      const api = PROTOCOLS[selected], endpoint = record(declaration[selected])
-      const modelCapabilities = record(data.capabilities), endpointCapabilities = record(endpoint.capabilities)
-      const capabilities = { ...modelCapabilities, ...endpointCapabilities,
-        reasoning: { ...record(modelCapabilities.reasoning), ...record(endpointCapabilities.reasoning) },
-      }
-      const merged = { ...data, capabilities }, compat = compatibility(api, merged, endpoint)
+      const { endpoint, ...route } = readEndpoint(data)
       if (!input?.includes('text')) throw new Error('missing text input modality')
-      const controls = reasoningControls(api, merged, compat)
-      if (controls.reasoningBudget && controls.reasoningBudget.max < controls.reasoningBudget.min) throw new Error('invalid reasoning budget range')
       models.set(id, {
         id, name: typeof data.name === 'string' && data.name.length > 0 ? data.name : id,
-        api,
-        baseUrl: modelBaseURL(api, baseURL, endpoint.base_url), compat,
-        ...controls, input: input.filter((modality): modality is 'text' | 'image' => modality === 'text' || modality === 'image'),
+        ...route, baseURL: modelBaseURL(route.api, baseURL, endpoint.base_url),
+        input: input.filter((modality): modality is 'text' | 'image' => modality === 'text' || modality === 'image'),
         contextWindow: positiveInteger(record(data.limit).context, 'context limit'),
         maxTokens: positiveInteger(record(data.limit).output, 'output limit'),
-        cost: pricing?.cost ?? { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
-        ...pricing?.multipliers === undefined ? {} : { multipliers: pricing.multipliers },
+        // Free short-lived cache writes can hide a paid longer TTL.
+        ...pricing && (pricing.free || !isFreePrice(pricing.cost)) ? {
+          price: { ...pricing.cost, ...pricing.multipliers === undefined ? {} : { multipliers: true } },
+        } : {},
       })
     } catch (error) { errors.set(id, error instanceof Error ? error.message : String(error)) }
   }

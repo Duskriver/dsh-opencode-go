@@ -2,19 +2,17 @@ import shared from './Section.module.css'
 import css from './Accounts.module.css'
 import { useState } from 'react'
 import { Button } from '@deepseek-ai/dsh-client-ui-primitives/client'
-import { DEFAULT_GO_PLAN, GO_PLANS, USAGE_WINDOWS, type GoPlan } from '../../shared/contracts.ts'
+import { USAGE_WINDOWS } from '../../shared/contracts.ts'
 import { formatDateTime } from '../format.ts'
 import type { Translate } from '../i18n/index.ts'
 import { quotaLevel } from '../usage/usage-shared.tsx'
 import type { GoAccountsActions, GoAccountsState, GoAccountView } from './controller.ts'
-import { HintMark } from './Fields.tsx'
 
 export type Editor = { kind: 'add'; ref?: undefined; name?: undefined }
   | { kind: 'rename' | 'key' | 'remove'; id: string; ref: string; name: string }
 
 interface EditProps {
   state: GoAccountsState
-  actions: GoAccountsActions
   t: Translate
   disabled: boolean
 }
@@ -24,39 +22,18 @@ function compactDateTime(value: string, locale: string | undefined, t: Translate
   return formatDateTime(value, locale, { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })
 }
 
-function PlanSelector({ label, hint, value, disabled, t, onSelect }: {
-  label: string
-  hint: string
-  value: GoPlan
-  disabled: boolean
-  t: Translate
-  onSelect: (plan: GoPlan) => void
-}) {
-  return <div className={css.planRow}>
-    <span className={css.planMeta}>
-      <span>{label}</span>
-      <HintMark hint={hint} />
-    </span>
-    <div className={css.planSeg} role="group" aria-label={label}>
-      {GO_PLANS.map(option => <button key={option} type="button" className={css.planOption}
-        aria-pressed={value === option} disabled={disabled}
-        onClick={() => { onSelect(option) }}>{t(`goPlan_${option}`)}</button>)}
-    </div>
-  </div>
-}
-
 export function AccountEditor({ editor, cancel, actions, t, state, disabled }: EditProps & {
   editor: Editor
+  actions: GoAccountsActions
   cancel: () => void
 }) {
   const label = editor.name ?? ''
   const [name, setName] = useState(label)
   const [key, setKey] = useState('')
   const [showKey, setShowKey] = useState(false)
-  const [addPlan, setAddPlan] = useState<GoPlan>(DEFAULT_GO_PLAN)
   const submit = async () => {
     const accepted = editor.kind === 'add'
-      ? (addPlan !== DEFAULT_GO_PLAN ? await actions.addAccount(name, key, addPlan) : await actions.addAccount(name, key))
+      ? await actions.addAccount(name, key)
       : editor.kind === 'rename' ? await actions.renameAccount(editor.ref, name)
         : editor.kind === 'key' ? await actions.replaceAccountKey(editor.ref, key)
           : await actions.removeAccount(editor.ref)
@@ -76,7 +53,7 @@ export function AccountEditor({ editor, cancel, actions, t, state, disabled }: E
       <span className={css.accountEditorTitle}>{editorTitle(editor.kind)}</span>
       {label ? <span className={css.accountEditorFor}>{label}</span> : null}
     </div>
-    {editor.kind === 'remove' ? <p className={shared.hint}>{t(state.unified ? 'poolRemoveHint' : 'accountRemoveHint', { name })}</p> : null}
+    {editor.kind === 'remove' ? <p className={shared.hint}>{t('poolRemoveHint', { name })}</p> : null}
     {editor.kind === 'add' || editor.kind === 'rename' ? <label className={css.accountField}>{t('accountName')}
       <input className={shared.input} value={name} maxLength={80} required disabled={state.busy} autoFocus
         onChange={event => { setName(event.target.value) }} />
@@ -99,14 +76,6 @@ export function AccountEditor({ editor, cancel, actions, t, state, disabled }: E
         </button>
       </span>
     </label><p className={shared.hint}>{t('accountKeyHint')}</p></> : null}
-    {editor.kind === 'add' ? <PlanSelector
-      label={t('goPlanLabel')}
-      hint={t('goPlanHint')}
-      value={addPlan}
-      disabled={state.busy}
-      t={t}
-      onSelect={setAddPlan}
-    /> : null}
     <div className={css.accountEditorActions}>
       {editor.kind === 'remove'
         ? <Button className={css.accountRemoveBtn} variant="outline" size="sm" type="submit"
@@ -118,21 +87,16 @@ export function AccountEditor({ editor, cancel, actions, t, state, disabled }: E
   </form>
 }
 
-export function AccountDetails({ account, label, index, isActive, panelId, rowPlan, start, actions, t, state, disabled, locale }: EditProps & {
+export function AccountDetails({ account, label, panelId, start, t, state, disabled, locale }: EditProps & {
   account: GoAccountView
   label: string
-  index: number
-  isActive: boolean
   panelId: string
-  rowPlan: GoPlan
   start: (next: Editor, trigger: HTMLButtonElement) => void
   locale?: string
 }) {
   return <div id={panelId} className={css.accountDetail} data-account-detail="">
     <div className={css.accountManageStrip} data-account-manage="">
       <span className={css.accountManageMeta}>
-        {!state.unified ? <><span>{t(isActive ? 'accountManagePrimary' : 'accountManageBackup', { rank: index + 1 })}</span>
-        <span className={css.accountManageSep} aria-hidden="true">·</span></> : null}
         <span className={css.accountManageState}>
           <span className={css.accountDot} data-off={account.configured === false ? 'true' : undefined} aria-hidden="true" />
           <span>
@@ -141,8 +105,6 @@ export function AccountDetails({ account, label, index, isActive, panelId, rowPl
         </span>
       </span>
       <div className={css.accountActions}>
-        {!state.unified && !isActive ? <Button variant="primary" size="sm" disabled={disabled}
-          onClick={() => { void actions.selectAccount(account.apiKeyEnv) }}>{t('accountSetPrimary')}</Button> : null}
         <Button variant="outline" size="sm" disabled={disabled}
           onClick={event => { start({ kind: 'rename', id: account.id, ref: account.apiKeyEnv, name: label }, event.currentTarget) }}>{t('accountRename')}</Button>
         <Button variant="outline" size="sm" disabled={state.busy || state.blocked || account.writable === false}
@@ -151,14 +113,6 @@ export function AccountDetails({ account, label, index, isActive, panelId, rowPl
           onClick={event => { start({ kind: 'remove', id: account.id, ref: account.apiKeyEnv, name: label }, event.currentTarget) }}>{t('accountRemove')}</Button>
       </div>
     </div>
-    <PlanSelector
-      label={t('goPlanLabel')}
-      hint={t('goPlanHint')}
-      value={rowPlan}
-      disabled={disabled}
-      t={t}
-      onSelect={plan => { void actions.setAccountPlan(account.apiKeyEnv, plan) }}
-    />
     {account.enabled === false ? null : account.usage ? <div className={css.accountUsage} data-account-quotas="">
       {USAGE_WINDOWS.map(window => <div key={window} className={css.accountBentoTile}>
         <div className={css.accountBentoTop}>

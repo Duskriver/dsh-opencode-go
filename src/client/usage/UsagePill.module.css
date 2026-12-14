@@ -88,15 +88,6 @@ button.accChip:disabled { opacity: .5; cursor: default; }
 .progressRolling, .progressWeekly, .progressMonthly { --go-progress: var(--go-accent); }
 .limitedText { font-size: var(--go-fs-2xs); line-height: 14px; color: var(--go-danger); }
 
-.modelSection { flex: none; margin-top: 6px; padding-top: 8px; border-top: 1px solid var(--go-border); }
-.modelEstimateRow { display: flex; align-items: center; gap: 6px; min-width: 0; font-size: var(--go-fs-2xs); line-height: 16px; }
-.modelEstimateName { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--go-text); }
-.modelEstimateRow[data-active] .modelEstimateName { color: var(--go-accent); font-weight: 500; }
-.modelEstimatePeak, .modelEstimateOffPeak { flex: none; padding: 0 4px; border-radius: var(--go-radius-small); font-size: var(--go-fs-2xs); font-weight: 500; cursor: help; }
-.modelEstimatePeak { background: color-mix(in srgb, var(--go-warning) 14%, transparent); color: var(--go-warning); }
-.modelEstimateOffPeak { background: color-mix(in srgb, var(--go-success) 14%, transparent); color: var(--go-success); }
-.modelEstimateVal { flex: none; font-family: var(--go-number-font); font-variant-numeric: tabular-nums; color: var(--go-muted); }
-.modelBottleneck { margin-top: 3px; font-size: var(--go-fs-2xs); line-height: 1.4; color: var(--go-muted); text-align: right; }
 
 .actions { flex: none; display: flex; align-items: center; gap: 10px; margin-top: 8px;
   font-size: var(--go-fs-2xs); line-height: 17px; color: var(--go-muted); }

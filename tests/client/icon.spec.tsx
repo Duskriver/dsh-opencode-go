@@ -3,7 +3,7 @@ import { resolve } from 'node:path'
 import { inflateSync } from 'node:zlib'
 import { cleanup, render } from '@testing-library/react'
 import { afterEach, describe, expect, it } from 'vitest'
-import { GO_ROW_GEOMETRY, GoLogo, GoMark, GoRowIcon } from '../../src/client/GoMark.tsx'
+import { GO_ROW_GEOMETRY, GoRowIcon } from '../../src/client/GoMark.tsx'
 
 afterEach(() => { cleanup() })
 
@@ -128,39 +128,6 @@ describe('sidebar row mark', () => {
     idle.unmount()
     const active = render(<GoRowIcon size={16} active />)
     expect(active.container.innerHTML).toBe(idleHtml)
-  })
-})
-
-describe('page brand mark', () => {
-  it('keeps the wave mark inside the coloured tile', () => {
-    const { container } = render(<GoLogo size={32} />)
-    const tile = container.querySelector('span') as HTMLElement
-    expect(tile).not.toBeNull()
-    expect(tile.style.background).toContain('linear-gradient')
-    expect(tile.getAttribute('aria-hidden')).toBe('true')
-
-    const mark = tile.querySelector('svg') as SVGElement
-    expect(mark.getAttribute('viewBox')).toBe('0 0 16 16')
-    expect(mark.getAttribute('width')).toBe('18')
-    expect(mark.getAttribute('height')).toBe('18')
-    expect(mark.querySelectorAll('path')).toHaveLength(2)
-    expect(mark.querySelectorAll('circle')).toHaveLength(1)
-  })
-
-  it('scales the nested mark with the tile', () => {
-    const { container } = render(<GoLogo size={64} />)
-    const mark = container.querySelector('svg') as SVGElement
-    expect(mark.getAttribute('width')).toBe('36')
-    expect(mark.getAttribute('height')).toBe('36')
-  })
-
-  it('renders the standalone wave mark at its requested size', () => {
-    const { container } = render(<GoMark size={24} />)
-    const mark = container.querySelector('svg') as SVGElement
-    expect(mark.getAttribute('viewBox')).toBe('0 0 16 16')
-    expect(mark.getAttribute('width')).toBe('24')
-    expect(mark.getAttribute('height')).toBe('24')
-    expect(mark.getAttribute('aria-hidden')).toBe('true')
   })
 })
 

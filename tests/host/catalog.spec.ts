@@ -2,8 +2,7 @@ import { expect, it, vi, beforeEach, describe } from 'vitest'
 import { readFile, readdir, writeFile, mkdir, stat } from 'node:fs/promises'
 import { dirname } from 'node:path'
 import { brotliCompressSync, deflateSync, gzipSync } from 'node:zlib'
-import { getSupportedThinkingLevels, reasoningBudgetRange, reasoningChoices, reasoningIntent } from '../../src/host/llm/reasoning.ts'
-import { modelBaseURL, readLiveModelIds, readModelDirectory } from '../../src/host/llm/directory.ts'
+import { modelBaseURL, readModelDirectory } from '../../src/host/llm/directory.ts'
 import LlmRuntime from '@deepseek-ai/dsh-llm'
 import {
   GoModelsService, GoCatalogManager, discoverSettingsModels, OpencodeGoCatalog,
@@ -29,15 +28,13 @@ describe('gateway directory parsing', () => {
   it('selects only declared chat rows and deduplicates within a source', () => {
     const body = { data: [{ id: 'chat', ...modelEntry() }, { id: 'chat', ...modelEntry() },
       { id: 'image', type: 'image' }, { id: 'embedding', type: 'embedding' }, { id: 'legacy' }] }
-    expect(readLiveModelIds(body)).toEqual(['chat'])
     expect([...readModelDirectory(body, url).models.keys()]).toEqual(['chat'])
   })
   it('reports bounded invalid row positions without copying row content', () => {
-    const warning = vi.fn()
-    expect(readLiveModelIds({ data: [{ id: 'a', type: 'chat' }, ...Array(12).fill({ secret: 'private-row' })] }, warning)).toEqual(['a'])
-    expect(warning.mock.calls[0]?.[0]).toContain('12 of 13')
-    expect(warning.mock.calls[0]?.[0]).toContain('rows 2, 3, 4, 5, 6, 7, 8, 9, …')
-    expect(warning.mock.calls[0]?.[0]).not.toContain('private-row')
+    const { warning } = readModelDirectory({ data: [{ id: 'a', ...modelEntry() }, ...Array(12).fill({ secret: 'private-row' })] }, url)
+    expect(warning).toContain('12 of 13')
+    expect(warning).toContain('rows 2, 3, 4, 5, 6, 7, 8, 9, …')
+    expect(warning).not.toContain('private-row')
   })
   it.each([{}, { data: {} }, { data: [null, { id: '' }] }])('rejects malformed documents %j', body => {
     expect(() => readModelDirectory(body, url)).toThrow()
@@ -45,74 +42,47 @@ describe('gateway directory parsing', () => {
   it('accepts confirmed empty and entirely non-chat listings', () => {
     for (const data of [[], [{ id: 'image', type: 'image' }]]) expect(readModelDirectory({ data }, url).models.size).toBe(0)
   })
-  it.each([
-    ['chat-completions', 'openai-completions'], ['responses', 'openai-responses'],
-    ['messages', 'anthropic-messages'], ['generate-content', 'google-generative-ai'],
-  ])('configures an arbitrary future %s model without a static entry', (protocol, api) => {
-    const result = model('never-seen-before', modelEntry({ api: protocolEntry(protocol) }))
-    expect(result).toMatchObject({ id: 'never-seen-before', api, contextWindow: 262144, maxTokens: 131072,
-      input: ['text', 'image'], cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 } })
-    expect(result.baseUrl).toBe(api === 'anthropic-messages' ? 'https://gateway.example' : url)
-  })
+  it.each(['chat-completions', 'responses', 'compatible-responses', 'messages', 'generate-content', 'interactions'])(
+    'configures an arbitrary future %s model without a static entry', api => {
+      const result = model('never-seen-before', modelEntry({ api: protocolEntry(api) }))
+      expect(result).toMatchObject({ id: 'never-seen-before', api, contextWindow: 262144, maxTokens: 131072,
+        input: ['text', 'image'], price: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 } })
+      expect(result.baseURL).toBe(url)
+    },
+  )
   it.each([
     { limit: { context: 0, output: 100 } }, { limit: { context: 100, output: '100' } },
     { api: { unknown: {} } }, { modalities: { input: ['audio/wav'] } },
-    { capabilities: { reasoning: { supported: true, budget: { min: 4096, max: 1024 } } }, api: protocolEntry('messages') },
   ])('isolates invalid model declarations %j', invalid => {
     const result = readModelDirectory(modelsDocument({ valid: modelEntry(), invalid: modelEntry(invalid) }), url)
     expect([...result.models.keys()]).toEqual(['valid'])
     expect(result.errors.get('invalid')).toEqual(expect.any(String))
   })
-  it('drops unusable configured thinking budgets instead of making the model unresolvable', () => {
-    const budgetModel = model('budget-model', modelEntry({ api: protocolEntry('messages'), limit: { context: 10000, output: 5000 },
-      capabilities: { reasoning: { supported: true, toggle: true, budget: { min: 1500, max: 4500 } } } }))
-    expect(reasoningBudgetRange(budgetModel)).toEqual({ min: 1500, max: 3976 })
-    expect(reasoningChoices({ ...budgetModel, reasoningBudgetPresets: [1, 1024, 3977, 6000, 1.5, NaN, 2048] }))
-      .toEqual([{ id: 'off', name: 'Off' }, { id: 'low', name: '2,048 tokens' }])
-    expect(() => reasoningChoices({ ...budgetModel, reasoningBudgetPresets: [Number.MAX_SAFE_INTEGER] })).not.toThrow()
-    expect(reasoningChoices({ ...budgetModel, reasoningBudgetPresets: [3000, 3000] })).toEqual([
-      { id: 'off', name: 'Off' }, { id: 'low', name: '2,048 tokens' }, { id: 'budget:3000', name: '3,000 tokens' },
-    ])
-    const tooSmall = { ...budgetModel, maxTokens: 1024 }
-    expect(reasoningBudgetRange(tooSmall)).toBeUndefined()
-    expect(() => reasoningChoices(tooSmall)).not.toThrow()
+  it('uses the recommended supported protocol regardless of object key order', () => {
+    const api = { ...protocolEntry('generate-content'), ...protocolEntry('interactions') }
+    expect(model('alias', modelEntry({ api, recommended_api: 'interactions' })).api).toBe('interactions')
+    expect(model('alias', modelEntry({ api, recommended_api: 'future' })).api).toBe('generate-content')
+    expect(model('alias', modelEntry({ api: protocolEntry('responses', {
+      sdk: { opencodeai: '@opencode/ai/providers/openai-compatible/responses' },
+    }) })).api).toBe('compatible-responses')
+  })
 
-    const warnings = vi.fn<(reason: string) => void>()
-    reasoningChoices({ ...budgetModel, reasoningBudgetPresets: [1, 2048, 6000, NaN] }, warnings)
-    expect(warnings).toHaveBeenCalledTimes(3)
-    expect(warnings.mock.calls.map(([reason]) => reason).join('\n'))
-      .toContain('configured thinking budget 6000 is ignored')
-    expect(warnings.mock.calls.map(([reason]) => reason).join('\n')).toContain('1500-3976 tokens')
-    expect(warnings.mock.calls.map(([reason]) => reason).join('\n')).toContain('non-numeric')
-    const quiet = vi.fn()
-    reasoningChoices({ ...budgetModel, reasoningBudgetPresets: [2048] }, quiet)
-    expect(quiet).not.toHaveBeenCalled()
-    const noReasoning = vi.fn<(reason: string) => void>()
-    reasoningChoices({ ...budgetModel, reasoning: false, reasoningBudgetPresets: [2048] }, noReasoning)
-    expect(noReasoning).toHaveBeenCalledOnce()
-    expect(noReasoning.mock.calls[0]![0]).toContain('no reasoning controls')
-  })
-  it('clamps stale budget selections into the usable range', () => {
-    const budgetModel = model('budget-model', modelEntry({ api: protocolEntry('messages'), limit: { context: 10000, output: 5000 },
-      capabilities: { reasoning: { supported: true, toggle: true, budget: { min: 1500, max: 4500 } } } }))
-    expect(reasoningIntent(budgetModel, 'budget:2048')).toEqual({ kind: 'budget', min: 1500, tokens: 2048 })
-    expect(reasoningIntent(budgetModel, 'budget:6000')).toEqual({ kind: 'budget', min: 1500, tokens: 3976 })
-    expect(reasoningIntent(budgetModel, 'budget:1')).toEqual({ kind: 'budget', min: 1500, tokens: 1500 })
-    expect(reasoningIntent(budgetModel, 'budget:not-a-number')).toEqual({ kind: 'budget', min: 1500, tokens: 1500 })
-    const warnings = vi.fn<(reason: string) => void>()
-    reasoningIntent(budgetModel, 'budget:6000', warnings)
-    expect(warnings).toHaveBeenCalledOnce()
-    expect(warnings.mock.calls[0]![0]).toContain('clamped to 3976 tokens')
-    const quiet = vi.fn()
-    reasoningIntent(budgetModel, 'budget:2048', quiet)
-    expect(quiet).not.toHaveBeenCalled()
-  })
   it('normalizes MIME and short modalities, preserving all display modalities in stable order', () => {
     const result = readModelDirectory(modelsDocument({ mime: modelEntry({ modalities: {
       input: ['video/*', 'image/jpeg', 'audio/wav', 'application/pdf', 'text/plain', 'IMAGE', 'audio/*', 'other'],
     }, status: 'deprecated', release_date: '2026-11-01' }) }), url)
     expect(result.details.get('mime')).toEqual({ deprecated: true, releaseDate: '2026-11-01', inputModalities: ['text', 'image', 'audio', 'video', 'pdf'] })
     expect(result.models.get('mime')?.input).toEqual(['text', 'image'])
+  })
+  it('reads only the positive numeric Go allowance and ignores other monthly entries', () => {
+    const result = readModelDirectory(modelsDocument({
+      base: modelEntry({ go: { monthly_usage: { go: 15, extra: null } } }),
+      missing: modelEntry({ go: { monthly_usage: { extra: 30 } } }),
+      invalid: modelEntry({ go: { monthly_usage: { go: '15' } } }),
+    }), url)
+    expect(result.details.get('base')?.goMonthlyUsage).toBe(15)
+    expect(result.details.get('missing')?.goMonthlyUsage).toBeUndefined()
+    expect(result.details.get('invalid')?.goMonthlyUsage).toBeUndefined()
   })
   it('publishes the gateway tariff to the settings listing, tiers and multipliers included', async () => {
     const gateway = await mockGateway({ status: 200, body: modelsDocument({
@@ -121,6 +91,9 @@ describe('gateway directory parsing', () => {
         multipliers: peakMultipliers,
       } }),
       unpriced: modelEntry({ cost: undefined }),
+      paidWrite: modelEntry({ cost: { text: {
+        input: { price: 0, cache: { write: { '5m': 0, '1h': 1 } } }, output: { price: 0 },
+      } } }),
     }) })
     const result = await discoverSettingsModels(catalog(gateway.url))
     expect(result.models).toContainEqual(expect.objectContaining({ id: 'priced', price: {
@@ -128,26 +101,26 @@ describe('gateway directory parsing', () => {
       tiers: [{ inputTokensAbove: 200000, input: 1, output: 8, cacheRead: 0.1, cacheWrite: 1.25 }],
     } }))
     expect(result.models.find(entry => entry.id === 'unpriced')).not.toHaveProperty('price')
+    expect(result.models.find(entry => entry.id === 'paidWrite')).not.toHaveProperty('price')
   })
   it('takes official protocol URLs from the listing and keeps custom prefixes', () => {
     const entry = modelEntry({ api: protocolEntry('messages', { base_url: 'https://opencode.ai/new/anthropic/v1/' }) })
-    expect(readModelDirectory(modelsDocument({ a: entry }), DEFAULT_BASE_URL).models.get('a')?.baseUrl).toBe('https://opencode.ai/new/anthropic')
-    expect(readModelDirectory(modelsDocument({ a: entry }), 'https://custom.example/prefix/v1/').models.get('a')?.baseUrl).toBe('https://custom.example/prefix')
+    expect(readModelDirectory(modelsDocument({ a: entry }), DEFAULT_BASE_URL).models.get('a')?.baseURL).toBe('https://opencode.ai/new/anthropic/v1')
+    expect(readModelDirectory(modelsDocument({ a: entry }), 'https://custom.example/prefix/v1/').models.get('a')?.baseURL).toBe('https://custom.example/prefix/v1')
   })
   it('does not use listing credentials or headers for inference', () => {
     const result = model('future', modelEntry({ headers: { authorization: 'secret' }, api: protocolEntry('chat-completions', { headers: { 'x-key': 'secret' } }) }))
     expect(result).not.toHaveProperty('headers')
-    expect(result.baseUrl).toBe(url)
+    expect(result.baseURL).toBe(url)
   })
-  it('uses the canonical family and the endpoint override for a chat thinking budget', () => {
-    const result = model('future', modelEntry({
+  it('uses the endpoint reasoning declaration and temperature instead of family defaults', () => {
+    const result = model('alias', modelEntry({
       canonical_id: 'deepseek/future',
-      capabilities: { reasoning: { supported: true, budget: { min: 1024 } } },
-      compatibility: { thinking_budget_field: 'thinking_budget' },
-      api: protocolEntry('chat-completions', { compatibility: { thinking_budget_field: 'thinking_budget_tokens' } }),
+      capabilities: { reasoning: { supported: true, effort: ['low', 'high'] }, temperature: true },
+      api: protocolEntry('chat-completions', { compatibility: { reasoning_field: 'reasoning_content' },
+        capabilities: { reasoning: { effort: ['max'] }, temperature: false } }),
     }))
-    expect(result.compat).toEqual({ thinkingFormat: 'deepseek', thinkingTokenBudgetField: 'thinking_budget_tokens' })
-    expect(result.reasoningControl).toBe('budget')
+    expect(result).toMatchObject({ efforts: ['max'], temperature: false, reasoningField: 'reasoning_content' })
   })
   it.each(['chat-completions', 'responses', 'messages'])('ignores unrelated tool and system flags for %s', protocol => {
     const result = model('future', modelEntry({ capabilities: { tools: { strict: true }, system_updates: true },
@@ -157,23 +130,19 @@ describe('gateway directory parsing', () => {
   })
   it.each(['mimo-v2.6-flash', 'arbitrary-new-name'])('never invents reasoning levels for %s', id => {
     const result = model(id, modelEntry({ family: 'mimo', capabilities: { reasoning: { supported: true } } }))
-    expect(result.reasoning).toBe(true)
-    expect(getSupportedThinkingLevels(result)).toEqual([])
-    expect(result.thinkingLevelMap?.off).toBeNull()
+    expect(result.efforts).toEqual([])
   })
   it('honors a protocol capability override of reasoning support', () => {
     const result = model('future', modelEntry({ api: protocolEntry('chat-completions', { capabilities: { reasoning: { supported: false } } }) }))
-    expect(result.reasoning).toBe(false)
-    expect(getSupportedThinkingLevels(result)).toEqual([])
-    expect(reasoningChoices(result)).toEqual([])
+    expect(result.efforts).toEqual([])
   })
   it('marks absent or invalid prices unpriced in Go', () => {
     const body = modelsDocument({ absent: modelEntry({ cost: undefined }), invalid: modelEntry({ cost: { text: { input: { price: -1 }, output: { price: 0 } } } }), valid: modelEntry() })
     const go = readModelDirectory(body, url)
     expect([...go.models.keys()]).toEqual(['absent', 'invalid', 'valid'])
-    expect(go.details.get('absent')?.costKnown).toBe(false)
-    expect(go.details.get('invalid')?.costKnown).toBe(false)
-    expect(go.details.get('valid')?.costKnown).toBeUndefined()
+    expect(go.models.get('absent')).not.toHaveProperty('price')
+    expect(go.models.get('invalid')).not.toHaveProperty('price')
+    expect(go.models.get('valid')?.price).toEqual({ input: 0, output: 0, cacheRead: 0, cacheWrite: 0 })
   })
 })
 
@@ -532,10 +501,10 @@ describe('settings RPC and lifecycle', () => {
     expect(result.updatedAt).toEqual(expect.any(Number))
     expect(result.models[0]).not.toHaveProperty('source')
   })
-  it('validates catalog timestamps and modality/reasoning fields in the wire contract', () => {
-    const value = { models: [{ id: 'same', inputModalities: ['application/pdf', 'image/png', 'text'], reasoningBudget: { min: 1024, max: 8192 } }], stale: false,
+  it('validates catalog timestamps and modality fields in the wire contract', () => {
+    const value = { models: [{ id: 'same', inputModalities: ['application/pdf', 'image/png', 'text'] }], stale: false,
       updatedAt: Date.now(), warning: 'partial' }
-    expect(parseGoModelCatalog(value)).toMatchObject({ models: [{ inputModalities: ['text', 'image', 'pdf'], reasoningBudget: { min: 1024, max: 8192 } }], updatedAt: value.updatedAt, warning: value.warning })
+    expect(parseGoModelCatalog(value)).toMatchObject({ models: [{ inputModalities: ['text', 'image', 'pdf'] }], updatedAt: value.updatedAt, warning: value.warning })
     for (const updatedAt of [-1, NaN, Infinity, 1.5, '1', 8_640_000_000_000_001]) expect(() => parseGoModelCatalog({ ...value, updatedAt })).toThrow(/timestamp/)
     expect(() => parseGoModelCatalog({ ...value, error: 1 })).toThrow(/status/)
     expect(() => parseGoModelCatalog({ ...value, warning: 3 })).toThrow(/warning/)
@@ -549,14 +518,14 @@ describe('settings RPC and lifecycle', () => {
       expect(parseGoModelCatalog({ ...value, models: [{ id: 'same', price: { ...price, tiers } }] }).models[0]?.price)
         .toEqual({ input: 1, output: 4, cacheRead: 0.1, cacheWrite: 1.25, multipliers: true })
     }
-    const goMonthlyUsage = { go: 15, 'go-plus': 60, 'go-teams': 20 }
+    const goMonthlyUsage = 15
     const parsedQuota = parseGoModelCatalog({ ...value, models: [{
       id: 'same', goMonthlyUsage, pricingMultipliers: peakMultipliers,
     }] }).models[0]!
     expect(parsedQuota.goMonthlyUsage).toEqual(goMonthlyUsage)
     expect(parsedQuota.pricingMultipliers).toEqual(peakMultipliers)
     const brokenQuota = parseGoModelCatalog({ ...value, models: [{
-      id: 'same', goMonthlyUsage: { go: 0, 'go-plus': 60, 'go-teams': 20 }, pricingMultipliers: [{ factor: -1, when: {} }],
+      id: 'same', goMonthlyUsage: 0, pricingMultipliers: [{ factor: -1, when: {} }],
     }] }).models[0]!
     expect(brokenQuota.id).toBe('same')
     expect(brokenQuota.goMonthlyUsage).toBeUndefined()

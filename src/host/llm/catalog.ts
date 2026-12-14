@@ -1,8 +1,6 @@
 import { LlmError, attributionHeaders, type LlmDiscoveredModel } from '@deepseek-ai/dsh-llm'
-import type { Api, Model } from '../../shared/sdk-types.ts'
 import {
   type GoModel,
-  type GoModelPrice,
   DEFAULT_BASE_URL,
   type OpencodeGoConfig,
   sortModels,
@@ -11,28 +9,25 @@ import {
   type ConnectionProbeInput,
   type ProbeEndpointResult,
 } from '../../shared/contracts.ts'
-import { randomUUID } from 'node:crypto'
 import { createReadStream } from 'node:fs'
-import { mkdir, rename, rm, stat, writeFile } from 'node:fs/promises'
-import { homedir } from 'node:os'
-import { dirname, join, resolve } from 'node:path'
+import { stat } from 'node:fs/promises'
+import { cachePath, writeCacheFile } from '../cache-file.ts'
 import { diagnosticURL } from '../redaction.ts'
 import { fetchJsonResponse, transportFailure, waitWithSignal, type ProxyTransport } from '../transport.ts'
 import { assertBaseURL } from '../config.ts'
 import type { Context } from '@deepseek-ai/cordis'
 import { TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
-import { reasoningBudgetRange } from './reasoning.ts'
-import { readModelDirectory, type ModelDirectory, type ModelDetails } from './directory.ts'
+import { readModelDirectory, type DirectoryModel, type ModelDirectory } from './directory.ts'
 
 export const MODEL_LISTING_MAX_BYTES = 16 * 1024 * 1024
 const CACHE_MAX_BYTES = MODEL_LISTING_MAX_BYTES + 4096
 const FETCH_TIMEOUT_MS = 30_000
 const STALE_WHILE_REVALIDATE_MS = 5 * 60_000
 
-export interface CachedDirectory { readonly body: unknown; readonly etag?: string; readonly savedAtMs: number }
+interface CachedDirectory { readonly body: unknown; readonly etag?: string; readonly savedAtMs: number }
 
 export function catalogCachePath(): string {
-  return resolve(process.env.DSH_HOME?.trim() || join(homedir(), '.dsh'), 'cache', 'dsh-opencode-go', 'go.models.json')
+  return cachePath('go.models.json')
 }
 
 export function catalogETag(value: unknown): string | undefined {
@@ -58,23 +53,14 @@ export async function readCatalogCache(path: string, sourceURL: string): Promise
 }
 
 export async function writeCatalogCache(path: string, sourceURL: string, value: CachedDirectory): Promise<boolean> {
-  const temporary = `${path}.tmp-${process.pid}-${randomUUID()}`
-  try {
-    const content = JSON.stringify({ version: 1, sourceURL, ...value })
-    if (Buffer.byteLength(content) > CACHE_MAX_BYTES) return false
-    await mkdir(dirname(path), { recursive: true })
-    await writeFile(temporary, content, { flag: 'wx', mode: 0o600 })
-    await rename(temporary, path)
-    return true
-  } catch { return false }
-  finally { await rm(temporary, { force: true }).catch(() => {}) }
+  return writeCacheFile(path, { version: 1, sourceURL, ...value }, CACHE_MAX_BYTES)
 }
 
 export { PROVIDER_ID, DISPLAY_NAME, DEFAULT_BASE_URL } from '../../shared/contracts.ts'
 
 export interface CatalogSnapshot {
   readonly details: ModelDirectory['details']
-  readonly models: ReadonlyMap<string, Model<Api>>
+  readonly models: ReadonlyMap<string, DirectoryModel>
   readonly unavailable: ReadonlyMap<string, string>
   readonly live: boolean
   readonly failure?: unknown
@@ -205,30 +191,18 @@ function listingError(snapshot: CatalogSnapshot): LlmError {
   return new LlmError(`llm-opencode-go: ${snapshot.failure instanceof Error ? snapshot.failure.message : 'the live model listing is unreachable'}; refresh the model list to retry`, 'DISCOVERY_FAILED', { cause: snapshot.failure })
 }
 
-export function catalogGoModel(snapshot: CatalogSnapshot, model: Model<Api>): GoModel {
-  const price = publishedPrice(model, snapshot.details.get(model.id))
-  return { id: model.id, name: model.name, ...price === undefined ? {} : { price },
-    ...snapshot.details.get(model.id) }
+export function catalogGoModel(snapshot: CatalogSnapshot, model: DirectoryModel): GoModel {
+  const { id, name, price } = model
+  return { id, name, ...(price && { price }), ...snapshot.details.get(id) }
 }
 
 function describeCatalog(snapshot: CatalogSnapshot): GoModel[] {
   return sortModels([
-    ...[...snapshot.models.values()].map(model => {
-      const budget = reasoningBudgetRange(model)
-      return { ...catalogGoModel(snapshot, model), contextWindow: model.contextWindow, maxTokens: model.maxTokens,
-        ...budget === undefined ? {} : { reasoningBudget: budget } }
-    }),
-    ...[...snapshot.unavailable.keys()].map(id => ({ id, name: id, configurationMissing: true })),
-  ].map(model => ({ ...model, ...snapshot.details.get(model.id) })))
-}
-
-function publishedPrice(model: Model<Api>, details: ModelDetails | undefined): GoModelPrice | undefined {
-  if (details?.costKnown === false) return undefined
-  const { input, output, cacheRead, cacheWrite, tiers } = model.cost
-  return { input, output, cacheRead, cacheWrite,
-    ...tiers === undefined || tiers.length === 0 ? {} : { tiers: tiers.map(tier => ({ inputTokensAbove: tier.inputTokensAbove,
-      input: tier.input, output: tier.output, cacheRead: tier.cacheRead, cacheWrite: tier.cacheWrite })) },
-    ...model.multipliers === undefined ? {} : { multipliers: true } }
+    ...[...snapshot.models.values()].map(model => ({
+      ...catalogGoModel(snapshot, model), contextWindow: model.contextWindow, maxTokens: model.maxTokens,
+    })),
+    ...[...snapshot.unavailable.keys()].map(id => ({ id, name: id, configurationMissing: true, ...snapshot.details.get(id) })),
+  ])
 }
 
 export async function discoverCatalogModels(catalog: OpencodeGoCatalog, signal?: AbortSignal): Promise<readonly LlmDiscoveredModel[]> {

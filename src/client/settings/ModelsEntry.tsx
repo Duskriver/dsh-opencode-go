@@ -22,7 +22,7 @@ export function installSettingsModelsEntry(
   }, () => <SettingsModelsEntry resolveCopy={resolveCopy} resolveSectionLabel={resolveSectionLabel} />))
 }
 
-export function SettingsModelsEntry(props: {
+function SettingsModelsEntry(props: {
   readonly resolveCopy: () => SettingsModelsEntryCopy
   readonly resolveSectionLabel: () => string
 }): ReactNode {

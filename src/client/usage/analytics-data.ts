@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import type { SnapshotStore } from '@deepseek-ai/dsh-client-store'
 import type {
-  AnalyticsExport,
   AnalyticsQuery,
   AnalyticsRange,
   AnalyticsReport,
@@ -11,8 +10,6 @@ import type {
 import type { SharedUsageStore } from './usage-store.ts'
 import { useUsageRevision, useUsageSnapshot } from './usage-shared.tsx'
 import type { Translate } from '../i18n/index.ts'
-
-export type AnalyticsMetric = 'tokens' | 'requests' | 'costMicroCents'
 
 function errorDetails(error: unknown): Record<string, unknown> {
   return error &&
@@ -39,7 +36,6 @@ export function errorText(error: unknown, t: Translate): string {
 export interface AnalyticsDashboardDataProps {
   readAnalytics: (query: AnalyticsQuery, signal?: AbortSignal) => Promise<AnalyticsReport>
   analyticsReady?: SnapshotStore<boolean>
-  exportAnalytics?: (query: AnalyticsQuery, signal?: AbortSignal) => Promise<AnalyticsExport>
   usageStore?: SharedUsageStore
   accounts: readonly GoAccount[]
   activeRef: string
@@ -57,7 +53,7 @@ export function useAnalyticsReady(store?: SnapshotStore<boolean>): boolean {
 }
 
 export function useAnalyticsData(props: AnalyticsDashboardDataProps) {
-  const { activeRef, accounts, readAnalytics, exportAnalytics, usageStore } = props
+  const { activeRef, accounts, readAnalytics, usageStore } = props
   const ready = useAnalyticsReady(props.analyticsReady)
   const [selected, setSelected] = useState(activeRef)
   const accountRef = accounts.some(a => a.apiKeyEnv === selected)
@@ -70,12 +66,9 @@ export function useAnalyticsData(props: AnalyticsDashboardDataProps) {
   const [loading, setLoading] = useState(false)
   const quota = useUsageSnapshot(usageStore, accountRef)
   const identity = useUsageRevision(usageStore)
-  const [exportState, setExportState] = useState<'idle' | 'busy' | 'done' | 'failed'>('idle')
   const force = useRef(false)
-  const exporter = useRef<AbortController | null>(null)
-  const exportTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
-  const readers = useRef({ readAnalytics, exportAnalytics })
-  readers.current = { readAnalytics, exportAnalytics }
+  const reader = useRef(readAnalytics)
+  reader.current = readAnalytics
   const key = JSON.stringify([identity, accountRef, range])
   const report = snapshot?.key === key ? snapshot.value : null
   const error = failure?.key === key ? failure.error : null
@@ -92,8 +85,7 @@ export function useAnalyticsData(props: AnalyticsDashboardDataProps) {
     force.current = false
     setLoading(true)
     setFailure(null)
-    void readers.current
-      .readAnalytics(query, controller.signal)
+    void reader.current(query, controller.signal)
       .then(next => {
         if (controller.signal.aborted) return
         if (next.accountRef !== accountRef || next.period !== range) throw new Error('History identity mismatch')
@@ -120,49 +112,10 @@ export function useAnalyticsData(props: AnalyticsDashboardDataProps) {
   useEffect(() => {
     if (accountRef && ready) void usageStore?.readAccount(accountRef).catch(() => {})
   }, [accountRef, identity, usageStore, ready])
-  useEffect(() => {
-    setExportState('idle')
-    if (exportTimer.current !== undefined) clearTimeout(exportTimer.current)
-    return () => {
-      exporter.current?.abort()
-      if (exportTimer.current !== undefined) clearTimeout(exportTimer.current)
-    }
-  }, [identity, accountRef, range, ready])
   const refresh = (): void => {
     force.current = true
     setRevision(value => value + 1)
     if (accountRef) void usageStore?.readAccount(accountRef, true).catch(() => {})
-  }
-  const download = async (): Promise<void> => {
-    if (!readers.current.exportAnalytics || exportState === 'busy' || !accountRef || !ready || !report) return
-    const controller = new AbortController()
-    exporter.current = controller
-    setExportState('busy')
-    if (exportTimer.current !== undefined) clearTimeout(exportTimer.current)
-    try {
-      const result = await readers.current.exportAnalytics({ accountRef, range }, controller.signal)
-      if (controller.signal.aborted) return
-      const url = URL.createObjectURL(new Blob([result.csv], { type: 'text/csv;charset=utf-8' }))
-      const anchor = document.createElement('a')
-      try {
-        anchor.href = url
-        anchor.download = result.filename
-        document.body.append(anchor)
-        anchor.click()
-      } finally {
-        anchor.remove()
-        setTimeout(() => {
-          URL.revokeObjectURL(url)
-        }, 1000)
-      }
-      setExportState('done')
-      if (exportTimer.current !== undefined) clearTimeout(exportTimer.current)
-      exportTimer.current = setTimeout(() => {
-        setExportState('idle')
-      }, 2500)
-    } catch {
-      if (!controller.signal.aborted) setExportState('failed')
-    }
   }
   return {
     accountRef,
@@ -176,7 +129,5 @@ export function useAnalyticsData(props: AnalyticsDashboardDataProps) {
     quota,
     loading,
     refresh,
-    exportState,
-    download,
   }
 }

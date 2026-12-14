@@ -4,10 +4,10 @@ import { GoAccountManager, GoAccountsService } from '../../src/host/accounts/ind
 import { parseSessionAccount, type GoAccountSwitch } from '../../src/shared/contracts.ts'
 import { accountHarness, context, invokeRemote, mountRemotes } from '../support/host.ts'
 
-const accounts = ['A', 'B', 'C'].map(ref => ({ id: ref, name: ref, apiKeyEnv: ref, participateInSubagentPool: true }))
+const accounts = ['A', 'B', 'C'].map(ref => ({ id: ref, name: ref, apiKeyEnv: ref }))
 const sessionId = 'watch'
 const request = { namespace: 'opencodeGoAccounts', method: 'followSession', args: { sessionId } }
-const initial = { accounts, autoSwitch: true, apiKeyEnv: 'A' }
+const initial = { accounts, apiKeyEnv: 'A' }
 
 async function fixture() {
   const ctx = context()
@@ -56,7 +56,7 @@ describe('post-commit session snapshots', () => {
     await invokeRemote(ctx, { ...request, method: 'selectSession', args: { sessionId, ref: 'B' } })
     await expectFrame({ ref: 'B' })
     const settle = (seq: number, notice?: GoAccountSwitch) => {
-      const { revision } = host.manager.captureSession(sessionId)
+      const { revision } = host.manager.bindPoolSession(sessionId)
       host.manager.settle({ sessionId, sessionRevision: revision, generation: host.manager.capture(), seq, config: host.value(),
         ref: notice?.toRef ?? 'B', notice })
     }
@@ -118,7 +118,7 @@ describe('post-commit session snapshots', () => {
     const execute = vi.spyOn(host.manager, 'execute')
     vi.spyOn(ctx.remoteAccess, 'decide').mockReturnValue({ kind: 'allow' })
     await expect(ctx.typertGateway.invoke({
-      namespace: 'opencodeGoAccounts', method: 'execute', args: { command: { kind: 'auto-switch', value: false } },
+      namespace: 'opencodeGoAccounts', method: 'execute', args: { command: { kind: 'set-account-enabled', ref: 'A', value: false } },
       peer: { ...peer, principal: { kind: 'guest' } as never },
     })).rejects.toThrow(/owner/)
     expect(execute).not.toHaveBeenCalled()

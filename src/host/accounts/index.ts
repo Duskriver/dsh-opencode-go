@@ -1,9 +1,8 @@
 import type { Context } from '@deepseek-ai/cordis'
 import { TypertRemoteService, RemoteError } from '@deepseek-ai/dsh-typert-protocol'
 import type { GenerateOptions } from '@deepseek-ai/dsh-llm'
-import { usesAccountPool, type AccountCommand, type GoSessionAccount, type OpencodeGoConfig } from '../../shared/contracts.ts'
+import type { AccountCommand, GoSessionAccount, OpencodeGoConfig } from '../../shared/contracts.ts'
 import type { GoAccountHealth } from './health.ts'
-import type { routeSubagentSteps } from './subagent-routing.ts'
 import { GoAccountManager, sessionStream, type GoAccountSettlement, type GoSessionRoute } from './sessions.ts'
 
 export { GoAccountManager, type GoAccountSettlement, type GoSessionRoute } from './sessions.ts'
@@ -14,27 +13,19 @@ export interface GoAccountRouter {
   capture(): number
   session(sessionId: string, config: OpencodeGoConfig, options: GenerateOptions): GoSessionRoute
   isSessionCurrent(sessionId: string, revision: number): boolean
-  canSettleSession(sessionId: string, options: GenerateOptions): boolean
   settle(event: GoAccountSettlement): void
 }
 
-export function createGoAccountRouter(
-  manager: GoAccountManager, steps?: ReturnType<typeof routeSubagentSteps>,
-): GoAccountRouter {
+export function createGoAccountRouter(manager: GoAccountManager): GoAccountRouter {
   return {
     health: manager.health,
     capture: () => manager.capture(),
     session: (id, config, options) => {
-      if (usesAccountPool(config)) {
-        if (!options.purpose) return manager.bindPoolSession(id, config)
-        // Auxiliary requests may reuse an existing binding, but never create one.
-        return manager.isSessionBound(id) ? manager.sessionAccount(id, config) : { revision: 0 }
-      }
-      return steps?.isSubagentModelStep(options) ? manager.bindSubagentSession(id, config) : manager.captureSession(id, config)
+      if (!options.purpose) return manager.bindPoolSession(id, config)
+      // Auxiliary requests may reuse an existing binding, but never create one.
+      return manager.isSessionBound(id) ? manager.sessionAccount(id, config) : { revision: 0 }
     },
     isSessionCurrent: (id, revision) => manager.isSessionCurrent(id, revision),
-    canSettleSession: (id, options) => !steps?.isFresh(id) || steps.isSubagentModelStep(options)
-      || steps.isModelStep(options) && manager.isSessionBound(id),
     settle: event => manager.settle(event),
   }
 }
@@ -51,9 +42,9 @@ export class GoAccountsService extends TypertRemoteService {
     return this.options.manager.execute(command)
   }
 
-  readSubagentPool() {
+  readPool() {
     this.requireOwner()
-    return this.options.manager.subagentPool()
+    return this.options.manager.readPool()
   }
 
   readSession(sessionId: string): GoSessionAccount {

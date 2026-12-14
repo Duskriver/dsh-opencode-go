@@ -13,8 +13,8 @@ const ID_B = 'b'.repeat(32)
 const config = (): OpencodeGoConfig => ({
   ...DEFAULT_CONFIG,
   accounts: [
-    { id: ID_A, name: 'work', apiKeyEnv: REF_A, plan: 'go-plus' },
-    { id: ID_B, name: 'home', apiKeyEnv: REF_B, plan: 'go' },
+    { id: ID_A, name: 'work', apiKeyEnv: REF_A },
+    { id: ID_B, name: 'home', apiKeyEnv: REF_B },
   ],
   apiKeyEnv: REF_A,
 })
@@ -37,10 +37,6 @@ function report(overrides: Partial<AnalyticsReport> = {}): AnalyticsReport {
       { provider: 'opencode', model: 'claude-sonnet-4-5', ...totals },
       { provider: 'opencode', model: 'gpt-5-codex', ...totals, costMicroCents: '1000000' },
     ],
-    byDay: [
-      { day: '2026-11-30', ...totals },
-      { day: '2026-12-01', ...totals },
-    ],
     ...overrides,
   }
 }
@@ -59,20 +55,19 @@ async function fixture(options: {
   const panels = new Map<string, any>()
   const panel = vi.fn((id: string, definition: any) => { panels.set(id, definition) })
   const read = vi.fn(options.read ?? (async () => report()))
-  const exportCsv = vi.fn(async (_query: unknown, _signal: AbortSignal) => ({ filename: 'usage.csv', csv: 'day,requests\r\n2026-12-01,1\r\n' }))
   const releaseSession = vi.fn()
   const watchSession = vi.fn((_id: string, _listener: () => void) => releaseSession)
   const sessionAccount = vi.fn(() => ({ ref: REF_B }))
   const current = options.accounts === undefined ? config() : { ...config(), accounts: options.accounts }
   context.provide('dshGo', { panel })
-  context.provide('opencodeGoAnalytics', { read, exportCsv })
+  context.provide('opencodeGoAnalytics', { read })
   installDshGoUsage(context, {
     current: () => current,
     accountManager: { sessionAccount, watchSession } as never,
     now: () => Date.parse('2026-12-02T00:00:00Z'),
   })
   await vi.waitFor(() => expect(panels.has('go-usage')).toBe(true))
-  return { context, current, panel: panels.get('go-usage'), read, exportCsv, sessionAccount, watchSession, releaseSession }
+  return { context, current, panel: panels.get('go-usage'), read, sessionAccount, watchSession, releaseSession }
 }
 
 async function dataOf(panel: any, scope: Record<string, unknown> = {}) {
@@ -133,7 +128,6 @@ describe('DSH Go usage history panel', () => {
     const view = panel.view({}, { locale: 'zh-CN', components: ['select', 'chips'] })
     expect(view.v).toBe(2)
     expect(JSON.stringify(view)).toContain('usage-range')
-    expect(JSON.stringify(view)).toContain('usage-metric')
     expect(JSON.stringify(view)).toContain('"segmented"')
     expect(JSON.stringify(view)).toContain('"table"')
     const serialized = JSON.stringify(view)
@@ -149,34 +143,24 @@ describe('DSH Go usage history panel', () => {
     expect(data.rows).toHaveLength(2)
     expect(data.rows[0][0]).toBe('claude-sonnet-4-5')
     expect(data.rows[0][3]).toContain('$1.23')
-    expect(data.chart.categories).toEqual(['11-30', '12-01'])
     expect(JSON.stringify(data)).not.toMatch(/DSH_OPENCODE_GO_ACCOUNT|source-1/)
     close()
   })
 
-  it('switches range, account and metric without toasts', async () => {
+  it('switches range and account and refreshes the current selection', async () => {
     const { panel, read } = await fixture()
     const { emit, close } = await dataOf(panel)
-    await panel.actions['usage-range']({}, { value: { value: '30d' }, locale: 'zh-CN' })
-    await vi.waitFor(() => expect(read).toHaveBeenCalledWith({ accountRef: REF_A, range: '30d' }, expect.any(AbortSignal)))
+    expect(emit.mock.lastCall?.[0].rangeOptions.map((option: { value: string }) => option.value))
+      .toEqual(['today', '7d', '30d', '90d'])
+    for (const range of ['today', '90d', '30d']) {
+      await panel.actions['usage-range']({}, { value: { value: range }, locale: 'zh-CN' })
+      expect(read).toHaveBeenLastCalledWith({ accountRef: REF_A, range }, expect.any(AbortSignal))
+    }
     await panel.actions['usage-account']({}, { value: { value: ID_B }, locale: 'zh-CN' })
-    await vi.waitFor(() => expect(read).toHaveBeenCalledWith({ accountRef: REF_B, range: '30d' }, expect.any(AbortSignal)))
-    await panel.actions['usage-metric']({}, { value: { value: 'cost' }, locale: 'zh-CN' })
-    await vi.waitFor(() => expect(emit.mock.lastCall?.[0].metric).toBe('cost'))
-    expect(emit.mock.lastCall?.[0].chart.unit).toBe('USD')
-    close()
-  })
-
-  it('caps the chart at 30 buckets for a 90-day range', async () => {
-    const days = Array.from({ length: 90 }, (_, index) => ({
-      day: new Date(Date.parse('2026-09-01T00:00:00Z') + index * 86_400_000).toISOString().slice(0, 10),
-      ...totals,
-    }))
-    const { panel } = await fixture({ read: async () => report({ period: '90d', byDay: days }) })
-    const { emit, close } = await dataOf(panel)
-    const data = emit.mock.lastCall?.[0]
-    expect(data.chart.categories.length).toBeLessThanOrEqual(30)
-    expect(data.chart.series[0].values).toHaveLength(data.chart.categories.length)
+    await vi.waitFor(() => expect(emit.mock.lastCall?.[0]).toMatchObject({ accountId: ID_B, range: '30d', loading: false }))
+    expect(read).toHaveBeenCalledWith({ accountRef: REF_B, range: '30d' }, expect.any(AbortSignal))
+    panel.actions['usage-refresh']({}, { locale: 'en' })
+    expect(read).toHaveBeenLastCalledWith({ accountRef: REF_B, range: '30d', refresh: true }, expect.any(AbortSignal))
     close()
   })
 
@@ -187,6 +171,29 @@ describe('DSH Go usage history panel', () => {
     const { emit, close } = await dataOf(panel)
     expect(emit.mock.lastCall?.[0].notice).toBe('当前账号没有可用的 API Key')
     expect(JSON.stringify(emit.mock.lastCall?.[0])).not.toContain('private detail')
+    close()
+  })
+
+  it('shares a forced history refresh and retains totals and rows only for the same source', async () => {
+    const { panel, read } = await fixture()
+    const { emit, close } = await dataOf(panel)
+    const latest = () => emit.mock.lastCall?.[0]
+    const original = latest()
+    for (const source of ['source-1', 'source-2']) {
+      const next = Promise.withResolvers<AnalyticsReport>()
+      read.mockReturnValueOnce(next.promise)
+      const before = read.mock.calls.length
+      panel.actions['usage-refresh']({}, {})
+      panel.actions['usage-refresh']({}, {})
+      expect(read).toHaveBeenCalledTimes(before + 1)
+      expect(latest()).toMatchObject({ loading: true, error: '', totals: original.totals })
+      next.reject(new RemoteError('opencode-go/analytics-unavailable', 'private', {
+        reason: 'network', retryable: true, retainPrevious: true, source,
+      }))
+      await vi.waitFor(() => expect(latest().error).toBe('网络不可用，请检查连接后重试'))
+      expect(latest().totals.requests).toBe(source === 'source-1' ? '120' : '—')
+      expect(latest().rows).toEqual(source === 'source-1' ? original.rows : [])
+    }
     close()
   })
 
@@ -238,59 +245,6 @@ describe('DSH Go usage history panel', () => {
     close()
   })
 
-  it.each(['key', 'provider', 'gateway', 'account', 'range', 'session', 'closed', 'disposed'])(
-    'does not copy a late CSV after a change to %s', async change => {
-      const { panel, context, current, exportCsv, watchSession, sessionAccount } = await fixture()
-      const scope = { sessionId: 'exporting' }
-      const { close } = await dataOf(panel, scope)
-      const csv = Promise.withResolvers<{ filename: string; csv: string }>()
-      exportCsv.mockReturnValueOnce(csv.promise)
-      const pending = panel.actions['usage-export'](scope, { locale: 'en' }).result()
-      if (change === 'key') context.emit('credentials/reference-updated', REF_B)
-      if (change === 'provider') context.provide('credentials', {} as never)
-      if (change === 'gateway') {
-        current.proxyURL = 'https://example.invalid'
-        context.emit('settings/document-updated', 'opencode-go')
-      }
-      if (change === 'account') panel.actions['usage-account'](scope, { value: { value: ID_A } })
-      if (change === 'range') panel.actions['usage-range'](scope, { value: { value: 'today' } })
-      if (change === 'session') {
-        sessionAccount.mockReturnValue({ ref: REF_A })
-        watchSession.mock.calls[0][1]()
-      }
-      if (change === 'closed') close()
-      if (change === 'disposed') await context.fiber.dispose()
-      csv.resolve({ filename: 'old.csv', csv: 'stale data' })
-      await expect(pending).resolves.toEqual({ toast: 'CSV export cancelled' })
-      expect(exportCsv.mock.calls[0][1].aborted).toBe(true)
-      if (change !== 'closed' && change !== 'disposed') close()
-    },
-  )
-
-  it('keeps an export for its remaining viewer when another credential changes', async () => {
-    const { panel, context, exportCsv } = await fixture()
-    const first = await dataOf(panel)
-    const second = await dataOf(panel)
-    const csv = Promise.withResolvers<{ filename: string; csv: string }>()
-    exportCsv.mockReturnValueOnce(csv.promise)
-    const pending = panel.actions['usage-export']({}, { locale: 'en' }).result()
-    context.emit('credentials/reference-updated', REF_B)
-    first.close()
-    csv.resolve({ filename: 'current.csv', csv: 'current data' })
-    await expect(pending).resolves.toMatchObject({ copy: 'current data' })
-    second.close()
-  })
-
-  it('copies a small CSV and refuses a large one', async () => {
-    const { panel, exportCsv } = await fixture()
-    const pending = panel.actions['usage-export']({}, { locale: 'zh-CN' }) as { result: () => Promise<unknown> }
-    await expect(pending.result()).resolves.toMatchObject({ copy: expect.stringContaining('day,requests'), toast: 'CSV 已复制' })
-
-    exportCsv.mockResolvedValue({ filename: 'usage.csv', csv: 'x'.repeat(9_000) })
-    const large = panel.actions['usage-export']({}, { locale: 'zh-CN' }) as { result: () => Promise<unknown> }
-    await expect(large.result()).resolves.toMatchObject({ toast: '数据过大，请在网页版导出' })
-  })
-
   it('always renders the interactive v2 history panel', async () => {
     const { panel } = await fixture()
     const view = panel.view({}, { locale: 'en-US', components: [] })
@@ -299,14 +253,15 @@ describe('DSH Go usage history panel', () => {
     expect(JSON.stringify(view)).toContain('data.totals.requests')
   })
 
-  it('uses segmented controls, a 2x2 grid and metric trends', async () => {
+  it('uses a segmented date range and a 2x2 KPI grid', async () => {
     const { panel } = await fixture()
     const view = panel.view({}, capsFull)
     const serialized = JSON.stringify(view)
     expect(serialized).toContain('"type":"segmented"')
     expect(serialized).toContain('"type":"grid"')
     expect(serialized).toContain('"columns":2')
-    expect(serialized).toContain('"trend"')
+    expect(serialized.match(/"type":"metric"/g)).toHaveLength(4)
+    expect(serialized).not.toMatch(/"trend"|"chart"|usage-export|usage-metric/)
     expect(serialized).toContain('"text":{"$":"data.notice"},"tone":"muted"')
     expect(serialized).not.toContain('"color":"gray"')
     const measured = measureView(view)
@@ -319,9 +274,6 @@ describe('DSH Go usage history panel', () => {
     expect(data.notice).toContain('更新于')
     expect(data.noticeStyle).not.toHaveProperty('color')
     expect(data.generated).toContain('更新于')
-    expect(data.trends.tokens).toEqual([6000, 6000])
-    expect(data.trends.requests).toEqual([120, 120])
-    expect(data.trends.cost).toEqual([1.23, 1.23])
     close()
   })
 
@@ -355,29 +307,18 @@ describe('DSH Go usage history panel', () => {
     close()
   })
 
-  it('keeps range, metric and account selection inside each session scope', async () => {
+  it('keeps range and account selection inside each session scope', async () => {
     const { panel } = await fixture()
     const s1 = await dataOf(panel, { sessionId: 's1' })
     const s2 = await dataOf(panel, { sessionId: 's2' })
     await panel.actions['usage-range']({ sessionId: 's1' }, { value: { value: '30d' }, locale: 'zh-CN' })
     await vi.waitFor(() => expect(s1.emit.mock.lastCall?.[0].range).toBe('30d'))
     expect(s2.emit.mock.lastCall?.[0].range).toBe('7d')
-    await panel.actions['usage-metric']({ sessionId: 's1' }, { value: { value: 'cost' }, locale: 'zh-CN' })
-    await vi.waitFor(() => expect(s1.emit.mock.lastCall?.[0].metric).toBe('cost'))
-    expect(s2.emit.mock.lastCall?.[0].metric).toBe('tokens')
     await panel.actions['usage-account']({ sessionId: 's1' }, { value: { value: ID_A }, locale: 'zh-CN' })
     await vi.waitFor(() => expect(s1.emit.mock.lastCall?.[0].accountId).toBe(ID_A))
     expect(s2.emit.mock.lastCall?.[0].accountId).toBe(ID_B)
     s1.close()
     s2.close()
-  })
-
-  it('omits the trend line when a report has fewer than two points', async () => {
-    const { panel } = await fixture({ read: async () => report({ byDay: [{ day: '2026-12-01', ...totals }] }) })
-    const { emit, close } = await dataOf(panel)
-    const data = emit.mock.lastCall?.[0]
-    expect(data.trends).toEqual({ tokens: undefined, requests: undefined, cost: undefined })
-    close()
   })
 
   it('uses the session account when switching range before explicit account selection', async () => {

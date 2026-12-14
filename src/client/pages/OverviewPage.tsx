@@ -4,10 +4,9 @@ import { Button, Switch } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import { isModelEnabled, USAGE_WINDOWS, type AnalyticsReport } from '../../shared/contracts.ts'
 import { quotaLevel, resetCountdown, useUsageRevision, useUsageSnapshot } from '../usage/usage-shared.tsx'
 import { useAnalyticsReady } from '../usage/analytics-data.ts'
-import { cacheHitRateOf, historyMoney, historyNumber, percentOf } from '../../shared/formatters.ts'
+import { cacheHitRateOf, historyMoney, historyNumber } from '../../shared/formatters.ts'
 import { dayText, formatDateTime } from '../format.ts'
 import { poolSummary } from '../settings/pool-summary.ts'
-import { subagentPoolBlocker, subagentPoolCooling, subagentPoolProblem } from '../settings/account-status.ts'
 import type { PageViewProps } from './types.ts'
 
 function Kpi({ label, value, foot, title }: {
@@ -27,10 +26,10 @@ export function OverviewPage({ state, actions, locale, go }: PageViewProps): Rea
   const t = actions.t
   const readAnalytics = actions.readers?.readAnalytics
   const usageStore = actions.readers?.usageStore
-  const { unified, entries: accounts } = state.accounts
+  const { entries: accounts } = state.accounts
   const [preview, setPreview] = useState<string>()
-  const accountRef = unified && preview && accounts.some(row => row.apiKeyEnv === preview) ? preview : state.accounts.activeRef
-  const canRead = !unified || accounts.some(entry => entry.apiKeyEnv === accountRef && entry.enabled !== false)
+  const accountRef = preview && accounts.some(row => row.apiKeyEnv === preview) ? preview : state.accounts.activeRef
+  const canRead = accounts.some(entry => entry.apiKeyEnv === accountRef && entry.enabled !== false)
   const pool = poolSummary(state.accounts, t)
   const analyticsReady = useAnalyticsReady(actions.readers?.analyticsReady) && readAnalytics !== undefined
   const revision = useUsageRevision(usageStore)
@@ -40,8 +39,6 @@ export function OverviewPage({ state, actions, locale, go }: PageViewProps): Rea
   const report = analyticsReady && history?.key === reportKey ? history.report : null
   const [reportFailed, setReportFailed] = useState(false)
   const [reportLoading, setReportLoading] = useState(false)
-  const [hoveredDay, setHoveredDay] = useState<string | null>(null)
-  const [pinnedDay, setPinnedDay] = useState<string | null>(null)
   const readers = useRef(readAnalytics)
   readers.current = readAnalytics
   useEffect(() => {
@@ -50,8 +47,6 @@ export function OverviewPage({ state, actions, locale, go }: PageViewProps): Rea
       setHistory(null)
       setReportFailed(false)
       setReportLoading(false)
-      setHoveredDay(null)
-      setPinnedDay(null)
       return
     }
     const controller = new AbortController()
@@ -59,11 +54,9 @@ export function OverviewPage({ state, actions, locale, go }: PageViewProps): Rea
     setHistory(null)
     setReportFailed(false)
     setReportLoading(true)
-    setHoveredDay(null)
-    setPinnedDay(null)
-    void read({ accountRef, range: '7d' }, controller.signal).then(next => {
+    void read({ accountRef, range: 'today' }, controller.signal).then(next => {
       if (stopped) return
-      if (next.accountRef !== accountRef || next.period !== '7d') throw new Error('History identity mismatch')
+      if (next.accountRef !== accountRef || next.period !== 'today') throw new Error('History identity mismatch')
       setHistory({ key: reportKey, report: next })
     }).catch(() => {
       if (!stopped && !controller.signal.aborted) {
@@ -77,45 +70,19 @@ export function OverviewPage({ state, actions, locale, go }: PageViewProps): Rea
   loadAccounts.current = actions.loadAccounts
   useEffect(() => { loadAccounts.current() }, [])
   useEffect(() => {
-    if (!unified || accounts.length < 2) return
+    if (accounts.length < 2) return
     const timer = setInterval(() => { if (document.visibilityState !== 'hidden') actions.refreshPool() }, 3000)
     return () => clearInterval(timer)
-  }, [unified, accounts.length, actions.refreshPool])
+  }, [accounts.length, actions.refreshPool])
   const active = accounts.find(entry => entry.apiKeyEnv === accountRef)
   const currentName = active === undefined ? '' : (active.name || t('accountDefault'))
-  const readyCount = accounts.filter(entry => entry.configured === true).length
-  const unreadable = accounts.filter(entry => entry.failed === true).length
-  const availability = unreadable > 0
-    ? t('accountsAvailabilityFailed', { ready: readyCount, total: accounts.length, failed: unreadable })
-    : t('accountsAvailability', { ready: readyCount, total: accounts.length })
-  const fallbackOrder = accounts.length === 0
-    ? t('accountsSummaryEmpty')
-    : accounts.map(entry => entry.name || t('accountDefault')).join(' → ')
-  const switchDisabled = state.accounts.busy || state.accounts.blocked || !state.writable
-  const poolBlocker = subagentPoolBlocker(state.accounts, state.writable)
-  const poolProblem = subagentPoolProblem(state.accounts, state.writable)
-  const poolPaused = state.accounts.autoAssignSubagents && state.accounts.subagentPool?.ready === false
-  const poolCooling = subagentPoolCooling(state.accounts)
   const reading = usageStore ? quota?.reading : active
   const usage = active?.enabled === false ? undefined : reading?.usage
   const usageUpdatedAt = reading?.updatedAt ?? 0
   const refreshQuota = () => actions.loadAccounts()
   const usageNote = active?.enabled === false ? t('poolOff') : !usageStore || quota?.failure || active?.failed ? t('usageUnavailable') : t('usageLoading')
-  const totals = report?.totals
-  const utcToday = report !== null && Number.isFinite(report.generatedAt)
-    ? new Date(report.generatedAt).toISOString().slice(0, 10)
-    : undefined
-  const today = report === null ? undefined
-    : (utcToday === undefined ? undefined : report.byDay.find(row => row.day === utcToday)) ?? report.byDay.at(-1)
-  const dayCount = report === null ? 1 : Math.max(1, report.byDay.length)
+  const today = report?.totals
   const cacheRate = today === undefined ? 0 : cacheHitRateOf(today)
-  const recent = report === null ? [] : report.byDay.slice(-7)
-  const maximum = recent.reduce((max, day) => { const tokens = BigInt(day.tokens); return tokens > max ? tokens : max }, 0n)
-  const activeDayKey = hoveredDay ?? pinnedDay
-  const inspectedDay = activeDayKey === null ? undefined : recent.find(row => row.day === activeDayKey)
-  const axis = recent.length === 0 ? [] : [...new Set([
-    recent[0].day, recent[Math.floor((recent.length - 1) / 2)].day, recent[recent.length - 1].day,
-  ])]
   const reportNote = reportLoading ? t('overviewLoading') : reportFailed ? t('analyticsFailed') : t('overviewNoReport')
   const modelEntries = state.models.status === 'ready' ? state.models.entries : undefined
   const enabledModels = modelEntries ? modelEntries.filter(model => isModelEnabled(model, state.modelVisibility)).length : 0
@@ -124,11 +91,7 @@ export function OverviewPage({ state, actions, locale, go }: PageViewProps): Rea
       <Kpi label={t('overviewTodayRequests')}
         value={today === undefined ? '—' : historyNumber(today.requests, locale)}
         title={today === undefined ? undefined : historyNumber(today.requests, locale)}
-        foot={today === undefined || totals === undefined ? undefined
-          : t('overviewRequestsFoot', {
-            day: dayText(today.day, locale),
-            count: historyNumber(String(BigInt(totals.requests) / BigInt(dayCount)), locale),
-          })} />
+        foot={report ? dayText(new Date(report.generatedAt).toISOString().slice(0, 10), locale) + ' UTC' : undefined} />
       <Kpi label={t('overviewTodayTokens')}
         value={today === undefined ? '—' : historyNumber(today.tokens, locale, true)}
         title={today === undefined ? undefined : historyNumber(today.tokens, locale)}
@@ -145,16 +108,12 @@ export function OverviewPage({ state, actions, locale, go }: PageViewProps): Rea
     <div className={css.mainGrid}>
       <section className={css.card}>
         <div className={css.cardHead}>
-          <h2 className={css.cardTitle}>{t(unified ? 'poolPreview' : 'overviewCurrentAccount')}</h2>
+          <h2 className={css.cardTitle}>{t('poolPreview')}</h2>
           <div className={css.cardHeadActions}>
             {accounts.length > 1 ? <select className={css.accountSelect}
-              aria-label={t(unified ? 'poolPreview' : 'overviewSwitchAccount')}
+              aria-label={t('poolPreview')}
               value={accountRef}
-              disabled={!unified && switchDisabled}
-              onChange={event => {
-                if (unified) setPreview(event.target.value)
-                else void actions.selectAccount(event.target.value)
-              }}>
+              onChange={event => setPreview(event.target.value)}>
               {accounts.map(entry => <option key={entry.id} value={entry.apiKeyEnv}>
                 {entry.name || t('accountDefault')}
               </option>)}
@@ -183,7 +142,7 @@ export function OverviewPage({ state, actions, locale, go }: PageViewProps): Rea
                 <span className={css.accountName} title={currentName}>{currentName}</span>
               </div>
               <span className={css.accountMeta}>
-                {unified ? pool.availability : availability} · {t(active.configured === undefined ? 'usageLoading'
+                {pool.availability} · {t(active.configured === undefined ? 'usageLoading'
                   : active.configured ? 'keyConfigured' : 'keyMissing')}
               </span>
             </div>
@@ -207,40 +166,13 @@ export function OverviewPage({ state, actions, locale, go }: PageViewProps): Rea
               </div>
             })}
           </div>}
-          {!unified && accounts.length > 1 ? <div className={css.fallbackChain}>
-            <span className={css.fallbackLabel}>{t('overviewFallbackOrder')}</span>
-            <span className={css.fallbackValue} title={fallbackOrder}>{fallbackOrder}</span>
-          </div> : null}
         </>}
         {active === undefined ? null : <>
           <div className={css.divider} />
-          {unified ? <div className={css.switchText}>
+          <div className={css.switchText}>
             {accounts.length > 1 ? <span className={css.switchTitle} title={t('poolRecent')}>{pool.activity}</span> : null}
             {accounts.length > 1 || !pool.enabled ? <span className={css.switchHint}>{pool.status}</span> : null}
-          </div> : <>
-            <div className={css.switchRow}>
-              <div className={css.switchText}>
-                <span className={css.switchTitle}>{t('accountAutoSwitch')}</span>
-                <span className={css.switchHint}>{t('accountAutoSwitchHint')}</span>
-              </div>
-              <Switch checked={state.accounts.autoSwitch} label={t('accountAutoSwitch')}
-                disabled={switchDisabled}
-                onChange={next => { void actions.setAutoSwitch(next) }} />
-            </div>
-            <div className={css.switchRow}>
-              <div className={css.switchText}>
-                <span className={css.switchTitle}>{t('subagentAutoAssign')}</span>
-                <span className={css.switchHint}>{t('subagentAutoAssignHint')}</span>
-                {poolBlocker || (state.accounts.autoAssignSubagents && (poolProblem || poolCooling)) ? <span className={css.switchHint} role="status">
-                  {poolPaused ? <strong>{t('subagentPoolPaused')} · </strong> : null}
-                  {t(poolBlocker ?? poolProblem ?? 'subagentPoolCooling')}
-                </span> : null}
-              </div>
-              <Switch checked={state.accounts.autoAssignSubagents} label={t('subagentAutoAssign')}
-                disabled={switchDisabled || (!state.accounts.autoAssignSubagents && poolBlocker !== undefined)}
-                onChange={next => { void actions.setAutoAssignSubagents(next) }} />
-            </div>
-          </>}
+          </div>
           <div className={css.cardActions}>
             {usageUpdatedAt === 0 ? null : <span className={css.stamp}>
               {t('usageLastUpdated')} {formatDateTime(usageUpdatedAt, locale, { hour: '2-digit', minute: '2-digit', second: '2-digit' })}
@@ -292,76 +224,6 @@ export function OverviewPage({ state, actions, locale, go }: PageViewProps): Rea
         </section>
       </div>
     </div>
-    <section className={css.card + ' ' + css.recentCard}>
-      <div className={css.cardHead}>
-        <div>
-          <h2 className={css.cardTitle}>{t('overviewRecent')}</h2>
-          <p className={css.cardSub}>{t('overviewRecentSub')}</p>
-        </div>
-        <div className={css.recentHeadRight}>
-          {recent.length > 0 && maximum > 0n
-            ? <span className={css.sparkPeak}>{t('overviewRecentPeak', { tokens: historyNumber(String(maximum), locale, true) })}</span>
-            : null}
-          <Button variant="ghost" size="sm" onClick={() => { go('usage') }}>
-            {t('overviewDetails')}
-          </Button>
-        </div>
-      </div>
-      {recent.length === 0 ? <p className={css.note}>{reportNote}</p> : <>
-        <p className={css.sparkReadout} role="status" aria-live="polite">
-          {inspectedDay
-            ? t('overviewRecentReadout', {
-              day: dayText(inspectedDay.day, locale),
-              tokens: historyNumber(inspectedDay.tokens, locale, true),
-              requests: historyNumber(inspectedDay.requests, locale),
-              spend: historyMoney(inspectedDay.costMicroCents, locale),
-            })
-            : t('overviewRecentSelectHint')}
-        </p>
-        <div className={css.spark} role="group" aria-label={t('overviewRecent') + ' · ' + t('overviewRecentSub')}
-          onMouseLeave={() => { setHoveredDay(null) }}>
-          {recent.map((day, index) => {
-            const tokens = BigInt(day.tokens)
-            const empty = tokens === 0n
-            const heightPct = empty || maximum === 0n ? 0 : Math.max(4, percentOf(tokens, maximum))
-            const selected = activeDayKey === day.day
-            const label = t('overviewRecentReadout', {
-              day: dayText(day.day, locale),
-              tokens: historyNumber(day.tokens, locale, true),
-              requests: historyNumber(day.requests, locale),
-              spend: historyMoney(day.costMicroCents, locale),
-            })
-            return <button key={day.day} type="button" className={css.sparkBarBtn}
-              aria-label={label}
-              aria-pressed={pinnedDay === day.day}
-              data-hi={tokens === maximum && maximum > 0n ? 'true' : undefined}
-              data-selected={selected ? 'true' : undefined}
-              data-empty={empty ? 'true' : undefined}
-              onMouseEnter={() => { setHoveredDay(day.day) }}
-              onFocus={() => { setHoveredDay(day.day) }}
-              onBlur={() => { setHoveredDay(current => current === day.day ? null : current) }}
-              onClick={() => { setPinnedDay(current => current === day.day ? null : day.day) }}
-              onKeyDown={event => {
-                if (event.key === 'Escape') { setPinnedDay(null); setHoveredDay(null); return }
-                if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return
-                event.preventDefault()
-                const next = (index + (event.key === 'ArrowRight' ? 1 : recent.length - 1)) % recent.length
-                const buttons = event.currentTarget.parentElement?.querySelectorAll<HTMLButtonElement>('button')
-                buttons?.[next]?.focus()
-              }}>
-              <span className={css.sparkBarTrack} aria-hidden="true">
-                {empty
-                  ? <span className={css.sparkZeroDot} />
-                  : <span className={css.sparkBarFill} style={{ height: `${heightPct}%` }} />}
-              </span>
-            </button>
-          })}
-        </div>
-        <div className={css.sparkAxis} aria-hidden="true">
-          {axis.map(day => <span key={day}>{dayText(day, locale)}</span>)}
-        </div>
-      </>}
-    </section>
     <p className={css.footnote}>{t('pageDataNote')}</p>
   </div>
 }

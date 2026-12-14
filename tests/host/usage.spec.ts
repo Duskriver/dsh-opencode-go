@@ -52,6 +52,27 @@ describe("official quota RPC", () => {
     await expect(read()).rejects.toThrow('HTTP 401')
   })
 
+  it.each(['gateway', 'proxy', 'account'])('does not send a credential after a %s change during resolution', async change => {
+    const ctx = new Context()
+    cleanups.push(() => ctx.fiber.dispose())
+    const pending = Promise.withResolvers<string>()
+    let baseURL = 'https://gateway.invalid/v1', proxyURL = '', refs = ['ACCOUNT_A']
+    const fetcher = vi.spyOn(globalThis, 'fetch').mockRejectedValue(new Error('unexpected fetch'))
+    try {
+      const service = new GoUsageService(ctx, {
+        baseURL: () => baseURL, proxyURL: () => proxyURL, accountRefs: () => refs,
+        resolveApiKey: () => pending.promise,
+      })
+      const read = service.readAccount('ACCOUNT_A')
+      if (change === 'gateway') baseURL = 'https://other.invalid/v1'
+      if (change === 'proxy') proxyURL = 'http://proxy.invalid:8080'
+      if (change === 'account') refs = []
+      pending.resolve('fixture-key')
+      await expect(read).rejects.toMatchObject({ code: 'opencode-go/usage-unavailable', details: { retainPrevious: false } })
+      expect(fetcher).not.toHaveBeenCalled()
+    } finally { fetcher.mockRestore() }
+  })
+
   it('keeps unavailable or malformed usage distinct from zero', () => {
     expect(parseGoUsage(usage).rolling.percent).toBe(0)
     for (const value of [null, {}, { ...usage, weekly: {} }, { ...usage, weekly: { ...window, percent: NaN } }]) {

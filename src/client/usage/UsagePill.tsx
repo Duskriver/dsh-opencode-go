@@ -4,19 +4,15 @@ import { useCallback, useEffect, useId, useRef, useState, useSyncExternalStore }
 import type { SnapshotStore } from '@deepseek-ai/dsh-client-store'
 import type { ModelDirectoryState } from '@deepseek-ai/dsh-client-ui-model-selection/client'
 import {
-  accountPlanOf,
   enabledAccounts,
   previewRefOf,
-  DEFAULT_GO_PLAN,
   DEFAULT_OPENCODE_GO_THEME,
   DEFAULT_USAGE_DISPLAY,
-  resolveGoPlan,
   PROVIDER_ID,
   DEFAULT_USAGE_PILL_STYLE,
   DEFAULT_USAGE_PILL_BORDER,
   type GoAccount,
   type GoAccountSwitch,
-  type GoPlan,
   type OpencodeGoTheme,
   type UsagePillStyle,
 } from '../../shared/contracts.ts'
@@ -53,7 +49,6 @@ export function UsagePill({
   const [analyticsOpen, setAnalyticsOpen] = useState(false)
 
   const provider = state.current?.provider
-  const selectedModel = state.current?.model
   const mode = config.value?.usageDisplay ?? DEFAULT_USAGE_DISPLAY
   const appearanceTheme = config.value?.appearanceTheme ?? DEFAULT_OPENCODE_GO_THEME
   const visible = config.status === 'ready' && config.value?.enabled !== false
@@ -69,15 +64,11 @@ export function UsagePill({
     setAnalyticsOpen(next)
   }, [callingRef, openUsagePage])
 
-  const goPlan = accountPlanOf(accounts.find(account => account.apiKeyEnv === callingRef),
-    callingRef === defaultRef ? resolveGoPlan(config.value?.goPlan) : DEFAULT_GO_PLAN)
-
   if (!visible || !accounts.length && config.value?.accounts?.length) return null
   return <HostSchemeProvider source={props.hostScheme}>
     <ComposerUsagePill
       key={JSON.stringify([callingRef, config.value?.baseURL, config.value?.proxyURL, credentialRevision, accounts.map(a => [a.id, a.apiKeyEnv])])}
       usageStore={usageStore} usageRef={explicitRef}
-      catalog={props.catalog}
       readAnalytics={props.readAnalytics}
       t={props.t}
       getLocale={props.getLocale}
@@ -89,12 +80,10 @@ export function UsagePill({
       pillStyle={config.value?.usagePillStyle ?? DEFAULT_USAGE_PILL_STYLE}
       pillBorder={config.value?.usagePillBorder ?? DEFAULT_USAGE_PILL_BORDER}
       appearanceTheme={appearanceTheme}
-      onAnalyticsOpenChange={openAnalytics}
-      goPlan={goPlan}
-      activeModelId={provider === PROVIDER_ID ? selectedModel : undefined} />
+      onAnalyticsOpenChange={openAnalytics} />
     {props.readAnalytics ? <AnalyticsDialog open={analyticsOpen} onClose={() => { setAnalyticsOpen(false) }}
       analyticsReady={props.analyticsReady}
-      readAnalytics={props.readAnalytics} exportAnalytics={props.exportAnalytics} usageStore={usageStore}
+      readAnalytics={props.readAnalytics} usageStore={usageStore}
       accounts={accounts} activeRef={callingRef}
       contextKey={JSON.stringify([credentialRevision, config.value?.baseURL, config.value?.proxyURL])}
       theme={appearanceTheme} t={props.t} getLocale={props.getLocale} /> : null}
@@ -102,10 +91,9 @@ export function UsagePill({
 }
 
 function ComposerUsagePill({
-  usageStore, usageRef, catalog, readAnalytics, t, getLocale, accounts, callingRef,
+  usageStore, usageRef, readAnalytics, t, getLocale, accounts, callingRef,
   sessionNotice, writable, selectAccount, onAnalyticsOpenChange, pillStyle, pillBorder, appearanceTheme,
-  goPlan, activeModelId,
-}: Pick<QuotaSurfaceSharedProps, 'usageStore' | 'catalog' | 'readAnalytics' | 't' | 'getLocale' | 'selectAccount'> & {
+}: Pick<QuotaSurfaceSharedProps, 'usageStore' | 'readAnalytics' | 't' | 'getLocale' | 'selectAccount'> & {
   usageRef?: string
   accounts: readonly GoAccount[]
   callingRef: string
@@ -115,8 +103,6 @@ function ComposerUsagePill({
   pillStyle: UsagePillStyle
   pillBorder: boolean
   appearanceTheme: OpencodeGoTheme
-  goPlan: GoPlan
-  activeModelId?: string
 }) {
   const { current, usage, failure, stale, refreshing, refresh } = useQuotaPolling(usageStore, usageRef, true)
   const [open, setOpen] = useState(false)
@@ -155,10 +141,6 @@ function ComposerUsagePill({
     document.addEventListener('keydown', key)
     return () => { document.removeEventListener('mousedown', click); document.removeEventListener('keydown', key) }
   }, [open, focusTrigger])
-
-  useEffect(() => {
-    if (open && activeModelId) void catalog?.ensureLoaded()
-  }, [open, catalog, activeModelId])
 
   useEffect(() => {
     const panel = panelRef.current
@@ -272,8 +254,7 @@ function ComposerUsagePill({
           </div> : null}
           {failure ? <button type="button" className={css.retry} disabled={refreshing}
             onClick={refresh}>{t(refreshing ? 'usageRefreshing' : 'usageRetry')}</button> : null}
-          {usage ? <UsageDetails usage={usage} t={t} getLocale={getLocale} catalog={catalog}
-            activeModelId={activeModelId} goPlan={goPlan} /> : failure ? null : <p className={css.hint}>{t('usageLoading')}</p>}
+          {usage ? <UsageDetails usage={usage} t={t} getLocale={getLocale} /> : failure ? null : <p className={css.hint}>{t('usageLoading')}</p>}
           {readAnalytics || current ? <div className={css.actions}>
             {readAnalytics ? <button type="button" className={css.hist} aria-haspopup="dialog"
               onClick={() => { setOpen(false); onAnalyticsOpenChange(true) }}>

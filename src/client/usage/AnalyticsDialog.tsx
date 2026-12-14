@@ -1,5 +1,5 @@
 import { Modal } from '@deepseek-ai/dsh-client-ui-primitives/client'
-import { DEFAULT_OPENCODE_GO_THEME, type AnalyticsRange } from '../../shared/contracts.ts'
+import { ANALYTICS_RANGES, DEFAULT_OPENCODE_GO_THEME, type AnalyticsRange } from '../../shared/contracts.ts'
 import { formatDateTime } from '../format.ts'
 import { themeStyle } from '../theme/tokens.ts'
 import { useGoThemeTokens } from '../theme/host-scheme.ts'
@@ -8,16 +8,14 @@ import css from './AnalyticsDialog.module.css'
 import { type AnalyticsDashboardDataProps, useAnalyticsData, errorText } from './analytics-data.ts'
 import { Kpis, QuotaStrip } from './AnalyticsSummary.tsx'
 import { AnalyticsModels } from './AnalyticsModels.tsx'
-import { AnalyticsTrend } from './AnalyticsTrend.tsx'
 
-const RANGES: AnalyticsRange[] = ['today', '7d', '30d', '90d']
 const RANGE_LABELS = {
   today: 'analyticsRangeToday',
   '7d': 'analyticsRange7d',
   '30d': 'analyticsRange30d',
   '90d': 'analyticsRange90d',
 } as const satisfies Record<AnalyticsRange, keyof typeof en>
-function Icon({ name }: { name: 'close' | 'refresh' | 'download' | 'chart' }) {
+function Icon({ name }: { name: 'close' | 'refresh' | 'chart' }) {
   return (
     <svg
       viewBox="0 0 20 20"
@@ -35,10 +33,6 @@ function Icon({ name }: { name: 'close' | 'refresh' | 'download' | 'chart' }) {
           <path d="M16.5 9A6.5 6.5 0 1 1 14 4.8" />
           <path d="M16.5 3v4h-4" />
         </>
-      ) : name === 'download' ? (
-        <>
-          <path d="M10 3v9m-3-3 3 3 3-3M4 13v4h12v-4" />
-        </>
       ) : (
         <>
           <path d="M3 3v14h14M6 13V9m4 4V5m4 8V7" />
@@ -48,7 +42,7 @@ function Icon({ name }: { name: 'close' | 'refresh' | 'download' | 'chart' }) {
   )
 }
 
-export interface AnalyticsDashboardProps extends AnalyticsDashboardDataProps {
+interface AnalyticsDashboardProps extends AnalyticsDashboardDataProps {
   variant?: 'dialog' | 'page'
   onClose?: () => void
 }
@@ -69,7 +63,7 @@ export function AnalyticsDialog(props: AnalyticsDialogProps) {
 }
 
 export function AnalyticsDashboard(props: AnalyticsDashboardProps) {
-  const { accounts, exportAnalytics, onClose, t, getLocale, theme = DEFAULT_OPENCODE_GO_THEME, variant = 'dialog' } = props
+  const { accounts, onClose, t, getLocale, theme = DEFAULT_OPENCODE_GO_THEME, variant = 'dialog' } = props
   const tokens = useGoThemeTokens(theme)
   const locale = getLocale?.()
   const {
@@ -84,11 +78,7 @@ export function AnalyticsDashboard(props: AnalyticsDashboardProps) {
     quota,
     loading,
     refresh,
-    exportState,
-    download,
   } = useAnalyticsData(props)
-  const exporting = exportState === 'busy'
-  const exported = exportState === 'done'
   const HeadingTag = variant === 'page' ? 'h2' : 'h1'
   return (
     <div className={css.dashboard} style={themeStyle(tokens)} aria-busy={loading} data-variant={variant}>
@@ -134,7 +124,7 @@ export function AnalyticsDashboard(props: AnalyticsDashboardProps) {
           </select>
         </label>
         <div className={css.rangeGroup} role="group" aria-label={t('analyticsRange')}>
-          {RANGES.map(value => (
+          {ANALYTICS_RANGES.map(value => (
             <button
               type="button"
               key={value}
@@ -159,21 +149,6 @@ export function AnalyticsDashboard(props: AnalyticsDashboardProps) {
           >
             <Icon name="refresh" />
           </button>
-          {exportAnalytics ? (
-            <button
-              type="button"
-              className={css.exportButton}
-              data-exported={exported ? 'true' : undefined}
-              onClick={() => {
-                void download()
-              }}
-              disabled={!ready || exporting || !report}
-              title={t('analyticsExportHint')}
-            >
-              <Icon name="download" />
-              {exporting ? t('analyticsExporting') : exported ? t('analyticsExported') : t('analyticsExport')}
-            </button>
-          ) : null}
         </div>
       </div>
       <div className={css.statusRow} aria-live="polite">
@@ -184,11 +159,6 @@ export function AnalyticsDashboard(props: AnalyticsDashboardProps) {
         </span>
         {loading && report ? <span>{t('analyticsRefreshing')}</span> : null}
       </div>
-      {exportState === 'failed' ? (
-        <p className={css.notice} role="alert">
-          {t('analyticsExportFailed')}
-        </p>
-      ) : null}
       {!accountRef ? (
         <div className={css.state}>
           <Icon name="chart" />
@@ -220,21 +190,14 @@ export function AnalyticsDashboard(props: AnalyticsDashboardProps) {
       ) : quota?.failure ? (
         <p className={css.quotaUnavailable}>{t('analyticsQuotaFailed')}</p>
       ) : null}
-      {report ? (
-        <>
-          {report.totals.requests === '0' ? (
-            <div className={css.empty}>
-              <Icon name="chart" />
-              <p>{t('analyticsEmpty')}</p>
-            </div>
-          ) : (
-            <>
-              <AnalyticsTrend key={key} days={report.byDay} t={t} locale={locale} />
-              <AnalyticsModels key={`${key}:models`} rows={report.byModel} totals={report.totals} t={t} locale={locale} />
-            </>
-          )}
-        </>
-      ) : null}
+      {report && (report.totals.requests === '0' ? (
+        <div className={css.empty}>
+          <Icon name="chart" />
+          <p>{t('analyticsEmpty')}</p>
+        </div>
+      ) : (
+        <AnalyticsModels key={key} rows={report.byModel} totals={report.totals} t={t} locale={locale} />
+      ))}
       <footer className={css.footer}>
         <span>
           {t('analyticsKicker')} · {t('analyticsLagHint')}

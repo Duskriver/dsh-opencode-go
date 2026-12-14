@@ -4,10 +4,9 @@ import { Button, IconChevronDownOutlineRegular as ChevronDown } from '@deepseek-
 import type { Translate } from '../i18n/index.ts'
 import { formatDateTime } from '../format.ts'
 import { useMemo, useState } from 'react'
-import type { OpencodeGoModelLimits, OpencodeGoModels, OpencodeGoSectionState } from './controller.ts'
-import { isModelEnabled, sortModels, accountPlanOf, resolveGoPlan } from '../../shared/contracts.ts'
+import type { OpencodeGoModels, OpencodeGoSectionState } from './controller.ts'
+import { isModelEnabled, sortModels } from '../../shared/contracts.ts'
 import { useScheduledTransitionClock } from '../models/quota-badge.ts'
-import { hasCapacityOverride } from './ModelDetails.tsx'
 import {
   ModelEditor,
   filterAndSortModels,
@@ -67,12 +66,11 @@ function ModelsBody({ models, t }: {
     {models.count === 0 ? <p className={shared.hint}>{t('modelsEmpty')}</p> : null}</>
 }
 
-export function ModelsSettings({ state, t, locale, disabled, onEdit, setModelEnabled, loadModels, surface = 'settings' }: {
+export function ModelsSettings({ state, t, locale, disabled, setModelEnabled, loadModels, surface = 'settings' }: {
   state: OpencodeGoSectionState
   t: Translate
   locale?: string
   disabled: boolean
-  onEdit: (value: OpencodeGoModelLimits) => void
   setModelEnabled: (id: string | readonly string[], next: boolean) => Promise<boolean>
   loadModels: () => void
   surface?: 'settings' | 'page'
@@ -84,9 +82,6 @@ export function ModelsSettings({ state, t, locale, disabled, onEdit, setModelEna
   const [batchMenuOpen, setBatchMenuOpen] = useState(false)
   const batchPopover = useDisclosurePopover(batchMenuOpen, () => { setBatchMenuOpen(false) })
   const models = state.models
-  const activeRef = state.accounts.activeRef
-  const activeAccount = state.accounts.entries.find(entry => entry.apiKeyEnv === activeRef) ?? state.accounts.entries[0]
-  const plan = accountPlanOf(activeAccount, resolveGoPlan(state.goPlan?.text))
 
   const modelEntries = models.status === 'ready' ? models.entries : undefined
   const schedules = useMemo(
@@ -96,17 +91,14 @@ export function ModelsSettings({ state, t, locale, disabled, onEdit, setModelEna
   const now = useScheduledTransitionClock(schedules, true)
   const all = useMemo(() => sortModels(modelEntries ?? [], now), [modelEntries, now])
   const filteredEntries = useMemo(() => filterAndSortModels({
-    all, query, filter, sortMode, now, draft: state.modelLimitDraft, modelVisibility: state.modelVisibility, plan,
-  }), [all, query, filter, sortMode, now, state.modelLimitDraft, state.modelVisibility, plan])
+    all, query, filter, sortMode, now, modelVisibility: state.modelVisibility,
+  }), [all, query, filter, sortMode, now, state.modelVisibility])
   const toggleable = useMemo(() => filteredEntries.filter(entry => !entry.configurationMissing), [filteredEntries])
   const enableTargets = useMemo(() => toggleable.filter(entry => !isModelEnabled(entry, state.modelVisibility)), [toggleable, state.modelVisibility])
   const disableTargets = useMemo(() => toggleable.filter(entry => isModelEnabled(entry, state.modelVisibility)), [toggleable, state.modelVisibility])
-  const ownKeys = Object.keys(state.modelLimitDraft)
-  const ownOverrideCount = ownKeys.filter(key => hasCapacityOverride(state.modelLimitDraft[key])).length
   const visibilityDisabled = disabled || state.pickerSaving
   const canEnableAll = !visibilityDisabled && enableTargets.length > 0
   const canDisableAll = !visibilityDisabled && disableTargets.length > 0
-  const canResetAll = !disabled && ownOverrideCount > 0
   const applyBatch = async (enable: boolean) => {
     const changed = (enable ? enableTargets : disableTargets).map(model => model.id)
     setBatchMenuOpen(false)
@@ -146,30 +138,17 @@ export function ModelsSettings({ state, t, locale, disabled, onEdit, setModelEna
                 <span>{t('modelsDisableAll')}</span>
                 <span className={css.popoverCount} aria-hidden="true">{disableTargets.length}</span>
               </button>
-              <hr className={css.popoverDivider} />
-              <button type="button" className={`${css.popoverItem} ${css.popoverItemDanger}`}
-                aria-label={t('limitsResetAll')} disabled={!canResetAll}
-                onClick={() => {
-                  onEdit({ ...state.modelLimitDraft, ...Object.fromEntries(ownKeys.map(id => [id, null])) })
-                  setBatchMenuOpen(false)
-                }}>
-                <span>{t('limitsResetAll')}</span>
-                <span className={css.popoverCount} aria-hidden="true">{ownOverrideCount}</span>
-              </button>
             </div> : null}
           </div>
         </div>
       </div>
       <div className={css.modelPanel}>
-        {state.writeFailed === 'modelLimits'
-          ? <p className={shared.failedNote} role="alert">{t('immediateWriteFailed')}</p> : null}
         <ModelsBody models={models} t={t} />
         {state.pickerFailed ? <p className={shared.failedNote} role="alert">{t('pickerFailed')}</p> : null}
-        <ModelEditor draft={state.modelLimitDraft} t={t} locale={locale} disabled={disabled}
+        <ModelEditor t={t} locale={locale} disabled={disabled}
           modelVisibility={state.modelVisibility} visibilitySaving={state.pickerSaving}
-          plan={plan} view={viewState}
-          onModelEnabled={setModelEnabled}
-          onEdit={onEdit} />
+          view={viewState}
+          onModelEnabled={setModelEnabled} />
       </div>
     </div>
   </section>

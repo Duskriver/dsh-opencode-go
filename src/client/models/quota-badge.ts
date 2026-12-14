@@ -1,77 +1,62 @@
 import { useEffect, useState } from 'react'
-import {
-  type GoModel,
-  type GoPlan,
-  type PriceMultiplier,
-} from '../../shared/contracts.ts'
-import { nextCatalogMultiplierTransitionMs } from '../../shared/pricing.ts'
-import { estimateModelQuota, formatQuotaMultiplier } from '../../shared/quota-estimate.ts'
+import type { GoModel, PriceMultiplier } from '../../shared/contracts.ts'
+import { modelPriceMultiplier, formatQuotaMultiplier, nextCatalogMultiplierTransitionMs } from '../../shared/pricing.ts'
 import { formatTokenCount } from '../format.ts'
 import type { Translate } from '../i18n/index.ts'
 
-export { resolveActiveGoPlan } from '../../shared/model-badge.ts'
-
-export type ModelMultiplierBadge =
-  | { readonly kind: 'free'; readonly text: string; readonly title: string; readonly tone: 'free' }
-  | {
-    readonly kind: 'go'
-    readonly text: string
-    readonly title: string
-    readonly ariaLabel: string
-    readonly tone: 'normal' | 'peak'
-    readonly isPeak: boolean
-  }
+interface ModelMultiplierBadge {
+  kind: 'free' | 'go'
+  text: string
+  lines: string[]
+  tone: 'free' | 'normal' | 'peak'
+}
 
 export function resolveModelMultiplierBadge(input: {
   model: GoModel
-  plan: GoPlan
   t: Translate
   locale?: string
   nowMs?: number
 }): ModelMultiplierBadge | undefined {
-  const { model, plan, t, locale, nowMs = Date.now() } = input
-  const estimate = estimateModelQuota({ model, plan, nowMs })
-  if (!estimate) return undefined
-  if (estimate.kind === 'free') {
+  const { model, t, locale, nowMs = Date.now() } = input
+  const price = modelPriceMultiplier(model, nowMs)
+  if (!price) return undefined
+  if (price.kind === 'free') {
     return {
       kind: 'free',
       text: t('modelMultiplierFreeBadge'),
-      title: t('modelMultiplierFreeTitle'),
+      lines: [t('modelMultiplierFreeTitle')],
       tone: 'free',
     }
   }
-  const text = formatQuotaMultiplier(estimate.quotaMultiplier)
+  const text = formatQuotaMultiplier(price.multiplier)
   if (!text) return undefined
-  const lines = [
-    t('modelMultiplierTooltip', { plan: t(`goPlan_${plan}`), rate: text }),
-  ]
-  if (estimate.peakFactor !== undefined && estimate.peakQuotaMultiplier !== undefined) {
-    const offPeak = formatQuotaMultiplier(estimate.baseQuotaMultiplier)
-    const peak = formatQuotaMultiplier(estimate.peakQuotaMultiplier)
+  const lines = [t('modelMultiplierTooltip', { rate: text })]
+  if (price.peakFactor !== undefined) {
+    const offPeak = formatQuotaMultiplier(price.base)
+    const peak = formatQuotaMultiplier(price.base * price.peakFactor)
     lines.push(t(
-      estimate.isPeak ? 'modelMultiplierPeakActiveNote' : 'modelMultiplierPeakScheduleNote',
-      { factor: estimate.peakFactor, offPeak, peak },
+      price.isPeak ? 'modelMultiplierPeakActiveNote' : 'modelMultiplierPeakScheduleNote',
+      { factor: price.peakFactor, offPeak, peak },
     ))
   }
-  if (estimate.upcomingDateChange !== undefined) {
+  if (price.upcomingDateChange !== undefined) {
     lines.push(t('modelMultiplierDateChangeNote', {
-      date: estimate.upcomingDateChange.date,
-      factor: estimate.upcomingDateChange.factor,
-      rate: formatQuotaMultiplier(estimate.upcomingDateChange.quotaMultiplier),
+      date: price.upcomingDateChange.date,
+      factor: price.upcomingDateChange.factor,
+      rate: formatQuotaMultiplier(price.base * price.upcomingDateChange.factor),
     }))
   }
-  if (estimate.hasContextTiers && estimate.minTierThreshold !== undefined) {
+  const firstTier = model.price?.tiers?.[0]
+  if (firstTier) {
     lines.push(t('modelMultiplierTierNote', {
-      context: formatTokenCount(estimate.minTierThreshold, locale),
+      context: formatTokenCount(firstTier.inputTokensAbove, locale),
     }))
   }
   return {
     kind: 'go',
     text,
-    title: lines.join('\n'),
-    ariaLabel: t('modelMultiplierAria', { rate: text }),
-    tone: estimate.isPeak ? 'peak' : 'normal',
-    isPeak: estimate.isPeak,
+    lines,
+    tone: price.isPeak ? 'peak' : 'normal',
   }
 }
 

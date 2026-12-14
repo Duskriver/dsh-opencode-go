@@ -6,7 +6,6 @@ import {
   type LlmModelDiscoveryRequest,
 } from '@deepseek-ai/dsh-llm'
 import { accountRefOf, accountsOf, enabledAccounts, PROFILE_ENTRY_ID, type OpencodeGoConfig } from '../shared/contracts.ts'
-import { resolveActiveGoPlan } from '../shared/model-badge.ts'
 import type { GoAccountManager } from './accounts/index.ts'
 import type { OpencodeGoAdapter } from './llm/adapter.ts'
 import { DEFAULT_BASE_URL, DISPLAY_NAME, PROVIDER_ID, discoverCatalogModels, type GoCatalogManager } from './llm/catalog.ts'
@@ -110,10 +109,9 @@ function installModelDirectory(ctx: Context, { current, catalogs }: RouteOptions
   ctx.effect(() => () => { undiscover?.(); providerDirectory?.() })
 }
 
-function providerSettingsKey(cfg: OpencodeGoConfig): string {
+function pickerSettingsKey(cfg: OpencodeGoConfig): string {
   return JSON.stringify([
-    cfg.modelVisibility ?? {}, cfg.modelLimits ?? {}, cfg.baseURL, cfg.transport, cfg.proxyURL,
-    cfg.showModelMultiplier !== false, resolveActiveGoPlan(cfg), cfg.retryPolicy,
+    cfg.modelVisibility ?? {}, cfg.baseURL, cfg.proxyURL, cfg.showModelMultiplier !== false,
   ])
 }
 
@@ -124,12 +122,12 @@ export function installRouteSync(ctx: Context, options: RouteOptions): () => voi
   installModelDirectory(ctx, options)
   let registration: AdapterRegistrationHandle | undefined
   const refreshPickers = (): void => {
-    registration?.replace([PROVIDER_ID])
+    if (registration) ctx.emit('llm/models-updated', PROVIDER_ID)
   }
-  let settingsKey = providerSettingsKey(entry)
+  let settingsKey = pickerSettingsKey(entry)
+  let policyKey = JSON.stringify(entry.retryPolicy)
   let routeCheck = 0
   let endpoint = entry.baseURL
-  let selectedRef = accountRefOf(entry)
   let credentialProvider = ctx.get('credentials')
   const checkedRefs = new Set<string>()
 
@@ -157,18 +155,19 @@ export function installRouteSync(ctx: Context, options: RouteOptions): () => voi
       endpoint = config.baseURL
       for (const row of config.accounts) health.load.invalidate(row.apiKeyEnv)
     }
-    const nextKey = providerSettingsKey(config)
+    // DSH captures the retry policy at registration. Picker data is read live.
+    const nextPolicy = JSON.stringify(config.retryPolicy)
+    if (policyKey !== nextPolicy) {
+      registration?.replace([PROVIDER_ID])
+      policyKey = nextPolicy
+    }
+    const nextKey = pickerSettingsKey(config)
     if (settingsKey !== nextKey) {
       settingsKey = nextKey
       refreshPickers()
     }
     const credentials = ctx.get('credentials')
     adapter.syncConnections(config)
-    const selected = accountRefOf(config)
-    if (selected !== selectedRef) {
-      selectedRef = selected
-      adapter.forgetRejectedKey(selected, false)
-    }
     const refs = enabledAccounts(config).map(account => account.apiKeyEnv)
     if (credentials !== credentialProvider) {
       credentialProvider = credentials

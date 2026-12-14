@@ -1,3 +1,4 @@
+import { usageRemote } from '../../src/shared/rpc.ts'
 import { sessionTransport } from '../support/session-stream.ts'
 import { createGoRemotes } from '../../src/client/remotes.ts'
 import { apply, inject as clientInject } from '../../src/client/index.ts'
@@ -16,14 +17,14 @@ import {
   NUMERIC_FIELD_LIMITS,
   OpencodeGoSectionController,
   STAGED_TEXT_FIELDS,
-  editableKeys,
+  TEXT_FIELDS,
   type ImmediateTextField,
   type OpencodeGoSettings,
   type StagedTextField,
   type TextField,
 } from '../../src/client/settings/controller.ts'
 import { en, zh, type OpencodeGoKey } from '../../src/client/i18n/index.ts'
-import { DEFAULT_BASE_URL, MAX_THINKING_BUDGET_TOKENS, type AnalyticsQuery } from '../../src/shared/contracts.ts'
+import { DEFAULT_BASE_URL, type AnalyticsQuery } from '../../src/shared/contracts.ts'
 import { readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { resolve } from 'node:path'
@@ -39,7 +40,7 @@ import type { ModelDirectoryState } from '@deepseek-ai/dsh-client-ui-model-selec
 import { UsagePill, type UsagePillProps } from '../../src/client/usage/UsagePill.tsx'
 import { SidebarQuota, SidebarQuotaOverlay, type SidebarQuotaProps } from '../../src/client/usage/SidebarQuota.tsx'
 
-describe("settings page and typed capacity editing", () => {
+describe("settings page and catalog capacities", () => {
 
   const t = translator()
 
@@ -174,36 +175,16 @@ describe("settings page and typed capacity editing", () => {
     })
 
     it.each((['en', 'zh'] as const).flatMap(locale => [384_000, 65_536, 32_768, undefined].map(maxTokens => ({ locale, maxTokens }))))(
-      'shows the effective output default and catalog maximum in $locale for $maxTokens tokens', ({ locale, maxTokens }) => {
+      'shows read-only catalog capacities in $locale for $maxTokens tokens', ({ locale, maxTokens }) => {
         const translate = translator(locale)
         renderSection(stateOf({ models: listing([{ id: 'capacity', name: 'Capacity', contextWindow: 1_000_000, maxTokens }]) }), {}, { locale })
-        const output = screen.getByRole<HTMLInputElement>('spinbutton', { name: translate('limitsOutputLabel', { name: 'Capacity' }) })
-        expect(output.value).toBe('')
-        expect(output.placeholder).toBe(maxTokens === undefined ? translate('capacityMissing') : String(Math.min(maxTokens, 65_536)))
-        expect(output.getAttribute('max')).toBe(maxTokens === undefined ? null : String(maxTokens))
-        const hint = document.getElementById(output.getAttribute('aria-describedby')!)!.textContent
-        const expected = maxTokens !== undefined && maxTokens > 65_536
-          ? locale === 'zh' ? '默认：65,536 tokens（模型上限：384,000 tokens）' : 'Default: 65,536 tokens (catalog max: 384,000 tokens)'
-          : translate('capacityDefault', { value: maxTokens?.toLocaleString(locale) ?? translate('capacityMissing') })
-        expect(hint).toBe(expected)
-        const context = screen.getByRole<HTMLInputElement>('spinbutton', { name: translate('limitsContextLabel', { name: 'Capacity' }) })
-        expect(context.placeholder).toBe('1000000')
-        expect(document.getElementById(context.getAttribute('aria-describedby')!)?.textContent)
-          .toBe(translate('capacityDefault', { value: (1_000_000).toLocaleString(locale) }))
+        const details = within(screen.getByRole('region', { name: translate('modelDetails') }))
+        expect(details.getByText(translate('limitsOutput'))).toBeTruthy()
+        expect(details.getByText(maxTokens?.toLocaleString(locale) ?? translate('capacityMissing'))).toBeTruthy()
+        expect(details.getByText((1_000_000).toLocaleString(locale))).toBeTruthy()
+        expect(details.queryByRole('spinbutton')).toBeNull()
       },
     )
-
-    it('keeps an explicit max output override and a two-column model row with its override indicator', () => {
-      renderSection(stateOf({ models: listing([{ id: 'wide', name: 'A very long model name', maxTokens: 384_000 }]),
-        modelLimitDraft: { wide: { maxTokens: 98_304 } } }))
-      const output = screen.getByRole<HTMLInputElement>('spinbutton', { name: t('limitsOutputLabel', { name: 'A very long model name' }) })
-      expect(output.value).toBe('98304')
-      expect(output.placeholder).toBe('65536')
-      const choose = screen.getByRole('button', { name: 'A very long model name' })
-      expect(choose.querySelector('[title="' + en.overridden + '"]')).toBeTruthy()
-      expect(Array.from(choose.parentElement!.children).map(child => child.getAttribute('role'))).toEqual([null, 'switch'])
-      expect(screen.getByRole('tabpanel', { name: en.settingsTabModels }).contains(choose)).toBe(true)
-    })
 
     it('shows the WebSocket default and stages an HTTP override in advanced settings', () => {
       const reading = actions()
@@ -315,11 +296,6 @@ describe("settings page and typed capacity editing", () => {
       selectTab('appearance')
       const appearance = document.getElementById('opencode-go-panel-appearance') as HTMLElement
       expect(within(appearance).getByRole('alert').textContent).toBe(en.immediateWriteFailed)
-
-      cleanup()
-      renderSection(stateOf({ writeFailed: 'modelLimits' }), {}, { foldedModels: true })
-      selectTab('appearance')
-      expect(screen.queryByText(en.immediateWriteFailed)).toBeNull()
     })
 
     it('explains on the advanced card that only it waits for Save', () => {
@@ -453,10 +429,9 @@ describe("settings page and typed capacity editing", () => {
     it('keeps deprecated gateway models configurable and changes picker visibility immediately', () => {
       const acts = actions()
       renderSection(stateOf({ models: listing([{ id: 'old', name: 'Old model', deprecated: true }]),
-        modelLimitDraft: { absent: { maxTokens: 10 } },
       }), acts)
       expect(screen.queryByRole('button', { name: /absent/ })).toBeNull()
-      expect(screen.getByLabelText(t('limitsOutputLabel', { name: 'Old model' })).hasAttribute('disabled')).toBe(false)
+      expect(screen.getByText(en.limitsOutput)).toBeTruthy()
       const toggle = screen.getByRole('switch', { name: t('modelVisibleLabel', { name: 'Old model' }) })
       expect(toggle.getAttribute('aria-checked')).toBe('false')
       fireEvent.click(toggle)
@@ -481,8 +456,8 @@ describe("settings page and typed capacity editing", () => {
     it('shows one selected model editor immediately alongside the searchable list', () => {
       renderSection(stateOf({ models: listing([{ id: 'm', name: 'Model' }]) }))
       expect(screen.getByRole('group', { name: en.modelsLabel })).toBeTruthy()
-      expect(screen.getByLabelText(t('limitsContextLabel', { name: 'Model' }))).toBeTruthy()
-      expect(screen.queryByRole('button', { name: en.limitsLabel })).toBeNull()
+      expect(screen.getByText(en.limitsContext)).toBeTruthy()
+      expect(screen.queryByRole('button', { name: 'Model capacities' })).toBeNull()
     })
 
     it('names every input modality in catalog order, including the ones the model does not accept', () => {
@@ -501,16 +476,6 @@ describe("settings page and typed capacity editing", () => {
       const pane = screen.getByRole('region', { name: en.modelDetails })
       expect(within(pane).getByText(en.modalityUnknown)).toBeTruthy()
       expect(within(pane).queryByText(en.modalityVideo)).toBeNull()
-    })
-
-    it('marks a model carrying a capacity override in the compact list', () => {
-      renderSection(stateOf({
-        models: listing([{ id: 'm', name: 'Model' }]),
-        modelLimitDraft: { m: { contextWindow: 1024 } },
-      }))
-      const nav = screen.getByRole('group', { name: en.modelsLabel })
-      expect(nav.querySelector('[title="' + en.overridden + '"]')).toBeTruthy()
-      expect(screen.getByText(t('limitsSummary', { count: 1 }))).toBeTruthy()
     })
 
     it('keeps the compact row to the model name and its badges', () => {
@@ -547,170 +512,13 @@ describe("settings page and typed capacity editing", () => {
       expect(screen.getByRole('region', { name: en.modelDetails }).querySelector('[data-state="upstream"]')).toBeNull()
     })
 
-    it('makes model capacities searchable and commits a settled numeric edit', () => {
-      const edits = actions()
-      renderSection(stateOf({
-        models: listing([
-          { id: 'deepseek-v4.1-flash', name: 'DeepSeek V4.1 Flash', contextWindow: 262_144, maxTokens: 32_768 },
-          { id: 'kimi-k2', name: 'Kimi K2', contextWindow: 131_072, maxTokens: 16_384 },
-        ]),
-        modelLimitDraft: { 'deepseek-v4.1-flash': { contextWindow: 131_072 } },
-      }), edits)
-
-      expect(screen.getByRole('region', { name: en.modelDetails })).toBeTruthy()
-      const context = screen.getByLabelText(t('limitsContextLabel', { name: 'DeepSeek V4.1 Flash' })) as HTMLInputElement
-      expect(context.type).toBe('number')
-      expect(context.value).toBe('131072')
-
-      fireEvent.change(context, { target: { value: '262144' } })
-      expect(edits.editModelLimits).not.toHaveBeenCalled()
-      fireEvent.blur(context)
-      expect(edits.editModelLimits).toHaveBeenCalledWith({"deepseek-v4.1-flash":{"contextWindow":262144}})
-
-      const filter = screen.getByLabelText(en.limitsFilterLabel)
-      fireEvent.change(filter, { target: { value: 'kimi' } })
-      expect(screen.queryByRole('button', { name: /DeepSeek V4\.1 Flash/ })).toBeNull()
-      expect(screen.getByRole('button', { name: /Kimi K2/ })).toBeTruthy()
-
-      fireEvent.change(filter, { target: { value: 'not-there' } })
-      expect(screen.getByText(t('limitsNoMatches', { query: 'not-there' }))).toBeTruthy()
-    })
-
-    it('offers a clear action that returns a model to its catalog capacities', () => {
-      const edits = actions()
-      renderSection(stateOf({
-        models: listing([{ id: 'deepseek-v4.1-flash', name: 'DeepSeek V4.1 Flash', contextWindow: 262_144 }]),
-        modelLimitDraft: { 'deepseek-v4.1-flash': { contextWindow: 131_072 } },
-      }), edits)
-
-      fireEvent.click(screen.getByRole('button', { name: en.limitsResetModel }))
-      expect(edits.editModelLimits).toHaveBeenCalledWith({"deepseek-v4.1-flash":null})
-    })
-
-    it('clears one capacity field without dropping the other or restoring an inherited value', () => {
-      const edits = actions()
-      renderSection(stateOf({
-        models: listing([{ id: 'm', name: 'Model' }]),
-        modelLimitDraft: { m: { contextWindow: 123456, maxTokens: 1024 }, previous: null },
-      }), edits)
-      fireEvent.change(screen.getByLabelText(t('limitsContextLabel', { name: 'Model' })), { target: { value: '' } })
-      fireEvent.blur(screen.getByLabelText(t('limitsContextLabel', { name: 'Model' })))
-      expect(edits.editModelLimits).toHaveBeenCalledWith({"m":{"contextWindow":null,"maxTokens":1024},"previous":null})
-      openBatchMenu()
-      fireEvent.click(screen.getByRole('button', { name: en.limitsResetAll }))
-      expect(edits.editModelLimits).toHaveBeenCalledWith({"m":null,"previous":null})
-    })
-
-    it('commits a capacity on Enter as well as on blur, without waiting for Save', () => {
-      const edits = actions()
-      renderSection(stateOf({
-        models: listing([{ id: 'm', name: 'Model', contextWindow: 262_144 }]),
-        modelLimitDraft: { m: { contextWindow: 131_072 } },
-      }), edits)
-      const input = () => screen.getByLabelText<HTMLInputElement>(t('limitsContextLabel', { name: 'Model' }))
-      fireEvent.change(input(), { target: { value: '200000' } })
-      fireEvent.keyDown(input(), { key: 'Enter' })
-      expect(edits.editModelLimits).toHaveBeenLastCalledWith({ m: { contextWindow: 200000 } })
-      fireEvent.change(input(), { target: { value: '150000' } })
-      expect(edits.editModelLimits).toHaveBeenCalledTimes(1)
-      fireEvent.blur(input())
-      expect(edits.editModelLimits).toHaveBeenLastCalledWith({ m: { contextWindow: 150000 } })
-      expect(screen.queryByRole('button', { name: en.save })).toBeNull()
-    })
-
-    it('waits for blur or Enter instead of committing a paused keystroke', () => {
-      vi.useFakeTimers()
-      try {
-        const edits = actions()
-        renderSection(stateOf({
-          models: listing([{ id: 'm', name: 'Model', contextWindow: 262_144 }]),
-          modelLimitDraft: { m: { contextWindow: 131_072 } },
-        }), edits)
-        const input = screen.getByLabelText<HTMLInputElement>(t('limitsContextLabel', { name: 'Model' }))
-        fireEvent.change(input, { target: { value: '250000' } })
-        act(() => { vi.advanceTimersByTime(5000) })
-        expect(edits.editModelLimits).not.toHaveBeenCalled()
-        fireEvent.keyDown(input, { key: 'Enter' })
-        expect(edits.editModelLimits).toHaveBeenCalledExactlyOnceWith({ m: { contextWindow: 250000 } })
-      } finally { vi.useRealTimers() }
-    })
-
-    it('keeps refused capacity text in the field and never commits it', () => {
-      const edits = actions()
-      renderSection(stateOf({
-        models: listing([{ id: 'm', name: 'Model', contextWindow: 262_144 }]),
-        modelLimitDraft: { m: { contextWindow: 131_072 } },
-      }), edits)
-      const input = () => screen.getByLabelText<HTMLInputElement>(t('limitsContextLabel', { name: 'Model' }))
-      fireEvent.change(input(), { target: { value: '1.5' } })
-      expect(input().getAttribute('aria-invalid')).toBe('true')
-      fireEvent.blur(input())
-      expect(edits.editModelLimits).not.toHaveBeenCalled()
-      expect(input().value).toBe('1.5')
-      fireEvent.change(input(), { target: { value: '2' } })
-      expect(input().hasAttribute('aria-invalid')).toBe(false)
-      fireEvent.blur(input())
-      expect(edits.editModelLimits).toHaveBeenCalledExactlyOnceWith({ m: { contextWindow: 2 } })
-    })
-
-    it('commits an empty capacity as a clear only when a value is saved', () => {
-      const edits = actions()
-      renderSection(stateOf({
-        models: listing([{ id: 'm', name: 'Model', contextWindow: 262_144 }]),
-        modelLimitDraft: { m: { contextWindow: 131_072 } },
-      }), edits)
-      const input = () => screen.getByLabelText<HTMLInputElement>(t('limitsContextLabel', { name: 'Model' }))
-      fireEvent.change(input(), { target: { value: '' } })
-      fireEvent.blur(input())
-      expect(edits.editModelLimits).toHaveBeenCalledExactlyOnceWith({ m: { contextWindow: null } })
-
-      cleanup()
-      const idle = actions()
-      renderSection(stateOf({ models: listing([{ id: 'm', name: 'Model', contextWindow: 262_144 }]) }), idle)
-      const empty = screen.getByLabelText<HTMLInputElement>(t('limitsContextLabel', { name: 'Model' }))
-      fireEvent.change(empty, { target: { value: '' } })
-      fireEvent.blur(empty)
-      expect(idle.editModelLimits).not.toHaveBeenCalled()
-    })
-
-    it('syncs an idle capacity field from the saved value and the selected model', () => {
-      const state = stateOf({
-        models: listing([{ id: 'a', name: 'A', contextWindow: 262_144 }]),
-        modelLimitDraft: { a: { contextWindow: 131_072 } },
-      })
-      const store = renderSection(state)
-      const input = () => screen.getByLabelText<HTMLInputElement>(t('limitsContextLabel', { name: 'A' }))
-      expect(input().value).toBe('131072')
-      act(() => { store.set({ ...state, modelLimitDraft: { a: { contextWindow: 100_000 } } }) })
-      expect(input().value).toBe('100000')
-      act(() => { store.set({ ...state, models: listing([{ id: 'b', name: 'B', contextWindow: 200_000 }]),
-        modelLimitDraft: { b: { contextWindow: 50_000 } } }) })
-      expect(screen.getByLabelText<HTMLInputElement>(t('limitsContextLabel', { name: 'B' })).value).toBe('50000')
-    })
-
-    it('keeps capacity inputs live while their own write is in flight', () => {
-      renderSection(stateOf({ saving: true, models: listing([{ id: 'm', name: 'Model' }]) }))
-      expect(screen.getByLabelText(t('limitsContextLabel', { name: 'Model' })).hasAttribute('disabled')).toBe(false)
-    })
-
-    it('reports a refused capacity write inside the models tab only', () => {
-      renderSection(stateOf({ writeFailed: 'modelLimits', models: listing([{ id: 'm', name: 'Model' }]) }))
-      const panel = document.getElementById('opencode-go-models') as HTMLElement
-      expect(within(panel).getByRole('alert').textContent).toBe(en.immediateWriteFailed)
-      selectTab('overview')
-      expect(screen.queryByText(en.immediateWriteFailed)).toBeNull()
-
-      cleanup()
-      renderSection(stateOf({ writeFailed: 'usageDisplay', models: listing([{ id: 'm', name: 'Model' }]) }))
-      expect(screen.queryByRole('alert')).toBeNull()
-    })
-
-    it('does not count explicit catalog resets as customized models', () => {
-      renderSection(stateOf({ models: listing([{ id: 'm', name: 'Model' }]), modelLimitDraft: { m: null } }))
-      expect(screen.getByText(t('limitsSummary', { count: 0 }))).toBeTruthy()
-      expect(screen.queryByRole('button', { name: en.limitsResetModel })).toBeNull()
-      openBatchMenu()
-      expect(screen.getByRole<HTMLButtonElement>('button', { name: en.limitsResetAll }).disabled).toBe(true)
+    it('shows the selected gateway capacities when filtering the catalog', () => {
+      renderSection(stateOf({ models: listing([{ id: 'a', name: 'First', contextWindow: 131072 },
+        { id: 'b', name: 'Second', contextWindow: 262144 }]) }))
+      fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'Second' } })
+      expect(screen.getByText('262,144')).toBeTruthy()
+      expect(screen.queryByText('131,072')).toBeNull()
+      expect(screen.queryByRole('spinbutton')).toBeNull()
     })
 
     it('keeps the model editor on its own tab', () => {
@@ -761,42 +569,11 @@ describe("settings page and typed capacity editing", () => {
       expect(filters.contains(refresh)).toBe(false)
     })
 
-    it('keeps the quiet status footer below the split pane and houses reset-all inside the batch menu', () => {
-      renderSection(stateOf({
-        models: listing([{ id: 'm', name: 'Model' }]),
-        modelLimitDraft: { m: { contextWindow: 1024 } },
-      }))
-      const tally = screen.getByText(t('limitsSummary', { count: 1 }))
-      const note = screen.getByText(en.visibilityHint)
-      expect(tally.parentElement).toBe(note.parentElement)
-      const batchTrigger = screen.getByRole('button', { name: en.modelsBatchMenuLabel })
-      fireEvent.click(batchTrigger)
-      const action = screen.getByRole<HTMLButtonElement>('button', { name: en.limitsResetAll })
-      expect(action.disabled).toBe(false)
-      fireEvent.keyDown(document, { key: 'Escape' })
-      expect(screen.queryByRole('button', { name: en.limitsResetAll })).toBeNull()
-      expect(document.activeElement).toBe(batchTrigger)
-
-      cleanup()
-      renderSection(stateOf({
-        writable: false,
-        models: listing([{ id: 'm', name: 'Model' }]),
-        modelLimitDraft: { m: { contextWindow: 1024 } },
-      }))
+    it('keeps only model visibility operations in the batch menu', () => {
+      renderSection(stateOf({ models: listing([{ id: 'm', name: 'Model' }]) }))
       openBatchMenu()
-      expect(screen.getByRole<HTMLButtonElement>('button', { name: en.limitsResetAll }).disabled).toBe(true)
-    })
-
-    it('never invents gateway membership from offline saved overrides, but permits clearing them', () => {
-      const edits = actions()
-      renderSection(stateOf({ models: { status: 'failed', message: 'offline' },
-        modelLimitDraft: { retired: { maxTokens: 1024 }, reset: null },
-      }), edits)
-      expect(screen.queryByRole('button', { name: /retired/ })).toBeNull()
-      expect(screen.getByText(t('limitsSummary', { count: 0 }))).toBeTruthy()
-      openBatchMenu()
-      fireEvent.click(screen.getByRole('button', { name: en.limitsResetAll }))
-      expect(edits.editModelLimits).toHaveBeenCalledWith({"retired":null,"reset":null})
+      expect(within(screen.getByRole('group', { name: en.modelsBatchMenuLabel })).getAllByRole('button')).toHaveLength(2)
+      expect(screen.getByText(en.visibilityHint)).toBeTruthy()
     })
 
     it('reports a reading listing, an empty listing, and a failed one', () => {
@@ -839,11 +616,11 @@ describe("settings page and typed capacity editing", () => {
     it('names each tab only in the tab strip, not again inside the panel', () => {
       renderSection(stateOf())
       openAdvanced()
-      expect(screen.queryByRole('heading', { level: 3, name: en.advancedLabel })).toBeNull()
+      expect(screen.queryByRole('heading', { level: 3, name: 'Advanced settings' })).toBeNull()
       expect(screen.getByRole('button', { name: en.advancedResetAll })).toBeTruthy()
 
       selectTab('appearance')
-      expect(screen.queryByRole('heading', { level: 3, name: en.usageAppearanceLabel })).toBeNull()
+      expect(screen.queryByRole('heading', { level: 3, name: 'Appearance' })).toBeNull()
       expect(screen.getByRole('button', { name: en.usageAppearanceReset })).toBeTruthy()
     })
 
@@ -868,7 +645,7 @@ describe("settings page and typed capacity editing", () => {
 
       selectTab('overview')
       const enabledSwitch = screen.getByRole('switch', { name: en.enabledLabel })
-      const accountsButton = screen.getByRole('button', { name: new RegExp(en.accountsTitle) })
+      const accountsButton = screen.getByRole('button', { name: new RegExp(en.poolTitle) })
       expect(enabledSwitch.compareDocumentPosition(accountsButton) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
     })
 
@@ -1050,65 +827,6 @@ describe("settings page and typed capacity editing", () => {
   })
 
   describe('OpencodeGoSectionController through the component', () => {
-    it('writes and removes a custom budget immediately without changing capacities', async () => {
-      const host = createConfigForm<OpencodeGoSettings>()
-      acceptFormWrites(host)
-
-      const controller = sectionController(host.form, { readModels: async () => ({ ok: true, value: { stale: false, models: [
-        { id: 'budget', name: 'Budget Model', maxTokens: 32768, reasoningBudget: { min: 1024, max: 20000 } },
-        { id: 'effort', name: 'Effort Model' },
-      ] } }) })
-      host.publish({ status: 'ready', writable: true, value: { modelLimits: { budget: { contextWindow: 100000 } } }, user: {} })
-      render(<OpencodeGoSection {...controller.inject()} t={t}
-        useOpencodeGo={bindSnapshotSelector(controller.inject().hooks.opencodeGo)} />)
-      try {
-        await act(async () => { await Promise.resolve() })
-        openModelLimits()
-        fireEvent.click(screen.getByText(en.thinkingBudgets))
-        const input = () => screen.getByLabelText<HTMLInputElement>(t('thinkingBudgetAddLabel', { name: 'Budget Model' }))
-        const add = () => screen.getByRole<HTMLButtonElement>('button', { name: en.thinkingBudgetAdd })
-        for (const value of ['512', '1.5', '20001']) {
-          fireEvent.change(input(), { target: { value } })
-          expect(input().getAttribute('aria-invalid')).toBe('true')
-          expect(add().disabled).toBe(true)
-        }
-        fireEvent.change(input(), { target: { value: '4096' } })
-        await act(async () => { fireEvent.click(add()) })
-        expect(host.set).toHaveBeenLastCalledWith('modelLimits', { budget: { contextWindow: 100000, thinkingBudgets: [4096] } })
-        expect(host.form.getSnapshot().value?.modelLimits).toEqual({ budget: { contextWindow: 100000, thinkingBudgets: [4096] } })
-        await act(async () => { fireEvent.click(screen.getByRole('button', { name: t('thinkingBudgetRemove', { value: 4096 }) })) })
-        expect(host.set).toHaveBeenLastCalledWith('modelLimits', { budget: { contextWindow: 100000, thinkingBudgets: null } })
-        expect(host.form.getSnapshot().value?.modelLimits).toEqual({ budget: { contextWindow: 100000, thinkingBudgets: null } })
-        fireEvent.click(screen.getByRole('button', { name: 'Effort Model' }))
-        expect(screen.queryByText(en.thinkingBudgets)).toBeNull()
-      } finally { controller.dispose() }
-    })
-
-    it('caps a thinking budget by the Host schema ceiling', async () => {
-      const host = createConfigForm<OpencodeGoSettings>()
-      acceptFormWrites(host)
-      const controller = sectionController(host.form, { readModels: async () => ({ ok: true, value: { stale: false, models: [
-        { id: 'big', name: 'Big Budget', maxTokens: 4_000_000, reasoningBudget: { min: 1024, max: 2_000_000 } },
-      ] } }) })
-      host.publish({ status: 'ready', writable: true, value: {}, user: {} })
-      render(<OpencodeGoSection {...controller.inject()} t={t}
-        useOpencodeGo={bindSnapshotSelector(controller.inject().hooks.opencodeGo)} />)
-      try {
-        await act(async () => { await Promise.resolve() })
-        openModelLimits()
-        fireEvent.click(screen.getByText(en.thinkingBudgets))
-        const input = screen.getByLabelText<HTMLInputElement>(t('thinkingBudgetAddLabel', { name: 'Big Budget' }))
-        const add = () => screen.getByRole<HTMLButtonElement>('button', { name: en.thinkingBudgetAdd })
-        expect(input.max).toBe(String(MAX_THINKING_BUDGET_TOKENS))
-        fireEvent.change(input, { target: { value: String(MAX_THINKING_BUDGET_TOKENS + 1) } })
-        expect(input.getAttribute('aria-invalid')).toBe('true')
-        expect(add().disabled).toBe(true)
-        fireEvent.change(input, { target: { value: String(MAX_THINKING_BUDGET_TOKENS) } })
-        expect(input.getAttribute('aria-invalid')).toBe('false')
-        expect(add().disabled).toBe(false)
-      } finally { controller.dispose() }
-    })
-
     it('preserves the current account when resetting advanced settings', async () => {
       const host = createConfigForm<OpencodeGoSettings>()
       acceptFormWrites(host)
@@ -1116,7 +834,7 @@ describe("settings page and typed capacity editing", () => {
         { id: 'a', name: 'Primary', apiKeyEnv: 'ACCOUNT_A' },
         { id: 'b', name: 'Backup', apiKeyEnv: 'ACCOUNT_B' },
       ]
-      const base = { accounts, apiKeyEnv: 'ACCOUNT_A', autoSwitch: true, baseURL: 'https://opencode.ai/zen/go/v1' }
+      const base = { accounts, apiKeyEnv: 'ACCOUNT_A', baseURL: 'https://opencode.ai/zen/go/v1' }
       const user = { accounts: [accounts[1]!, accounts[0]!], apiKeyEnv: 'ACCOUNT_B', baseURL: 'https://other.test/v1' }
       host.publish({ status: 'ready', writable: true, value: { ...base, ...user }, base, user })
       const controller = sectionController(host.form, { readModels: async () => ({ ok: true, value: { models: [], stale: false } }) })
@@ -1168,49 +886,6 @@ describe("settings page and typed capacity editing", () => {
         expect(host.mutate).toHaveBeenCalledWith([{ op: 'unset', path: ['proxyURL'] }], expect.any(Number))
         expect(input().value).toBe(base.proxyURL)
       } finally { controller.dispose() }
-    })
-
-    it('writes, clears and resets capacities immediately while preserving explicit catalog choices', async () => {
-      const host = createConfigForm<OpencodeGoSettings>()
-      acceptFormWrites(host)
-
-      const controller = sectionController(host.form, { readModels: async () => ({ ok: true, value: { models: [{ id: 'm', name: 'Model', contextWindow: 262144, maxTokens: 32768 }], stale: false } }) })
-      host.publish({ status: 'ready', writable: true,
-        value: { modelLimits: { m: { contextWindow: 100000, maxTokens: 1024 } } }, user: {} })
-      render(<OpencodeGoSection {...controller.inject()} t={t}
-        useOpencodeGo={bindSnapshotSelector(controller.inject().hooks.opencodeGo)} />)
-      try {
-        await act(async () => { await Promise.resolve() })
-        openModelLimits()
-        const input = () => screen.getByLabelText<HTMLInputElement>(t('limitsContextLabel', { name: 'Model' }))
-        expect(input().value).toBe('100000')
-        fireEvent.change(input(), { target: { value: '200000' } })
-        expect(screen.queryByRole('button', { name: en.save })).toBeNull()
-        expect(host.set).not.toHaveBeenCalled()
-        fireEvent.blur(input())
-        await act(async () => { await Promise.resolve() })
-        expect(host.set).toHaveBeenLastCalledWith('modelLimits', { m: { contextWindow: 200000, maxTokens: 1024 } })
-        expect(host.form.getSnapshot().value?.modelLimits?.m?.contextWindow).toBe(200000)
-        expect(screen.getByText(t('capacityDefault', { value: '262,144' }) + ' · ' + en.overridden)).toBeTruthy()
-
-        fireEvent.click(screen.getByRole('button', { name: en.limitsResetModel }))
-        await act(async () => { await Promise.resolve() })
-        expect(host.set).toHaveBeenLastCalledWith('modelLimits', { m: null })
-        expect(input().value).toBe('')
-        expect(screen.getByText(t('limitsSummary', { count: 0 }))).toBeTruthy()
-
-        fireEvent.change(input(), { target: { value: '150000' } })
-        fireEvent.blur(input())
-        await act(async () => { await Promise.resolve() })
-        expect(host.set).toHaveBeenLastCalledWith('modelLimits', { m: { contextWindow: 150000, maxTokens: null, thinkingBudgets: null } })
-        openBatchMenu()
-        fireEvent.click(screen.getByRole('button', { name: en.limitsResetAll }))
-        await act(async () => { await Promise.resolve() })
-        expect(host.set).toHaveBeenLastCalledWith('modelLimits', { m: null })
-        expect(host.form.getSnapshot().value?.modelLimits).toEqual({ m: null })
-      } finally {
-        controller.dispose()
-      }
     })
 
     it('drives a staged edit end to end against the ConfigForm', async () => {
@@ -1560,7 +1235,6 @@ describe('typed ConfigForm immediate writes and advanced drafts', () => {
     ['usagePillStyle', 'concentric', 'concentric'],
     ['usagePillBorder', 'false', false],
     ['appearanceTheme', 'classic', 'classic'],
-    ['goPlan', 'go-plus', 'go-plus'],
     ['showSidebarQuota', 'true', true],
     ['showModelMultiplier', 'false', false],
   ]
@@ -1582,7 +1256,7 @@ describe('typed ConfigForm immediate writes and advanced drafts', () => {
     const { host, controller, actions, snapshot } = setup()
     expect(IMMEDIATE_TEXT_FIELDS).toEqual(immediateFields.map(([field]) => field))
     expect(STAGED_TEXT_FIELDS).toEqual(stagedFields.map(([field]) => field))
-    expect(editableKeys).toEqual(expect.arrayContaining([...IMMEDIATE_TEXT_FIELDS, ...STAGED_TEXT_FIELDS, 'modelLimits']))
+    expect(TEXT_FIELDS).toEqual(expect.arrayContaining([...IMMEDIATE_TEXT_FIELDS, ...STAGED_TEXT_FIELDS]))
 
     for (const [field, text, value] of immediateFields) {
       actions.edit(field, text)
@@ -1632,7 +1306,6 @@ describe('typed ConfigForm immediate writes and advanced drafts', () => {
     ['usagePillStyle', 'neon'],
     ['usagePillBorder', 'maybe'],
     ['appearanceTheme', 'system'],
-    ['goPlan', 'enterprise'],
     ['showSidebarQuota', '1'],
   ] as const)('refuses the invalid immediate %s=%s without a draft or a write', async (field, text) => {
     const { host, controller, actions, snapshot } = setup()
@@ -1689,15 +1362,6 @@ describe('typed ConfigForm immediate writes and advanced drafts', () => {
     expect(snapshot()).toMatchObject({ failed: false, dirty: false })
   })
 
-  it('names a refused capacity write as modelLimits and keeps it out of the advanced draft', async () => {
-    const { host, actions, snapshot } = setup()
-    host.set.mockResolvedValueOnce(false)
-    actions.editModelLimits({ m: { maxTokens: 4096 } })
-    await vi.waitFor(() => { expect(snapshot().writeFailed).toBe('modelLimits') })
-    expect(host.mutate).not.toHaveBeenCalled()
-    expect(snapshot()).toMatchObject({ dirty: false, invalid: false, failed: false })
-  })
-
   it('reports saving while an immediate write is in flight without blocking the advanced draft', async () => {
     const { host, actions, snapshot } = setup()
     const pending = Promise.withResolvers<boolean>()
@@ -1712,21 +1376,6 @@ describe('typed ConfigForm immediate writes and advanced drafts', () => {
     actions.edit('appearanceTheme', 'classic')
     await vi.waitFor(() => { expect(snapshot().appliedAppearanceTheme).toBe('classic') })
     expect(host.mutate).not.toHaveBeenCalled()
-  })
-
-  it('writes the complete capacity map immediately and leaves no capacity draft', async () => {
-    const { host, actions, snapshot } = setup({ modelLimits: { m: { maxTokens: 8192 } } })
-    const limits = { m: { contextWindow: 131072, maxTokens: 8192, thinkingBudgets: [4096] } }
-    actions.editModelLimits(limits)
-    limits.m.maxTokens = 1
-    expect(host.set).toHaveBeenCalledExactlyOnceWith('modelLimits',
-      { m: { contextWindow: 131072, maxTokens: 8192, thinkingBudgets: [4096] } })
-    expect(snapshot()).toMatchObject({ dirty: false, invalid: false,
-      modelLimitDraft: { m: { contextWindow: 131072, maxTokens: 8192, thinkingBudgets: [4096] } } })
-    expect(host.mutate).not.toHaveBeenCalled()
-    actions.resetField('modelLimits')
-    expect(host.unset).toHaveBeenLastCalledWith('modelLimits')
-    expect(snapshot().dirty).toBe(false)
   })
 
   it('keeps dirty, invalid and Save scoped to the advanced draft', async () => {
@@ -1747,12 +1396,12 @@ describe('typed ConfigForm immediate writes and advanced drafts', () => {
 
   it('resets immediate fields immediately and stages advanced clears for Save', async () => {
     const value = { apiKeyEnv: 'ACCOUNT_A', showModelMultiplier: true, usageDisplay: 'always' as const,
-      showSidebarQuota: true, usagePillStyle: 'concentric' as const, usagePillBorder: false, appearanceTheme: 'classic' as const, goPlan: 'go-plus' as const }
+      showSidebarQuota: true, usagePillStyle: 'concentric' as const, usagePillBorder: false, appearanceTheme: 'classic' as const }
     const { host, controller, actions, snapshot } = setup(value)
     const base = { showModelMultiplier: false, usageDisplay: 'auto' as const, showSidebarQuota: true,
-      usagePillStyle: 'badge' as const, usagePillBorder: true, appearanceTheme: 'native' as const, goPlan: 'go' as const }
+      usagePillStyle: 'badge' as const, usagePillBorder: true, appearanceTheme: 'native' as const }
     host.publish({ base, user: value })
-    for (const field of ['showModelMultiplier', 'usageDisplay', 'showSidebarQuota', 'usagePillStyle', 'usagePillBorder', 'appearanceTheme', 'goPlan'] as const) {
+    for (const field of ['showModelMultiplier', 'usageDisplay', 'showSidebarQuota', 'usagePillStyle', 'usagePillBorder', 'appearanceTheme'] as const) {
       actions.resetField(field)
       expect(host.unset).toHaveBeenLastCalledWith(field)
     }
@@ -2004,7 +1653,6 @@ describe('client registration and remote lifecycle', () => {
     const localeRegister = vi.fn(() => () => {})
     const deferredAnalytics: Array<() => void> = []
     const analyticsRead = vi.fn(async (query: AnalyticsQuery, _signal?: AbortSignal) => ({ ok: true, value: createAnalyticsReport(query) }))
-    const analyticsExport = vi.fn(async (_query: AnalyticsQuery, _signal?: AbortSignal) => ({ ok: true, value: { filename: 'usage.csv', csv: 'date,requests\n2026-11-05,12\n' } }))
     const configForms = { get: vi.fn(() => settings.form) }
     const serviceRequests: string[][] = []
     const ctx = {
@@ -2038,7 +1686,7 @@ describe('client registration and remote lifecycle', () => {
         opencodeGoModels: { read: vi.fn(async () => ({ ok: true, value: { models: [], stale: false } })) },
         opencodeGoUsage: { read: vi.fn(), readAccount: vi.fn() },
         opencodeGoAccounts: { execute: vi.fn(async () => ({ ok: true, value: 'applied' })) },
-        opencodeGoAnalytics: { read: analyticsRead, exportCsv: analyticsExport },
+        opencodeGoAnalytics: { read: analyticsRead },
         credentials: { describe: vi.fn(async (refs: string[]) => ({ ok: true, value: Object.fromEntries(
       refs.map(ref => [ref, { configured: true, writable: true }]),
     ) })) },
@@ -2046,7 +1694,7 @@ describe('client registration and remote lifecycle', () => {
       },
       slots: { inject: slotsInject, register: slotsRegister },
     }
-    return { ctx, settings, slotsRegister, slotsInject, localeRegister, configForms, analyticsRead, analyticsExport, listeners, serviceRequests, deferredAnalytics,
+    return { ctx, settings, slotsRegister, slotsInject, localeRegister, configForms, analyticsRead, listeners, serviceRequests, deferredAnalytics,
       dispose: async () => { for (const effect of effects.splice(0).reverse()) { const dispose = await effect; if (typeof dispose === 'function') dispose() } },
     }
   }
@@ -2113,16 +1761,14 @@ describe('client registration and remote lifecycle', () => {
     } finally { await harness.dispose() }
   })
 
-  it('forwards account-scoped history and CSV queries with cancellation through the conversation pill', async () => {
+  it('forwards account-scoped history queries with cancellation through the conversation pill', async () => {
     const harness = conversationHarness()
     const face = harness.props
     const query: AnalyticsQuery = { accountRef: 'ACCOUNT_A', range: '7d' }
     const controller = new AbortController()
     try {
       await expect(face.readAnalytics!(query, controller.signal)).resolves.toMatchObject({ accountRef: 'ACCOUNT_A', period: '7d' })
-      await expect(face.exportAnalytics!(query, controller.signal)).resolves.toMatchObject({ filename: 'usage.csv' })
       expect(harness.analyticsRead).toHaveBeenCalledExactlyOnceWith(query, controller.signal)
-      expect(harness.analyticsExport).toHaveBeenCalledExactlyOnceWith(query, controller.signal)
     } finally { await harness.dispose() }
   })
 
@@ -2155,34 +1801,33 @@ describe('client registration and remote lifecycle', () => {
     const mount = Promise.withResolvers<void>()
     let disconnect!: () => void
     const execute = vi.fn(async () => ({ ok: true, value: 'applied' }))
-    const readSubagentPool = vi.fn(async () => ({ ok: true, value: { accounts: [], eligibleRefs: [], configuredCount: 0, ready: false } }))
-    const ctx = { remote: { opencodeGoAccounts: { execute, readSubagentPool } },
+    const readPool = vi.fn(async () => ({ ok: true, value: { accounts: [], eligibleRefs: [], configuredCount: 0, ready: false } }))
+    const ctx = { remote: { opencodeGoAccounts: { execute, readPool } },
       effect: (install: () => () => void) => { disconnect = install() }, inject: vi.fn() }
     const remote = createGoRemotes(ctx as never, mount.promise, () => ({}))
-    const writing = remote.execute({ kind: 'auto-switch', value: true })
-    const reading = remote.readSubagentPool()
+    const writing = remote.execute({ kind: 'set-account-enabled', ref: 'ACCOUNT_A', value: true })
+    const reading = remote.readPool()
     await Promise.resolve()
     expect(execute).not.toHaveBeenCalled()
-    expect(readSubagentPool).not.toHaveBeenCalled()
+    expect(readPool).not.toHaveBeenCalled()
     mount.resolve()
     await expect(writing).resolves.toBe('applied')
     await expect(reading).resolves.toMatchObject({ ok: true, value: { ready: false } })
     disconnect()
-    await expect(remote.execute({ kind: 'auto-switch', value: false })).resolves.toBe('unknown')
-    await expect(remote.readSubagentPool()).rejects.toMatchObject({ name: 'AbortError' })
-    expect(execute).toHaveBeenCalledExactlyOnceWith({ kind: 'auto-switch', value: true })
-    expect(readSubagentPool).toHaveBeenCalledOnce()
+    await expect(remote.execute({ kind: 'set-account-enabled', ref: 'ACCOUNT_A', value: false })).resolves.toBe('unknown')
+    await expect(remote.readPool()).rejects.toMatchObject({ name: 'AbortError' })
+    expect(execute).toHaveBeenCalledExactlyOnceWith({ kind: 'set-account-enabled', ref: 'ACCOUNT_A', value: true })
+    expect(readPool).toHaveBeenCalledOnce()
   })
   it('rejects invalid service responses before they enter the UI stores', async () => {
     const harness = conversationHarness()
-    const { ctx, props } = harness
+    const { props } = harness
     try {
-      ctx.remote.opencodeGoUsage.read.mockResolvedValueOnce({ ok: true, value: { rolling: {} } })
-      await expect(props.usageStore.readActive()).rejects.toThrow('Invalid OpenCode Go usage')
+      const codec = usageRemote.descriptors.find(row => row.method === 'read')!.result
+      if (codec.mode !== 'strict') throw new Error('Expected strict usage codec')
+      expect(() => codec.decode!({ rolling: {} })).toThrow('Invalid OpenCode Go usage')
       harness.analyticsRead.mockResolvedValueOnce({ ok: true, value: createAnalyticsReport({ accountRef: 'ACCOUNT_B', range: '7d' }) })
       await expect(props.readAnalytics!({ accountRef: 'ACCOUNT_A', range: '7d' })).rejects.toThrow('identity mismatch')
-      harness.analyticsExport.mockResolvedValueOnce({ ok: true, value: { filename: '../secret.csv', csv: 'no' } })
-      await expect(props.exportAnalytics!({ accountRef: 'ACCOUNT_A', range: '7d' })).rejects.toThrow('Invalid analytics export')
     } finally { await harness.dispose() }
   })
 

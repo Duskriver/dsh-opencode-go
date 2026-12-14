@@ -15,12 +15,9 @@ import {
   DEFAULT_SHOW_SIDEBAR_QUOTA,
   DEFAULT_OPENCODE_GO_THEME,
   OPENCODE_GO_THEMES,
-  DEFAULT_GO_PLAN,
-  GO_PLANS,
   ACCOUNT_REF_PATTERN,
   DEFAULT_ACCOUNT_REF,
   MAX_ACCOUNTS,
-  MAX_THINKING_BUDGET_TOKENS,
   defaultGoRetryPolicy,
   type OpencodeGoConfig,
   assertProxyURL,
@@ -53,19 +50,13 @@ const fields = {
     .default(DEFAULT_USAGE_PILL_STYLE),
   usagePillBorder: z.boolean().default(DEFAULT_USAGE_PILL_BORDER),
   appearanceTheme: z.union(OPENCODE_GO_THEMES.map(theme => z.const(theme))).default(DEFAULT_OPENCODE_GO_THEME),
-  goPlan: z.union(GO_PLANS.map(plan => z.const(plan))).default(DEFAULT_GO_PLAN),
   modelVisibility: z.dict(z.boolean().required()).default({}),
   apiKeyEnv: z.string().role('credential-ref').pattern(ACCOUNT_REF_PATTERN).default(DEFAULT_ACCOUNT_REF),
   accounts: z.array(z.object({
     id: z.string().required(), name: z.string().required(),
     apiKeyEnv: z.string().role('credential-ref').pattern(ACCOUNT_REF_PATTERN).required(),
-    plan: z.union(GO_PLANS.map(plan => z.const(plan))),
     enabled: z.boolean(),
-    participateInSubagentPool: z.boolean(),
   })).max(MAX_ACCOUNTS).default([]),
-  autoSwitch: z.boolean().default(false),
-  autoAssignSubagents: z.boolean().default(false),
-  excludeDefaultFromSubagentPool: z.boolean().default(false),
   baseURL: z.string().default(DEFAULT_BASE_URL),
   proxyURL: z.string().default(''),
   refreshMinutes: numericSetting('refreshMinutes'),
@@ -73,32 +64,19 @@ const fields = {
   requestPreparationTimeoutMs: numericSetting('requestPreparationTimeoutMs'),
   requestTimeoutMs: numericSetting('requestTimeoutMs'),
   retryPolicy: RetryPolicySchema.default(defaultGoRetryPolicy()),
-  modelLimits: z.dict(z.union([z.const(null), z.object({
-    contextWindow: z.union([z.const(null), z.number().step(1).min(1).max(Number.MAX_SAFE_INTEGER)]),
-    maxTokens: z.union([z.const(null), z.number().step(1).min(1).max(Number.MAX_SAFE_INTEGER)]),
-    thinkingBudgets: z.union([z.const(null), z.array(z.number().step(1).min(1).max(MAX_THINKING_BUDGET_TOKENS).required()).max(16)]),
-  })])).default({}),
 }
 
 export const PlainConfig: z<Partial<OpencodeGoConfig>, OpencodeGoConfig> = z.object(fields)
 
 export const DEFAULT_CONFIG: Readonly<OpencodeGoConfig> = PlainConfig()
 
-export function normalizeConfig(value: Partial<OpencodeGoConfig> = {}): OpencodeGoConfig {
-  const config = PlainConfig(removeRetiredSettings({ ...DEFAULT_CONFIG, ...value }))
-  return {
-    ...config,
-    baseURL: migrateGatewayBaseURL(config.baseURL),
-  }
-}
-
 export type LiveConfig = { [K in keyof OpencodeGoConfig]-?: { get(): OpencodeGoConfig[K] } }
 
 const DSH_GO_HIDDEN_FIELDS = new Set<keyof typeof fields>([
   'sidebarEntry', 'usageDisplay', 'showSidebarQuota', 'showModelMultiplier',
   'usagePillStyle', 'usagePillBorder', 'appearanceTheme',
-  'accounts', 'autoSwitch', 'autoAssignSubagents', 'excludeDefaultFromSubagentPool', 'modelVisibility',
-  'modelLimits', 'retryPolicy',
+  'accounts', 'modelVisibility',
+  'retryPolicy',
 ])
 
 export const Config = z.object(Object.fromEntries(
@@ -137,7 +115,7 @@ export function assertBaseURL(raw: string): string {
   return migrateGatewayBaseURL(normalized)
 }
 
-export function assertApiKeyEnv(raw: string): void {
+function assertApiKeyEnv(raw: string): void {
   if (!ACCOUNT_REF_PATTERN.test(raw)) {
     throw new Error(`llm-opencode-go: apiKeyEnv "${raw}" must be an environment variable name ([A-Za-z_][A-Za-z0-9_]*)`)
   }

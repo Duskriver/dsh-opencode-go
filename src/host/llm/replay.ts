@@ -39,50 +39,47 @@ export class GeminiSegments {
   }
 }
 
-function digest(value: unknown): string {
-  return createHash('sha256').update(JSON.stringify(value)).digest('hex')
-}
-
 export function contentKey(content: readonly ContentBlock[]): string {
-  return digest(content.map(block => {
+  const parts = content.map(block => {
     switch (block.type) {
       case 'text': case 'reasoning': return [block.type, block.text]
       case 'tool-call': return [block.type, block.id, block.name, block.arguments]
       case 'image': return [block.type, block.attachment.attachmentId, block.offloaded]
       default: return block
     }
-  }))
+  })
+  return createHash('sha256').update(JSON.stringify(parts)).digest('hex')
 }
 
-export function usageKey(prefix: string, content: readonly ContentBlock[]): string {
-  return digest([prefix, contentKey(content)])
-}
-
-// Trust a measured token count only for its unchanged prefix. Estimate just
-// the unmeasured suffix for the local output cap and overflow diagnostics.
-export function contextBudget(options: GenerateOptions) {
-  let key = digest([options.provider, options.model, options.system, options.tools])
-  let chars = (options.system?.length ?? 0) + (JSON.stringify(options.tools)?.length ?? 0)
-  let measured = 0
-  for (const message of options.messages) {
-    const prev = key
-    const content = contentKey(message.content)
-    key = digest([prev, message.role, content, message.role === 'tool' ? [message.toolCallId, message.isError] : null])
-    if (message.role === 'assistant' && message.source.kind === 'model') {
-      const replay = message.source.replayState
-      const response = record(replay) && record(replay.response) ? replay.response : undefined
-      if (response?.kind === 'opencode-ai' && response.version === 1 && response.model === options.model
-        && response.provider === options.provider && response.usageContext === digest([prev, content])
-        && record(response.usage) && typeof response.usage.totalTokens === 'number'
-        && Number.isSafeInteger(response.usage.totalTokens) && response.usage.totalTokens > 0) {
-        measured = response.usage.totalTokens
-        chars = 0
-        continue
-      }
-    }
-    for (const block of message.content) {
-      chars += block.type === 'text' || block.type === 'reasoning' ? block.text.length : JSON.stringify(block).length
+export function contentChars(content: readonly ContentBlock[]): number {
+  let chars = 0
+  for (const block of content) {
+    switch (block.type) {
+      case 'text': case 'reasoning': chars += block.text.length; break
+      case 'tool-call': chars += block.name.length + block.arguments.length + block.id.length; break
+      case 'image': chars += block.offloaded ? 0 : block.attachment.attachmentId.length; break
     }
   }
-  return { key, tokens: measured + Math.ceil(chars / 4) }
+  return chars
+}
+
+// A length change (e.g. compaction) invalidates the measured prefix. This is
+// only an estimate; replay signatures are checked separately by contentKey.
+export function contextBudget(options: GenerateOptions) {
+  let chars = (options.system?.length ?? 0) + (JSON.stringify(options.tools)?.length ?? 0)
+  let measured = 0, measuredAt = 0
+  for (const message of options.messages) {
+    chars += contentChars(message.content)
+    if (message.role !== 'assistant' || message.source.kind !== 'model') continue
+    const replay = message.source.replayState
+    const response = record(replay) && record(replay.response) ? replay.response : undefined
+    if (response?.kind !== 'opencode-ai' || response.version !== 1 || response.model !== options.model
+      || response.provider !== options.provider || response.contextChars !== chars || !record(response.usage)) continue
+    const total = response.usage.totalTokens
+    if (typeof total === 'number' && Number.isSafeInteger(total) && total > 0) {
+      measured = total
+      measuredAt = chars
+    }
+  }
+  return { chars, tokens: measured + Math.ceil((chars - measuredAt) / 4) }
 }

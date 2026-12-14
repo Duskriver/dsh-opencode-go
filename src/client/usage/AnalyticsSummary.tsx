@@ -7,7 +7,7 @@ import css from './AnalyticsDialog.module.css'
 
 export function Kpis({ report, t, locale }: { report: AnalyticsReport; t: Translate; locale?: string }) {
   const c = report.totals
-  const days = Math.max(1, report.byDay.length)
+  const days = report.period === 'today' ? 1 : Number(report.period.slice(0, -1))
   return (
     <section className={css.kpis} aria-label={t('analyticsSubtitle')}>
       <div>
@@ -22,8 +22,7 @@ export function Kpis({ report, t, locale }: { report: AnalyticsReport; t: Transl
         <span>{t('analyticsTokens')}</span>
         <strong title={historyNumber(c.tokens, locale)}>{historyNumber(c.tokens, locale, true)}</strong>
         <small>
-          {report.byModel.length} {t('analyticsModels')} · {report.byDay.filter(d => d.requests !== '0').length}{' '}
-          {t('analyticsActiveDays')}
+          {report.byModel.length} {t('analyticsModels')}
         </small>
       </div>
       <div>

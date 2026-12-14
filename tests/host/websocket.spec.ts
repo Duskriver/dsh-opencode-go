@@ -2,7 +2,7 @@ import { once } from 'node:events'
 import { createServer } from 'node:http'
 import { WebSocketServer } from 'ws'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { BlockAssembler, createToolResultMessage, createUserMessage, ToolCallId, type GenerateOptions } from '@deepseek-ai/dsh-llm'
+import { BlockAssembler, ReasoningEffortId, createToolResultMessage, createUserMessage, ToolCallId, type GenerateOptions } from '@deepseek-ai/dsh-llm'
 import { DEFAULT_BASE_URL } from '../../src/shared/contracts.ts'
 import { OpencodeGoAdapter } from '../../src/host/llm/adapter.ts'
 import { connectSocket, type SocketSettings } from '../../src/host/llm/inference.ts'
@@ -38,7 +38,7 @@ type Action = 'normal' | 'handshake' | 'first_frame_timeout' | 'previous_respons
   'insufficient_quota' | 'BudgetLimitError' | 'drop' | 'partial' | 'accepted' | 'usage' | 'nested-usage' | 'hang' | 'tool' | 'other'
 
 async function gateway(protocol = 'chat-completions', settings: SocketSettings = {}) {
-  const config = configOf(DEFAULT_BASE_URL, { apiKeyEnv: 'A', autoSwitch: true,
+  const config = configOf(DEFAULT_BASE_URL, { apiKeyEnv: 'A',
     accounts: [{ id: 'a', name: 'A', apiKeyEnv: 'A' }, { id: 'b', name: 'B', apiKeyEnv: 'B' }] })
   const history: { method: string; body: Record<string, any>; bytes: number; auth?: string }[] = []
   const handshakes: { key: string; headers: Readonly<Record<string, string>>; url: string }[] = []
@@ -114,6 +114,16 @@ async function gateway(protocol = 'chat-completions', settings: SocketSettings =
 }
 
 describe('Go WebSocket transport', () => {
+  it('keeps the same raw effort across a WebSocket rejection and Chat HTTP fallback', async () => {
+    const g = await gateway()
+    const previous = await g.answer()
+    g.actions.push('previous_response_not_found')
+    await g.answer({ messages: [...g.input.messages, previous, user('next')], reasoningEffort: ReasoningEffortId('high') })
+    expect(g.history[1]?.body.reasoning?.effort).toBe('high')
+    expect(g.history[2]?.body.reasoning_effort).toBe('high')
+    expect(g.history[2]?.body).not.toHaveProperty('thinking')
+  })
+
   it.each(['responses', 'chat-completions'])('reuses one connection for %s, sends only the new turn and detects edits', async protocol => {
     const g = await gateway(protocol)
     const previous = await g.answer()
@@ -183,7 +193,7 @@ describe('Go WebSocket transport', () => {
 
   it('keeps a typed SDK quota rejection on WebSocket even with a generic 429 status', async () => {
     const g = await gateway()
-    g.config.autoSwitch = false
+    g.config.accounts = g.config.accounts.slice(0, 1)
     g.actions.push('BudgetLimitError')
     expect((await g.run()).at(-1)).toMatchObject({ reason: { kind: 'error', failure: { code: 'QUOTA' } } })
     expect(g.history).toHaveLength(1)
@@ -251,7 +261,9 @@ describe('WebSocket lifecycle and policy', () => {
     await Promise.all([g.answer(), g.answer(b)])
     expect(g.handshakes).toHaveLength(3)
     g.adapter.forgetRejectedKey('A')
-    await vi.waitFor(() => expect(g.sockets.clients.size).toBe(0))
+    await vi.waitFor(() => expect(g.sockets.clients.size).toBe(1))
+    await g.answer(b)
+    expect(g.handshakes).toHaveLength(3)
     await g.answer()
     expect(g.handshakes).toHaveLength(4)
     expect(g.history.at(-1)?.body.previous_response_id).toBeUndefined()

@@ -1,20 +1,19 @@
 import type { TypertRemoteContribution } from '@deepseek-ai/dsh-typert-protocol'
-import { parseAccountCommand, parseRef, parseSessionAccount, parseSessionId, parseSubagentPoolStatus, parseWriteResult } from './accounts.ts'
-import { parseAnalyticsExport, parseAnalyticsQuery, parseAnalyticsReport } from './analytics.ts'
+import { parseAccountCommand, parseRef, parseSessionAccount, parseSessionId, parseAccountPoolStatus, parseWriteResult } from './accounts.ts'
+import { parseAnalyticsQuery, parseAnalyticsReport } from './analytics.ts'
 import { parseConnectionProbeInput, parseGoModelCatalog, parseProbeEndpointResult } from './models.ts'
 import { parseGoUsage } from './usage.ts'
 
-// Typert uses the schema to validate arguments. Clients explicitly decode the
-// results they consume so that internal Host fields are never re-encoded here.
+// Typert validates arguments with schema.parse and unary results with decode.
 function strictCodec<T>(name: string, parse: (value: unknown) => T) {
-  return { mode: 'strict' as const, typeSymbol: 'dsh-opencode-go#' + name, schema: { parse }, create: () => ({ parse }) }
+  return { mode: 'strict' as const, typeSymbol: 'dsh-opencode-go#' + name, schema: { parse }, create: () => ({ parse }), decode: parse }
 }
 
 const catalogCodec = strictCodec('GoModelCatalog', parseGoModelCatalog)
 const probeInputCodec = strictCodec('ConnectionProbeInput', parseConnectionProbeInput)
 const probeResultCodec = strictCodec('ProbeEndpointResult', parseProbeEndpointResult)
 
-export const modelsRemote: TypertRemoteContribution = {
+const modelsRemote: TypertRemoteContribution = {
   package: 'dsh-opencode-go',
   descriptors: [{ id: 'dsh-opencode-go#opencodeGoModels/read', service: 'opencodeGoModels',
     namespace: 'opencodeGoModels', method: 'read', invocation: { kind: 'direct' }, parameters: [], result: catalogCodec },
@@ -42,20 +41,20 @@ export const usageRemote: TypertRemoteContribution = {
 }
 
 const sessionIdCodec = strictCodec('SessionId', parseSessionId)
-const sessionAccountCodec = strictCodec('SessionAccount', parseSessionAccount)
+export const sessionAccountCodec = strictCodec('SessionAccount', parseSessionAccount)
 const sessionParameter = { name: 'sessionId', wire: 'sessionId', source: 'json' as const, codec: sessionIdCodec }
 
 const commandCodec = strictCodec('AccountCommand', parseAccountCommand)
 const resultCodec = strictCodec('AccountCommandResult', parseWriteResult)
-const subagentPoolCodec = strictCodec('SubagentPoolStatus', parseSubagentPoolStatus)
+const accountPoolCodec = strictCodec('AccountPoolStatus', parseAccountPoolStatus)
 
-export const accountsRemote: TypertRemoteContribution = {
+const accountsRemote: TypertRemoteContribution = {
   package: 'dsh-opencode-go', descriptors: [{ id: 'dsh-opencode-go#opencodeGoAccounts/execute',
     service: 'opencodeGoAccounts', namespace: 'opencodeGoAccounts', method: 'execute', invocation: { kind: 'direct' },
     parameters: [{ name: 'command', wire: 'command', source: 'json', codec: commandCodec }], result: resultCodec }, {
-    id: 'dsh-opencode-go#opencodeGoAccounts/readSubagentPool',
-    service: 'opencodeGoAccounts', namespace: 'opencodeGoAccounts', method: 'readSubagentPool', invocation: { kind: 'direct' },
-    parameters: [], result: subagentPoolCodec,
+    id: 'dsh-opencode-go#opencodeGoAccounts/readPool',
+    service: 'opencodeGoAccounts', namespace: 'opencodeGoAccounts', method: 'readPool', invocation: { kind: 'direct' },
+    parameters: [], result: accountPoolCodec,
   }, {
     id: 'dsh-opencode-go#opencodeGoAccounts/readSession',
     service: 'opencodeGoAccounts', namespace: 'opencodeGoAccounts', method: 'readSession', invocation: { kind: 'direct' },
@@ -73,9 +72,8 @@ export const accountsRemote: TypertRemoteContribution = {
 
 const queryCodec = strictCodec('AnalyticsQuery', parseAnalyticsQuery)
 const reportCodec = strictCodec('AnalyticsReport', parseAnalyticsReport)
-const exportCodec = strictCodec('AnalyticsExport', parseAnalyticsExport)
 
-export const analyticsRemote: TypertRemoteContribution = {
+const analyticsRemote: TypertRemoteContribution = {
   package: 'dsh-opencode-go',
   descriptors: [{
     id: 'dsh-opencode-go#opencodeGoAnalytics/read',
@@ -86,12 +84,6 @@ export const analyticsRemote: TypertRemoteContribution = {
     parameters: [{ name: 'query', wire: 'query', source: 'json', codec: queryCodec }],
     cancellation: { parameter: 'signal' },
     result: reportCodec,
-  }, {
-    id: 'dsh-opencode-go#opencodeGoAnalytics/exportCsv',
-    service: 'opencodeGoAnalytics', namespace: 'opencodeGoAnalytics', method: 'exportCsv',
-    invocation: { kind: 'direct' },
-    parameters: [{ name: 'query', wire: 'query', source: 'json', codec: queryCodec }],
-    cancellation: { parameter: 'signal' }, result: exportCodec,
   }],
 }
 

@@ -4,7 +4,6 @@ import { useCallback, useEffect, useSyncExternalStore } from 'react'
 import type { SnapshotStore } from '@deepseek-ai/dsh-client-store'
 import type { ConfigForm } from '@deepseek-ai/dsh-client-ui-settings/client'
 import {
-  type AnalyticsExport,
   type AnalyticsQuery,
   type AnalyticsReport,
   type GoSessionAccount,
@@ -12,7 +11,6 @@ import {
 } from '../../shared/contracts.ts'
 import type { OpencodeGoSettings } from '../settings/controller.ts'
 import type { SharedUsageStore } from './usage-store.ts'
-import type { SharedModelCatalog } from '../models/model-catalog-store.ts'
 import { formatDateTime } from '../format.ts'
 import type { Translate } from '../i18n/index.ts'
 import type { SidebarQuotaPlacement } from './sidebar-quota-placement.ts'
@@ -25,9 +23,7 @@ export interface QuotaSurfaceSharedProps {
   hostScheme?: import('../theme/host-scheme.ts').HostScheme
   settings: ConfigForm<OpencodeGoSettings>
   usageStore: SharedUsageStore
-  catalog?: SharedModelCatalog
   readAnalytics?: (query: AnalyticsQuery, signal?: AbortSignal) => Promise<AnalyticsReport>
-  exportAnalytics?: (query: AnalyticsQuery, signal?: AbortSignal) => Promise<AnalyticsExport>
   analyticsReady?: SnapshotStore<boolean>
   t: (key: string, params?: Record<string, unknown>) => string
   getLocale?: () => string
@@ -114,18 +110,6 @@ export function quotaLevel(window: UsageWindow): 'ok' | 'high' | 'limited' {
 export function usageLevel(window: UsageWindow): string | undefined {
   const tone = windowTone(window)
   return tone === 'limited' ? css.limited : tone === 'high' ? css.high : undefined
-}
-
-export function formatTranslated(
-  t: (key: string, params?: Record<string, unknown>) => string,
-  key: string,
-  params: Record<string, unknown>,
-): string {
-  let text = t(key, params)
-  for (const [name, value] of Object.entries(params)) {
-    text = text.replaceAll(`{${name}}`, String(value))
-  }
-  return text
 }
 
 export function ChevronLeft() {

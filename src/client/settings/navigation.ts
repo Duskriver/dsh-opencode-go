@@ -1,6 +1,6 @@
 export const SETTINGS_NAV_ROW_SELECTOR = '[role="dialog"] nav button'
 
-export const SETTINGS_NAVIGATION_TIMEOUT_MS = 1500
+const SETTINGS_NAVIGATION_TIMEOUT_MS = 1500
 
 const SETTINGS_TRIGGER_SELECTORS = ['[data-slot="settings.trigger"]', '[data-slot="settings.launcher"]'] as const
 
@@ -20,7 +20,7 @@ export function openSettingsSection(label: string, root: ParentNode = document):
   return true
 }
 
-export function findSettingsTrigger(root: ParentNode = document): HTMLButtonElement | undefined {
+function findSettingsTrigger(root: ParentNode = document): HTMLButtonElement | undefined {
   for (const selector of SETTINGS_TRIGGER_SELECTORS) {
     for (const anchor of root.querySelectorAll<HTMLElement>(selector)) {
       const button = anchor instanceof HTMLButtonElement ? anchor
@@ -103,7 +103,7 @@ async function openSettingsDialog(root: ParentNode, timeoutMs: number, signal?: 
   return true
 }
 
-export interface OpenOpencodeGoSettingsOptions {
+interface OpenOpencodeGoSettingsOptions {
   label: string
   root?: ParentNode
   open?: () => void | Promise<void>

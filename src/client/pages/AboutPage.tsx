@@ -30,7 +30,7 @@ function redactProxy(raw: string): string {
   }
 }
 
-export function buildDiagnosticsMarkdown(
+function buildDiagnosticsMarkdown(
   state: PageViewProps['state'],
   historyAvailable: boolean,
 ): string {
@@ -49,7 +49,7 @@ export function buildDiagnosticsMarkdown(
     `- Sidebar entry: ${state.sidebarEntry ? 'enabled' : 'disabled'}`,
     `- Console history: ${historyAvailable ? 'available' : 'unavailable'}`,
     `- Theme / Pill: ${state.appliedAppearanceTheme} / ${state.usagePillStyle.text} (border=${state.usagePillBorder.text}, display=${state.usageDisplay.text})`,
-    `- Accounts: ${configured}/${entries.length} configured${unreadable > 0 ? `, ${unreadable} unreadable` : ''}, ${state.accounts.unified ? 'pool enabled=' + entries.filter(row => row.enabled !== false).length : 'autoSwitch=' + (state.accounts.autoSwitch ? 'on' : 'off')}`,
+    `- Accounts: ${configured}/${entries.length} configured${unreadable > 0 ? `, ${unreadable} unreadable` : ''}, pool enabled=${entries.filter(row => row.enabled !== false).length}`,
     `- Models catalog: ${modelStatus}`,
     `- Endpoints: go=${redactEndpoint(state.baseURL.text)}, proxy=${redactProxy(state.proxyURL.text)}`,
   ]

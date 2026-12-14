@@ -1,4 +1,4 @@
-import type { ModelCost } from './sdk-types.ts'
+import type { GoModel, GoModelPrice, GoModelPriceTier } from './models.ts'
 
 export function validReleaseDate(value: unknown): value is string {
   return typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value)
@@ -7,7 +7,7 @@ export function validReleaseDate(value: unknown): value is string {
 
 type Comparison<T> = { in?: T[]; eq?: T; gt?: T; gte?: T; lt?: T; lte?: T }
 
-export interface PricingCondition {
+interface PricingCondition {
   all?: PricingCondition[]
   any?: PricingCondition[]
   utc_days?: Comparison<string>
@@ -115,14 +115,14 @@ function matchesCondition(node: PricingCondition, utcDay: string, utcHour: strin
   return true
 }
 
-export function isRecurringMultiplierCondition(node: PricingCondition): boolean {
+function isRecurringMultiplierCondition(node: PricingCondition): boolean {
   if (node.utc_days !== undefined || node.utc_hours !== undefined) return true
   if (node.all?.some(isRecurringMultiplierCondition)) return true
   if (node.any?.some(isRecurringMultiplierCondition)) return true
   return false
 }
 
-export interface MultiplierBreakdown {
+interface MultiplierBreakdown {
   readonly total: number
   readonly recurring: number
   readonly dated: number
@@ -212,10 +212,6 @@ export function evaluateMultiplierBreakdown(
   }
 }
 
-export function evaluatePriceMultiplier(multipliers: readonly PriceMultiplier[] | undefined, nowMs = Date.now()): number {
-  return evaluateMultiplierBreakdown(multipliers, nowMs).total
-}
-
 function collectBoundaryMinutes(comparison: Comparison<string>, minutes: Set<number>): void {
   const pushClock = (clock: string, plusOne: boolean): void => {
     const [hRaw, mRaw] = clock.split(':')
@@ -287,7 +283,9 @@ export function nextCatalogMultiplierTransitionMs(
   return earliest
 }
 
-export interface ParsedCost { cost: ModelCost; multipliers?: PriceMultiplier[]; free: boolean }
+type ModelCost = Omit<GoModelPrice, 'tiers' | 'multipliers'> & { tiers?: GoModelPriceTier[] }
+
+interface ParsedCost { cost: ModelCost; multipliers?: PriceMultiplier[]; free: boolean }
 
 export function readModelCost(value: unknown): ParsedCost | undefined {
   try {
@@ -331,7 +329,77 @@ export function readModelCost(value: unknown): ParsedCost | undefined {
       else cost.tiers.push(tier)
     }
     const multipliers = raw.multipliers === undefined ? undefined : parsePricingMultipliers(raw.multipliers)
-    const zero = (rates: ModelCost): boolean => rates.input === 0 && rates.output === 0 && rates.cacheRead === 0 && rates.cacheWrite === 0
-    return { cost, ...(multipliers === undefined ? {} : { multipliers }), free: !hasNonZeroWrite && zero(cost) && (cost.tiers ?? []).every(zero) }
+    return { cost, ...(multipliers === undefined ? {} : { multipliers }), free: !hasNonZeroWrite && isFreePrice(cost) }
   } catch { return undefined }
+}
+
+export function parseGoMonthlyUsage(value: unknown): number | undefined {
+  return typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : undefined
+}
+
+export function formatQuotaMultiplier(value: number): string {
+  if (!Number.isFinite(value) || value <= 0) return ''
+  if (value < 0.01) return '<0.01×'
+  if (value < 9.995) return `${value.toFixed(2)}×`
+  if (value < 99.95) return `${value.toFixed(1)}×`
+  return `${Math.round(value)}×`
+}
+
+export function isFreePrice(price: GoModelPrice | undefined): boolean {
+  if (price === undefined) return false
+  return [price, ...price.tiers ?? []].every(rates =>
+    rates.input === 0 && rates.output === 0 && rates.cacheRead === 0 && rates.cacheWrite === 0)
+}
+
+// Fixed token weights keep model comparisons independent of the selected account.
+// One unit costs 1/50,000 of the monthly Go allowance at per-million token rates.
+const WEIGHTS = { input: 1_000, cacheRead: 44_000, output: 450 }
+const REFERENCE_SHARE = 1 / 50_000
+
+export function modelPriceMultiplier(model: GoModel, nowMs = Date.now()) {
+  const { price } = model
+  if (isFreePrice(price)) return { kind: 'free' } as const
+  const goMonthlyUsage = parseGoMonthlyUsage(model.goMonthlyUsage)
+  if (!price || goMonthlyUsage === undefined) return undefined
+
+  const context = WEIGHTS.input + WEIGHTS.cacheRead
+  let rates = price
+  for (const tier of price.tiers ?? []) {
+    if (context > tier.inputTokensAbove) rates = tier
+  }
+  const weighted = WEIGHTS.input * rates.input + WEIGHTS.cacheRead * (rates.cacheRead || rates.input)
+    + WEIGHTS.output * rates.output
+  if (!Number.isFinite(weighted) || weighted <= 0) return undefined
+
+  const { dated, recurring, maxRecurringPeak: peakFactor, upcomingDateChange } =
+    evaluateMultiplierBreakdown(model.pricingMultipliers, nowMs)
+  const base = weighted * dated / (1_000_000 * goMonthlyUsage * REFERENCE_SHARE)
+  return {
+    kind: 'go' as const,
+    multiplier: base * recurring,
+    base,
+    isPeak: recurring > 1,
+    peakFactor,
+    upcomingDateChange,
+  }
+}
+
+type CatalogBadgeTone = 'neutral' | 'info' | 'success' | 'warning'
+
+export interface CatalogBadge {
+  text: string | { readonly en: string; readonly [locale: string]: string }
+  tone: CatalogBadgeTone
+}
+
+export const FREE_BADGE_TEXT: { readonly en: string; readonly zh: string } = { en: 'Free', zh: '免费' }
+
+export function resolveModelCatalogBadge({ model, nowMs }: {
+  model: GoModel
+  nowMs?: number
+}): CatalogBadge | undefined {
+  const price = modelPriceMultiplier(model, nowMs)
+  if (!price) return undefined
+  if (price.kind === 'free') return { text: FREE_BADGE_TEXT, tone: 'success' }
+  const value = formatQuotaMultiplier(price.multiplier)
+  return value ? { text: value, tone: price.isPeak ? 'warning' : 'neutral' } : undefined
 }

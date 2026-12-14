@@ -11,21 +11,30 @@ export function migrateGatewayBaseURL(baseURL: string): string {
 export function removeRetiredSettings<T extends Record<string, unknown>>(raw: T): T {
   let clean = raw
   for (const key of [
-    'freeEnabled', 'freeBaseURL',
+    'autoSwitch', 'autoAssignSubagents', 'excludeDefaultFromSubagentPool',
+    'goPlan', 'freeEnabled', 'freeBaseURL', 'modelLimits',
     'maxImages', 'maxRequestImageBytes', 'requestImagePixelBudget', 'requestImageMaxBytes',
   ]) {
     if (!Object.hasOwn(raw, key)) continue
     if (clean === raw) clean = { ...raw }
     delete clean[key]
   }
-  for (const field of ['modelVisibility', 'modelLimits']) {
-    const map = raw[field]
-    if (!map || typeof map !== 'object' || Array.isArray(map)) continue
-    const keys = Object.keys(map).filter(id => id.startsWith('dsh-opencode-free/'))
-    if (keys.length === 0) continue
-    const filtered = { ...map } as Record<string, unknown>
-    for (const key of keys) delete filtered[key]
-    clean = { ...clean, [field]: filtered }
+  const entries = raw.accounts
+  const hasRetiredFields = (row: unknown) => row && typeof row === 'object'
+    && (Object.hasOwn(row, 'participateInSubagentPool') || Object.hasOwn(row, 'plan'))
+  if (Array.isArray(entries) && entries.some(hasRetiredFields)) {
+    const accounts = entries.map(account => {
+      if (!hasRetiredFields(account)) return account
+      const { participateInSubagentPool: _retired, plan: _plan, ...entry } = account
+      return entry
+    })
+    clean = { ...clean, accounts }
+  }
+  const visibility = raw.modelVisibility
+  if (visibility && typeof visibility === 'object' && !Array.isArray(visibility)) {
+    const entries = Object.entries(visibility)
+    const active = entries.filter(([id]) => !id.startsWith('dsh-opencode-free/'))
+    if (active.length !== entries.length) clean = { ...clean, modelVisibility: Object.fromEntries(active) }
   }
   return clean
 }

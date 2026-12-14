@@ -16,8 +16,6 @@ import {
   DEFAULT_OPENCODE_GO_THEME,
   OPENCODE_GO_THEMES,
   type OpencodeGoTheme,
-  isGoPlan,
-  resolveGoPlan,
   RETRY_MODES,
   DEFAULT_RETRY_INITIAL_DELAY_MS,
   DEFAULT_RETRY_MAX_RETRIES,
@@ -27,12 +25,10 @@ import {
   type RetryMode,
   type OpencodeGoConfig,
   type OpencodeGoSettings,
-  type OpencodeGoModelLimit,
-  type OpencodeGoModelLimits,
   assertProxyURL,
 } from '../../shared/contracts.ts'
 
-export const IMMEDIATE_TEXT_FIELDS = ['usageDisplay', 'usagePillStyle', 'usagePillBorder', 'appearanceTheme', 'goPlan', 'showSidebarQuota', 'showModelMultiplier'] as const
+export const IMMEDIATE_TEXT_FIELDS = ['usageDisplay', 'usagePillStyle', 'usagePillBorder', 'appearanceTheme', 'showSidebarQuota', 'showModelMultiplier'] as const
 
 export type ImmediateTextField = typeof IMMEDIATE_TEXT_FIELDS[number]
 
@@ -44,7 +40,7 @@ const RETRY_UI_FIELDS = ['retryMode', 'retryMaxRetries', 'retryMaxDelayMs'] as c
 
 type RetryUiField = typeof RETRY_UI_FIELDS[number]
 
-function isRetryUiField(field: EditableField): field is RetryUiField {
+function isRetryUiField(field: TextField): field is RetryUiField {
   return (RETRY_UI_FIELDS as readonly string[]).includes(field)
 }
 
@@ -53,12 +49,6 @@ export type StagedTextField = typeof STAGED_TEXT_FIELDS[number]
 export const TEXT_FIELDS = [...IMMEDIATE_TEXT_FIELDS, ...STAGED_TEXT_FIELDS] as const
 
 export type TextField = typeof TEXT_FIELDS[number]
-
-export type ImmediateField = ImmediateTextField | 'modelLimits'
-
-export const editableKeys = [...TEXT_FIELDS, 'modelLimits'] as const
-
-export type EditableField = typeof editableKeys[number]
 
 export interface FieldState { text: string; overridden: boolean; invalid: boolean }
 
@@ -82,7 +72,6 @@ function formatField(field: TextField, value: unknown): string {
   if (field === 'usagePillBorder') return String(typeof value === 'boolean' ? value : DEFAULT_USAGE_PILL_BORDER)
   if (field === 'showModelMultiplier') return String(typeof value === 'boolean' ? value : DEFAULT_SHOW_MODEL_MULTIPLIER)
   if (field === 'appearanceTheme') return typeof value === 'string' ? value : DEFAULT_OPENCODE_GO_THEME
-  if (field === 'goPlan') return resolveGoPlan(value)
   if (field === 'showSidebarQuota') return String(typeof value === 'boolean' ? value : DEFAULT_SHOW_SIDEBAR_QUOTA)
   if (field === 'transport') return value === 'http' || value === 'websocket' ? value : DEFAULT_TRANSPORT
   return typeof value === 'string' || typeof value === 'number' ? String(value) : ''
@@ -93,7 +82,6 @@ export function parseField(field: TextField, text: string, retryInitialDelayMs =
   if (field === 'usagePillStyle') return USAGE_PILL_STYLES.some(style => style === text) ? { kind: 'set', value: text as UsagePillStyle } : undefined
   if (field === 'usagePillBorder') return text === 'true' || text === 'false' ? { kind: 'set', value: text === 'true' } : undefined
   if (field === 'appearanceTheme') return OPENCODE_GO_THEMES.some(theme => theme === text) ? { kind: 'set', value: text as OpencodeGoTheme } : undefined
-  if (field === 'goPlan') return isGoPlan(text) ? { kind: 'set', value: text } : undefined
   if (field === 'showSidebarQuota' || field === 'showModelMultiplier') return text === 'true' || text === 'false' ? { kind: 'set', value: text === 'true' } : undefined
   if (field === 'transport') return text === 'http' || text === 'websocket' ? { kind: 'set', value: text } : undefined
   if (field === 'retryMode') return RETRY_MODES.some(mode => mode === text) ? { kind: 'set', value: text as RetryMode } : undefined
@@ -257,33 +245,5 @@ export function planDraft(snapshot: Snapshot, drafts: Drafts) {
   applied.push(...retry.draftEntries)
   return {
     fields, retryInitialDelayMs: retry.initialDelayMs, ops, applied, dirty: invalid || ops.length > 0, invalid,
-    modelLimits: { overridden: overridden(snapshot, 'modelLimits'), invalid: false },
-    modelLimitDraft: modelLimitsOf(snapshot.value?.modelLimits),
   }
-}
-
-function modelLimitsOf(value: unknown): OpencodeGoModelLimits {
-  if (value === null || typeof value !== 'object' || Array.isArray(value)) return {}
-  const limits: OpencodeGoModelLimits = {}
-  for (const [id, entry] of Object.entries(value as Record<string, unknown>)) {
-    if (entry === null) { limits[id] = null; continue }
-    if (typeof entry !== 'object' || Array.isArray(entry)) continue
-    const fields = entry as Record<string, unknown>
-    const limit: OpencodeGoModelLimit = {}
-    if (fields.contextWindow === null) limit.contextWindow = null
-    if (fields.maxTokens === null) limit.maxTokens = null
-    if (fields.thinkingBudgets === null) limit.thinkingBudgets = null
-    if (Array.isArray(fields.thinkingBudgets) && fields.thinkingBudgets.length <= 16
-      && fields.thinkingBudgets.every(value => typeof value === 'number' && Number.isSafeInteger(value) && value > 0)) {
-      limit.thinkingBudgets = fields.thinkingBudgets
-    }
-    if (typeof fields.contextWindow === 'number' && Number.isSafeInteger(fields.contextWindow) && fields.contextWindow > 0) {
-      limit.contextWindow = fields.contextWindow
-    }
-    if (typeof fields.maxTokens === 'number' && Number.isSafeInteger(fields.maxTokens) && fields.maxTokens > 0) {
-      limit.maxTokens = fields.maxTokens
-    }
-    if (limit.contextWindow !== undefined || limit.maxTokens !== undefined || limit.thinkingBudgets !== undefined) limits[id] = limit
-  }
-  return limits
 }

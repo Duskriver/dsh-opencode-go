@@ -6,13 +6,14 @@ import { model as chat } from '@opencode/ai/providers/openai-compatible'
 import { model as responses } from '@opencode/ai/providers/openai/responses'
 import { model as anthropic } from '@opencode/ai/providers/anthropic'
 import { model as google } from '@opencode/ai/providers/google'
+import { model as interactions } from '@opencode/ai/providers/google/interactions'
+import { model as compatibleResponses } from '@opencode/ai/providers/openai-compatible/responses'
 import { LlmError } from '@deepseek-ai/dsh-llm'
 import { accountsOf, DEFAULT_BASE_URL, type OpencodeGoConfig } from '../../shared/contracts.ts'
-import type { Api, Model } from '../../shared/sdk-types.ts'
-import { classifyGatewayError, type ProxyTransport } from '../transport.ts'
+import type { ProxyTransport } from '../transport.ts'
+import { gatewayCode } from './errors.ts'
 import { assertBaseURL } from '../config.ts'
-import { modelBaseURL } from './directory.ts'
-import { reasoningRequest, type ReasoningIntent } from './reasoning.ts'
+import { modelBaseURL, type Api, type DirectoryModel } from './directory.ts'
 import type { InferenceContext } from './conversion.ts'
 
 const IDLE_MS = 10 * 60_000
@@ -25,17 +26,18 @@ export interface SocketSettings {
 }
 
 interface Request {
-  model: Model
+  model: DirectoryModel
   config: OpencodeGoConfig
   context: InferenceContext
-  intent: ReasoningIntent
+  effort?: string
   sessionId: string
   stableSession: boolean
   apiKey: string
   credentialVersion: number
   contextTokens: number
-  maxTokens?: number
+  maxTokens: number
   temperature?: number
+  stop?: readonly string[]
   headers: Record<string, string>
   fetch: typeof globalThis.fetch
   signal: AbortSignal
@@ -101,22 +103,45 @@ export function connectSocket(
 
 function socketEligible({ stableSession, model, config }: Request): boolean {
   return config.transport === 'websocket' && stableSession
-    && (model.api === 'openai-responses' || model.api === 'openai-completions')
+    && (model.api === 'responses' || model.api === 'compatible-responses' || model.api === 'chat-completions')
     && assertBaseURL(config.baseURL) === DEFAULT_BASE_URL
-    && model.baseUrl === modelBaseURL(model.api, DEFAULT_BASE_URL)
+    && model.baseURL === modelBaseURL(model.api, DEFAULT_BASE_URL)
 }
 
 function route(api: Api, req: Request) {
-  const { model: { id, baseUrl }, apiKey, headers } = req
-  const settings = { apiKey, headers, baseURL: baseUrl }
+  const { model: { id, baseURL }, apiKey, headers } = req
+  const settings = { apiKey, headers, baseURL }
   switch (api) {
-    case 'openai-responses': return responses(id, { ...settings, store: false })
-    case 'openai-completions': {
-      const model = chat(id, settings)
-      return { ...model, compatibility: { ...model.compatibility, maxTokensField: 'max_tokens' as const, reasoningField: 'reasoning_content' as const } }
+    case 'responses': {
+      const model = responses(id, { ...settings, store: false })
+      // The OpenAI preset adds medium effort for some names. Go owns the default.
+      const native = { ...model.options?.native }
+      delete native.reasoningEffort
+      delete native.reasoningSummary
+      return { ...model, options: { ...model.options, native } }
     }
-    case 'anthropic-messages': return anthropic(id, { ...settings, baseURL: baseUrl + '/v1' })
-    case 'google-generative-ai': return google(id, settings)
+    case 'compatible-responses': return compatibleResponses(id, settings)
+    case 'chat-completions': {
+      const model = chat(id, settings)
+      const { reasoningField } = req.model
+      // The generic SDK otherwise guesses the output field from the host name.
+      return { ...model, compatibility: { ...model.compatibility, maxTokensField: 'max_tokens' as const, reasoningField } }
+    }
+    case 'messages': return anthropic(id, settings)
+    case 'generate-content': return google(id, settings)
+    case 'interactions': return interactions(id, settings)
+  }
+}
+
+function nativeOptions(api: Api, effort?: string) {
+  if (effort === undefined) return {}
+  switch (api) {
+    case 'messages': return { thinking: { type: 'adaptive' }, effort }
+    case 'generate-content': return { thinkingConfig: { thinkingLevel: effort.toUpperCase() } }
+    case 'interactions': return { thinkingLevel: effort }
+    case 'chat-completions': return { reasoningEffort: effort }
+    case 'compatible-responses':
+    case 'responses': return { reasoningEffort: effort, reasoningSummary: 'auto' }
   }
 }
 
@@ -159,7 +184,7 @@ function assertSafeReplay(attempt: Attempt, cause: unknown): void {
   if (HTTP_FALLBACK_CODES.has(error.code ?? error.type)) return
 
   const status = Number(data.status ?? data.status_code ?? error.status ?? 0)
-  const code = classifyGatewayError(status, error, {}, reason?._tag === 'QuotaExceeded' ? 'QUOTA' : 'AI_ERROR')
+  const code = gatewayCode(reason, status, error)
   // Stale incremental requests can lack a gateway code. Specific account and
   // model rejections must reach DSH instead of being retried over HTTP.
   if (outcome === 'rejected' && (code === 'INVALID_REQUEST' || code === 'AI_ERROR')) return
@@ -267,14 +292,15 @@ export class Inference {
   }
 
   private run(req: Request, key?: string) {
-    const api = key ? 'openai-responses' : req.model.api
+    const api = key ? 'responses' : req.model.api
     const room = Math.max(1, req.model.contextWindow - 4096 - req.contextTokens)
-    const { body, native, maxTokens } = reasoningRequest(req.model, req.intent, api, req.maxTokens, room)
-    if (api === 'openai-responses') body.prompt_cache_key = req.sessionId
+    const maxTokens = Math.min(req.maxTokens, room)
+    const native = nativeOptions(api, req.effort)
     return this.client.stream({
-      ...req.context, model: route(api, req), native, maxTokens, includeRaw: api === 'google-generative-ai',
-      temperature: req.model.compat?.supportsTemperature === false ? undefined : req.temperature,
-      http: { fetch: req.fetch, timeout: false, body },
+      ...req.context, model: route(api, req), native, maxTokens, includeRaw: api === 'generate-content',
+      temperature: req.model.temperature === false ? undefined : req.temperature,
+      affinity: req.sessionId, stop: req.stop,
+      http: { fetch: req.fetch, timeout: false },
     }, { signal: req.signal, webSocket: key ? { session: key, idleTimeout: false } : undefined })
   }
 
@@ -284,7 +310,7 @@ export class Inference {
     if (!socketEligible(req)) { yield* this.run(req); return }
     const { sessionId, config, model, signal } = req
     const account = config.apiKeyEnv
-    const key = digest([sessionId, account, req.credentialVersion, req.apiKey, model.id, model.api, model.baseUrl, config.proxyURL])
+    const key = digest([sessionId, account, req.credentialVersion, req.apiKey, model.id, model.api, model.baseURL, config.proxyURL])
     // Concurrent branches of one conversation must not mutate one another's checkpoint.
     if (this.connections.get(key)?.active) { yield* this.run(req); return }
     for (const [other, entry] of this.connections) {

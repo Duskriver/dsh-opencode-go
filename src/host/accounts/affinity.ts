@@ -1,7 +1,6 @@
-import { createHash, randomUUID } from 'node:crypto'
+import { createHash } from 'node:crypto'
 import { readFileSync, statSync } from 'node:fs'
-import { mkdir, rename, rm, writeFile } from 'node:fs/promises'
-import { dirname } from 'node:path'
+import { cachePath, writeCacheFile } from '../cache-file.ts'
 import type { GoAccount } from '../../shared/contracts.ts'
 
 const digest = (...values: string[]) => createHash('sha256').update(JSON.stringify(values)).digest('hex')
@@ -13,7 +12,7 @@ export class SessionAffinity {
   private writing?: Promise<void>
   private dirty = false
 
-  constructor(private readonly file: string) {
+  constructor(private readonly file = cachePath('go.sessions.json')) {
     try {
       const stat = statSync(file)
       if (!stat.isFile() || stat.size > 1024 * 1024) return
@@ -47,8 +46,9 @@ export class SessionAffinity {
   }
 
   private schedule() {
-    this.dirty = true
-    this.writing ??= this.write().finally(() => {
+    if (this.writing) { this.dirty = true; return }
+    this.dirty = false
+    this.writing = writeCacheFile(this.file, [...this.entries]).then(() => {
       this.writing = undefined
       if (this.dirty) this.schedule()
     })
@@ -56,15 +56,5 @@ export class SessionAffinity {
 
   async flush() {
     while (this.writing) await this.writing
-  }
-
-  private async write() {
-    const temporary = this.file + '.' + randomUUID()
-    this.dirty = false
-    try {
-      await mkdir(dirname(this.file), { recursive: true, mode: 0o700 })
-      await writeFile(temporary, JSON.stringify([...this.entries]), { flag: 'wx', mode: 0o600 })
-      await rename(temporary, this.file)
-    } catch { await rm(temporary, { force: true }).catch(() => {}) }
   }
 }

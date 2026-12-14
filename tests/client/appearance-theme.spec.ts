@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   OpencodeGoSectionController,
-  editableKeys,
+  TEXT_FIELDS,
   type OpencodeGoSettings,
 } from '../../src/client/settings/controller.ts'
 import { sectionController, acceptFormWrites, createConfigForm } from '../support/client.ts'
@@ -23,7 +23,7 @@ function setup(initial: { value?: OpencodeGoSettings; base?: OpencodeGoSettings;
 describe('appearance theme immediate writes', () => {
   it('defaults to native and applies a classic choice as soon as it changes', async () => {
     const { controller, actions, set, mutate, snapshot } = setup()
-    expect(editableKeys).toContain('appearanceTheme')
+    expect(TEXT_FIELDS).toContain('appearanceTheme')
     expect(snapshot()).toMatchObject({
       appearanceTheme: { text: 'native', overridden: false, invalid: false },
       appliedAppearanceTheme: 'native',

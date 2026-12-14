@@ -176,9 +176,6 @@ async function createLabGateway() {
 async function mountLabHost(options: {
   accounts?: readonly GoAccount[]
   keys?: Record<string, string>
-  autoSwitch?: boolean
-  autoAssignSubagents?: boolean
-  excludeDefaultFromSubagentPool?: boolean
 } = {}) {
   const ctx: Context = context()
   await ctx.plugin(LlmRuntime)
@@ -187,9 +184,9 @@ async function mountLabHost(options: {
 
   const gateway = await createLabGateway()
   const accounts: GoAccount[] = [...(options.accounts ?? [
-    { id: 'acc-1', name: 'Primary', apiKeyEnv: 'KEY_1', participateInSubagentPool: true },
-    { id: 'acc-2', name: 'Backup-2', apiKeyEnv: 'KEY_2', participateInSubagentPool: true },
-    { id: 'acc-3', name: 'Backup-3', apiKeyEnv: 'KEY_3', participateInSubagentPool: true },
+    { id: 'acc-1', name: 'Primary', apiKeyEnv: 'KEY_1' },
+    { id: 'acc-2', name: 'Backup-2', apiKeyEnv: 'KEY_2' },
+    { id: 'acc-3', name: 'Backup-3', apiKeyEnv: 'KEY_3' },
   ])]
   const secrets = new Map<string, string>(Object.entries(options.keys ?? {
     KEY_1: 'sk-lab-1',
@@ -200,9 +197,6 @@ async function mountLabHost(options: {
   let config: OpencodeGoConfig = configOf(gateway.url, {
     apiKeyEnv: accounts[0]!.apiKeyEnv,
     accounts,
-    autoSwitch: options.autoSwitch ?? true,
-    autoAssignSubagents: options.autoAssignSubagents ?? false,
-    excludeDefaultFromSubagentPool: options.excludeDefaultFromSubagentPool ?? false,
   })
   let revision = 0
 
@@ -244,7 +238,7 @@ async function mountLabHost(options: {
   apply(ctx, live)
 
   await vi.waitFor(async () => {
-    const pool = await invokeRemote(ctx, { namespace: 'opencodeGoAccounts', method: 'readSubagentPool', args: {} }) as {
+    const pool = await invokeRemote(ctx, { namespace: 'opencodeGoAccounts', method: 'readPool', args: {} }) as {
       accounts: Array<{ state: string }>
     }
     expect(pool.accounts.every(row => row.state !== 'unknown')).toBe(true)
@@ -288,14 +282,14 @@ async function mountLabHost(options: {
     invokeRemote(ctx, { namespace: 'opencodeGoAccounts', method: 'readSession', args: { sessionId: agent.id } })
 
   const readPool = () =>
-    invokeRemote(ctx, { namespace: 'opencodeGoAccounts', method: 'readSubagentPool', args: {} })
+    invokeRemote(ctx, { namespace: 'opencodeGoAccounts', method: 'readPool', args: {} })
 
   return { ctx, gateway, secrets, publishAgent, runModelStep, executeCommand, readSession, readPool }
 }
 
 describe('end-to-end availability: automatic backup account fallback', () => {
   it('borrows backup temporarily on 429 rate-limit, skips cooling primary, and returns to primary after Retry-After expires', async () => {
-    const lab = await mountLabHost({ autoSwitch: true })
+    const lab = await mountLabHost()
     const parent = await lab.publishAgent('parent-rl')
     const baseNow = Date.now()
     const clock = vi.spyOn(Date, 'now').mockReturnValue(baseNow)
@@ -312,8 +306,9 @@ describe('end-to-end availability: automatic backup account fallback', () => {
     clock.mockReturnValue(baseNow + 2_000)
     lab.gateway.clearHits()
     const second = await lab.runModelStep(parent, { step: 2 })
-    expect(second.text).toBe('ok:sk-lab-2')
-    expect(lab.gateway.hits.map(hit => hit.key)).toEqual(['sk-lab-2'])
+    expect(second.text).toBe('ok:sk-lab-3')
+    expect(lab.gateway.hits.map(hit => hit.key)).toEqual(['sk-lab-3'])
+    expect(await lab.readSession(parent)).toMatchObject({ ref: 'KEY_1' })
 
     lab.gateway.setBehavior('sk-lab-1', { kind: 'ok' })
     clock.mockReturnValue(baseNow + 6_000)
@@ -324,8 +319,8 @@ describe('end-to-end availability: automatic backup account fallback', () => {
     expect(await lab.readSession(parent)).toEqual({ ref: 'KEY_1' })
   })
 
-  it('promotes backup to session primary on quota exhaustion while keeping new conversations on the global default', async () => {
-    const lab = await mountLabHost({ autoSwitch: true })
+  it('keeps a quota failover sticky and assigns the next session to an idle account', async () => {
+    const lab = await mountLabHost()
     const convA = await lab.publishAgent('conv-a')
     const convB = await lab.publishAgent('conv-b')
     const baseNow = Date.now()
@@ -346,12 +341,12 @@ describe('end-to-end availability: automatic backup account fallback', () => {
     const turn2 = await lab.runModelStep(convA, { step: 2 })
     expect(turn2.text).toBe('ok:sk-lab-2')
     const newConvTurn = await lab.runModelStep(convB, { step: 1 })
-    expect(newConvTurn.text).toBe('ok:sk-lab-1')
-    expect(lab.gateway.hits.map(hit => hit.key)).toEqual(['sk-lab-2', 'sk-lab-1'])
+    expect(newConvTurn.text).toBe('ok:sk-lab-3')
+    expect(lab.gateway.hits.map(hit => hit.key)).toEqual(['sk-lab-2', 'sk-lab-3'])
   })
 
   it('cascades across quota and 401 auth failures to backup #3 and unfreezes #1 immediately after replace-key', async () => {
-    const lab = await mountLabHost({ autoSwitch: true })
+    const lab = await mountLabHost()
     const conv = await lab.publishAgent('conv-cascade')
 
     lab.gateway.setBehavior('sk-lab-1', { kind: 'quota', style: 'credits-402' })
@@ -374,7 +369,7 @@ describe('end-to-end availability: automatic backup account fallback', () => {
   })
 
   it('never replays on a backup account after partial streamed text was already emitted', async () => {
-    const lab = await mountLabHost({ autoSwitch: true })
+    const lab = await mountLabHost()
     const conv = await lab.publishAgent('conv-partial')
 
     lab.gateway.setBehavior('sk-lab-1', { kind: 'mid-stream-error', partialText: 'partial-answer' })
@@ -385,7 +380,7 @@ describe('end-to-end availability: automatic backup account fallback', () => {
   })
 
   it('bounds retries to one pass when all accounts fail and reports the earliest retryable RATE_LIMIT deadline', async () => {
-    const lab = await mountLabHost({ autoSwitch: true })
+    const lab = await mountLabHost()
     const conv = await lab.publishAgent('conv-all-fail')
 
     lab.gateway.setBehavior('sk-lab-1', { kind: 'rate-limit', retryAfterSec: 12 })
@@ -404,7 +399,7 @@ describe('end-to-end availability: automatic backup account fallback', () => {
   })
 
   it('triggers seamless backup failover across Anthropic Messages and Google GenerateContent protocols as well as OpenAI', async () => {
-    const lab = await mountLabHost({ autoSwitch: true })
+    const lab = await mountLabHost()
     const anthropicConv = await lab.publishAgent('conv-anthropic')
 
     lab.gateway.setBehavior('sk-lab-1', { kind: 'quota', style: 'go-limit' })
@@ -417,7 +412,7 @@ describe('end-to-end availability: automatic backup account fallback', () => {
       notice: { fromRef: 'KEY_1', toRef: 'KEY_2', reason: 'quota' },
     })
 
-    const googleLab = await mountLabHost({ autoSwitch: true })
+    const googleLab = await mountLabHost()
     const googleConv = await googleLab.publishAgent('conv-google')
     googleLab.gateway.setBehavior('sk-lab-1', { kind: 'rate-limit', retryAfterSec: 10 })
     const googleRes = await googleLab.runModelStep(googleConv, { model: 'gemini-lab-pro', step: 1 })
@@ -433,7 +428,7 @@ describe('end-to-end availability: automatic backup account fallback', () => {
 
 describe('end-to-end availability: subagent assignment, concurrency, and isolation', () => {
   it('distributes 6 concurrent subagents 2/2/2 across 3 accounts and preserves sticky bindings across multi-step tool loops', async () => {
-    const lab = await mountLabHost({ autoSwitch: true, autoAssignSubagents: true, excludeDefaultFromSubagentPool: false })
+    const lab = await mountLabHost()
     const parent = await lab.publishAgent('parent-concurrent')
     const children = await Promise.all(Array.from({ length: 6 }, (_, i) => lab.publishAgent(`sub-${i}`, { owner: parent })))
 
@@ -448,10 +443,10 @@ describe('end-to-end availability: subagent assignment, concurrency, and isolati
     }
   })
 
-  it('isolates parent on default account #1 and distributes 4 concurrent subagents strictly 2/2 across #2 and #3 when default is excluded', async () => {
-    const lab = await mountLabHost({ autoSwitch: true, autoAssignSubagents: true, excludeDefaultFromSubagentPool: true })
+  it('balances parent and child sessions across every enabled account', async () => {
+    const lab = await mountLabHost()
     const parent = await lab.publishAgent('parent-isolated')
-    const children = await Promise.all(Array.from({ length: 4 }, (_, i) => lab.publishAgent(`iso-${i}`, { owner: parent })))
+    const children = await Promise.all(Array.from({ length: 5 }, (_, i) => lab.publishAgent(`iso-${i}`, { owner: parent })))
 
     const parentRes = await lab.runModelStep(parent, { step: 1 })
     expect(parentRes.text).toBe('ok:sk-lab-1')
@@ -459,12 +454,12 @@ describe('end-to-end availability: subagent assignment, concurrency, and isolati
     lab.gateway.clearHits()
     const childRes = await Promise.all(children.map(child => lab.runModelStep(child, { step: 1 })))
     const counts = childRes.reduce<Record<string, number>>((acc, res) => ({ ...acc, [res.text]: (acc[res.text] ?? 0) + 1 }), {})
-    expect(counts).toEqual({ 'ok:sk-lab-2': 2, 'ok:sk-lab-3': 2 })
-    expect(lab.gateway.hits.some(hit => hit.key === 'sk-lab-1')).toBe(false)
+    expect(counts).toEqual({ 'ok:sk-lab-1': 1, 'ok:sk-lab-2': 2, 'ok:sk-lab-3': 2 })
   })
 
-  it('keeps subagent failover inside the pool, never leaks to excluded default #1 when whole pool cools, and recovers after cooldown', async () => {
-    const lab = await mountLabHost({ autoSwitch: true, autoAssignSubagents: true, excludeDefaultFromSubagentPool: true })
+  it('keeps subagent failover inside the pool, never uses disabled account #1 when whole pool cools, and recovers after cooldown', async () => {
+    const lab = await mountLabHost()
+    expect(await lab.executeCommand({ kind: 'set-account-enabled', ref: 'KEY_1', value: false })).toBe('applied')
     const parent = await lab.publishAgent('parent-pool-failover')
     const baseNow = Date.now()
     const clock = vi.spyOn(Date, 'now').mockReturnValue(baseNow)
@@ -495,8 +490,8 @@ describe('end-to-end availability: subagent assignment, concurrency, and isolati
     expect(lab.gateway.hits.map(hit => hit.key)).toEqual(['sk-lab-3'])
   })
 
-  it('keeps parent turns, purpose calls, and ordinary inherited-descriptor forks out of subagent assignment', async () => {
-    const lab = await mountLabHost({ autoSwitch: false, autoAssignSubagents: true, excludeDefaultFromSubagentPool: true })
+  it('shares one pool across inherited forks and children without binding purpose calls', async () => {
+    const lab = await mountLabHost()
     const parent = await lab.publishAgent('parent-proj')
     const fork = await lab.publishAgent('ordinary-fork', {
       owner: parent,
@@ -508,27 +503,28 @@ describe('end-to-end availability: subagent assignment, concurrency, and isolati
 
     expect((await lab.runModelStep(parent, { step: 1 })).text).toBe('ok:sk-lab-1')
     const purposeChunks = await Array.fromAsync(lab.ctx.llm.stream(requestOf({ sessionId: realSub.id, purpose: 'session-title' })))
-    expect(purposeChunks.filter(c => c.type === 'text-delta').map(c => c.text).join('')).toBe('ok:sk-lab-1')
-    expect((await lab.runModelStep(fork, { step: 1 })).text).toBe('ok:sk-lab-1')
-
+    expect(purposeChunks.filter(c => c.type === 'text-delta').map(c => c.text).join('')).toBe('ok:sk-lab-2')
+    expect(await lab.readPool()).toMatchObject({ loads: [{ sessions: 1 }, { sessions: 0 }, { sessions: 0 }] })
+    expect((await lab.runModelStep(fork, { step: 1 })).text).toBe('ok:sk-lab-3')
     expect((await lab.runModelStep(realSub, { step: 1 })).text).toBe('ok:sk-lab-2')
   })
 
   it('handles live pool edits, deleting a bound subagent account, and duplicate-key folding without breaking active subagents', async () => {
-    const lab = await mountLabHost({ autoSwitch: true, autoAssignSubagents: true, excludeDefaultFromSubagentPool: true })
+    const lab = await mountLabHost()
     const parent = await lab.publishAgent('parent-live')
+    await lab.runModelStep(parent)
     const subA = await lab.publishAgent('sub-live-a', { owner: parent })
     const subB = await lab.publishAgent('sub-live-b', { owner: parent })
 
     expect((await lab.runModelStep(subA, { step: 1 })).text).toBe('ok:sk-lab-2')
     expect((await lab.runModelStep(subB, { step: 1 })).text).toBe('ok:sk-lab-3')
 
-    expect(await lab.executeCommand({ kind: 'set-subagent-pool-participation', ref: 'KEY_3', value: false })).toBe('applied')
-    expect((await lab.runModelStep(subB, { step: 2 })).text).toBe('ok:sk-lab-3')
+    expect(await lab.executeCommand({ kind: 'set-account-enabled', ref: 'KEY_3', value: false })).toBe('applied')
+    expect((await lab.runModelStep(subB, { step: 2 })).text).toBe('ok:sk-lab-1')
     const subC = await lab.publishAgent('sub-live-c', { owner: parent })
     expect((await lab.runModelStep(subC, { step: 1 })).text).toBe('ok:sk-lab-2')
 
-    expect(await lab.executeCommand({ kind: 'set-subagent-pool-participation', ref: 'KEY_3', value: true })).toBe('applied')
+    expect(await lab.executeCommand({ kind: 'set-account-enabled', ref: 'KEY_3', value: true })).toBe('applied')
     expect(await lab.executeCommand({ kind: 'remove', ref: 'KEY_2' })).toBe('applied')
     lab.gateway.clearHits()
     expect((await lab.runModelStep(subA, { step: 2 })).text).toBe('ok:sk-lab-3')
@@ -536,11 +532,11 @@ describe('end-to-end availability: subagent assignment, concurrency, and isolati
 
     expect(await lab.executeCommand({ kind: 'replace-key', ref: 'KEY_3', key: 'sk-lab-1' })).toBe('applied')
     const pool = await lab.readPool() as { configuredCount: number; eligibleRefs: string[]; ready: boolean }
-    expect(pool).toMatchObject({ configuredCount: 1, eligibleRefs: [], ready: false })
+    expect(pool).toMatchObject({ configuredCount: 1, eligibleRefs: ['KEY_1'], ready: true })
   })
 
-  it('survives a 12-way concurrent subagent wave under transient pool rate limits with 100% completion and zero default-account leaks', async () => {
-    const lab = await mountLabHost({ autoSwitch: true, autoAssignSubagents: true, excludeDefaultFromSubagentPool: true })
+  it('survives a 12-way concurrent subagent wave under transient pool rate limits with all sessions completing and all reservations released', async () => {
+    const lab = await mountLabHost()
     const parent = await lab.publishAgent('parent-chaos')
     const children = await Promise.all(Array.from({ length: 12 }, (_, i) => lab.publishAgent(`chaos-${i}`, { owner: parent })))
 
@@ -556,8 +552,9 @@ describe('end-to-end availability: subagent assignment, concurrency, and isolati
     expect(childResults).toHaveLength(12)
     for (const res of childResults) {
       expect(res.finish).toMatchObject({ type: 'finish', reason: { kind: 'stop' } })
-      expect(['ok:sk-lab-2', 'ok:sk-lab-3']).toContain(res.text)
+      expect(['ok:sk-lab-1', 'ok:sk-lab-2', 'ok:sk-lab-3']).toContain(res.text)
     }
-    expect(lab.gateway.hits.filter(hit => hit.key === 'sk-lab-1')).toHaveLength(1)
+    expect(new Set(lab.gateway.hits.map(hit => hit.key))).toEqual(new Set(['sk-lab-1', 'sk-lab-2', 'sk-lab-3']))
+    expect(await lab.readPool()).toMatchObject({ loads: Array(3).fill({ inFlight: 0 }) })
   })
 })

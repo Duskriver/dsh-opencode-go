@@ -1,12 +1,11 @@
 import { LlmError, attributionHeaders, type GenerateOptions, type StreamChunk } from '@deepseek-ai/dsh-llm'
 import { deadline, idleWatchdog, timeoutOf } from '@deepseek-ai/dsh-timeout'
-import { DEFAULT_REQUEST_PREPARATION_TIMEOUT_MS, type OpencodeGoConfig, type OpencodeGoModelLimits } from '../../shared/contracts.ts'
-import type { Api, Model } from '../../shared/sdk-types.ts'
+import { DEFAULT_REQUEST_PREPARATION_TIMEOUT_MS, type OpencodeGoConfig } from '../../shared/contracts.ts'
+import type { DirectoryModel } from './directory.ts'
 import { waitWithSignal, type ProxyTransport } from '../transport.ts'
 import { toContext, toStreamChunks } from './conversion.ts'
 import { imageContextForRequest, type ImageRequestContext, type OpencodeGoImageAccess } from './images.ts'
 import { ambiguousDelivery, Inference, type SocketSettings } from './inference.ts'
-import { reasoningIntent, resolveReasoningLevel } from './reasoning.ts'
 import { contextBudget } from './replay.ts'
 
 const DEFAULT_MAX_TOKENS = 65_536
@@ -16,14 +15,10 @@ export function observe(observer: (() => void) | undefined): void {
   try { observer() } catch {}
 }
 
-export function requestMaxTokens(
-  model: { id: string; maxTokens: number },
-  limits: OpencodeGoModelLimits,
-  requested?: number,
-): number | undefined {
-  const configured = limits[model.id]?.maxTokens ?? undefined
-  const allowance = configured === undefined ? requested : Math.min(requested ?? configured, configured)
-  return allowance ?? (model.maxTokens > DEFAULT_MAX_TOKENS ? DEFAULT_MAX_TOKENS : undefined)
+// Keep DSH's default output reservation bounded when a model can fill its entire context.
+export function requestMaxTokens(model: DirectoryModel, requested?: number): number | undefined {
+  if (requested !== undefined) return Math.min(requested, model.maxTokens)
+  return model.maxTokens > DEFAULT_MAX_TOKENS ? DEFAULT_MAX_TOKENS : undefined
 }
 
 export interface OpencodeGoRequestExecutorOptions {
@@ -31,12 +26,11 @@ export interface OpencodeGoRequestExecutorOptions {
   resolveApiKey: (config: OpencodeGoConfig, signal?: AbortSignal) => Promise<string | undefined>
   imageAccess?: OpencodeGoImageAccess
   onReplayDegrade?: (reason: string) => void
-  onModelWarning?: (detail: { model: string; reason: string }) => void
 }
 
 interface OpencodeGoRequestSnapshot {
   config: OpencodeGoConfig
-  model: Model<Api>
+  model: DirectoryModel
   credentialVersion: number
   sessionId: string
   resolveImageTarget: ImageRequestContext['resolveImageTarget']
@@ -58,9 +52,11 @@ export class OpencodeGoRequestExecutor {
 
   async *stream(options: GenerateOptions, snapshot: OpencodeGoRequestSnapshot): AsyncIterable<StreamChunk> {
     const { config, model, sessionId } = snapshot
-    const maxTokens = requestMaxTokens(model, config.modelLimits, options.maxTokens)
-    const onWarning = (reason: string) => observe(() => this.options.onModelWarning?.({ model: model.id, reason }))
-    const reasoning = resolveReasoningLevel(model, options.reasoningEffort, onWarning)
+    const maxTokens = requestMaxTokens(model, options.maxTokens)
+    const effort = options.reasoningEffort
+    if (effort !== undefined && !model.efforts.includes(effort)) {
+      throw new LlmError(`opencode-go model "${model.id}" does not support reasoning effort "${effort}"`, 'UNSUPPORTED_REASONING_EFFORT')
+    }
 
     const consumer = new AbortController()
     const upstream = options.signal === undefined
@@ -88,7 +84,7 @@ export class OpencodeGoRequestExecutor {
       const diagnostics = {
         provider: String(options.provider), model: model.id, apiKey, proxyURL: config.proxyURL,
         contextWindow: model.contextWindow, maxTokens: maxTokens ?? model.maxTokens,
-        estimatedContextTokens: budget.tokens, reservedMaxTokens: maxTokens, key: budget.key, signal: watchdog.signal,
+        estimatedContextTokens: budget.tokens, reservedMaxTokens: maxTokens, inputChars: budget.chars, signal: watchdog.signal,
       }
       const fetch = this.transport.forProxy(config.proxyURL) ?? globalThis.fetch
       const beforeSend = (): void => {
@@ -97,14 +93,13 @@ export class OpencodeGoRequestExecutor {
           throw error
         }
       }
-      const intent = reasoningIntent(model, reasoning, onWarning)
       const events = this.inference.stream({
         config, model, apiKey, credentialVersion: snapshot.credentialVersion,
-        context, delivery, intent, signal: watchdog.signal, beforeSend,
+        context, delivery, effort, signal: watchdog.signal, beforeSend,
         maxTokens: maxTokens ?? model.maxTokens, contextTokens: budget.tokens,
         sessionId, stableSession: Boolean(options.sessionId?.trim() && !options.purpose),
         headers: { ...attributionHeaders(), 'x-opencode-session': sessionId },
-        temperature: options.temperature,
+        temperature: options.temperature, stop: options.stop,
         fetch: (input, init) => { beforeSend(); return fetch(input, init) },
       })
       const iterator = toStreamChunks(events, model.api, diagnostics)

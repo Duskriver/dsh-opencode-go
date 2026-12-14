@@ -2,7 +2,7 @@ import { windowTone, worstTone } from '../../shared/formatters.ts'
 import shared from './UsagePill.module.css'
 import css from './SidebarQuota.module.css'
 import { useEffect, useState, type RefObject } from 'react'
-import { USAGE_WINDOWS, type SubagentPoolStatus, type GoAccount, type OpencodeGoTheme } from '../../shared/contracts.ts'
+import { USAGE_WINDOWS, type AccountPoolStatus, type GoAccount, type OpencodeGoTheme } from '../../shared/contracts.ts'
 import { formatDateTime } from '../format.ts'
 import { themeStyle } from '../theme/tokens.ts'
 import { useGoThemeTokens } from '../theme/host-scheme.ts'
@@ -113,7 +113,7 @@ export function SidebarSetup({
 
 function PoolRemaining({ store, read, accounts, t }: {
   store: QuotaSurfaceSharedProps['usageStore']
-  read: () => Promise<SubagentPoolStatus>
+  read: () => Promise<AccountPoolStatus>
   accounts: readonly GoAccount[]
   t: QuotaSurfaceSharedProps['t']
 }) {
@@ -157,7 +157,7 @@ export function SidebarQuotaCard({
   onViewAccount, variant, appearanceTheme, placementChrome, iconRef, rootRef,
 }: {
   usageStore: QuotaSurfaceSharedProps['usageStore']
-  readPool?: () => Promise<SubagentPoolStatus>
+  readPool?: () => Promise<AccountPoolStatus>
   readAnalytics?: QuotaSurfaceSharedProps['readAnalytics']
   t: QuotaSurfaceSharedProps['t']
   getLocale?: () => string

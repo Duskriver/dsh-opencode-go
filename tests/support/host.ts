@@ -7,7 +7,7 @@ import { createUserMessage, type GenerateOptions, type StreamChunk } from '@deep
 import { PlainConfig, validateGoConfig, type OpencodeGoConfig } from '../../src/host/config.ts'
 import { GoAccountManager, type AccountSettingsWriter, type GoAccountRouter } from '../../src/host/accounts/index.ts'
 import { GoAccountHealth } from '../../src/host/accounts/health.ts'
-import { registerGoRemotes } from '../../src/index.ts'
+import { registerGoRemotes } from '../../src/host/remotes.ts'
 import { PROVIDER_ID } from '../../src/shared/contracts.ts'
 
 const contexts = new Set<Context>()
@@ -66,7 +66,6 @@ export function testAccountRouter(overrides: Partial<GoAccountRouter> = {}): GoA
     capture: () => 0,
     session: () => ({ revision: 1 }),
     isSessionCurrent: () => true,
-    canSettleSession: () => true,
     settle: () => {},
     ...overrides,
   }

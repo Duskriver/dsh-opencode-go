@@ -6,7 +6,7 @@ import { uniqueRequestImageRefs } from '@deepseek-ai/dsh-llm/message'
 import type {
   ImageAttachmentRef, AttachmentId, AttachmentStore, ImageRequestTarget, RequestImageAttachment,
 } from '@deepseek-ai/dsh-attachment'
-import type { Model } from '../../shared/sdk-types.ts'
+import type { DirectoryModel } from './directory.ts'
 import { waitWithSignal } from '../transport.ts'
 
 export interface OpencodeGoImageAccess {
@@ -21,7 +21,7 @@ export interface ImageRequestContext {
 }
 
 export function imageContextForRequest(
-  messages: readonly Message[], model: Model,
+  messages: readonly Message[], model: DirectoryModel,
   resolveImageTarget: ImageRequestContext['resolveImageTarget'], access?: OpencodeGoImageAccess,
 ): ImageRequestContext | undefined {
   if (!messages.some(message => contentHasImage(message.content))) return undefined

@@ -5,7 +5,7 @@ import type { Translate } from '../i18n/index.ts'
 import { formatTokenCount } from '../format.ts'
 import { useEffect, useRef, useState } from 'react'
 import type { NumericSetting } from '../../shared/setting-limits.ts'
-import type { TextField, EditableField, OpencodeGoSectionState } from './controller.ts'
+import type { TextField, OpencodeGoSectionState } from './controller.ts'
 import { STAGED_TEXT_FIELDS, type StagedTextField, NUMERIC_FIELD_LIMITS } from './controller.ts'
 import {
   DEFAULT_BASE_URL,
@@ -120,7 +120,7 @@ export function AdvancedSettings({ state, t, locale, disabled, saving, invalidLa
   saving: boolean
   invalidLabel: string
   edit: (field: TextField, text: string) => void
-  resetField: (field: EditableField) => void
+  resetField: (field: TextField) => void
   probeConnection?: (input: ConnectionProbeInput) => Promise<ProbeEndpointResult>
   surface?: 'settings' | 'page'
 }) {
