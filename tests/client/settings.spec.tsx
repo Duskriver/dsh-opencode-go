@@ -1,5 +1,6 @@
 import { sessionTransport } from '../support/session-stream.ts'
-import { apply, accountCommands, inject as clientInject } from '../../src/client/index.ts'
+import { createGoRemotes } from '../../src/client/remotes.ts'
+import { apply, inject as clientInject } from '../../src/client/index.ts'
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi, beforeEach } from 'vitest'
 import {
@@ -2061,7 +2062,11 @@ describe('client registration and remote lifecycle', () => {
     const effects: unknown[] = []
     const listeners = new Set<(ref: string) => void>()
     const slotsRegister = vi.fn(() => () => {})
-    const slotsInject = vi.fn((_slot: string, install: () => void) => install())
+    const slotsInject = vi.fn((_slot: string, install: () => () => void) => {
+      const stop = install()
+      effects.push(stop)
+      return stop
+    })
     const localeRegister = vi.fn(() => () => {})
     const deferredAnalytics: Array<() => void> = []
     const analyticsRead = vi.fn(async (query: AnalyticsQuery, _signal?: AbortSignal) => ({ ok: true, value: createAnalyticsReport(query) }))
@@ -2096,6 +2101,7 @@ describe('client registration and remote lifecycle', () => {
         $mount: vi.fn(async () => () => {}),
         $on: vi.fn((_event: string, listener: (ref: string) => void) => { listeners.add(listener); return () => listeners.delete(listener) }),
         opencodeGoModels: { read: vi.fn(async () => ({ ok: true, value: { models: [], stale: false } })) },
+        opencodeGoUsage: { read: vi.fn(), readAccount: vi.fn() },
         opencodeGoAccounts: { execute: vi.fn(async () => ({ ok: true, value: 'applied' })) },
         opencodeGoAnalytics: { read: analyticsRead, exportCsv: analyticsExport },
         credentials: { describe: vi.fn(async (refs: string[]) => ({ ok: true, value: Object.fromEntries(
@@ -2156,13 +2162,10 @@ describe('client registration and remote lifecycle', () => {
       expect(clientInject).toEqual(['slots', 'locale', 'remote', 'remote.credentials'])
       const nested = [...new Set(harness.serviceRequests.map(services => [...services].sort().join(',')))].sort()
       expect(nested).toEqual([
-        'configForms,remote.opencodeGoModels',
+        'configForms,remote.opencodeGoAccounts,remote.opencodeGoModels,remote.opencodeGoUsage',
         'layout',
         'modelDirectories',
-        'remote.opencodeGoAccounts',
-        'remote.opencodeGoAccounts,remote.opencodeGoUsage',
         'remote.opencodeGoAnalytics',
-        'remote.opencodeGoUsage',
       ].sort())
       const declared = new Set<string>([...clientInject, ...harness.serviceRequests.flat()])
       const sources = ['index.ts', 'remotes.ts', 'usage/ConversationUsage.tsx', 'settings/controller.ts', 'settings/Section.tsx', 'usage/UsagePill.tsx', 'usage/AnalyticsDialog.tsx', 'presentation.ts']
@@ -2213,22 +2216,41 @@ describe('client registration and remote lifecycle', () => {
     } finally { view.unmount(); await harness.dispose() }
   })
 
-  it('uses the account service only for its live connection', async () => {
-    let connect!: (ready: unknown) => void
+  it('waits for the common mount and stops using the namespace on disconnect', async () => {
+    const mount = Promise.withResolvers<void>()
     let disconnect!: () => void
     const execute = vi.fn(async () => ({ ok: true, value: 'applied' }))
-    const read = vi.fn(async () => ({ ok: true, value: { accounts: [], eligibleRefs: [], configuredCount: 0, ready: false } }))
-    const poolConnection = vi.fn()
-    const command = accountCommands({ inject: (_services: unknown, install: typeof connect) => { connect = install } } as never, poolConnection)
-    await expect(command({ kind: 'auto-switch', value: true })).resolves.toBe('unknown')
-    connect({ remote: { opencodeGoAccounts: { execute, readSubagentPool: read } }, effect: (install: () => () => void) => { disconnect = install() } })
-    await expect(command({ kind: 'auto-switch', value: true })).resolves.toBe('applied')
-    await expect(poolConnection.mock.lastCall?.[0]()).resolves.toMatchObject({ ok: true, value: { ready: false } })
+    const readSubagentPool = vi.fn(async () => ({ ok: true, value: { accounts: [], eligibleRefs: [], configuredCount: 0, ready: false } }))
+    const ctx = { remote: { opencodeGoAccounts: { execute, readSubagentPool } },
+      effect: (install: () => () => void) => { disconnect = install() }, inject: vi.fn() }
+    const remote = createGoRemotes(ctx as never, mount.promise, () => 'default')
+    const writing = remote.execute({ kind: 'auto-switch', value: true })
+    const reading = remote.readSubagentPool()
+    await Promise.resolve()
+    expect(execute).not.toHaveBeenCalled()
+    expect(readSubagentPool).not.toHaveBeenCalled()
+    mount.resolve()
+    await expect(writing).resolves.toBe('applied')
+    await expect(reading).resolves.toMatchObject({ ok: true, value: { ready: false } })
     disconnect()
-    await expect(command({ kind: 'auto-switch', value: false })).resolves.toBe('unknown')
+    await expect(remote.execute({ kind: 'auto-switch', value: false })).resolves.toBe('unknown')
+    await expect(remote.readSubagentPool()).rejects.toMatchObject({ name: 'AbortError' })
     expect(execute).toHaveBeenCalledExactlyOnceWith({ kind: 'auto-switch', value: true })
-    expect(poolConnection).toHaveBeenLastCalledWith(undefined)
+    expect(readSubagentPool).toHaveBeenCalledOnce()
   })
+  it('rejects invalid service responses before they enter the UI stores', async () => {
+    const harness = conversationHarness()
+    const { ctx, props } = harness
+    try {
+      ctx.remote.opencodeGoUsage.read.mockResolvedValueOnce({ ok: true, value: { rolling: {} } })
+      await expect(props.readUsage()).rejects.toThrow('Invalid OpenCode Go usage')
+      harness.analyticsRead.mockResolvedValueOnce({ ok: true, value: createAnalyticsReport({ accountRef: 'ACCOUNT_B', range: '7d' }) })
+      await expect(props.readAnalytics!({ accountRef: 'ACCOUNT_A', range: '7d' })).rejects.toThrow('identity mismatch')
+      harness.analyticsExport.mockResolvedValueOnce({ ok: true, value: { filename: '../secret.csv', csv: 'no' } })
+      await expect(props.exportAnalytics!({ accountRef: 'ACCOUNT_A', range: '7d' })).rejects.toThrow('Invalid analytics export')
+    } finally { await harness.dispose() }
+  })
+
   it('registers the conversation pill without falling back to profile writes and filters credential invalidations', async () => {
     const harness = clientHarness()
     harness.settings.publish({ value: { accounts: [{ id: 'a', name: 'Primary', apiKeyEnv: 'ACCOUNT_A' }], apiKeyEnv: 'ACCOUNT_A' } })
@@ -2236,7 +2258,8 @@ describe('client registration and remote lifecycle', () => {
       current: { provider: 'dsh-opencode-go', model: 'alpha' }, routable: true,
       groups: [], failures: [], status: 'ready', error: null,
     })
-    const quota = { rolling: { status: 'ok', percent: 10, resetsAt: '2026-12-01T00:00:00Z' } }
+    const sample = { status: 'ok', percent: 10, resetsAt: '2026-12-01T00:00:00Z' }
+    const quota = { rolling: sample, weekly: sample, monthly: sample }
     const read = vi.fn(async () => ({ ok: true, value: quota }))
     Object.assign(harness.ctx, { sessions: {}, modelDirectories: { directoryFor: vi.fn(() => ({ store: directory })) } })
     Object.assign(harness.ctx.remote, { session: {}, opencodeGoUsage: { read } })
@@ -2255,11 +2278,10 @@ describe('client registration and remote lifecycle', () => {
     expect(face.credentialChanges!.getSnapshot()).toBe(0)
     for (const listener of harness.listeners) listener('ACCOUNT_A')
     expect(face.credentialChanges!.getSnapshot()).toBe(1)
-    await expect(face.selectAccount!('MISSING')).resolves.toBe(false)
-    await expect(face.selectAccount!('ACCOUNT_A')).resolves.toBe(false)
+    // Only the mounted composer binds a session-local selector.
+    expect(face.selectAccount).toBeUndefined()
     expect(harness.ctx.remote.opencodeGoAccounts.execute).not.toHaveBeenCalled()
-    harness.settings.publish({ writable: false })
-    await expect(face.selectAccount!('ACCOUNT_A')).resolves.toBe(false)
+    expect(harness.listeners.size).toBe(1)
     await harness.dispose()
     expect(harness.listeners.size).toBe(0)
   })

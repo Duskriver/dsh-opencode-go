@@ -319,6 +319,10 @@ describe('console page slot contract', () => {
       await vi.advanceTimersByTimeAsync(100)
       expect(host.registration('settings.section')?.disposed).toBe(true)
       expect(host.registration('settings.models.provider-card')?.disposed).toBe(true)
+      expect(host.liveRegistrationNames()).toEqual([])
+      host.setSidebarEntry(false)
+      host.setSidebarEntry(true)
+      expect(host.liveRegistrationNames()).toEqual([])
     } finally {
       delete (globalThis as Record<string, unknown>).__dshGoIsland
       vi.useRealTimers()

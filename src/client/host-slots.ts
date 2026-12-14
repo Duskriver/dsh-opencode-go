@@ -1,28 +1,8 @@
-declare module '@deepseek-ai/dsh-client-ui-slots' {
-  interface SlotMap {
-    'main': { kind: 'keyed'; scope: 'root' }
-    'sidebar.panellist': {
-      kind: 'list'
-      scope: 'root'
-      owner: { size: number; active: boolean }
-    }
-    'shell.overlay': {
-      kind: 'list'
-      scope: 'root'
-    }
-    'settings.models.provider-card': {
-      kind: 'keyed'
-      scope: 'root'
-      owner: {
-        provider: { provider: string; displayName: string; settingsNs: string }
-        configured: boolean
-        keyConfigured: boolean
-      }
-    }
-  }
-}
+import type { MainPanelId } from '@deepseek-ai/dsh-client-ui-layout/client'
+import type {} from '@deepseek-ai/dsh-client-ui-sidebar/client'
+import type {} from '@deepseek-ai/dsh-client-ui-settings-models/client'
 
-export const PAGE_PANEL_ID = 'opencode-go'
+export const PAGE_PANEL_ID = 'opencode-go' as MainPanelId
 
 export const SETTINGS_SECTION_ID = 'opencode-go'
 
@@ -33,17 +13,3 @@ export const SHELL_OVERLAY_SLOT = 'shell.overlay'
 export const SETTINGS_MODELS_PROVIDER_CARD_SLOT = 'settings.models.provider-card'
 
 export const PAGE_SIDEBAR_ORDER = 2
-
-export interface GoPanelInfo {
-  readonly activePanelId: string | null
-}
-
-export interface GoHostObservable<T> {
-  getSnapshot(): T
-  subscribe(listener: () => void): () => void
-}
-
-export interface GoLayoutService {
-  readonly panelInfo: GoHostObservable<GoPanelInfo>
-  selectPanel(id: string | null): void
-}

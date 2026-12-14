@@ -1,79 +1,89 @@
 import type { Context } from '@deepseek-ai/cordis'
+import type { RemoteResult } from '@deepseek-ai/dsh-typert-protocol'
 import { createSnapshotStore } from '@deepseek-ai/dsh-client-store'
-import { parseSessionAccount, type GoSessionAccount, type AnalyticsQuery } from '../shared/contracts.ts'
+import {
+  parseAnalyticsExport, parseAnalyticsReport, parseGoModelCatalog, parseGoUsage, parseProbeEndpointResult,
+  parseSessionAccount, parseSubagentPoolStatus, parseWriteResult,
+  type AnalyticsQuery, type ConnectionProbeInput, type GoSessionAccount,
+} from '../shared/contracts.ts'
 import type { PageReaders } from './pages/types.ts'
 import type { ExecuteAccountCommand } from './settings/controller.ts'
-import { createSharedUsageStore, type SharedUsageStore } from './usage/usage-store.ts'
+import { createSharedUsageStore } from './usage/usage-store.ts'
 
-export function createPageReaders(
-  ctx: Context,
-  endpointKey?: () => string,
-): { readers: PageReaders; usageStore: () => SharedUsageStore | undefined } {
-  const analyticsReady = createSnapshotStore(false)
-  const readers: PageReaders = { analyticsReady }
-  let sharedUsage: SharedUsageStore | undefined
-  ctx.inject(['remote.opencodeGoUsage'], usageScope => {
-    const remote = (usageScope as Context).remote
-    const store = createSharedUsageStore({
-      readActive: async () => {
-        const result = await remote.opencodeGoUsage.read()
-        if (!result.ok) throw result.error
-        return result.value
-      },
-      readAccount: async (ref: string) => {
-        const result = await remote.opencodeGoUsage.readAccount(ref)
-        if (!result.ok) throw result.error
-        return result.value
-      },
-      ...(endpointKey ? { endpointKey } : {}),
-    })
-    sharedUsage = store
-    readers.readUsage = (force?: boolean) => store.readActive(force)
-    readers.readAccountUsage = (ref: string, force?: boolean) => store.readAccount(ref, force)
-    usageScope.inject(['remote.opencodeGoAnalytics'], analyticsScope => {
-      readers.readAnalytics = async (query: AnalyticsQuery, signal?: AbortSignal) => {
-        const result = await (analyticsScope as Context).remote.opencodeGoAnalytics.read(query, signal)
-        if (!result.ok) throw result.error
-        return result.value
-      }
-      readers.exportAnalytics = async (query: AnalyticsQuery, signal?: AbortSignal) => {
-        const result = await (analyticsScope as Context).remote.opencodeGoAnalytics.exportCsv(query, signal)
-        if (!result.ok) throw result.error
-        return result.value
-      }
-      analyticsReady.set(true)
-      analyticsScope.effect(() => () => {
-        readers.readAnalytics = undefined
-        readers.exportAnalytics = undefined
-        analyticsReady.set(false)
-      })
-    })
-  })
-  return { readers, usageStore: () => sharedUsage }
+function decode<T>(result: RemoteResult<T>, parse: (value: unknown) => T): T {
+  if (!result.ok) throw result.error
+  return parse(result.value)
 }
 
-export function accountCommands(ctx: Context,
-  poolReader?: (read: Context['remote']['opencodeGoAccounts']['readSubagentPool'] | undefined) => void,
-): ExecuteAccountCommand {
-  const unavailable: ExecuteAccountCommand = async () => 'unknown'
-  let execute = unavailable
-  ctx.inject(['remote.opencodeGoAccounts'], ready => {
-    ready.effect(() => {
-      const connected: ExecuteAccountCommand = async command => {
-        const result = await ready.remote.opencodeGoAccounts.execute(command)
-        return result.ok ? result.value : 'unknown'
-      }
-      execute = connected
-      const remote = ready.remote.opencodeGoAccounts
-      poolReader?.(typeof remote.readSubagentPool === 'function' ? () => remote.readSubagentPool() : undefined)
-      return () => {
-        if (execute !== connected) return
-        execute = unavailable
-        poolReader?.(undefined)
-      }
+export function createGoRemotes(ctx: Context, mounted: Promise<unknown>, endpointKey: () => string) {
+  let live = true
+  ctx.effect(() => () => { live = false })
+  const ready = async () => {
+    await mounted
+    if (!live) throw new DOMException('OpenCode Go disconnected', 'AbortError')
+  }
+
+  const execute: ExecuteAccountCommand = async command => {
+    await mounted
+    if (!live) return 'unknown'
+    const result = await ctx.remote.opencodeGoAccounts.execute(command)
+    return result.ok ? parseWriteResult(result.value) : 'unknown'
+  }
+  const readSubagentPool = async () => {
+    await ready()
+    const result = await ctx.remote.opencodeGoAccounts.readSubagentPool()
+    return result.ok ? { ok: true as const, value: parseSubagentPoolStatus(result.value) } : result
+  }
+  const readModels = async () => {
+    await ready()
+    return decode(await ctx.remote.opencodeGoModels.read(), parseGoModelCatalog)
+  }
+  const probeConnection = async (input: ConnectionProbeInput) => {
+    await ready()
+    return decode(await ctx.remote.opencodeGoModels.probe(input), parseProbeEndpointResult)
+  }
+  const usage = createSharedUsageStore({
+    endpointKey,
+    readActive: async () => {
+      await ready()
+      return decode(await ctx.remote.opencodeGoUsage.read(), parseGoUsage)
+    },
+    readAccount: async ref => {
+      await ready()
+      return decode(await ctx.remote.opencodeGoUsage.readAccount(ref), parseGoUsage)
+    },
+  })
+
+  const analyticsReady = createSnapshotStore(false)
+  let analytics: Context['remote']['opencodeGoAnalytics'] | undefined
+  ctx.inject(['remote.opencodeGoAnalytics'], child => {
+    analytics = child.remote.opencodeGoAnalytics
+    analyticsReady.set(true)
+    child.effect(() => () => {
+      analytics = undefined
+      analyticsReady.set(false)
     })
   })
-  return command => execute(command)
+  const analyticsService = () => {
+    if (!analytics) throw Object.assign(new Error('OpenCode Go analytics is unavailable in this session'), {
+      code: 'opencode-go/analytics-unavailable', details: { reason: 'unavailable', retryable: false },
+    })
+    return analytics
+  }
+  const readers = {
+    analyticsReady, readUsage: usage.readActive, readAccountUsage: usage.readAccount,
+    readAnalytics: async (query: AnalyticsQuery, signal?: AbortSignal) => {
+      await ready()
+      const report = decode(await analyticsService().read(query, signal), parseAnalyticsReport)
+      if (report.accountRef !== query.accountRef || report.period !== query.range) throw new Error('Analytics identity mismatch')
+      return report
+    },
+    exportAnalytics: async (query: AnalyticsQuery, signal?: AbortSignal) => {
+      await ready()
+      return decode(await analyticsService().exportCsv(query, signal), parseAnalyticsExport)
+    },
+  } satisfies PageReaders
+  return { readers, usage, readModels, probeConnection, readSubagentPool, execute, sessions: createSessionRemote(ctx, mounted) }
 }
 
 export function createSessionRemote(ctx: Context, mounted: Promise<unknown>) {
