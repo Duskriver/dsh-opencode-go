@@ -3,7 +3,8 @@ import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore
 import type { SnapshotStore } from '@deepseek-ai/dsh-client-store'
 import { Modal } from '@deepseek-ai/dsh-client-ui-primitives'
 import { DEFAULT_OPENCODE_GO_THEME, USAGE_WINDOWS, type AnalyticsDayRow, type AnalyticsExport, type AnalyticsModelRow, type AnalyticsQuery, type AnalyticsRange, type AnalyticsReport, type AnalyticsTotals, type GoAccount, type GoUsage, type OpencodeGoTheme } from '../../shared/contracts.ts'
-import { quotaLevel } from './usage-shared.tsx'
+import type { SharedUsageStore } from './usage-store.ts'
+import { quotaLevel, useUsageRevision, useUsageSnapshot } from './usage-shared.tsx'
 import { formatDateTime, themeStyle, useGoThemeTokens, type en } from '../presentation.ts'
 import css from './AnalyticsDialog.module.css'
 
@@ -43,7 +44,7 @@ interface AnalyticsDashboardDataProps {
   readAnalytics: (query: AnalyticsQuery, signal?: AbortSignal) => Promise<AnalyticsReport>
   analyticsReady?: SnapshotStore<boolean>
   exportAnalytics?: (query: AnalyticsQuery, signal?: AbortSignal) => Promise<AnalyticsExport>
-  readQuota?: (ref: string) => Promise<GoUsage>
+  usageStore?: SharedUsageStore
   accounts: readonly GoAccount[]; activeRef: string
   t: AnalyticsTranslate; getLocale?: () => string
   theme?: OpencodeGoTheme
@@ -72,7 +73,7 @@ export function AnalyticsDialog(props: AnalyticsDialogProps) {
 }
 
 export function AnalyticsDashboard(props: AnalyticsDashboardProps) {
-  const { activeRef, accounts, readAnalytics, exportAnalytics, readQuota, onClose, t, getLocale, theme = DEFAULT_OPENCODE_GO_THEME, variant = 'dialog' } = props
+  const { activeRef, accounts, readAnalytics, exportAnalytics, usageStore, onClose, t, getLocale, theme = DEFAULT_OPENCODE_GO_THEME, variant = 'dialog' } = props
   const ready = useAnalyticsReady(props.analyticsReady)
   const [selected, setSelected] = useState(activeRef)
   const accountRef = accounts.some(a => a.apiKeyEnv === selected) ? selected : accounts.find(a => a.apiKeyEnv === activeRef)?.apiKeyEnv ?? accounts[0]?.apiKeyEnv ?? ''
@@ -80,13 +81,14 @@ export function AnalyticsDashboard(props: AnalyticsDashboardProps) {
   const [snapshot, setSnapshot] = useState<{ key: string; value: AnalyticsReport } | null>(null)
   const [failure, setFailure] = useState<{ key: string; error: unknown } | null>(null)
   const [loading, setLoading] = useState(false)
-  const [quota, setQuota] = useState<{ ref: string; value: GoUsage } | null>(null), [quotaFailed, setQuotaFailed] = useState(false)
+  const quota = useUsageSnapshot(usageStore, accountRef)
+  const identity = useUsageRevision(usageStore)
   const [exporting, setExporting] = useState(false), [exported, setExported] = useState(false), [exportFailed, setExportFailed] = useState(false)
   const force = useRef(false), exporter = useRef<AbortController | null>(null)
   const exportTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
-  const readers = useRef({ readAnalytics, readQuota, exportAnalytics }); readers.current = { readAnalytics, readQuota, exportAnalytics }
+  const readers = useRef({ readAnalytics, exportAnalytics }); readers.current = { readAnalytics, exportAnalytics }
   const tokens = useGoThemeTokens(theme), locale = getLocale?.()
-  const key = JSON.stringify([accountRef, range]), report = snapshot?.key === key ? snapshot.value : null, error = failure?.key === key ? failure.error : null
+  const key = JSON.stringify([identity, accountRef, range]), report = snapshot?.key === key ? snapshot.value : null, error = failure?.key === key ? failure.error : null
   useEffect(() => {
     if (!accountRef || !ready) { setLoading(false); setSnapshot(null); setFailure(null); return }
     const controller = new AbortController(); let stopped = false
@@ -105,12 +107,8 @@ export function AnalyticsDashboard(props: AnalyticsDashboardProps) {
     return () => { stopped = true; controller.abort() }
   }, [accountRef, range, revision, key, ready])
   useEffect(() => {
-    setQuota(null); setQuotaFailed(false)
-    if (!accountRef || !readers.current.readQuota) return
-    let stopped = false
-    void readers.current.readQuota(accountRef).then(value => { if (!stopped) setQuota({ ref: accountRef, value }) }, () => { if (!stopped) setQuotaFailed(true) })
-    return () => { stopped = true }
-  }, [accountRef, revision])
+    if (accountRef && ready) void usageStore?.readAccount(accountRef).catch(() => {})
+  }, [accountRef, identity, usageStore, ready])
   useEffect(() => {
     setExporting(false)
     setExported(false)
@@ -120,8 +118,12 @@ export function AnalyticsDashboard(props: AnalyticsDashboardProps) {
       exporter.current?.abort()
       if (exportTimer.current !== undefined) clearTimeout(exportTimer.current)
     }
-  }, [accountRef, range, ready])
-  const refresh = (): void => { force.current = true; setRevision(value => value + 1) }
+  }, [identity, accountRef, range, ready])
+  const refresh = (): void => {
+    force.current = true
+    setRevision(value => value + 1)
+    if (accountRef) void usageStore?.readAccount(accountRef, true).catch(() => {})
+  }
   const download = async (): Promise<void> => {
     if (!readers.current.exportAnalytics || exporting || !accountRef) return
     const controller = new AbortController(); exporter.current = controller; setExporting(true); setExported(false); setExportFailed(false)
@@ -153,7 +155,7 @@ export function AnalyticsDashboard(props: AnalyticsDashboardProps) {
     {error ? <div className={css.notice} role="alert"><span>{report ? t('analyticsStale') : errorText(error, t)}</span><button type="button" onClick={refresh} disabled={loading}>{t('analyticsRetry')}</button></div> : null}
     {loading && !report && accountRef ? <div className={css.state} role="status"><span className={css.spinner} /><p>{t('analyticsLoading')}</p></div> : null}
     {report ? <Kpis report={report} t={t} locale={locale} /> : null}
-    {quota?.ref === accountRef ? <QuotaStrip quota={quota.value} t={t} locale={locale} /> : quotaFailed ? <p className={css.quotaUnavailable}>{t('analyticsQuotaFailed')}</p> : null}
+    {quota?.reading && !quota.failure ? <QuotaStrip quota={quota.reading.usage} t={t} locale={locale} /> : quota?.failure ? <p className={css.quotaUnavailable}>{t('analyticsQuotaFailed')}</p> : null}
     {report ? <>
       {report.totals.requests === '0'
         ? <div className={css.empty}><Icon name="chart" /><p>{t('analyticsEmpty')}</p></div>

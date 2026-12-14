@@ -6,7 +6,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import type { ConfigForm } from '@deepseek-ai/dsh-client-ui-settings/client'
 import { createConversationUsage } from './usage/ConversationUsage.tsx'
 import { createGoRemotes } from './remotes.ts'
-import { PROFILE_ENTRY_ID, goRemote, accountsOf } from '../shared/contracts.ts'
+import { PROFILE_ENTRY_ID, goRemote } from '../shared/contracts.ts'
 import type { SessionId } from '@deepseek-ai/dsh-api-remotes/client'
 import { OpencodeGoSection, type OpencodeGoSectionInjected } from './settings/Section.tsx'
 import { GoRowIcon } from './GoMark.tsx'
@@ -18,7 +18,6 @@ import { isDshGoIslandContext, watchDshGoIsland } from './dsh-go-context.ts'
 import { installSettingsNavIcon } from './settings/NavIcon.tsx'
 import { openOpencodeGoSettings } from './settings/navigation.ts'
 import { installSettingsModelsEntry } from './settings/ModelsEntry.tsx'
-import { endpointKeyOf } from './models/model-catalog-store.ts'
 import { createSidebarQuotaPlacement } from './usage/sidebar-quota-placement.ts'
 import {
   OpencodeGoSectionController,
@@ -27,7 +26,6 @@ import {
 import { en, zh, type OpencodeGoKey } from './presentation.ts'
 import type { UsagePillProps } from './usage/UsagePill.tsx'
 import { SidebarQuota, SidebarQuotaOverlay, type SidebarQuotaProps } from './usage/SidebarQuota.tsx'
-import { createSnapshotStore } from '@deepseek-ai/dsh-client-store'
 
 declare module '@deepseek-ai/dsh-client-ui-slots' {
   interface LocaleNamespaceMap {
@@ -63,19 +61,12 @@ export function apply(ctx: Context): void {
 }
 
 function mountWeb(ctx: Context, settings: ConfigForm<OpencodeGoSettings>, mounted: Promise<unknown>): void {
-  const endpoint = () => endpointKeyOf(settings.getSnapshot().value)
-  const remote = createGoRemotes(ctx, mounted, endpoint)
+  const remote = createGoRemotes(ctx, mounted, () => settings.getSnapshot().value)
   const { readers, catalog, probeConnection } = remote
   const controller = new OpencodeGoSectionController(settings, remote)
   ctx.effect(() => () => controller.dispose())
 
-  const credentialChanges = createSnapshotStore(0)
-  ctx.effect(() => ctx.remote.$on('credentials/reference-updated', ref => {
-    if (!accountsOf(settings.getSnapshot().value ?? {}).some(account => account.apiKeyEnv === ref)) return
-    remote.usage.invalidate(ref)
-    controller.refreshCredential(ref)
-    credentialChanges.set(credentialChanges.getSnapshot() + 1)
-  }))
+  ctx.effect(() => ctx.remote.$on('credentials/reference-updated', ref => controller.refreshCredential(ref)))
 
   let layout: Context['layout'] | undefined
   ctx.inject(['layout'], child => {
@@ -95,7 +86,7 @@ function mountWeb(ctx: Context, settings: ConfigForm<OpencodeGoSettings>, mounte
   const placement = createSidebarQuotaPlacement()
   const { activeConversation, ConversationUsage } = createConversationUsage(remote.sessions, settings)
   const usageProps: Omit<UsagePillProps, 'directory'> = {
-    ...readers, catalog, settings, credentialChanges, getLocale,
+    ...readers, catalog, settings, getLocale,
     openUsagePage: accountRef => openPage('usage', accountRef),
     t: (key, params) => t(key as OpencodeGoKey, params),
   }

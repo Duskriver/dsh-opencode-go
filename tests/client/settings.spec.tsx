@@ -5,7 +5,7 @@ import { act, cleanup, fireEvent, render, screen, within } from '@testing-librar
 import { afterEach, describe, expect, it, vi, beforeEach } from 'vitest'
 import {
   createAnalyticsReport,
-  sectionController, acceptFormWrites, bindSnapshotSelector, createConfigForm, defaultClientSettings, field, modelsOf as listing,
+  testUsageStore, sectionController, acceptFormWrites, bindSnapshotSelector, createConfigForm, defaultClientSettings, field, modelsOf as listing,
   openBatchMenu, openFilterSortMenu, sectionActions as actions, sectionStateOf as stateOf, translator,
 } from '../support/client.ts'
 import * as store from '@deepseek-ai/dsh-client-store'
@@ -1483,7 +1483,7 @@ describe("installed Host localization", () => {
     const getLocale = () => locale.getSnapshot().active
     const usageTranslate = (key: string) => t(key as OpencodeGoKey)
     const sectionProps = { ...face, t, getLocale, useOpencodeGo }
-    const usageProps = { directory, settings: settings.form, readUsage, t: usageTranslate, getLocale }
+    const usageProps = { directory, settings: settings.form, usageStore: testUsageStore(readUsage), t: usageTranslate, getLocale }
     function Surfaces() {
       React.useSyncExternalStore(subscribe, getSnapshot, getSnapshot)
       return <>
@@ -2192,7 +2192,7 @@ describe('client registration and remote lifecycle', () => {
     const readSubagentPool = vi.fn(async () => ({ ok: true, value: { accounts: [], eligibleRefs: [], configuredCount: 0, ready: false } }))
     const ctx = { remote: { opencodeGoAccounts: { execute, readSubagentPool } },
       effect: (install: () => () => void) => { disconnect = install() }, inject: vi.fn() }
-    const remote = createGoRemotes(ctx as never, mount.promise, () => 'default')
+    const remote = createGoRemotes(ctx as never, mount.promise, () => ({}))
     const writing = remote.execute({ kind: 'auto-switch', value: true })
     const reading = remote.readSubagentPool()
     await Promise.resolve()
@@ -2212,7 +2212,7 @@ describe('client registration and remote lifecycle', () => {
     const { ctx, props } = harness
     try {
       ctx.remote.opencodeGoUsage.read.mockResolvedValueOnce({ ok: true, value: { rolling: {} } })
-      await expect(props.readUsage()).rejects.toThrow('Invalid OpenCode Go usage')
+      await expect(props.usageStore.readActive()).rejects.toThrow('Invalid OpenCode Go usage')
       harness.analyticsRead.mockResolvedValueOnce({ ok: true, value: createAnalyticsReport({ accountRef: 'ACCOUNT_B', range: '7d' }) })
       await expect(props.readAnalytics!({ accountRef: 'ACCOUNT_A', range: '7d' })).rejects.toThrow('identity mismatch')
       harness.analyticsExport.mockResolvedValueOnce({ ok: true, value: { filename: '../secret.csv', csv: 'no' } })
@@ -2241,12 +2241,12 @@ describe('client registration and remote lifecycle', () => {
     expect(face.placement).toBeUndefined()
     expect(face.describeCredentials).toBeUndefined()
     expect(face.openSettings).toBeUndefined()
-    await expect(face.readUsage()).resolves.toEqual(quota)
-    expect(face.credentialChanges!.getSnapshot()).toBe(0)
+    await expect(face.usageStore.readActive()).resolves.toEqual(quota)
+    expect(face.usageStore.getRevision()).toBe(0)
     for (const listener of harness.listeners) listener('SOME_OTHER_KEY')
-    expect(face.credentialChanges!.getSnapshot()).toBe(0)
+    expect(face.usageStore.getRevision()).toBe(0)
     for (const listener of harness.listeners) listener('ACCOUNT_A')
-    expect(face.credentialChanges!.getSnapshot()).toBe(1)
+    expect(face.usageStore.getRevision()).toBe(1)
     // Only the mounted composer binds a session-local selector.
     expect(face.selectAccount).toBeUndefined()
     expect(harness.ctx.remote.opencodeGoAccounts.execute).not.toHaveBeenCalled()

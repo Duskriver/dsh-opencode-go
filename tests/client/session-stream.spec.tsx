@@ -5,7 +5,7 @@ import type { ModelDirectoryState } from '@deepseek-ai/dsh-client-ui-model-selec
 import type { OpencodeGoSettings } from '../../src/shared/contracts.ts'
 import { createSessionRemote } from '../../src/client/remotes.ts'
 import { createConversationUsage } from '../../src/client/usage/ConversationUsage.tsx'
-import { createConfigForm } from '../support/client.ts'
+import { createConfigForm, testUsageStore } from '../support/client.ts'
 import { sessionTransport } from '../support/session-stream.ts'
 
 afterEach(cleanup)
@@ -22,9 +22,10 @@ function composer(mounted = Promise.resolve()) {
   const directory = createSnapshotStore<ModelDirectoryState>({
     current: null, routable: false, groups: [], failures: [], status: 'ready', error: null,
   })
-  const props = { settings: settings.form, directory, readUsage: vi.fn(), t: String }
+  const readUsage = vi.fn()
+  const props = { settings: settings.form, directory, usageStore: testUsageStore(readUsage), t: String }
   const app = (id: string) => <ConversationUsage {...props} sessionId={id} />
-  return { host, app, settings, sessions, current: activeConversation.getSnapshot, readUsage: props.readUsage }
+  return { host, app, settings, sessions, current: activeConversation.getSnapshot, readUsage }
 }
 
 it('follows snapshots with only the sidebar enabled, including notice removal, without polling', async () => {

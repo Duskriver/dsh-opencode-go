@@ -1,19 +1,17 @@
 import { resetInterval, windowTone } from '../../shared/formatters.ts'
 import css from './UsagePill.module.css'
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { useCallback, useEffect, useSyncExternalStore } from 'react'
 import type { SnapshotStore } from '@deepseek-ai/dsh-client-store'
 import type { ConfigForm } from '@deepseek-ai/dsh-client-ui-settings/client'
 import {
-  parseAccountSwitch,
   type AnalyticsExport,
   type AnalyticsQuery,
   type AnalyticsReport,
-  type GoAccountSwitch,
   type GoSessionAccount,
-  type GoUsage,
   type UsageWindow,
 } from '../../shared/contracts.ts'
 import type { OpencodeGoSettings } from '../settings/controller.ts'
+import type { SharedUsageStore } from './usage-store.ts'
 import type { SharedModelCatalog } from '../models/model-catalog-store.ts'
 import { formatDateTime, type Translate } from '../presentation.ts'
 import type { SidebarQuotaPlacement } from './sidebar-quota-placement.ts'
@@ -24,15 +22,13 @@ export type SidebarCredentialReader = (
 
 export interface QuotaSurfaceSharedProps {
   settings: ConfigForm<OpencodeGoSettings>
-  readUsage: (force?: boolean) => Promise<GoUsage>
-  readAccountUsage?: (ref: string, force?: boolean) => Promise<GoUsage>
+  usageStore: SharedUsageStore
   catalog?: SharedModelCatalog
   readAnalytics?: (query: AnalyticsQuery, signal?: AbortSignal) => Promise<AnalyticsReport>
   exportAnalytics?: (query: AnalyticsQuery, signal?: AbortSignal) => Promise<AnalyticsExport>
   analyticsReady?: SnapshotStore<boolean>
   t: (key: string, params?: Record<string, unknown>) => string
   getLocale?: () => string
-  credentialChanges?: SnapshotStore<number>
   selectAccount?: (ref: string) => Promise<boolean>
   sessionId?: string
   sessionAccount?: GoSessionAccount
@@ -51,128 +47,39 @@ export function useSettingsSnapshot(settings: ConfigForm<OpencodeGoSettings>) {
   return useSyncExternalStore(subscribe, read, read)
 }
 
-export function useCredentialRevision(credentialChanges?: SnapshotStore<number>): number {
-  const read = useCallback(() => credentialChanges?.getSnapshot() ?? unchanged(), [credentialChanges])
-  const subscribe = useCallback(
-    (listener: () => void) => credentialChanges?.subscribe(listener) ?? noSubscription(),
-    [credentialChanges],
-  )
-  return useSyncExternalStore(subscribe, read, read)
+export function useUsageSnapshot(store?: SharedUsageStore, ref?: string) {
+  const read = useCallback(() => store?.getSnapshot(ref), [store, ref])
+  return useSyncExternalStore(store?.subscribe ?? noSubscription, read, read)
 }
 
-export interface UsageFailure {
-  message?: string
-  retainPrevious: boolean
-  source?: string
-  lastSwitch?: GoAccountSwitch
+export function useUsageRevision(store?: SharedUsageStore) {
+  const read = store?.getRevision ?? unchanged
+  return useSyncExternalStore(store?.subscribe ?? noSubscription, read, read)
 }
 
-export function usageFailure(error: unknown): UsageFailure {
-  if (error && typeof error === 'object' && 'code' in error && error.code === 'opencode-go/usage-unavailable'
-    && 'details' in error && error.details && typeof error.details === 'object') {
-    const details = error.details as Record<string, unknown>
-    let lastSwitch: GoAccountSwitch | undefined
-    try { if (details.lastSwitch) lastSwitch = parseAccountSwitch(details.lastSwitch) } catch {}
-    return {
-      ...('message' in error && typeof error.message === 'string' ? { message: error.message } : {}),
-      retainPrevious: details.retryable === true && details.retainPrevious === true,
-      ...(typeof details.source === 'string' ? { source: details.source } : {}),
-      ...(lastSwitch ? { lastSwitch } : {}),
-    }
-  }
-  return { retainPrevious: false }
-}
-
-const usageRefreshTimeoutMs = 30_000
-const refreshTimedOut = Symbol('usage-refresh-timed-out')
-
-function withRefreshTimeout(read: () => Promise<GoUsage>): Promise<GoUsage> {
-  return new Promise<GoUsage>((resolve, reject) => {
-    const timeout = setTimeout(() => reject(refreshTimedOut), usageRefreshTimeoutMs)
-    read().then(
-      value => { clearTimeout(timeout); resolve(value) },
-      error => { clearTimeout(timeout); reject(error) },
-    )
-  })
-}
-
-export interface QuotaPollState {
-  current: { reader: (force?: boolean) => Promise<GoUsage>; usage: GoUsage; updatedAt: number } | null
-  usage: GoUsage | undefined
-  failure: UsageFailure | null
-  stale: boolean
-  refreshing: boolean
-  refresh: () => void
-}
-
-export function useQuotaPolling(
-  readUsage: (force?: boolean) => Promise<GoUsage>,
-  retainPreviousOnError: boolean,
-): QuotaPollState {
-  const [snapshot, setSnapshot] = useState<{ reader: typeof readUsage; usage: GoUsage; updatedAt: number } | null>(null)
-  const [failed, setFailed] = useState<{ reader: typeof readUsage; failure: UsageFailure } | null>(null)
-  const [stale, setStale] = useState(false)
-  const [refreshing, setRefreshing] = useState(false)
-  const retryRef = useRef<() => void>(() => {})
-
+export function useQuotaPolling(store: SharedUsageStore, ref: string | undefined, retainPreviousOnError: boolean) {
+  const snapshot = useUsageSnapshot(store, ref)!
+  const revision = useUsageRevision(store)
+  const read = useCallback((force: boolean) => {
+    if (document.visibilityState === 'hidden' && !force) return
+    const request = ref ? store.readAccount(ref, force) : store.readActive(force)
+    void request.catch(() => {}) // The store publishes both failures and recoveries.
+  }, [store, ref])
   useEffect(() => {
-    let alive = true
-    let busy = false
-    setSnapshot(null)
-    setFailed(null)
-    setStale(false)
-    setRefreshing(false)
-    const run = async (manual = false) => {
-      if (busy || (!manual && document.visibilityState === 'hidden')) return
-      busy = true
-      setRefreshing(true)
-      try {
-        const value = await withRefreshTimeout(() => (manual ? readUsage(true) : readUsage()))
-        if (alive) {
-          setSnapshot({ reader: readUsage, usage: value, updatedAt: Date.now() })
-          setFailed(null)
-          setStale(false)
-        }
-      } catch (error: unknown) {
-        if (alive) {
-          if (error === refreshTimedOut) {
-            setStale(true)
-          } else {
-            const parsed = usageFailure(error)
-            setFailed({ reader: readUsage, failure: parsed })
-            setSnapshot(previous => retainPreviousOnError && previous?.reader === readUsage && parsed.retainPrevious
-              && typeof previous.usage.source === 'string' && previous.usage.source.length > 0
-              && previous.usage.source === parsed.source ? previous : null)
-            setStale(false)
-          }
-        }
-      } finally {
-        busy = false
-        if (alive) setRefreshing(false)
-      }
-    }
-    retryRef.current = () => { void run(true) }
-    void run()
-    const timer = setInterval(() => { void run() }, 60_000)
-    const visible = () => { void run() }
-    document.addEventListener('visibilitychange', visible)
+    const run = () => read(false)
+    run()
+    const timer = setInterval(run, 60_000)
+    document.addEventListener('visibilitychange', run)
     return () => {
-      alive = false
-      retryRef.current = () => {}
       clearInterval(timer)
-      document.removeEventListener('visibilitychange', visible)
+      document.removeEventListener('visibilitychange', run)
     }
-  }, [readUsage, retainPreviousOnError])
+  }, [read, revision])
 
-  const current = snapshot?.reader === readUsage ? snapshot : null
-  const refresh = useCallback(() => { retryRef.current() }, [])
+  const current = snapshot.failure && !retainPreviousOnError ? undefined : snapshot.reading
   return {
-    current,
-    usage: current?.usage,
-    failure: failed?.reader === readUsage ? failed.failure : null,
-    stale,
-    refreshing,
-    refresh,
+    current, usage: current?.usage, failure: snapshot.failure, stale: snapshot.stale,
+    refreshing: snapshot.refreshing, refresh: () => read(true),
   }
 }
 

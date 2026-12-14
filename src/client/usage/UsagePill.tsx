@@ -36,8 +36,9 @@ import {
   resetCountdown,
   Tick,
   usageLevel,
-  useCredentialRevision,
+  useUsageRevision,
   useQuotaPolling,
+  useUsageSnapshot,
   useSettingsSnapshot,
   type QuotaSurfaceSharedProps,
 } from './usage-shared.tsx'
@@ -250,11 +251,11 @@ export function UsageTriggerPreview({
 }
 
 export function UsagePill({
-  directory, settings, credentialChanges, readAccountUsage, openUsagePage, sessionId, sessionAccount, ...props
+  directory, settings, usageStore, openUsagePage, sessionId, sessionAccount, ...props
 }: UsagePillProps) {
   const state = useSyncExternalStore(directory.subscribe, directory.getSnapshot, directory.getSnapshot)
   const config = useSettingsSnapshot(settings)
-  const credentialRevision = useCredentialRevision(credentialChanges)
+  const credentialRevision = useUsageRevision(usageStore)
   const [analyticsOpen, setAnalyticsOpen] = useState(false)
 
   const provider = state.current?.provider
@@ -269,20 +270,10 @@ export function UsagePill({
   const callingRef = sessionAccount && accounts.some(account => account.apiKeyEnv === sessionAccount.ref)
     ? sessionAccount.ref : defaultRef
   const explicitRef = sessionId !== undefined && accounts.length ? callingRef : undefined
-  const readSurfaceUsage = useCallback((force?: boolean) => explicitRef && readAccountUsage
-    ? (force ? readAccountUsage(explicitRef, true) : readAccountUsage(explicitRef))
-    : (force ? props.readUsage(true) : props.readUsage()), [explicitRef, readAccountUsage, props.readUsage])
-
   const openAnalytics = useCallback((next: boolean): void => {
     if (next && openUsagePage?.(callingRef) === true) return
     setAnalyticsOpen(next)
   }, [callingRef, openUsagePage])
-
-  const readDialogQuota = useCallback((ref: string): Promise<GoUsage> => {
-    if (readAccountUsage) return readAccountUsage(ref)
-    if (ref === defaultRef) return props.readUsage()
-    return Promise.reject(new Error('Quota is unavailable for the selected account'))
-  }, [readAccountUsage, defaultRef, props.readUsage])
 
   const goPlan = accountPlanOf(accounts.find(account => account.apiKeyEnv === callingRef),
     callingRef === defaultRef ? resolveGoPlan(config.value?.goPlan) : DEFAULT_GO_PLAN)
@@ -291,8 +282,7 @@ export function UsagePill({
   return <>
     <ComposerUsagePill
       key={JSON.stringify([callingRef, config.value?.baseURL, config.value?.proxyURL, credentialRevision, accounts.map(a => [a.id, a.apiKeyEnv])])}
-      readUsage={readSurfaceUsage}
-      readAccountUsage={readAccountUsage}
+      usageStore={usageStore} usageRef={explicitRef}
       catalog={props.catalog}
       readAnalytics={props.readAnalytics}
       t={props.t}
@@ -311,18 +301,34 @@ export function UsagePill({
       activeModelId={provider === PROVIDER_ID ? selectedModel : undefined} />
     {props.readAnalytics ? <AnalyticsDialog open={analyticsOpen} onClose={() => { setAnalyticsOpen(false) }}
       analyticsReady={props.analyticsReady}
-      readAnalytics={props.readAnalytics} exportAnalytics={props.exportAnalytics} readQuota={readDialogQuota}
+      readAnalytics={props.readAnalytics} exportAnalytics={props.exportAnalytics} usageStore={usageStore}
       accounts={accounts} activeRef={callingRef}
       contextKey={JSON.stringify([credentialRevision, config.value?.baseURL, config.value?.proxyURL])}
       theme={appearanceTheme} t={props.t} getLocale={props.getLocale} /> : null}
   </>
 }
 
+function AccountQuota({ usageStore, accountRef, current, t }: Pick<QuotaSurfaceSharedProps, 'usageStore' | 't'> & {
+  accountRef: string
+  current?: GoUsage
+}) {
+  const snapshot = useUsageSnapshot(usageStore, accountRef)
+  useEffect(() => {
+    if (!current) void usageStore.readAccount(accountRef).catch(() => {})
+  }, [usageStore, accountRef, current])
+  const usage = current ?? snapshot?.reading?.usage
+  if (!usage) return snapshot?.failure ? <span className={css.optionQuotaFailed}>{t('usageUnavailable')}</span> : null
+  return <span className={css.optionQuota} data-level={worstTone(usage.rolling, usage.weekly, usage.monthly)}>
+    {t('usageRollingShort')} {usage.rolling.percent}% · {t('usageWeekShort')} {usage.weekly.percent}%
+  </span>
+}
+
 function ComposerUsagePill({
-  readUsage, readAccountUsage, catalog, readAnalytics, t, getLocale, accounts, activeRef, callingRef,
+  usageStore, usageRef, catalog, readAnalytics, t, getLocale, accounts, activeRef, callingRef,
   sessionNotice, writable, selectAccount, onAnalyticsOpenChange, pillStyle, pillBorder, appearanceTheme,
   goPlan, activeModelId,
 }: Omit<QuotaSurfaceSharedProps, 'settings' | 'describeCredentials' | 'openSettings' | 'placement' | 'openUsagePage'> & {
+  usageRef?: string
   accounts: readonly GoAccount[]
   activeRef: string
   callingRef: string
@@ -335,13 +341,12 @@ function ComposerUsagePill({
   goPlan: GoPlan
   activeModelId?: string
 }) {
-  const { current, usage, failure, stale, refreshing, refresh } = useQuotaPolling(readUsage, true)
+  const { current, usage, failure, stale, refreshing, refresh } = useQuotaPolling(usageStore, usageRef, true)
   const [open, setOpen] = useState(false)
   const [switching, setSwitching] = useState(false)
   const [switchFailed, setSwitchFailed] = useState(false)
   const [view, setView] = useState<'usage' | 'accounts'>('usage')
   const [rovingIndex, setRovingIndex] = useState(0)
-  const [accountQuotas, setAccountQuotas] = useState<Readonly<Record<string, GoUsage | 'failed'>>>({})
   const [panelShiftX, setPanelShiftX] = useState(0)
   const catalogState = useSyncExternalStore(catalog?.subscribe ?? noSubscription,
     catalog?.getSnapshot ?? noCatalog, catalog?.getSnapshot ?? noCatalog)
@@ -434,23 +439,6 @@ function ComposerUsagePill({
     return () => { window.removeEventListener('resize', clamp) }
   }, [open, accountsView])
 
-  useEffect(() => {
-    if (!open || !accountsView || !readAccountUsage) return
-    let alive = true
-    for (const account of accounts) {
-      const ref = account.apiKeyEnv
-      if (ref === activeRef && usage) {
-        setAccountQuotas(previous => (previous[ref] === usage ? previous : { ...previous, [ref]: usage }))
-        continue
-      }
-      void readAccountUsage(ref).then(
-        result => { if (alive) setAccountQuotas(previous => ({ ...previous, [ref]: result })) },
-        () => { if (alive) setAccountQuotas(previous => ({ ...previous, [ref]: 'failed' })) },
-      )
-    }
-    return () => { alive = false }
-  }, [open, accountsView, readAccountUsage, accounts, activeRef, usage])
-
   const switchable = accounts.length > 1 && writable && selectAccount !== undefined
   const switchTo = (ref: string): void => {
     if (ref === callingRef) { setView('usage'); return }
@@ -525,9 +513,6 @@ function ComposerUsagePill({
               options[next]?.focus()
             }}>
             {accounts.map((account, index) => {
-              const preview = accountQuotas[account.apiKeyEnv]
-              const rowUsage = preview && preview !== 'failed' ? preview : undefined
-              const rowTone = rowUsage ? worstTone(rowUsage.rolling, rowUsage.weekly, rowUsage.monthly) : undefined
               return <Fragment key={account.id}>
                 {index ? <div className={css.divider} /> : null}
                 <button type="button" role="option" aria-selected={account.apiKeyEnv === activeRef}
@@ -537,9 +522,8 @@ function ComposerUsagePill({
                   onFocus={() => { setRovingIndex(index) }}
                   onClick={() => { switchTo(account.apiKeyEnv) }}>
                   <span className={css.optionName}>{account.name || t('accountDefault')}</span>
-                  {rowUsage ? <span className={css.optionQuota} data-level={rowTone}>
-                    {t('usageRollingShort')} {rowUsage.rolling.percent}% · {t('usageWeekShort')} {rowUsage.weekly.percent}%
-                  </span> : preview === 'failed' ? <span className={css.optionQuotaFailed}>{t('usageUnavailable')}</span> : null}
+                  <AccountQuota usageStore={usageStore} accountRef={account.apiKeyEnv} t={t}
+                    current={account.apiKeyEnv === activeRef ? usage : undefined} />
                   {account.apiKeyEnv === activeRef ? <Tick /> : null}
                 </button>
               </Fragment>

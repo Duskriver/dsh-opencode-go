@@ -18,7 +18,7 @@ import {
   pagePropsOf,
   pageShellOf,
   pageStateOf,
-  readersOf,
+  readersOf, testUsageStore,
 } from '../support/client.ts'
 
 const ACCOUNT = { id: 'primary', name: 'Primary', apiKeyEnv: 'OPENCODE_API_KEY' } as const
@@ -338,8 +338,19 @@ describe('console page shell', () => {
   })
 
   it('contains a crashing tab and returns to Overview on retry', () => {
-    const shell = pageShellOf({ state: { accounts: undefined as never } })
-    render(<GoPage {...shell} />)
+    const shell = pageShellOf({ state: { accounts: undefined as never }, actions: { loadAccounts: vi.fn() } })
+    const expected = (event: ErrorEvent) => {
+      if (event.error instanceof TypeError && event.error.message.includes('activeRef')) event.preventDefault()
+    }
+    const original = console.error
+    const errors = vi.spyOn(console, 'error').mockImplementation((...args) => {
+      if (!String(args[0]).includes('The above error occurred in the <OverviewPage>')) original(...args)
+    })
+    window.addEventListener('error', expected)
+    try { render(<GoPage {...shell} />) } finally {
+      window.removeEventListener('error', expected)
+      errors.mockRestore()
+    }
     expect(screen.getByRole('alert').textContent).toContain(en.pageCrashTitle)
     act(() => { shell.store.set(pageStateOf()) })
     fireEvent.click(screen.getByRole('button', { name: en.pageRetry }))
@@ -690,7 +701,7 @@ describe('console sub-pages', () => {
       })
     const props = pagePropsOf({
       state: { accounts: accountsStateOf([ACCOUNT]) },
-      readers: { readUsage },
+      readers: { usageStore: testUsageStore(vi.fn(), readUsage) },
     })
     render(<OverviewPage {...props} />)
     await waitFor(() => {
@@ -701,7 +712,8 @@ describe('console sub-pages', () => {
     await waitFor(() => {
       expect(screen.getByRole('progressbar', { name: en.usage_rolling + ' 45%' })).toBeTruthy()
     })
-    expect(readUsage).toHaveBeenLastCalledWith(true)
+    expect(readUsage).toHaveBeenLastCalledWith(ACCOUNT.apiKeyEnv)
+    expect(readUsage).toHaveBeenCalledTimes(2)
   })
 
   it('copies a credential-free Markdown diagnostics summary from AboutPage and preserves base rowValue styles on mono cells', async () => {

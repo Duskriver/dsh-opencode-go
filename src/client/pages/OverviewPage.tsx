@@ -1,9 +1,9 @@
 import css from './OverviewPage.module.css'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { Button, Switch } from '@deepseek-ai/dsh-client-ui-primitives'
-import { isModelEnabled, USAGE_WINDOWS, type AnalyticsReport, type GoUsage } from '../../shared/contracts.ts'
-import { quotaLevel, resetCountdown } from '../usage/usage-shared.tsx'
-import { dayText } from '../usage/AnalyticsDialog.tsx'
+import { isModelEnabled, USAGE_WINDOWS, type AnalyticsReport } from '../../shared/contracts.ts'
+import { quotaLevel, resetCountdown, useUsageRevision, useUsageSnapshot } from '../usage/usage-shared.tsx'
+import { dayText, useAnalyticsReady } from '../usage/AnalyticsDialog.tsx'
 import { cacheHitRateOf, historyMoney, historyNumber, percentOf } from '../../shared/formatters.ts'
 import { formatDateTime } from '../presentation.ts'
 import { subagentPoolBlocker, subagentPoolCooling, subagentPoolProblem } from '../settings/controller.ts'
@@ -25,24 +25,24 @@ function Kpi({ label, value, foot, title }: {
 export function OverviewPage({ state, actions, locale, go }: PageViewProps): ReactNode {
   const t = actions.t
   const readAnalytics = actions.readers?.readAnalytics
-  const readUsage = actions.readers?.readUsage
+  const usageStore = actions.readers?.usageStore
   const accountRef = state.accounts.activeRef
-  const analyticsReady = readAnalytics !== undefined
-  const usageReady = readUsage !== undefined
-  const [report, setReport] = useState<AnalyticsReport | null>(null)
+  const analyticsReady = useAnalyticsReady(actions.readers?.analyticsReady) && readAnalytics !== undefined
+  const revision = useUsageRevision(usageStore)
+  const quota = useUsageSnapshot(usageStore, accountRef)
+  const reportKey = JSON.stringify([accountRef, revision])
+  const [history, setHistory] = useState<{ key: string; report: AnalyticsReport } | null>(null)
+  const report = analyticsReady && history?.key === reportKey ? history.report : null
   const [reportFailed, setReportFailed] = useState(false)
   const [reportLoading, setReportLoading] = useState(false)
-  const [quota, setQuota] = useState<{ value: GoUsage; updatedAt: number } | null>(null)
-  const [quotaFailed, setQuotaFailed] = useState(false)
-  const [quotaRevision, setQuotaRevision] = useState(0)
   const [hoveredDay, setHoveredDay] = useState<string | null>(null)
   const [pinnedDay, setPinnedDay] = useState<string | null>(null)
-  const readers = useRef({ readAnalytics, readUsage })
-  readers.current = { readAnalytics, readUsage }
+  const readers = useRef(readAnalytics)
+  readers.current = readAnalytics
   useEffect(() => {
-    const read = readers.current.readAnalytics
-    if (read === undefined || !accountRef) {
-      setReport(null)
+    const read = readers.current
+    if (!analyticsReady || read === undefined || !accountRef) {
+      setHistory(null)
       setReportFailed(false)
       setReportLoading(false)
       setHoveredDay(null)
@@ -51,7 +51,7 @@ export function OverviewPage({ state, actions, locale, go }: PageViewProps): Rea
     }
     const controller = new AbortController()
     let stopped = false
-    setReport(null)
+    setHistory(null)
     setReportFailed(false)
     setReportLoading(true)
     setHoveredDay(null)
@@ -59,27 +59,15 @@ export function OverviewPage({ state, actions, locale, go }: PageViewProps): Rea
     void read({ accountRef, range: '7d' }, controller.signal).then(next => {
       if (stopped) return
       if (next.accountRef !== accountRef || next.period !== '7d') throw new Error('History identity mismatch')
-      setReport(next)
+      setHistory({ key: reportKey, report: next })
     }).catch(() => {
       if (!stopped && !controller.signal.aborted) {
-        setReport(null)
+        setHistory(null)
         setReportFailed(true)
       }
     }).finally(() => { if (!stopped) setReportLoading(false) })
     return () => { stopped = true; controller.abort() }
-  }, [accountRef, analyticsReady])
-  useEffect(() => {
-    if (quotaRevision === 0) setQuota(null)
-    setQuotaFailed(false)
-    const read = readers.current.readUsage
-    if (read === undefined) return
-    let stopped = false
-    void (quotaRevision > 0 ? read(true) : read()).then(
-      next => { if (!stopped) setQuota({ value: next, updatedAt: Date.now() }) },
-      () => { if (!stopped) setQuotaFailed(true) },
-    )
-    return () => { stopped = true }
-  }, [accountRef, usageReady, quotaRevision])
+  }, [accountRef, analyticsReady, reportKey])
   const loadAccounts = useRef(actions.loadAccounts)
   loadAccounts.current = actions.loadAccounts
   useEffect(() => { loadAccounts.current() }, [])
@@ -100,16 +88,11 @@ export function OverviewPage({ state, actions, locale, go }: PageViewProps): Rea
   const poolProblem = subagentPoolProblem(state.accounts, state.writable)
   const poolPaused = state.accounts.autoAssignSubagents && state.accounts.subagentPool?.ready === false
   const poolCooling = subagentPoolCooling(state.accounts)
-  const activeUpdatedAt = active?.updatedAt ?? 0
-  const usage = active?.usage && (!quota || activeUpdatedAt >= quota.updatedAt)
-    ? active.usage
-    : quota?.value ?? active?.usage ?? null
-  const usageUpdatedAt = Math.max(activeUpdatedAt, quota?.updatedAt ?? 0)
-  const refreshQuota = (): void => {
-    setQuotaRevision(value => value + 1)
-    actions.loadAccounts()
-  }
-  const usageNote = readUsage === undefined || quotaFailed ? t('usageUnavailable') : t('usageLoading')
+  const reading = usageStore ? quota?.reading : active
+  const usage = reading?.usage
+  const usageUpdatedAt = reading?.updatedAt ?? 0
+  const refreshQuota = () => actions.loadAccounts()
+  const usageNote = !usageStore || quota?.failure || active?.failed ? t('usageUnavailable') : t('usageLoading')
   const totals = report?.totals
   const utcToday = report !== null && Number.isFinite(report.generatedAt)
     ? new Date(report.generatedAt).toISOString().slice(0, 10)
@@ -194,7 +177,7 @@ export function OverviewPage({ state, actions, locale, go }: PageViewProps): Rea
               </span>
             </div>
           </div>
-          {usage === null ? <p className={css.note}>{usageNote}</p> : <div className={css.quotas}>
+          {usage === undefined ? <p className={css.note}>{usageNote}</p> : <div className={css.quotas}>
             {USAGE_WINDOWS.map(window => {
               const item = usage[window]
               const level = quotaLevel(item)

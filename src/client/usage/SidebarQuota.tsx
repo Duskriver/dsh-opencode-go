@@ -12,7 +12,6 @@ import {
   USAGE_WINDOWS,
   type GoAccount,
   type GoSessionAccount,
-  type GoUsage,
   type OpencodeGoTheme,
 } from '../../shared/contracts.ts'
 import { AnalyticsDialog } from './AnalyticsDialog.tsx'
@@ -39,7 +38,7 @@ import {
   ReturnIcon,
   Tick,
   usageLevel,
-  useCredentialRevision,
+  useUsageRevision,
   useQuotaPolling,
   useSettingsSnapshot,
   type QuotaSurfaceSharedProps,
@@ -367,10 +366,10 @@ function SidebarAccountPicker({ accounts, activeRef, callingRef, accountName, t,
 }
 
 function SidebarQuotaCard({
-  readUsage, readAnalytics, t, getLocale, accounts, activeRef, callingRef, analyticsOpen, onAnalyticsOpenChange,
+  usageStore, readAnalytics, t, getLocale, accounts, activeRef, callingRef, analyticsOpen, onAnalyticsOpenChange,
   onViewAccount, variant, appearanceTheme, placementChrome, iconRef, rootRef,
 }: {
-  readUsage: (force?: boolean) => Promise<GoUsage>
+  usageStore: QuotaSurfaceSharedProps['usageStore']
   readAnalytics?: QuotaSurfaceSharedProps['readAnalytics']
   t: QuotaSurfaceSharedProps['t']
   getLocale?: () => string
@@ -386,7 +385,7 @@ function SidebarQuotaCard({
   iconRef: RefObject<HTMLButtonElement>
   rootRef: RefObject<HTMLSpanElement>
 }) {
-  const { current, usage, failure, stale, refreshing, refresh } = useQuotaPolling(readUsage, false)
+  const { current, usage, failure, stale, refreshing, refresh } = useQuotaPolling(usageStore, accounts.length ? activeRef : undefined, false)
   const tokens = useGoThemeTokens(appearanceTheme)
   const accountName = accounts.find(account => account.apiKeyEnv === activeRef)?.name || t('accountDefault')
   const staleUpdated = stale && !failure && current
@@ -479,14 +478,14 @@ function SidebarQuotaCard({
 }
 
 function SidebarQuotaBoard({
-  settings, credentialChanges, readAccountUsage, openUsagePage, sessionId, sessionAccount,
+  settings, usageStore, openUsagePage, sessionId, sessionAccount,
   describeCredentials, openSettings, placement, variant, surface, ...props
 }: QuotaSurfaceSharedProps & {
   variant: SidebarVariant
   surface: 'docked' | 'overlay'
 }) {
   const config = useSettingsSnapshot(settings)
-  const credentialRevision = useCredentialRevision(credentialChanges)
+  const credentialRevision = useUsageRevision(usageStore)
   const readPlacement = useCallback(() => placement?.getSnapshot(), [placement])
   const subscribePlacement = useCallback((listener: () => void) => placement?.subscribe(listener) ?? noSubscription(), [placement])
   const placementSnapshot = useSyncExternalStore(subscribePlacement, readPlacement, readPlacement)
@@ -535,7 +534,7 @@ function SidebarQuotaBoard({
       : displayAccounts.some(account => account.apiKeyEnv === defaultRef) ? defaultRef
         : displayAccounts[0]?.apiKeyEnv ?? sessionCallingRef
   const viewContext = JSON.stringify([sessionId, callingRef, config.value?.baseURL, config.value?.proxyURL])
-  const viewedAccount = variant === 'sidebar' && readAccountUsage && view?.context === viewContext
+  const viewedAccount = variant === 'sidebar' && view?.context === viewContext
     ? displayAccounts.find(account => account.id === view.id) : undefined
   const activeRef = viewedAccount?.apiKeyEnv ?? callingRef
 
@@ -544,21 +543,10 @@ function SidebarQuotaBoard({
   }, [viewContext])
   useEffect(() => { setNavigationFailed(false) }, [openSettings])
 
-  const explicitRef = displayAccounts.length ? activeRef : undefined
-  const readSurfaceUsage = useCallback((force?: boolean) => explicitRef && readAccountUsage
-    ? (force ? readAccountUsage(explicitRef, true) : readAccountUsage(explicitRef))
-    : (force ? props.readUsage(true) : props.readUsage()), [explicitRef, readAccountUsage, props.readUsage])
-
   const openAnalytics = useCallback((next: boolean): void => {
     if (next && openUsagePage?.(activeRef) === true) return
     setAnalyticsOpen(next)
   }, [activeRef, openUsagePage])
-
-  const readDialogQuota = useCallback((ref: string): Promise<GoUsage> => {
-    if (readAccountUsage) return readAccountUsage(ref)
-    if (ref === defaultRef) return props.readUsage()
-    return Promise.reject(new Error('Quota is unavailable for the selected account'))
-  }, [readAccountUsage, defaultRef, props.readUsage])
 
   const collapsed = placement !== undefined ? placementSnapshot?.collapsed === true : localCollapsed
   const setCollapsedState = useCallback((next: boolean): void => {
@@ -614,7 +602,7 @@ function SidebarQuotaBoard({
   const renderBoard = (chrome?: SidebarPlacementChrome) => credentialState.status === 'ready' ? <>
     <SidebarQuotaCard
       key={JSON.stringify([sessionId, config.value?.baseURL, config.value?.proxyURL, credentialRevision, displayAccounts.map(a => [a.id, a.apiKeyEnv])])}
-      readUsage={readSurfaceUsage}
+      usageStore={usageStore}
       readAnalytics={props.readAnalytics}
       t={props.t}
       getLocale={props.getLocale}
@@ -623,7 +611,7 @@ function SidebarQuotaBoard({
       callingRef={callingRef}
       analyticsOpen={analyticsOpen}
       onAnalyticsOpenChange={openAnalytics}
-      onViewAccount={variant === 'sidebar' && readAccountUsage && displayAccounts.length > 1
+      onViewAccount={variant === 'sidebar' && displayAccounts.length > 1
         ? account => { setView(account && account.apiKeyEnv !== callingRef ? { id: account.id, context: viewContext } : undefined) }
         : undefined}
       variant={variant}
@@ -633,7 +621,7 @@ function SidebarQuotaBoard({
       rootRef={rootRef} />
     {props.readAnalytics ? <AnalyticsDialog open={analyticsOpen} onClose={() => { setAnalyticsOpen(false) }}
       analyticsReady={props.analyticsReady}
-      readAnalytics={props.readAnalytics} exportAnalytics={props.exportAnalytics} readQuota={readDialogQuota}
+      readAnalytics={props.readAnalytics} exportAnalytics={props.exportAnalytics} usageStore={usageStore}
       accounts={displayAccounts} activeRef={activeRef}
       contextKey={JSON.stringify([credentialRevision, config.value?.baseURL, config.value?.proxyURL])}
       theme={appearanceTheme} t={props.t} getLocale={props.getLocale} /> : null}

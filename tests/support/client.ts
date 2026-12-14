@@ -48,7 +48,7 @@ export function sectionController(form: ConfigForm<OpencodeGoSettings>, override
     return result.value
   }, endpointKey)
   const usage = createSharedUsageStore({
-    endpointKey,
+    settings: () => form.getSnapshot().value,
     readActive: async () => { throw new Error('unexpected active usage read') },
     readAccount: overrides.readUsage ?? (async () => { throw new Error('unexpected account usage read') }),
   })
@@ -253,6 +253,14 @@ export function createAnalyticsReport(query: Partial<AnalyticsQuery> = {}, overr
   }
 }
 
+// Disable the freshness window for tests driving consecutive physical responses.
+export function testUsageStore(
+  readActive: () => Promise<GoUsage>,
+  readAccount: (ref: string) => Promise<GoUsage> = () => readActive(),
+) {
+  return createSharedUsageStore({ readActive, readAccount }, 0)
+}
+
 export function readersOf(overrides: Partial<PageReaders> = {}): PageReaders {
   const usage = async (): Promise<GoUsage> => ({
     rolling: { percent: 0, status: 'ok', resetsAt: '2026-11-13T08:00:00Z' },
@@ -260,8 +268,7 @@ export function readersOf(overrides: Partial<PageReaders> = {}): PageReaders {
     monthly: { percent: 21, status: 'ok', resetsAt: '2026-12-01T00:00:00Z' },
   })
   return {
-    readUsage: vi.fn(usage),
-    readAccountUsage: vi.fn(usage),
+    usageStore: testUsageStore(usage),
     readAnalytics: vi.fn(async (query: AnalyticsQuery) => createAnalyticsReport(query)),
     exportAnalytics: vi.fn(async () => ({ filename: 'usage.csv', csv: 'date,requests\n2026-11-05,12\n' })),
     ...overrides,
@@ -275,11 +282,16 @@ export function pagePropsOf(overrides: {
   go?: (tab: string) => void
 } = {}): PageViewProps {
   const readers = overrides.readers === null ? undefined : readersOf(overrides.readers)
+  const state = pageStateOf(overrides.state)
   const actions: PageActions = {
-    ...sectionActions(), t: translator(), getLocale: () => 'en-US', readers, ...overrides.actions,
+    ...sectionActions(), t: translator(), getLocale: () => 'en-US', readers,
+    loadAccounts: vi.fn(() => {
+      for (const { apiKeyEnv } of state.accounts.entries) void readers?.usageStore?.readAccount(apiKeyEnv, true).catch(() => {})
+    }),
+    ...overrides.actions,
   }
   return {
-    state: pageStateOf(overrides.state),
+    state,
     actions,
     locale: 'en-US',
     go: overrides.go ?? (() => {}),

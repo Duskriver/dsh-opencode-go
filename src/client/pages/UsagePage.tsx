@@ -11,7 +11,7 @@ function toAccounts(entries: PageViewProps['state']['accounts']['entries']): GoA
 
 export function UsagePage(props: PageViewProps) {
   const { state, actions } = props
-  const { analyticsReady, readAnalytics, exportAnalytics, readAccountUsage } = actions.readers ?? {}
+  const { analyticsReady, readAnalytics, exportAnalytics, usageStore } = actions.readers ?? {}
   const ready = useAnalyticsReady(analyticsReady)
   const request = useUsageNavigation()
   useEffect(() => {
@@ -33,7 +33,7 @@ export function UsagePage(props: PageViewProps) {
         variant="page"
         readAnalytics={readAnalytics}
         exportAnalytics={exportAnalytics}
-        readQuota={readAccountUsage}
+        usageStore={usageStore}
         accounts={toAccounts(state.accounts.entries)}
         activeRef={request.accountRef ?? state.accounts.activeRef}
         theme={state.appliedAppearanceTheme}

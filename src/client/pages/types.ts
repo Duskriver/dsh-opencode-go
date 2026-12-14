@@ -3,8 +3,8 @@ import type {
   AnalyticsExport,
   AnalyticsQuery,
   AnalyticsReport,
-  GoUsage,
 } from '../../shared/contracts.ts'
+import type { SharedUsageStore } from '../usage/usage-store.ts'
 import type { OpencodeGoSectionState } from '../settings/controller.ts'
 import type { en } from '../presentation.ts'
 import type { OpencodeGoSectionInjected } from '../settings/Section.tsx'
@@ -25,8 +25,7 @@ export const TAB_COPY: Readonly<Record<PageTab, keyof typeof en>> = {
 
 export interface PageReaders {
   analyticsReady?: import('@deepseek-ai/dsh-client-store').SnapshotStore<boolean>
-  readUsage?: (force?: boolean) => Promise<GoUsage>
-  readAccountUsage?: (ref: string, force?: boolean) => Promise<GoUsage>
+  usageStore?: SharedUsageStore
   readAnalytics?: (query: AnalyticsQuery, signal?: AbortSignal) => Promise<AnalyticsReport>
   exportAnalytics?: (query: AnalyticsQuery, signal?: AbortSignal) => Promise<AnalyticsExport>
 }

@@ -311,7 +311,8 @@ export class OpencodeGoSectionController {
   private writeFailed: ImmediateField | undefined
   private immediateSaving = 0
   private face: OpencodeGoSectionFace | undefined
-  private accountRows = new Map<string, GoAccountView>()
+  private syncing = false
+  private accountRows = new Map<string, Pick<GoAccountView, 'configured' | 'writable' | 'failed' | 'problem'>>()
   private accountBusy = false
   private accountRefreshing = false
   private accountFailure: GoAccountsState['failure']
@@ -332,23 +333,29 @@ export class OpencodeGoSectionController {
     this.syncAccounts()
     this.store = createSnapshotStore(this.projection())
     const stopCatalog = services.catalog.subscribe(() => this.publish())
+    const stopUsage = services.usage.subscribe(() => this.publish())
     const stopSettings = scope.subscribe(() => {
-      services.catalog.syncEndpoint()
-      this.syncAccounts()
+      this.syncing = true
+      try {
+        services.catalog.syncEndpoint()
+        services.usage.syncSettings()
+        this.syncAccounts()
+      } finally { this.syncing = false }
       this.publish()
     })
-    this.unsubscribe = () => { stopSettings(); stopCatalog() }
+    this.unsubscribe = () => { stopSettings(); stopCatalog(); stopUsage() }
   }
 
   dispose(): void {
     this.disposed = true
     this.accountEpoch++
     this.services.catalog.dispose()
+    this.services.usage.dispose()
     this.cancelPoolRetry()
     this.unsubscribe()
   }
 
-  private publish(): void { if (!this.disposed) this.store.set(this.projection()) }
+  private publish(): void { if (!this.disposed && !this.syncing) this.store.set(this.projection()) }
   private blocked(): boolean { return this.saving || this.pickerSaving }
   private stored(field: keyof OpencodeGoSettings): boolean {
     const user = this.scope.getSnapshot().user
@@ -676,7 +683,17 @@ export class OpencodeGoSectionController {
   accountState(): GoAccountsState {
     const config = this.scope.getSnapshot().value ?? {}
     return {
-      entries: accountsOf(config).map(account => ({ ...this.accountRows.get(account.apiKeyEnv), ...account })),
+      entries: accountsOf(config).map(account => {
+        const meta = this.accountRows.get(account.apiKeyEnv)
+        if (!meta?.configured) return { ...account, ...meta }
+        const { reading, failure, stale, refreshing } = this.services.usage.getSnapshot(account.apiKeyEnv)
+        const failed = Boolean(failure || stale)
+        return {
+          ...account, ...meta, ...reading, loading: refreshing, failed,
+          ...(failed && reading ? { stale: true } : {}),
+          ...(failure?.message ? { problem: failure.message } : {}),
+        }
+      }),
       activeRef: accountRefOf(config), autoSwitch: config.autoSwitch === true,
       autoAssignSubagents: config.autoAssignSubagents === true,
       excludeDefaultFromSubagentPool: config.excludeDefaultFromSubagentPool === true,
@@ -728,23 +745,24 @@ export class OpencodeGoSectionController {
     this.accountEpoch++
     this.accountRows.clear()
     this.accountRefreshing = false
-    if (this.accountsLoaded) void this.refreshAccounts()
+    if (this.accountsLoaded) void this.refreshAccounts(false)
   }
 
   refreshCredential(ref: string): void {
     if (!accountsOf(this.scope.getSnapshot().value ?? {}).some(account => account.apiKeyEnv === ref)) return
     this.accountEpoch++
     this.accountRows.delete(ref)
+    this.services.usage.invalidate(ref)
     this.poolStatus = undefined
     this.publish()
-    if (this.accountsLoaded) void this.refreshAccounts()
+    if (this.accountsLoaded) void this.refreshAccounts(false)
   }
 
   notifySubagentPoolAvailable(): void {
     if (!this.disposed && this.accountsLoaded && this.poolStatus === undefined) this.refreshSubagentPool()
   }
 
-  async refreshAccounts(): Promise<void> {
+  async refreshAccounts(force = true): Promise<void> {
     this.accountsLoaded = true
     this.refreshSubagentPool()
     const epoch = ++this.accountEpoch
@@ -760,38 +778,15 @@ export class OpencodeGoSectionController {
         return
       }
       this.accountFailure = undefined
-      const previousRows = new Map(accounts.map(account => [account.apiKeyEnv, this.accountRows.get(account.apiKeyEnv)]))
-      for (const account of accounts) {
-        const ref = account.apiKeyEnv
+      const reads: Promise<GoUsage>[] = []
+      for (const { apiKeyEnv: ref } of accounts) {
         const info = described.value[ref]
-        if (info?.configured) this.accountRows.set(ref, { ...previousRows.get(ref), ...account, configured: true,
-          writable: info.writable, loading: true, failed: false })
-        else this.accountRows.set(ref, { ...account, configured: false, writable: info?.writable ?? true })
+        this.accountRows.set(ref, { configured: !!info?.configured, writable: info?.writable ?? true })
+        if (info?.configured) reads.push(this.services.usage.readAccount(ref, force))
+        else if (this.services.usage.getSnapshot(ref).reading) this.services.usage.invalidate(ref)
       }
       this.publish()
-      await Promise.all(accounts.map(async account => {
-        const ref = account.apiKeyEnv
-        const info = described.value[ref]
-        const previous = previousRows.get(ref)
-        if (!info?.configured) return
-        try {
-          const usage = await this.services.usage.readAccount(ref, true)
-          if (this.disposed || epoch !== this.accountEpoch) return
-          this.accountRows.set(ref, { ...account, configured: true, writable: info.writable, usage, updatedAt: Date.now() })
-          this.publish()
-        } catch (error) {
-          if (this.disposed || epoch !== this.accountEpoch) return
-          const details = error && typeof error === 'object' && 'code' in error && error.code === 'opencode-go/usage-unavailable'
-            && 'details' in error && error.details && typeof error.details === 'object' ? error.details as Record<string, unknown> : undefined
-          const retain = details?.retryable === true && details.retainPrevious === true && previous?.usage?.source
-            && previous.usage.source === details.source
-          const message = error instanceof Error ? error.message : String(error)
-          this.accountRows.set(ref, { ...account, configured: true, writable: info.writable, failed: true,
-            problem: message.length > 512 ? message.slice(0, 512) + '…' : message,
-            ...(retain ? { usage: previous.usage, updatedAt: previous.updatedAt, stale: true } : {}) })
-          this.publish()
-        }
-      }))
+      await Promise.allSettled(reads)
     } catch (error) {
       if (epoch === this.accountEpoch) {
         this.accountFailure = 'read'
@@ -843,14 +838,14 @@ export class OpencodeGoSectionController {
 
   private markUnreadable(accounts: readonly GoAccount[], message: string): void {
     const problem = message.length > 200 ? message.slice(0, 200) + '…' : message
-    for (const account of accounts) this.accountRows.set(account.apiKeyEnv, { ...account, failed: true, problem })
+    for (const account of accounts) this.accountRows.set(account.apiKeyEnv, { failed: true, problem })
     this.publish()
   }
 
   accountActions(): GoAccountsActions {
     const command = (request: AccountCommand) => this.services.execute(request).then(status => status === 'applied')
     return {
-      loadAccounts: () => { void this.refreshAccounts() },
+      loadAccounts: () => { void this.refreshAccounts(this.accountsLoaded) },
       resetAddition: () => { this.addition = undefined },
       addAccount: (name, key, plan) => this.runAccountAction(async () => {
         if (!name.trim() || name.trim().length > 80 || !key.trim()) return false

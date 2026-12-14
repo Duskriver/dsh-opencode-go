@@ -6,14 +6,16 @@ import { historyMoney, historyNumber } from '../../src/shared/formatters.ts'
 import { AnalyticsDialog, type AnalyticsDialogProps } from '../../src/client/usage/AnalyticsDialog.tsx'
 import { en, GO_THEME_TOKENS, zh } from '../../src/client/presentation.ts'
 import css from '../../src/client/usage/AnalyticsDialog.module.css'
-import { analyticsCounts, createAnalyticsReport } from '../support/client.ts'
+import { analyticsCounts, createAnalyticsReport, testUsageStore } from '../support/client.ts'
 
 afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.useRealTimers() })
 const accounts = [{ id: 'a', name: 'Primary', apiKeyEnv: 'ACCOUNT_A' }, { id: 'b', name: 'Research', apiKeyEnv: 'ACCOUNT_B' }]
 const quota: GoUsage = { rolling: { percent: 3, status: 'ok', resetsAt: '2026-11-07T00:00:00Z' }, weekly: { percent: 25, status: 'ok', resetsAt: '2026-11-09T00:00:00Z' }, monthly: { percent: 82, status: 'ok', resetsAt: '2026-12-01T00:00:00Z' } }
-function props(extra: Partial<AnalyticsDialogProps> = {}): AnalyticsDialogProps {
+function props({ readQuota = vi.fn(async () => quota), ...extra }: Partial<AnalyticsDialogProps> & {
+  readQuota?: (ref: string) => Promise<GoUsage>
+} = {}) {
   return { open: true, onClose: vi.fn(), accounts, activeRef: 'ACCOUNT_A', t: key => en[key], getLocale: () => 'en',
-    readAnalytics: vi.fn(async query => createAnalyticsReport(query)), readQuota: vi.fn(async () => quota), ...extra }
+    readAnalytics: vi.fn(async query => createAnalyticsReport(query)), readQuota, usageStore: testUsageStore(vi.fn(), readQuota), ...extra } satisfies AnalyticsDialogProps & { readQuota: typeof readQuota }
 }
 function failure(reason: string, retainPrevious = false, source = 'fixture-identity') {
   return Object.assign(new Error('safe upstream failure'), { code: 'opencode-go/analytics-unavailable', details: { reason, retryable: retainPrevious, retainPrevious, source } })

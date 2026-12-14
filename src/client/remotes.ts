@@ -4,11 +4,11 @@ import { createSnapshotStore } from '@deepseek-ai/dsh-client-store'
 import {
   parseAnalyticsExport, parseAnalyticsReport, parseGoModelCatalog, parseGoUsage, parseProbeEndpointResult,
   parseSessionAccount, parseSubagentPoolStatus, parseWriteResult,
-  type AnalyticsQuery, type ConnectionProbeInput, type GoSessionAccount,
+  type AnalyticsQuery, type ConnectionProbeInput, type GoSessionAccount, type OpencodeGoSettings,
 } from '../shared/contracts.ts'
 import type { PageReaders } from './pages/types.ts'
 import type { ExecuteAccountCommand } from './settings/controller.ts'
-import { createSharedModelCatalog } from './models/model-catalog-store.ts'
+import { createSharedModelCatalog, endpointKeyOf } from './models/model-catalog-store.ts'
 import { createSharedUsageStore } from './usage/usage-store.ts'
 
 function decode<T>(result: RemoteResult<T>, parse: (value: unknown) => T): T {
@@ -16,7 +16,7 @@ function decode<T>(result: RemoteResult<T>, parse: (value: unknown) => T): T {
   return parse(result.value)
 }
 
-export function createGoRemotes(ctx: Context, mounted: Promise<unknown>, endpointKey: () => string) {
+export function createGoRemotes(ctx: Context, mounted: Promise<unknown>, settings: () => OpencodeGoSettings | undefined) {
   let live = true
   ctx.effect(() => () => { live = false })
   const ready = async () => {
@@ -44,7 +44,7 @@ export function createGoRemotes(ctx: Context, mounted: Promise<unknown>, endpoin
     return decode(await ctx.remote.opencodeGoModels.probe(input), parseProbeEndpointResult)
   }
   const usage = createSharedUsageStore({
-    endpointKey,
+    settings,
     readActive: async () => {
       await ready()
       return decode(await ctx.remote.opencodeGoUsage.read(), parseGoUsage)
@@ -72,7 +72,7 @@ export function createGoRemotes(ctx: Context, mounted: Promise<unknown>, endpoin
     return analytics
   }
   const readers = {
-    analyticsReady, readUsage: usage.readActive, readAccountUsage: usage.readAccount,
+    analyticsReady, usageStore: usage,
     readAnalytics: async (query: AnalyticsQuery, signal?: AbortSignal) => {
       await ready()
       const report = decode(await analyticsService().read(query, signal), parseAnalyticsReport)
@@ -86,7 +86,7 @@ export function createGoRemotes(ctx: Context, mounted: Promise<unknown>, endpoin
   } satisfies PageReaders
   const describeCredentials: Context['remote']['credentials']['describe'] = refs => ctx.remote.credentials.describe(refs)
   return {
-    readers, usage, catalog: createSharedModelCatalog(readModels, endpointKey),
+    readers, usage, catalog: createSharedModelCatalog(readModels, () => endpointKeyOf(settings())),
     probeConnection, describeCredentials, readSubagentPool, execute, sessions: createSessionRemote(ctx, mounted),
   }
 }
