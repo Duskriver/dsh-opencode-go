@@ -2,84 +2,27 @@ import type { OpencodeGoModels, SharedModelCatalog } from '../models/model-catal
 import type { SharedUsageStore } from '../usage/usage-store.ts'
 import type {} from '@deepseek-ai/dsh-api-settings-controller/remote'
 import type { Context as ClientContext } from '@deepseek-ai/cordis'
-import type { SettingsPathOpView } from '@deepseek-ai/dsh-api-remotes/client'
 import type { RemoteResult } from '@deepseek-ai/dsh-typert-protocol'
 import { createSnapshotStore, type SnapshotStore } from '@deepseek-ai/dsh-client-store'
-import { SETTING_LIMITS, type NumericFieldLimit } from '../../shared/setting-limits.ts'
-import { MAX_TIMER_DELAY_MS } from '@deepseek-ai/dsh-timeout'
 import type { ConfigForm } from '@deepseek-ai/dsh-client-ui-settings/client'
 import {
-  DEFAULT_TRANSPORT,
-  DEFAULT_USAGE_DISPLAY,
-  USAGE_DISPLAY_MODES,
-  DEFAULT_USAGE_PILL_STYLE,
-  USAGE_PILL_STYLES,
-  DEFAULT_USAGE_PILL_BORDER,
-  DEFAULT_SHOW_MODEL_MULTIPLIER,
-  DEFAULT_SHOW_SIDEBAR_QUOTA,
-  type UsagePillStyle,
-  DEFAULT_OPENCODE_GO_THEME,
-  OPENCODE_GO_THEMES,
-  type OpencodeGoTheme,
-  isGoPlan,
-  resolveGoPlan,
-  type GoPlan,
-  SETTINGS_NAMESPACE,
-  RETRY_MODES,
-  DEFAULT_RETRY_INITIAL_DELAY_MS,
-  DEFAULT_RETRY_MAX_RETRIES,
-  DEFAULT_RETRY_MAX_DELAY_MS,
-  resolveGoRetryFields,
-  mergeGoRetryPolicy,
-  type RetryMode,
-  type OpencodeGoConfig,
-  type OpencodeGoSettings,
-  type OpencodeGoModelLimit,
-  type OpencodeGoModelLimits,
-  assertProxyURL,
-  accountsOf,
-  accountRefOf,
-  type GoAccount,
-  type GoUsage,
-  type AccountCommand,
-  type SettingsWriteResult,
-  type SubagentPoolStatus,
+  DEFAULT_OPENCODE_GO_THEME, SETTINGS_NAMESPACE, accountsOf, accountRefOf,
+  type AccountCommand, type GoAccount, type GoPlan, type GoUsage, type OpencodeGoConfig,
+  type OpencodeGoModelLimits, type OpencodeGoSettings, type OpencodeGoTheme,
+  type SettingsWriteResult, type SubagentPoolStatus,
 } from '../../shared/contracts.ts'
+import {
+  editDraft, isImmediateTextField, parseField, planDraft, sameList,
+  type Draft, type EditableField, type FieldState, type FieldWrite, type ImmediateField, type StagedTextField, type TextField,
+} from './advanced-draft.ts'
 
+export {
+  IMMEDIATE_TEXT_FIELDS, NUMERIC_FIELD_LIMITS, STAGED_TEXT_FIELDS, TEXT_FIELDS, editableKeys,
+  type EditableField, type FieldState, type ImmediateField, type ImmediateTextField, type StagedTextField, type TextField,
+} from './advanced-draft.ts'
 export type { OpencodeGoSettings, OpencodeGoModelLimit, OpencodeGoModelLimits } from '../../shared/contracts.ts'
 
 export const OPENCODE_GO_NS = SETTINGS_NAMESPACE
-
-export const IMMEDIATE_TEXT_FIELDS = ['usageDisplay', 'usagePillStyle', 'usagePillBorder', 'appearanceTheme', 'goPlan', 'showSidebarQuota', 'showModelMultiplier'] as const
-
-export type ImmediateTextField = typeof IMMEDIATE_TEXT_FIELDS[number]
-
-export const STAGED_TEXT_FIELDS = ['baseURL', 'transport', 'proxyURL', 'refreshMinutes',
-  'streamIdleTimeoutMs', 'requestPreparationTimeoutMs', 'requestTimeoutMs',
-  'retryMode', 'retryMaxRetries', 'retryMaxDelayMs',
-  'maxImages', 'maxRequestImageBytes', 'requestImagePixelBudget', 'requestImageMaxBytes'] as const
-
-const RETRY_UI_FIELDS = ['retryMode', 'retryMaxRetries', 'retryMaxDelayMs'] as const
-
-type RetryUiField = typeof RETRY_UI_FIELDS[number]
-
-function isRetryUiField(field: EditableField): field is RetryUiField {
-  return (RETRY_UI_FIELDS as readonly string[]).includes(field)
-}
-
-export type StagedTextField = typeof STAGED_TEXT_FIELDS[number]
-
-export const TEXT_FIELDS = [...IMMEDIATE_TEXT_FIELDS, ...STAGED_TEXT_FIELDS] as const
-
-export type TextField = typeof TEXT_FIELDS[number]
-
-export type ImmediateField = ImmediateTextField | 'modelLimits'
-
-export const editableKeys = [...TEXT_FIELDS, 'modelLimits'] as const
-
-export type EditableField = typeof editableKeys[number]
-
-export interface FieldState { text: string; overridden: boolean; invalid: boolean }
 
 export interface FormActions {
   edit(field: TextField, text: string): void
@@ -98,76 +41,6 @@ interface FormShell {
   invalid: boolean
   saving: boolean
   failed: boolean
-}
-
-type Draft = { kind: 'text'; text: string } | { kind: 'limits'; value: OpencodeGoModelLimits } | { kind: 'clear' }
-
-interface PlannedWrite { field: EditableField; draft: Draft; write: FieldWrite | undefined }
-
-type FieldWrite = { kind: 'set'; value: unknown } | { kind: 'clear' }
-
-export const NUMERIC_FIELD_LIMITS: Partial<Record<TextField, NumericFieldLimit>> = {
-  ...SETTING_LIMITS,
-  retryMaxRetries: { step: 1, min: 0, max: Number.MAX_SAFE_INTEGER, unit: 'count', defaultValue: DEFAULT_RETRY_MAX_RETRIES },
-  retryMaxDelayMs: { step: 'any', min: 1, max: MAX_TIMER_DELAY_MS, unit: 'ms', defaultValue: DEFAULT_RETRY_MAX_DELAY_MS },
-}
-
-function formatField(field: TextField, value: unknown): string {
-  if (field === 'usageDisplay') return typeof value === 'string' ? value : DEFAULT_USAGE_DISPLAY
-  if (field === 'usagePillStyle') {
-    return typeof value === 'string' && (USAGE_PILL_STYLES as readonly string[]).includes(value)
-      ? value : DEFAULT_USAGE_PILL_STYLE
-  }
-  if (field === 'usagePillBorder') return String(typeof value === 'boolean' ? value : DEFAULT_USAGE_PILL_BORDER)
-  if (field === 'showModelMultiplier') return String(typeof value === 'boolean' ? value : DEFAULT_SHOW_MODEL_MULTIPLIER)
-  if (field === 'appearanceTheme') return typeof value === 'string' ? value : DEFAULT_OPENCODE_GO_THEME
-  if (field === 'goPlan') return resolveGoPlan(value)
-  if (field === 'showSidebarQuota') return String(typeof value === 'boolean' ? value : DEFAULT_SHOW_SIDEBAR_QUOTA)
-  if (field === 'transport') return value === 'http' || value === 'websocket' ? value : DEFAULT_TRANSPORT
-  return typeof value === 'string' || typeof value === 'number' ? String(value) : ''
-}
-
-function parseField(field: TextField, text: string, retryInitialDelayMs = DEFAULT_RETRY_INITIAL_DELAY_MS): FieldWrite | undefined {
-  if (field === 'usageDisplay') return USAGE_DISPLAY_MODES.some(mode => mode === text) ? { kind: 'set', value: text as OpencodeGoConfig['usageDisplay'] } : undefined
-  if (field === 'usagePillStyle') return USAGE_PILL_STYLES.some(style => style === text) ? { kind: 'set', value: text as UsagePillStyle } : undefined
-  if (field === 'usagePillBorder') return text === 'true' || text === 'false' ? { kind: 'set', value: text === 'true' } : undefined
-  if (field === 'appearanceTheme') return OPENCODE_GO_THEMES.some(theme => theme === text) ? { kind: 'set', value: text as OpencodeGoTheme } : undefined
-  if (field === 'goPlan') return isGoPlan(text) ? { kind: 'set', value: text } : undefined
-  if (field === 'showSidebarQuota' || field === 'showModelMultiplier') return text === 'true' || text === 'false' ? { kind: 'set', value: text === 'true' } : undefined
-  if (field === 'transport') return text === 'http' || text === 'websocket' ? { kind: 'set', value: text } : undefined
-  if (field === 'retryMode') return RETRY_MODES.some(mode => mode === text) ? { kind: 'set', value: text as RetryMode } : undefined
-  const trimmed = text.trim()
-  if (field === 'proxyURL') {
-    try { assertProxyURL(trimmed); return { kind: 'set', value: trimmed } }
-    catch { return undefined }
-  }
-  if (!trimmed) return { kind: 'clear' }
-  if (field === 'baseURL') {
-    try {
-      const url = new URL(trimmed)
-      return ['http:', 'https:'].includes(url.protocol) && !url.username && !url.password && !url.search && !url.hash
-        ? { kind: 'set', value: trimmed } : undefined
-    } catch { return undefined }
-  }
-  const limit = NUMERIC_FIELD_LIMITS[field]
-  if (limit === undefined) return undefined
-  const value = Number(trimmed)
-  if (!Number.isFinite(value) || limit.step === 1 && !Number.isSafeInteger(value)
-    || value < limit.min || limit.max !== undefined && value > limit.max) return undefined
-  if (field === 'retryMaxDelayMs' && value < retryInitialDelayMs) return undefined
-  return { kind: 'set', value }
-}
-
-function isImmediateTextField(field: TextField): field is ImmediateTextField {
-  return (IMMEDIATE_TEXT_FIELDS as readonly string[]).includes(field)
-}
-
-function sameValue(left: unknown, right: unknown): boolean {
-  if (Object.is(left, right)) return true
-  if (!left || !right || typeof left !== 'object' || typeof right !== 'object' || Array.isArray(left) !== Array.isArray(right)) return false
-  const l = left as Record<string, unknown>, r = right as Record<string, unknown>
-  const keys = Object.keys(l)
-  return keys.length === Object.keys(r).length && keys.every(key => Object.hasOwn(r, key) && sameValue(l[key], r[key]))
 }
 
 export type { OpencodeGoModels } from '../models/model-catalog-store.ts'
@@ -293,7 +166,7 @@ export interface OpencodeGoSectionFace extends FormActions, GoAccountsActions {
 }
 
 export class OpencodeGoSectionController {
-  private readonly drafts = new Map<EditableField, Draft>()
+  private drafts = new Map<StagedTextField, Draft>()
   private readonly store: SnapshotStore<OpencodeGoSectionState>
   private readonly unsubscribe: () => void
   private saving = false
@@ -351,188 +224,23 @@ export class OpencodeGoSectionController {
 
   private publish(): void { if (!this.disposed && !this.syncing) this.store.set(this.projection()) }
   private blocked(): boolean { return this.saving || this.pickerSaving }
-  private stored(field: keyof OpencodeGoSettings): boolean {
-    const user = this.scope.getSnapshot().user
-    return !!user && Object.hasOwn(user, field)
-  }
-
-  private value(field: EditableField): unknown {
-    const draft = this.drafts.get(field)
-    if (draft?.kind === 'limits') return draft.value
-    const snapshot = this.scope.getSnapshot()
-    if (isRetryUiField(field)) {
-      const policy = draft?.kind === 'clear'
-        ? (snapshot.base as OpencodeGoSettings | undefined)?.retryPolicy
-        : snapshot.value?.retryPolicy
-      const fields = resolveGoRetryFields(policy)
-      if (field === 'retryMode') return fields.mode
-      if (field === 'retryMaxRetries') return String(fields.maxRetries)
-      return String(fields.maxDelayMs)
-    }
-    return draft?.kind === 'clear' ? (snapshot.base as OpencodeGoSettings | undefined)?.[field] : snapshot.value?.[field]
-  }
-
-  private retrySnapshotPlan(): {
-    fields: Record<RetryUiField, FieldState>
-    dirty: boolean
-    invalid: boolean
-    op?: SettingsPathOpView
-    draftEntries: Array<readonly [RetryUiField, Draft]>
-  } {
-    const snapshot = this.scope.getSnapshot()
-    const currentPolicy = snapshot.value?.retryPolicy
-    const basePolicy = (snapshot.base as OpencodeGoSettings | undefined)?.retryPolicy
-    const currentFields = resolveGoRetryFields(currentPolicy)
-    const baseFields = resolveGoRetryFields(basePolicy)
-    const stored = this.stored('retryPolicy')
-
-    const readText = (field: RetryUiField, source: 'current' | 'base'): string => {
-      const fields = source === 'base' ? baseFields : currentFields
-      if (field === 'retryMode') return fields.mode
-      if (field === 'retryMaxRetries') return String(fields.maxRetries)
-      return String(fields.maxDelayMs)
-    }
-
-    const modeDraft = this.drafts.get('retryMode')
-    const modeText = modeDraft?.kind === 'text' ? modeDraft.text : readText('retryMode', modeDraft?.kind === 'clear' ? 'base' : 'current')
-    const modeWrite = modeDraft?.kind === 'clear' ? { kind: 'clear' as const } : parseField('retryMode', modeText, currentFields.initialDelayMs)
-    const modeInvalid = !!modeDraft && !modeWrite
-    const effectiveMode: RetryMode = modeWrite?.kind === 'set'
-      ? modeWrite.value as RetryMode
-      : modeDraft?.kind === 'clear' ? baseFields.mode : currentFields.mode
-
-    const maxRetriesDraft = this.drafts.get('retryMaxRetries')
-    const maxRetriesText = maxRetriesDraft?.kind === 'text'
-      ? maxRetriesDraft.text
-      : readText('retryMaxRetries', maxRetriesDraft?.kind === 'clear' ? 'base' : 'current')
-    const maxRetriesWrite = maxRetriesDraft?.kind === 'clear'
-      ? { kind: 'clear' as const }
-      : parseField('retryMaxRetries', maxRetriesText, currentFields.initialDelayMs)
-    const maxRetriesInvalid = effectiveMode === 'normal' && !!maxRetriesDraft && !maxRetriesWrite
-    const effectiveMaxRetries = maxRetriesWrite?.kind === 'set'
-      ? maxRetriesWrite.value as number
-      : maxRetriesWrite?.kind === 'clear' ? baseFields.maxRetries : currentFields.maxRetries
-
-    const maxDelayDraft = this.drafts.get('retryMaxDelayMs')
-    const maxDelayText = maxDelayDraft?.kind === 'text'
-      ? maxDelayDraft.text
-      : readText('retryMaxDelayMs', maxDelayDraft?.kind === 'clear' ? 'base' : 'current')
-    const maxDelayWrite = maxDelayDraft?.kind === 'clear'
-      ? { kind: 'clear' as const }
-      : parseField('retryMaxDelayMs', maxDelayText, currentFields.initialDelayMs)
-    const maxDelayInvalid = !!maxDelayDraft && !maxDelayWrite
-    const effectiveMaxDelayMs = maxDelayWrite?.kind === 'set'
-      ? maxDelayWrite.value as number
-      : maxDelayWrite?.kind === 'clear' ? baseFields.maxDelayMs : currentFields.maxDelayMs
-
-    const modeChanged = modeDraft?.kind === 'text' && modeText !== readText('retryMode', 'current')
-    const maxRetriesChanged = maxRetriesDraft?.kind === 'text' && maxRetriesText !== readText('retryMaxRetries', 'current')
-    const maxDelayChanged = maxDelayDraft?.kind === 'text' && maxDelayText !== readText('retryMaxDelayMs', 'current')
-
-    const fields: Record<RetryUiField, FieldState> = {
-      retryMode: {
-        text: modeText,
-        overridden: modeDraft?.kind === 'clear' ? false : modeChanged ? modeWrite?.kind === 'set' : stored && currentFields.mode !== baseFields.mode,
-        invalid: modeInvalid,
-      },
-      retryMaxRetries: {
-        text: maxRetriesText,
-        overridden: maxRetriesDraft?.kind === 'clear'
-          ? false
-          : maxRetriesChanged
-            ? effectiveMode === 'normal' && maxRetriesWrite?.kind === 'set'
-            : stored && currentFields.mode === 'normal' && (baseFields.mode !== 'normal' || currentFields.maxRetries !== baseFields.maxRetries),
-        invalid: maxRetriesInvalid,
-      },
-      retryMaxDelayMs: {
-        text: maxDelayText,
-        overridden: maxDelayDraft?.kind === 'clear'
-          ? false
-          : maxDelayChanged
-            ? maxDelayWrite?.kind === 'set'
-            : stored && currentFields.maxDelayMs !== baseFields.maxDelayMs,
-        invalid: maxDelayInvalid,
-      },
-    }
-
-    const draftEntries = RETRY_UI_FIELDS.flatMap(field => {
-      const draft = this.drafts.get(field)
-      return draft === undefined ? [] : [[field, draft] as const]
-    })
-    const invalid = modeInvalid || maxRetriesInvalid || maxDelayInvalid
-    if (draftEntries.length === 0) return { fields, dirty: false, invalid: false, draftEntries }
-    if (invalid) return { fields, dirty: true, invalid: true, draftEntries }
-
-    const preservedRetryableCodes = currentPolicy?.mode === 'normal'
-      ? currentFields.retryableCodes
-      : baseFields.retryableCodes
-
-    const matchesBase = effectiveMode === baseFields.mode
-      && effectiveMaxDelayMs === baseFields.maxDelayMs
-      && (effectiveMode === 'always' || effectiveMaxRetries === baseFields.maxRetries)
-      && currentFields.initialDelayMs === baseFields.initialDelayMs
-      && currentFields.jitterRatio === baseFields.jitterRatio
-      && sameValue(preservedRetryableCodes, baseFields.retryableCodes)
-    const matchesCurrent = currentPolicy !== undefined
-      && effectiveMode === currentFields.mode
-      && effectiveMaxDelayMs === currentFields.maxDelayMs
-      && (effectiveMode === 'always' || effectiveMaxRetries === currentFields.maxRetries)
-
-    let op: SettingsPathOpView | undefined
-    if (matchesBase) {
-      if (stored) op = { op: 'unset', path: ['retryPolicy'] }
-    } else if (!matchesCurrent) {
-      const nextPolicy = mergeGoRetryPolicy(currentPolicy, {
-        mode: effectiveMode,
-        maxRetries: effectiveMaxRetries,
-        maxDelayMs: effectiveMaxDelayMs,
-        retryableCodes: preservedRetryableCodes,
-      })
-      op = { op: 'set', path: ['retryPolicy'], value: nextPolicy as unknown as Extract<SettingsPathOpView, { op: 'set' }>['value'] }
-    }
-    return { fields, dirty: op !== undefined, invalid: false, ...(op === undefined ? {} : { op }), draftEntries }
-  }
-
-  private field(field: TextField): FieldState {
-    if (isRetryUiField(field)) return this.retrySnapshotPlan().fields[field]
-    const draft = this.drafts.get(field)
-    const snapshot = this.scope.getSnapshot()
-    const text = draft?.kind === 'text' ? draft.text : formatField(field, this.value(field))
-    const write = draft?.kind === 'clear' ? { kind: 'clear' as const } : parseField(field, text)
-    const changed = draft?.kind === 'text' && text !== formatField(field, snapshot.value?.[field])
-    return { text, overridden: draft?.kind === 'clear' ? false : changed ? write?.kind === 'set' : this.stored(field), invalid: !!draft && !write }
-  }
-
-  private plan() {
-    const value = this.scope.getSnapshot().value
-    return [...this.drafts].flatMap<PlannedWrite>(([field, draft]) => {
-      if (isRetryUiField(field)) return []
-      if (draft.kind === 'clear') return this.stored(field) ? [{ field, draft, write: { kind: 'clear' as const } as FieldWrite | undefined }] : []
-      if (draft.kind === 'limits') return sameValue(draft.value, value?.modelLimits) ? []
-        : [{ field, draft, write: { kind: 'set' as const, value: draft.value } as FieldWrite | undefined }]
-      if (field === 'modelLimits' || draft.text === formatField(field, value?.[field])) return []
-      return [{ field, draft, write: parseField(field, draft.text) }]
-    })
-  }
-
   private projection(): OpencodeGoSectionState {
     const snapshot = this.scope.getSnapshot()
-    const plan = this.plan()
-    const retry = this.retrySnapshotPlan()
+    const plan = planDraft(snapshot, this.drafts)
     return {
       status: snapshot.status, writable: snapshot.writable,
-      dirty: plan.length > 0 || retry.dirty, invalid: plan.some(item => !item.write) || retry.invalid,
+      dirty: plan.dirty, invalid: plan.invalid,
       saving: this.saving || this.accountBusy || this.immediateSaving > 0, failed: this.failed,
       accounts: this.accountState(), enabled: snapshot.value?.enabled ?? true,
       sidebarEntry: snapshot.value?.sidebarEntry === true, sidebarEntryFailed: this.sidebarEntryFailed,
       ...this.writeFailed === undefined ? {} : { writeFailed: this.writeFailed },
-      ...Object.fromEntries(TEXT_FIELDS.map(field => [field, isRetryUiField(field) ? retry.fields[field] : this.field(field)])) as Record<TextField, FieldState>,
+      ...plan.fields,
       appliedAppearanceTheme: snapshot.value?.appearanceTheme ?? DEFAULT_OPENCODE_GO_THEME,
       modelVisibility: snapshot.value?.modelVisibility ?? {}, pickerSaving: this.pickerSaving, pickerFailed: this.pickerFailed,
       enabledFailed: this.enabledFailed,
       models: this.services.catalog.getSnapshot(),
-      modelLimits: { overridden: this.drafts.get('modelLimits')?.kind === 'limits' || !this.drafts.has('modelLimits') && this.stored('modelLimits'), invalid: false },
-      modelLimitDraft: modelLimitsOf(this.value('modelLimits')),
+      modelLimits: plan.modelLimits,
+      modelLimitDraft: plan.modelLimitDraft,
     }
   }
 
@@ -550,14 +258,8 @@ export class OpencodeGoSectionController {
     this.editStaged(field, { kind: 'text', text })
   }
 
-  private editStaged(field: EditableField, draft: Draft): void {
-    this.drafts.set(field, draft)
-    if (field === 'retryMode' && draft.kind === 'text' && draft.text === 'always') {
-      const maxRetriesDraft = this.drafts.get('retryMaxRetries')
-      if (maxRetriesDraft?.kind === 'text' && !parseField('retryMaxRetries', maxRetriesDraft.text)) {
-        this.drafts.delete('retryMaxRetries')
-      }
-    }
+  private editStaged(field: StagedTextField, draft: Draft): void {
+    this.drafts = editDraft(this.drafts, field, draft)
     this.failed = false
     this.publish()
   }
@@ -593,23 +295,18 @@ export class OpencodeGoSectionController {
   }
 
   async save(): Promise<void> {
-    const plan = this.plan()
-    const retry = this.retrySnapshotPlan()
-    if ((!plan.length && !retry.dirty) || this.blocked() || this.accountBusy || !this.scope.getSnapshot().writable || plan.some(item => !item.write) || retry.invalid) return
-    const revision = this.scope.getSnapshot().revision
+    const snapshot = this.scope.getSnapshot()
+    if (this.blocked() || this.accountBusy || !snapshot.writable) return
+    const plan = planDraft(snapshot, this.drafts)
+    if (!plan.dirty || plan.invalid) return
     this.saving = true
     this.failed = false
     this.publish()
     try {
-      const ops: SettingsPathOpView[] = plan.map(({ field, write }) => write!.kind === 'clear'
-        ? { op: 'unset', path: [field] }
-        : { op: 'set', path: [field], value: write!.value as Extract<SettingsPathOpView, { op: 'set' }>['value'] })
-      if (retry.op) ops.push(retry.op)
-      const accepted = await this.scope.mutate(ops, revision)
+      const accepted = await this.scope.mutate(plan.ops, snapshot.revision)
       this.failed = !accepted
       if (accepted) {
-        for (const { field, draft } of plan) if (this.drafts.get(field) === draft) this.drafts.delete(field)
-        for (const [field, draft] of retry.draftEntries) if (this.drafts.get(field) === draft) this.drafts.delete(field)
+        for (const [field, draft] of plan.applied) if (this.drafts.get(field) === draft) this.drafts.delete(field)
       }
     } catch { this.failed = true }
     finally { this.saving = false; this.publish() }
@@ -814,10 +511,10 @@ export class OpencodeGoSectionController {
           return
         }
         const pool = result.value
-        const matchingRows = sameValue(pool.accounts.map(row => row.ref), accounts.map(account => account.apiKeyEnv))
+        const matchingRows = sameList(pool.accounts.map(row => row.ref), accounts.map(account => account.apiKeyEnv))
         const expectedEligible = matchingRows ? pool.accounts.flatMap((row, index) => row.state === 'configured'
           && row.duplicateOf === undefined && row.ref !== excluded && accounts[index]?.participateInSubagentPool ? [row.ref] : []) : []
-        const matching = matchingRows && sameValue(pool.eligibleRefs, expectedEligible)
+        const matching = matchingRows && sameList(pool.eligibleRefs, expectedEligible)
         this.poolStatus = matching ? pool : undefined
         this.publish()
         if (delay !== undefined && (!matching || pool.accounts.some(row => row.state === 'unknown'))) {
@@ -883,30 +580,4 @@ export class OpencodeGoSectionController {
     } catch { this.accountFailure ??= 'write'; return false }
     finally { this.accountBusy = false; this.publish() }
   }
-}
-
-function modelLimitsOf(value: unknown): OpencodeGoModelLimits {
-  if (value === null || typeof value !== 'object' || Array.isArray(value)) return {}
-  const limits: OpencodeGoModelLimits = {}
-  for (const [id, entry] of Object.entries(value as Record<string, unknown>)) {
-    if (entry === null) { limits[id] = null; continue }
-    if (typeof entry !== 'object' || Array.isArray(entry)) continue
-    const fields = entry as Record<string, unknown>
-    const limit: OpencodeGoModelLimit = {}
-    if (fields.contextWindow === null) limit.contextWindow = null
-    if (fields.maxTokens === null) limit.maxTokens = null
-    if (fields.thinkingBudgets === null) limit.thinkingBudgets = null
-    if (Array.isArray(fields.thinkingBudgets) && fields.thinkingBudgets.length <= 16
-      && fields.thinkingBudgets.every(value => typeof value === 'number' && Number.isSafeInteger(value) && value > 0)) {
-      limit.thinkingBudgets = fields.thinkingBudgets
-    }
-    if (typeof fields.contextWindow === 'number' && Number.isSafeInteger(fields.contextWindow) && fields.contextWindow > 0) {
-      limit.contextWindow = fields.contextWindow
-    }
-    if (typeof fields.maxTokens === 'number' && Number.isSafeInteger(fields.maxTokens) && fields.maxTokens > 0) {
-      limit.maxTokens = fields.maxTokens
-    }
-    if (limit.contextWindow !== undefined || limit.maxTokens !== undefined || limit.thinkingBudgets !== undefined) limits[id] = limit
-  }
-  return limits
 }
