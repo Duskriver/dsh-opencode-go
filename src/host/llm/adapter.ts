@@ -138,6 +138,10 @@ function cooldownRank(cooldown: GoCooldown): number {
     : cooldown.reason === 'quota' ? 'QUOTA' : 'INVALID_CREDENTIAL')
 }
 
+function assertGoProvider(provider: string): void {
+  if (provider !== PROVIDER_ID) throw new LlmError('This provider cannot use the OpenCode Go route', 'NO_ADAPTER')
+}
+
 function assertGoNetwork(snapshot: OpencodeGoConfig, current: OpencodeGoConfig): void {
   if (snapshot.transport !== current.transport || accountGateway(snapshot) !== accountGateway(current) || assertProxyURL(snapshot.proxyURL) !== assertProxyURL(current.proxyURL)) {
     throw new LlmError('OpenCode Go endpoint or proxy changed; prepare the model call again', 'INVALID_PREPARED_CALL')
@@ -495,10 +499,11 @@ export class OpencodeGoAdapter extends LlmAdapter {
     return { config, catalog, model: withModelLimit(resolved, config.modelLimits) }
   }
 
-  override async prepareCall(_provider: string, model: string, signal?: AbortSignal): Promise<{
+  override async prepareCall(provider: string, model: string, signal?: AbortSignal): Promise<{
     model: LlmResolvedModelInfo
     stream: (options: GenerateOptions) => AsyncIterable<StreamChunk>
   }> {
+    assertGoProvider(provider)
     const generation = this.options.accountRouter?.capture() ?? 0
     const snapshot = { generation, ...await this.modelSnapshot(model, signal) }
     return {
@@ -539,7 +544,7 @@ export class OpencodeGoAdapter extends LlmAdapter {
   }
 
   private async *dispatch(options: GenerateOptions, seq: number, prepared?: OpencodeGoCallSnapshot): AsyncIterable<StreamChunk> {
-    if (options.provider === 'dsh-opencode-free') throw new LlmError('This historical provider is unavailable', 'NO_ADAPTER')
+    assertGoProvider(options.provider)
     const captured = prepared ?? { generation: this.options.accountRouter?.capture() ?? 0, config: structuredClone(this.options.config()) }
     const routeSessionId = options.sessionId === undefined ? undefined : String(options.sessionId) || undefined
     const sessionId = opencodeSessionValue(routeSessionId)

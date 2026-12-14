@@ -270,12 +270,18 @@ describe('WebSocket lifecycle and policy', () => {
     await vi.waitFor(() => expect(g.sockets.clients.size).toBe(0))
   })
 
-  it('does not send an old Free conversation through the Go route', async () => {
-    const g = await gateway()
-    await expect(g.run({ provider: 'dsh-opencode-free' })).rejects.toMatchObject({ code: 'NO_ADAPTER' })
-    expect(g.history).toEqual([])
-    expect(g.handshakes).toEqual([])
-  })
+  it.each(['dsh-opencode-free', 'opencode-go', 'another-provider'])(
+    'rejects %s on direct and prepared calls before opening an inference connection', async provider => {
+      const g = await gateway()
+      const failure = { code: 'NO_ADAPTER' }
+      await expect(g.run({ provider })).rejects.toMatchObject(failure)
+      await expect(g.adapter.prepareCall(provider, g.input.model)).rejects.toMatchObject(failure)
+      const prepared = await g.adapter.prepareCall(g.input.provider, g.input.model)
+      await expect(drain(prepared.stream({ ...g.input, provider }))).rejects.toMatchObject(failure)
+      expect(g.history).toEqual([])
+      expect(g.handshakes).toEqual([])
+    },
+  )
 
   it('cancels a sent request without an HTTP or account replay', async () => {
     const g = await gateway()
