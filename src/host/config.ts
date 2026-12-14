@@ -83,7 +83,7 @@ const fields = {
   })])).default({}),
 }
 
-export const PlainConfig: z<OpencodeGoConfig> = z.object(fields)
+export const PlainConfig: z<Partial<OpencodeGoConfig>, OpencodeGoConfig> = z.object(fields)
 
 export const DEFAULT_CONFIG: Readonly<OpencodeGoConfig> = PlainConfig()
 
