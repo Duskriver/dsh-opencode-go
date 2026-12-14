@@ -113,6 +113,18 @@ describe('post-commit session snapshots', () => {
     expect(released).toHaveBeenCalledOnce()
   })
 
+  it('requires the host owner before any account command enters the write queue', async () => {
+    const { ctx, host, peer } = await fixture()
+    const execute = vi.spyOn(host.manager, 'execute')
+    vi.spyOn(ctx.remoteAccess, 'decide').mockReturnValue({ kind: 'allow' })
+    await expect(ctx.typertGateway.invoke({
+      namespace: 'opencodeGoAccounts', method: 'execute', args: { command: { kind: 'auto-switch', value: false } },
+      peer: { ...peer, principal: { kind: 'guest' } as never },
+    })).rejects.toThrow(/owner/)
+    expect(execute).not.toHaveBeenCalled()
+    expect(host.settings.mutate).not.toHaveBeenCalled()
+  })
+
   it('checks the session ID and owner before attaching any listener', async () => {
     const { ctx, host, peer } = await fixture()
     const subscribed = vi.spyOn(host.manager, 'watchSession')

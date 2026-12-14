@@ -574,6 +574,7 @@ export class GoAccountsService extends TypertRemoteService {
   }
 
   execute(command: AccountCommand) {
+    this.requireOwner()
     return this.options.manager.execute(command)
   }
 
@@ -600,7 +601,7 @@ export class GoAccountsService extends TypertRemoteService {
 
   private requireOwner(): void {
     if (this.ctx.invocation?.peer.principal.kind !== 'owner') {
-      throw new RemoteError('gateway/bad-request', 'OpenCode Go session account requires the host owner', {})
+      throw new RemoteError('gateway/bad-request', 'OpenCode Go account access requires the host owner', {})
     }
   }
 }
