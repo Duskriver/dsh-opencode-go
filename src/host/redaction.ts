@@ -9,6 +9,20 @@ export function diagnosticURL(raw: string): string {
   return url.href
 }
 
+// Gateways can escape slashes in JSON or vary the casing of each percent escape.
+// Canonicalize both sides without decoding URLs into new separators or control bytes.
+function canonicalEscapes(text: string): string {
+  return text.replaceAll('\\/', '/').replace(/%[\da-f]{1,2}/gi, escape => escape.toUpperCase())
+}
+
+function secretVariants(secret: string): string[] {
+  const value = secret.toWellFormed()
+  const encoded = encodeURIComponent(value)
+  const strict = encoded.replace(/[!'()*]/g, char => '%' + char.charCodeAt(0).toString(16))
+  const form = new URLSearchParams({ key: value }).toString().slice('key='.length)
+  return [secret, value, JSON.stringify(secret).slice(1, -1), encoded, strict, form].map(canonicalEscapes)
+}
+
 export function redact(text: string, options: { apiKey: string; baseURL?: string; proxyURL?: string }, incomplete = false): string {
   const secrets = [options.apiKey]
   for (const endpoint of [options.baseURL, options.proxyURL]) {
@@ -22,8 +36,8 @@ export function redact(text: string, options: { apiKey: string; baseURL?: string
       if (url.username || url.password) secrets.push(Buffer.from(`${decodeURIComponent(url.username)}:${decodeURIComponent(url.password)}`).toString('base64'))
     } catch { return '[REDACTED]' }
   }
-  const variants = [...new Set(secrets.filter(Boolean).flatMap(secret =>
-    [secret, secret.toWellFormed(), JSON.stringify(secret).slice(1, -1), encodeURIComponent(secret.toWellFormed())]))]
+  text = canonicalEscapes(text)
+  const variants = [...new Set(secrets.filter(Boolean).flatMap(secretVariants))]
     .sort((left, right) => right.length - left.length)
   for (const secret of variants) {
     text = text.replaceAll(secret, '[REDACTED]')

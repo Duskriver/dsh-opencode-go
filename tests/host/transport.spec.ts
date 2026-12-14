@@ -532,6 +532,22 @@ it('scrubs credential variants and arbitrary URL parameters from gateway message
   }
 })
 
+it('redacts mixed-case URI and form encodings and JSON-escaped URL parameters', async () => {
+  const apiKey = 'fixture/a+b!~'
+  const encodings = [
+    'fixture%2fa%2Bb!~', 'fixture%2Fa%2bb%21~', new URLSearchParams({ key: apiKey }).toString().slice(4),
+  ]
+  const message = [...encodings, 'https:\\/\\/edge.invalid\\/v1?tenant=hidden-query#hidden-fragment'].join(' ')
+  const diagnostics = new GatewayDiagnostics({ provider: 'test', model: 'test', apiKey,
+    fetch: async () => new Response(message, { status: 403 }) })
+  await diagnostics.fetch('https://gateway.invalid/')
+  for (const reason of [message, 'status code (no body)']) {
+    const detail = await diagnostics.failureMessage(reason)
+    expect(detail).not.toMatch(/fixture|hidden-/)
+    expect(detail).toContain('https://edge.invalid/v1')
+  }
+})
+
 describe("proxy dispatch", () => {
   const cleanups: Array<() => Promise<unknown>> = []
 

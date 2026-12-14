@@ -333,6 +333,14 @@ describe("safe upstream reasons", () => {
     expect(result).toBe('[REDACTED]…')
   })
 
+  it('redacts a form-encoded proxy password truncated in a lowercase escape', async () => {
+    const partial = 'proxy+pass%2f%2'
+    const result = await readUsageError(new Response(' '.repeat(16 * 1024 - partial.length) + partial), {
+      ...options(), proxyURL: 'http://alice:proxy%20pass%2F%2B@proxy.invalid',
+    })
+    expect(result).toBe('[REDACTED]…')
+  })
+
   it('redacts authentication headers and cookie values embedded in an upstream reason', async () => {
     const message = 'Permission denied\nCookie: sid=private-cookie; second=another-private-cookie\n'
       + 'Authorization: Bearer unrelated-token\npassword="private\\\"password"\napi_key=unrelated-key'
