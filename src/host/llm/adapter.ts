@@ -18,6 +18,7 @@ import {
   LlmError,
   attributionHeaders,
   contentHasImage,
+  isTokenDelta,
   resolveRetryPolicy,
   type ResolvedRetryPolicy,
   type GenerateOptions,
@@ -28,14 +29,13 @@ import {
   type LlmModelInfo,
   type LlmResolvedModelInfo,
 } from '@deepseek-ai/dsh-llm'
-import type { AttachmentStore, ImageAttachmentRef } from '@deepseek-ai/dsh-attachment'
+import type { AttachmentStore, ImageAttachmentRef, ImageRequestTarget } from '@deepseek-ai/dsh-attachment'
 import { deadline, idleWatchdog, timeoutOf } from '@deepseek-ai/dsh-timeout'
 import type { Api, Model } from '../../shared/sdk-types.ts'
 import {
   toContext,
   toStreamChunks,
   requestImageTargetFor,
-  type CompatibleImageRequestTarget,
   type ImageRequestContext,
 } from './conversion.ts'
 import { GatewayDiagnostics, waitWithSignal, ProxyTransport } from '../transport.ts'
@@ -107,13 +107,9 @@ class GoAttemptSkipped extends Error {
 }
 
 function hasGoOutput(chunk: Exclude<StreamChunk, { type: 'usage' | 'finish' }>): boolean {
-  switch (chunk.type) {
-    case 'block-start': return false
-    case 'text-delta':
-    case 'reasoning-delta': return chunk.text.length > 0
-    case 'tool-call-delta': return chunk.name !== undefined || chunk.argumentsDelta.length > 0
-    case 'block-end': return chunk.block.type !== 'text' && chunk.block.type !== 'reasoning' || Boolean(chunk.block.text)
-  }
+  // A completed block can carry the entire result without a preceding delta.
+  return isTokenDelta(chunk) || chunk.type === 'block-end'
+    && (chunk.block.type !== 'text' && chunk.block.type !== 'reasoning' || Boolean(chunk.block.text))
 }
 
 function cooldownFailure(cooldown: GoCooldown): LlmError {
@@ -442,19 +438,12 @@ export class OpencodeGoAdapter extends LlmAdapter {
     return resolveRetryPolicy(config.retryPolicy ?? defaultGoRetryPolicy(), 'llm-opencode-go.retryPolicy')
   }
 
-  override imageRequestTarget(_provider: string, _model: string, image: ImageAttachmentRef): CompatibleImageRequestTarget {
+  override imageRequestTarget(_provider: string, _model: string, image: ImageAttachmentRef): ImageRequestTarget {
     const config = this.options.config()
-    const target = requestImageTargetFor(image, {
+    return requestImageTargetFor(image, {
       maxPixels: config.requestImagePixelBudget,
       maxBytes: config.requestImageMaxBytes,
     })
-    return {
-      width: target.width,
-      height: target.height,
-      maxBytes: target.maxBytes,
-      maxImageBytes: target.maxImageBytes,
-      imageTargetBytes: target.imageTargetBytes,
-    }
   }
 
   override async listModels(_provider: string): Promise<readonly LlmModelInfo[]> {

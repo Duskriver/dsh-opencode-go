@@ -12,12 +12,6 @@ export const PROVIDER_ID = 'dsh-opencode-go'
 
 export const DISPLAY_NAME = 'DSH OpenCode Go'
 
-export const LEGAL_API_KEY = /^[\x21-\x7E]+$/
-
-export function isLegalApiKey(raw: string): boolean {
-  return LEGAL_API_KEY.test(raw.trim())
-}
-
 export const DEFAULT_BASE_URL = 'https://opencode.ai/inference/go/v1'
 
 export const DEFAULT_TRANSPORT = 'websocket'

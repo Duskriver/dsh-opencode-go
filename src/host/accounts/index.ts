@@ -6,7 +6,6 @@ import {
   accountRefOf,
   accountsOf,
   DEFAULT_GO_PLAN,
-  isLegalApiKey,
   MAX_ACCOUNTS,
   moveAccountFirst,
   type AccountSettings,
@@ -26,7 +25,7 @@ import { type OpencodeGoConfig, assertBaseURL } from '../config.ts'
 import type { Context } from '@deepseek-ai/cordis'
 import { TypertRemoteService, RemoteError } from '@deepseek-ai/dsh-typert-protocol'
 import { randomUUID } from 'node:crypto'
-import { attributionHeaders } from '@deepseek-ai/dsh-llm'
+import { attributionHeaders, normalizeApiKey } from '@deepseek-ai/dsh-llm'
 import {
   diagnosticURL,
   fetchJsonResponse,
@@ -180,8 +179,8 @@ export class GoAccountManager {
   }
 
   private publishCredential(ref: string, key: string): void {
-    const value = key.trim()
-    this.health.publish(ref, this.health.version(ref), isLegalApiKey(value) ? { key: value } : 'unavailable')
+    const parsed = normalizeApiKey(key)
+    this.health.publish(ref, this.health.version(ref), parsed.ok ? { key: parsed.value } : 'unavailable')
   }
 
   private async executeCommand(connection: Connection, command: AccountCommand): Promise<SettingsWriteResult> {

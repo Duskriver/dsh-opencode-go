@@ -156,9 +156,9 @@ export function validateGoConfig(value: OpencodeGoConfig): void {
 
 export function installHostSettings(ctx: Context): void {
   installProfileMigrations(ctx)
-  ctx.on('internal/config', function (_raw, next) {
+  ctx.on('internal/config', (fiber, next) => {
     const value = next()
-    if (this !== ctx.fiber) return value
+    if (fiber !== ctx.fiber) return value
     const raw = value as { apiKeyEnv?: unknown; baseURL?: unknown }
     if (typeof raw.apiKeyEnv === 'string') assertApiKeyEnv(raw.apiKeyEnv)
     validateGoConfig(PlainConfig(value))

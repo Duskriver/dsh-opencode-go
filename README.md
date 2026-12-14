@@ -33,7 +33,7 @@
 
 ## 🚀 快速开始
 
-适用于 DSH `0.2.1-rc.5` 及以上版本。
+适用于 DSH `0.2.2-rc.1` 及以上版本。升级前如使用 `usagePillStyle: plain`，请改为 `usagePillStyle: badge` 并设置 `usagePillBorder: false`。
 
 ### 1. 安装插件
 
@@ -313,7 +313,7 @@ dsh plugin --profile web remove dsh-opencode-go
 
 ## 🧪 开发与验证
 
-需要 Node.js `^22.19.0 || >=24.0.0`，开发依赖锁定 DSH `0.2.1-rc.5`、Cordis `4.0.5`（宿主 Cordis 要求 `^4.0.5`）。
+需要 Node.js `^22.19.0 || >=24.0.0`，开发依赖锁定 DSH `0.2.2-rc.1`、Cordis `4.1.0`（宿主 Cordis 要求 `^4.1.0`）。
 
 ```sh
 npm ci --strict-peer-deps

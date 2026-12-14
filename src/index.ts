@@ -6,6 +6,7 @@ import { launchEnvironmentOf } from '@deepseek-ai/dsh-launch-environment'
 import { credentialRef } from '@deepseek-ai/dsh-credentials'
 import {
   LlmError,
+  assertUsableApiKey,
   resolveImageAttachmentAccess,
   type AdapterRegistrationHandle,
   type DirectoryRegistrationHandle,
@@ -35,7 +36,7 @@ import { GoAnalyticsService } from './host/analytics.ts'
 import { installDshGoConsole } from './host/dsh-go/console.ts'
 import { installDshGoUsage } from './host/dsh-go/usage.ts'
 import { resolveActiveGoPlan } from './shared/model-badge.ts'
-import { accountsOf, accountRefOf, isLegalApiKey, PROFILE_ENTRY_ID, SETTINGS_NAMESPACE, goRemote } from './shared/contracts.ts'
+import { accountsOf, accountRefOf, PROFILE_ENTRY_ID, SETTINGS_NAMESPACE, goRemote } from './shared/contracts.ts'
 import { ProxyTransport } from './host/transport.ts'
 import type { SessionId } from '@deepseek-ai/dsh-api-remotes/client'
 
@@ -71,23 +72,6 @@ export const name = 'llm-opencode-go'
 export const inject = ['llm']
 
 export const NS = SETTINGS_NAMESPACE
-
-function assertUsableApiKey(raw: string, pkg: string, ref: string): string {
-  const value = raw.trim()
-  if (value.length === 0) {
-    throw new LlmError(
-      `${pkg}: the API key resolved from ${ref} is blank; set ${ref} to the raw key (the web Models page writes it) or export it in the launching environment`,
-      'INVALID_CREDENTIAL',
-    )
-  }
-  if (!isLegalApiKey(value)) {
-    throw new LlmError(
-      `${pkg}: the API key resolved from ${ref} contains characters no HTTP header can carry; set ${ref} to the raw key alone (the web Models page writes it)`,
-      'INVALID_CREDENTIAL',
-    )
-  }
-  return value
-}
 
 export function apply(ctx: Context, raw?: OpencodeGoConfig | LiveConfig): void {
   const config = raw && typeof raw.enabled === 'object' ? raw as LiveConfig : Config(raw)

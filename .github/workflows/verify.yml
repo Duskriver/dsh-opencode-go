@@ -41,9 +41,7 @@ jobs:
       - run: npm run check:dist
       - run: npm run check:install:pnpm
 
-  compat-dsh-0-2-2:
-    if: github.event_name != 'pull_request'
-    continue-on-error: true
+  installed-dsh:
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:

@@ -101,23 +101,20 @@ export function installSubagentRouting(ctx: Context, onGoStep?: (step: GoSubagen
   const isLocal = (agent: Agent): boolean => {
     const { parentSession } = agent.session.header
     const agents = ctx.get('agents')
-    if (!parentSession || parentSession === agent.id || typeof agents?.get !== 'function' || agents.get(agent.id) !== agent) return false
+    if (!parentSession || parentSession === agent.id || !agents || agents.get(agent.id) !== agent) return false
     const parent = agents.get(parentSession)
     if (!parent) return false
 
     const projections = ctx.get('sessionProjections') as SubagentProjectionReader | undefined
-    if (typeof projections?.snapshot === 'function') {
+    if (projections) {
       try {
         const identity = projections.snapshot(agent.session, ['subagent']).values?.subagent
         const seq = identity?.seq
         return identity?.mode === 'continuable' && typeof seq === 'number' && Number.isSafeInteger(seq) && seq >= 0
-          && typeof agent.session.isOwnSeq === 'function' && agent.session.isOwnSeq(seq as OwnSequence)
+          && agent.session.isOwnSeq(seq as OwnSequence)
       } catch { return false }
     }
-    if (typeof agents.isOwnedBy === 'function') {
-      try { return agents.isOwnedBy(agent.id, parent) } catch { return false }
-    }
-    return false
+    try { return agents.isOwnedBy(agent.id, parent) } catch { return false }
   }
 
   ctx.on('agent/created', ({ agent, source, signal }) => {

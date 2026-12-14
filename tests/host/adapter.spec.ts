@@ -881,20 +881,11 @@ describe("requests and deadlines", () => {
         width: 2048,
         height: 2048,
         maxBytes: requestImageMaxBytes,
-        maxImageBytes: requestImageMaxBytes,
-        imageTargetBytes: requestImageMaxBytes,
       })
 
       expect(finishOf(await imageRequest(adapter)).reason).toMatchObject({ kind: 'stop' })
       expect(targets).toHaveLength(1)
-      const serialized = targets[0]! as typeof reported
-      expect({
-        width: serialized.width,
-        height: serialized.height,
-        maxBytes: serialized.maxBytes,
-        maxImageBytes: serialized.maxImageBytes,
-        imageTargetBytes: serialized.imageTargetBytes,
-      }).toEqual(reported)
+      expect(targets[0]).toEqual(reported)
 
       requestImagePixelBudget = 1024 * 1024
       requestImageMaxBytes = 100_000
@@ -903,8 +894,6 @@ describe("requests and deadlines", () => {
           width: 1024,
           height: 1024,
           maxBytes: 100_000,
-          maxImageBytes: 100_000,
-          imageTargetBytes: 100_000,
         })
     })
   })
@@ -968,7 +957,8 @@ describe("session routing", () => {
       const fork = ctx.sessions.fork(parent)
       const child = ctx.sessions.create(SessionId(randomUUID()), { meta: { parentSession: parent.id, origin: 'subagent', delegationDepth: 1 } })
       prompt(child, 'delegated task')
-      expect(fork.header.parentSession).toBe(parent.id)
+      expect(fork.header.parentSession).toBeUndefined()
+      expect(child.header.parentSession).toBe(parent.id)
       expect(fork.header.isSeeded).toBe(true)
       expect(fork.deriveMessages()).toEqual(parent.deriveMessages())
       expect(child.header.origin).toBe('subagent')

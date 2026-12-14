@@ -2,8 +2,9 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
 import { Context } from '@deepseek-ai/cordis'
 import LlmRuntime, { markAgentLoopRequest } from '@deepseek-ai/dsh-llm'
-import AgentRegistry, { agentEvents, type Agent, type SessionStartSource } from '@deepseek-ai/dsh-agent'
-import SessionStore, { SessionId } from '@deepseek-ai/dsh-session'
+import { appendDescriptor, mountAgents } from '../support/agents.ts'
+import { agentEvents, type Agent, type SessionStartSource } from '@deepseek-ai/dsh-agent'
+import { SessionId, SessionLogOffset } from '@deepseek-ai/dsh-session'
 import { apply } from '../../src/index.ts'
 import { Config, type LiveConfig, type OpencodeGoConfig } from '../../src/host/config.ts'
 import { PROVIDER_ID, type GoAccount } from '../../src/shared/contracts.ts'
@@ -177,12 +178,10 @@ async function mountLabHost(options: {
   autoSwitch?: boolean
   autoAssignSubagents?: boolean
   excludeDefaultFromSubagentPool?: boolean
-  useProjection?: boolean
 } = {}) {
   const ctx: Context = context()
   await ctx.plugin(LlmRuntime)
-  await ctx.plugin(AgentRegistry)
-  await ctx.plugin(SessionStore)
+  await mountAgents(ctx)
   await mountRemotes(ctx, false)
 
   const gateway = await createLabGateway()
@@ -239,15 +238,6 @@ async function mountLabHost(options: {
     },
   } as never)
 
-  const projections = new Map<string, { mode: string; seq: number }>()
-  if (options.useProjection) {
-    ctx.provide('sessionProjections' as never, {
-      snapshot: (session: Agent['session']) => ({
-        values: { subagent: projections.get(session.id) ?? null },
-      }),
-    } as never)
-  }
-
   const live = Object.fromEntries(Object.keys(Config()).map(key =>
     [key, { get: () => config[key as keyof OpencodeGoConfig] }])) as LiveConfig
   apply(ctx, live)
@@ -262,14 +252,14 @@ async function mountLabHost(options: {
   const publishAgent = async (id: string, opts: {
     owner?: Agent
     source?: SessionStartSource
-    projection?: { mode: string; seq: number; ownSeq: boolean }
+    inherited?: boolean
   } = {}): Promise<Agent> => {
-    const session = ctx.sessions.create(SessionId(id), opts.owner
-      ? { meta: { origin: 'subagent', parentSession: opts.owner.id } } : undefined)
-    if (opts.projection) {
-      projections.set(session.id, { mode: opts.projection.mode, seq: opts.projection.seq })
-      ;(session as unknown as { isOwnSeq: (seq: number) => boolean }).isOwnSeq = () => opts.projection!.ownSeq
-    }
+    const seed = opts.inherited && opts.owner ? [appendDescriptor(opts.owner.session)] : undefined
+    const session = ctx.sessions.create(SessionId(id), opts.owner ? {
+      meta: { origin: 'subagent', parentSession: opts.owner.id, isSeeded: Boolean(seed) },
+      ...(seed && { seed, inheritedEventCount: SessionLogOffset(seed.length) }),
+    } : undefined)
+    if (opts.owner && !seed) appendDescriptor(session)
     const agent = { id: session.id, session, ctx } as Agent
     ctx.agents.enter(agent, opts.owner)
     await ctx.agents.announce(agent, opts.source ?? 'startup')
@@ -505,15 +495,14 @@ describe('end-to-end availability: subagent assignment, concurrency, and isolati
   })
 
   it('keeps parent turns, purpose calls, and ordinary inherited-descriptor forks out of subagent assignment', async () => {
-    const lab = await mountLabHost({ autoSwitch: false, autoAssignSubagents: true, excludeDefaultFromSubagentPool: true, useProjection: true })
+    const lab = await mountLabHost({ autoSwitch: false, autoAssignSubagents: true, excludeDefaultFromSubagentPool: true })
     const parent = await lab.publishAgent('parent-proj')
     const fork = await lab.publishAgent('ordinary-fork', {
       owner: parent,
-      projection: { mode: 'continuable', seq: 3, ownSeq: false },
+      inherited: true,
     })
     const realSub = await lab.publishAgent('real-subagent', {
       owner: parent,
-      projection: { mode: 'continuable', seq: 1, ownSeq: true },
     })
 
     expect((await lab.runModelStep(parent, { step: 1 })).text).toBe('ok:sk-lab-1')

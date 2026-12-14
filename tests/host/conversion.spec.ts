@@ -163,10 +163,7 @@ describe('request-local image budgets and durable offloading', () => {
     expect(read).toHaveBeenCalledExactlyOnceWith(image, {
       width: 1024,
       height: 1024,
-      maxPixels: 1024 * 1024,
       maxBytes: 1024,
-      maxImageBytes: 1024,
-      imageTargetBytes: 1024,
     }, expect.any(AbortSignal))
     const content = result.messages[0]!.content as any[]
     expect(content.filter(block => block.type === 'media').map(block => block.media.source.data)).toEqual(['AQID', 'AQID'])

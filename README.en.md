@@ -33,7 +33,7 @@
 
 ## 🚀 Quick Start
 
-Requires DSH `0.2.1-rc.5` or later.
+Requires DSH `0.2.2-rc.1` or later. Before upgrading, replace `usagePillStyle: plain` with `usagePillStyle: badge` and `usagePillBorder: false`.
 
 ### 1. Install the plugin
 
@@ -226,7 +226,7 @@ The host and browser communicate through DSH Typert RPC using the interfaces in 
 
 The `x-opencode-session` header carries a stable form of the conversation ID for gateway prompt-cache affinity (printable ASCII IDs pass through verbatim; non-printable or reserved-prefix IDs are hashed with `sha256 + base64url`, containing no message content).
 
-Development requires Node.js `^22.19.0 || >=24.0.0`. The development environment pins DSH `0.2.1-rc.5` and Cordis `4.0.5` (runtime Cordis `^4.0.5`).
+Development requires Node.js `^22.19.0 || >=24.0.0`. The development environment pins DSH `0.2.2-rc.1` and Cordis `4.1.0` (runtime Cordis `^4.1.0`).
 
 ```sh
 npm ci --strict-peer-deps

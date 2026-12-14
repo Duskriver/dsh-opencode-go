@@ -263,22 +263,13 @@ export interface ImageRequestBudget {
   maxBytes: number
 }
 
-export type CompatibleImageRequestTarget = ImageRequestTarget & {
-  maxBytes: number
-  maxImageBytes: number
-  imageTargetBytes: number
-}
-
 export function requestImageTargetFor(
   ref: ImageAttachmentRef,
   budget: ImageRequestBudget,
-): CompatibleImageRequestTarget & ImageRequestBudget {
+): ImageRequestTarget {
   return {
     ...requestImageDimensions(ref.width, ref.height, budget.maxPixels),
-    maxPixels: budget.maxPixels,
     maxBytes: budget.maxBytes,
-    maxImageBytes: budget.maxBytes,
-    imageTargetBytes: budget.maxBytes,
   }
 }
 
