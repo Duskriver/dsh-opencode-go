@@ -883,10 +883,6 @@
 .batchDismissBtn { display: inline-grid; place-items: center; width: 22px; height: 22px; padding: 0; border: 0; border-radius: var(--go-radius-small); background: none; color: var(--go-muted); font-size: var(--go-fs-md); line-height: 1; cursor: pointer; }
 .batchDismissBtn:hover { color: var(--go-text); background: var(--go-surface-2); }
 
-.freeGuideCard { display: flex; flex-direction: column; gap: 8px; padding: 16px 18px; border: 1px solid var(--go-border); border-radius: var(--go-radius-card); background: var(--go-surface-sunken); }
-.freeGuideTitle { margin: 0; font-family: var(--go-display-font); font-size: var(--go-fs-md); font-weight: 600; line-height: 1.4; color: var(--go-text); }
-.freeGuideBody { margin: 0; font-size: var(--go-fs-xs); line-height: 1.6; color: var(--go-muted); }
-.freeGuideActions { display: flex; align-items: center; gap: 8px; margin-top: 4px; }
 
 .limitsFoot {
   display: flex;
@@ -1166,37 +1162,6 @@
   .segOption { transition: none; }
 }
 .modelToolbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; padding: 2px 0 10px; margin-bottom: 2px; border-bottom: 1px solid var(--go-border); }
-.modelTabs { display: inline-flex; align-items: center; flex: none; gap: 16px; padding: 0; }
-
-.modelTab {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 7px;
-  min-height: 34px;
-  border: 0;
-  border-bottom: 2px solid transparent;
-  border-radius: 0;
-  padding: 5px 0;
-  background: transparent;
-  color: var(--go-muted);
-  cursor: pointer;
-  font: inherit;
-  font-size: var(--go-fs-xs);
-  font-weight: 500;
-  line-height: 20px;
-  white-space: nowrap;
-}
-
-.modelTab[aria-selected='true'] {
-  border-bottom-color: var(--go-accent);
-  color: var(--go-accent);
-  font-weight: 500;
-}
-
-.modelTab:hover:not([aria-selected='true']) { color: var(--go-text); }
-.modelTabCount { font-size: var(--go-fs-2xs); line-height: 18px; font-weight: 400; font-variant-numeric: tabular-nums; color: var(--go-muted); }
-.modelTabWarning { width: 5px; height: 5px; border-radius: 50%; background: var(--go-warning); }
 .modelTools { display: flex; flex: none; flex-wrap: wrap; align-items: center; gap: 10px; margin-left: auto; }
 .modelSync { display: inline-flex; align-items: center; gap: 5px; font-size: var(--go-fs-2xs); line-height: 18px; color: var(--go-muted); white-space: nowrap; }
 .modelSync time { margin-left: 2px; font-variant-numeric: tabular-nums; }
@@ -1204,4 +1169,3 @@
 .modelSync[data-state='ready'] .modelSyncDot { background: var(--go-success); opacity: 1; }
 .modelSync[data-state='failed'] { color: var(--go-warning); }
 .modelSync[data-state='loading'] .modelSyncDot { background: var(--go-accent); opacity: 1; }
-.modelTab:focus-visible { outline: var(--go-focus-width) solid var(--go-accent); outline-offset: 2px; }

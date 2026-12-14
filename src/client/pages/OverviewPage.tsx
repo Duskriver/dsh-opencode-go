@@ -111,7 +111,7 @@ export function OverviewPage({ state, actions, locale, go }: PageViewProps): Rea
   const reportNote = reportLoading ? t('overviewLoading') : reportFailed ? t('analyticsFailed') : t('overviewNoReport')
   const modelEntries = state.models.status === 'ready' ? state.models.entries : undefined
   const enabledModels = modelEntries ? modelEntries.filter(model => isModelEnabled(model, state.modelVisibility)).length : 0
-  return <div className={css.overview}>
+  return <div>
     <section className={css.kpis} aria-busy={reportLoading}>
       <Kpi label={t('overviewTodayRequests')}
         value={today === undefined ? '—' : historyNumber(today.requests, locale)}
@@ -182,7 +182,7 @@ export function OverviewPage({ state, actions, locale, go }: PageViewProps): Rea
               const item = usage[window]
               const level = quotaLevel(item)
               const percent = Math.min(100, item.percent)
-              return <div key={window} className={css.quota}>
+              return <div key={window}>
                 <div className={css.quotaMeta}>
                   <span className={css.quotaName}>{t(`usage_${window}`)}</span>
                   <span className={css.quotaReset}>{resetCountdown(item.resetsAt, t)}</span>

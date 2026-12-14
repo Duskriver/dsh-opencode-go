@@ -1,5 +1,6 @@
 import { readdirSync, readFileSync } from 'node:fs'
 import ts from 'typescript'
+import { transform } from 'lightningcss'
 import { posix, sep } from 'node:path'
 
 const SOURCE_EXTENSIONS = /\.(?:ts|tsx|mjs|js|css|json)$/
@@ -15,6 +16,15 @@ files.push('vitest.config.ts')
 const problems = []
 const manifest = JSON.parse(readFileSync('package.json', 'utf8'))
 const dictionaries = { web: {}, mobile: {} }
+const stylesheets = new Map()
+function cssExports(path) {
+  if (!stylesheets.has(path)) {
+    const result = transform({ filename: path, code: readFileSync(path), cssModules: true })
+    stylesheets.set(path, new Set(Object.keys(result.exports)))
+  }
+  return stylesheets.get(path)
+}
+
 let buildInfo
 
 function objectOf(expression) {
@@ -28,6 +38,14 @@ function objectOf(expression) {
 function inspectModule(path, text) {
   const source = ts.createSourceFile(path, text, ts.ScriptTarget.Latest, true)
   const layer = path.split('/')[1]
+  const styles = new Map()
+  for (const statement of source.statements) {
+    if (!ts.isImportDeclaration(statement) || !statement.importClause?.name) continue
+    const name = statement.moduleSpecifier.text
+    if (name.startsWith('.') && name.endsWith('.module.css')) {
+      styles.set(statement.importClause.name.text, posix.join(posix.dirname(path), name))
+    }
+  }
   const problem = (node, message) => {
     const { line } = source.getLineAndCharacterOfPosition(node.getStart())
     problems.push(`${path}:${line + 1}: ${message}`)
@@ -48,6 +66,14 @@ function inspectModule(path, text) {
         }
       } else if ((layer === 'client' || layer === 'shared') && /^(?:node:|undici$|@opencode\/ai)/.test(name)) {
         problem(node, `host dependency in browser code: ${name}`)
+      }
+    }
+    if ((ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node)) && ts.isIdentifier(node.expression)) {
+      const sheet = styles.get(node.expression.text)
+      if (sheet) {
+        const key = ts.isPropertyAccessExpression(node) ? node.name.text
+          : ts.isStringLiteralLike(node.argumentExpression) ? node.argumentExpression.text : undefined
+        if (key && !cssExports(sheet).has(key)) problem(node, 'Unknown CSS class ' + key + ' in ' + sheet)
       }
     }
     if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression)) {
