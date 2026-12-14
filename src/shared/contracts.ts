@@ -722,13 +722,16 @@ export const usageRemote: TypertRemoteContribution = {
 }
 
 export type AccountCommand =
-  | { kind: 'add'; id: string; name: string; key: string; plan?: GoPlan }
+  | { kind: 'add'; id: string; name: string; key: string; plan?: GoPlan; participate?: boolean }
   | { kind: 'remove'; ref: string }
   | { kind: 'select'; ref: string }
   | { kind: 'rename'; ref: string; name: string }
   | { kind: 'replace-key'; ref: string; key: string }
   | { kind: 'move'; ref: string; toIndex: number }
   | { kind: 'auto-switch'; value: boolean }
+  | { kind: 'select-eligible-subagent-pool' }
+  | { kind: 'clear-subagent-pool' }
+  | { kind: 'set-subagent-pool'; ids: readonly string[] }
   | { kind: 'set-auto-assign-subagents'; value: boolean }
   | { kind: 'set-exclude-default-from-subagent-pool'; value: boolean }
   | { kind: 'set-subagent-pool-participation'; ref: string; value: boolean }
@@ -741,13 +744,16 @@ export function parseAccountCommand(value: unknown): AccountCommand {
     add: ['kind', 'id', 'name', 'key'], remove: ['kind', 'ref'], select: ['kind', 'ref'],
     rename: ['kind', 'ref', 'name'], 'replace-key': ['kind', 'ref', 'key'],
     move: ['kind', 'ref', 'toIndex'], 'auto-switch': ['kind', 'value'],
+    'select-eligible-subagent-pool': ['kind'],
+    'clear-subagent-pool': ['kind'],
+    'set-subagent-pool': ['kind', 'ids'],
     'set-auto-assign-subagents': ['kind', 'value'],
     'set-exclude-default-from-subagent-pool': ['kind', 'value'],
     'set-subagent-pool-participation': ['kind', 'ref', 'value'],
     'set-plan': ['kind', 'ref', 'plan'],
   }
   const optionalFields: Partial<Record<string, string[]>> = {
-    add: ['plan'],
+    add: ['plan', 'participate'],
   }
   if (typeof row.kind !== 'string' || !Object.hasOwn(fields, row.kind)
     || Object.keys(row).some(key => !fields[row.kind as string]!.includes(key) && !(optionalFields[row.kind as string]?.includes(key) ?? false))
@@ -757,6 +763,15 @@ export function parseAccountCommand(value: unknown): AccountCommand {
   if ('key' in row && (typeof row.key !== 'string' || !row.key.trim())) throw new Error('Missing account credential')
   if (row.kind === 'add' && (typeof row.id !== 'string' || !/^[a-f0-9]{32}$/.test(row.id))) throw new Error('Invalid account operation ID')
   if (row.kind === 'add' && row.plan !== undefined && !isGoPlan(row.plan)) throw new Error('Invalid account plan')
+  if ('participate' in row && typeof row.participate !== 'boolean') throw new Error('Invalid participation flag')
+  if (row.kind === 'set-subagent-pool') {
+    const ids = row.ids
+    if (!Array.isArray(ids) || ids.length > MAX_ACCOUNTS || new Set(ids).size !== ids.length
+      || !Array.from(ids).every(id => typeof id === 'string' && id.length > 0 && id.length <= 128)) {
+      throw new Error('Invalid pool members')
+    }
+    return { kind: row.kind, ids: [...ids] }
+  }
   if (row.kind === 'move' && (!Number.isInteger(row.toIndex) || (row.toIndex as number) < 0)) throw new Error('Invalid account position')
   if (fields[row.kind]!.includes('value') && typeof row.value !== 'boolean') throw new Error('Invalid account switch')
   if (row.kind === 'set-plan' && !isGoPlan(row.plan)) throw new Error('Invalid account plan')

@@ -873,10 +873,65 @@ describe('serialized account commands and primary selection', () => {
       host.manager.execute({ kind: 'set-subagent-pool-participation', ref: 'OPENCODE_API_KEY', value: true }),
       host.manager.execute({ kind: 'set-auto-assign-subagents', value: true }),
       host.manager.execute({ kind: 'set-exclude-default-from-subagent-pool', value: true }),
-    ])).resolves.toEqual(['applied', 'applied', 'applied'])
-    expect(host.value()).toMatchObject({ autoSwitch: true, autoAssignSubagents: true, excludeDefaultFromSubagentPool: true,
+    ])).resolves.toEqual(['applied', 'rejected', 'applied'])
+    expect(host.value()).toMatchObject({ autoSwitch: true, autoAssignSubagents: false, excludeDefaultFromSubagentPool: true,
       accounts: [{ apiKeyEnv: 'OPENCODE_API_KEY', participateInSubagentPool: true }] })
     expect(host.credentials.set).not.toHaveBeenCalled()
+  })
+
+  it('applies a concurrent rename and a membership change from the queue without losing either', async () => {
+    const host = accountHarness({ accounts: [primary, backup] })
+    const results = await Promise.all([
+      host.manager.execute({ kind: 'rename', ref: backup.apiKeyEnv, name: 'Edited' }),
+      host.manager.execute({ kind: 'set-subagent-pool', ids: [backup.id] }),
+    ])
+    expect(results).toEqual(['applied', 'applied'])
+    expect(host.settings.mutate.mock.calls.map(call => call[2])).toEqual([0, 1])
+    expect(host.value().accounts[1]).toMatchObject({ name: 'Edited', participateInSubagentPool: true })
+    expect(await host.manager.execute({ kind: 'set-subagent-pool', ids: ['gone'] })).toBe('rejected')
+    expect(host.revision()).toBe(2)
+    expect(await host.manager.execute({ kind: 'set-subagent-pool', ids: [] })).toBe('applied')
+    expect(host.value().accounts.some(row => row.participateInSubagentPool)).toBe(false)
+    for (const ids of [null, 'a', ['a', 2], [''], ['a', 'a'], Array(21).fill('a')]) {
+      expect(() => parseAccountCommand({ kind: 'set-subagent-pool', ids })).toThrow()
+    }
+  })
+
+  it('enables, fills, clears and selects the pool in one revision per gesture', async () => {
+    const duplicate = { id: 'dup', name: 'Duplicate', apiKeyEnv: 'DUPLICATE' }
+    const missing = { id: 'missing', name: 'Missing', apiKeyEnv: 'MISSING' }
+    const host = accountHarness({ accounts: [primary, backup, duplicate, missing], excludeDefaultFromSubagentPool: true })
+    for (const [ref, key] of [[primary.apiKeyEnv, 'a'], [backup.apiKeyEnv, 'b'], [duplicate.apiKeyEnv, 'b']]) {
+      host.health.publish(ref, host.health.version(ref), { key })
+    }
+    host.health.publish(missing.apiKeyEnv, host.health.version(missing.apiKeyEnv), 'unavailable')
+    const selected = () => host.value().accounts.filter(row => row.participateInSubagentPool).map(row => row.id)
+    expect(await host.manager.execute({ kind: 'set-auto-assign-subagents', value: true })).toBe('applied')
+    expect(selected()).toEqual([backup.id])
+    expect(host.value().autoAssignSubagents).toBe(true)
+    expect(await host.manager.execute({ kind: 'clear-subagent-pool' })).toBe('applied')
+    expect(selected()).toEqual([])
+    expect(await host.manager.execute({ kind: 'select-eligible-subagent-pool' })).toBe('applied')
+    expect(selected()).toEqual([backup.id])
+    expect(await host.manager.execute({ kind: 'set-subagent-pool', ids: [duplicate.id] })).toBe('rejected')
+    expect(host.settings.mutate).toHaveBeenCalledTimes(3)
+    expect(host.revision()).toBe(3)
+  })
+
+  it('adds a participant atomically and never retries a stale revision with a newer revision number', async () => {
+    const host = accountHarness()
+    expect(() => parseAccountCommand({ ...addition(), participate: 'true' })).toThrow()
+    expect(await host.manager.execute({ ...addition(), kind: 'add', participate: true })).toBe('applied')
+    expect(host.value().accounts[0]).toMatchObject({ participateInSubagentPool: true })
+    expect(host.revision()).toBe(1)
+    const mutate = host.settings.mutate.getMockImplementation()!
+    host.settings.mutate.mockImplementationOnce(async (...args) => {
+      host.externalEdit({ accounts: host.value().accounts.map(account => ({ ...account, name: 'Changed' })) })
+      await mutate(...args)
+    })
+    expect(await host.manager.execute({ kind: 'clear-subagent-pool' })).not.toBe('applied')
+    expect(host.value().accounts[0]).toMatchObject({ name: 'Changed', participateInSubagentPool: true })
+    expect(host.settings.mutate).toHaveBeenCalledTimes(2)
   })
 
   it('adds, renames, reorders, selects, rotates and removes accounts without storing keys in settings', async () => {
