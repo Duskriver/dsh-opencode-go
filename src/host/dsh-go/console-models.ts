@@ -1,6 +1,6 @@
 import { isModelEnabled, type GoModel, type GoModelCatalog, type GoPlan, type OpencodeGoConfig } from '../../shared/contracts.ts'
 import { estimateModelQuota, formatQuotaMultiplier } from '../../shared/quota-estimate.ts'
-import { COPY, type ListRow, type Locale, type SelectOption } from './shared.ts'
+import { COPY, type Locale, type SelectOption } from './shared.ts'
 
 export interface ModelState { modelPage: number; modelQuery: string }
 export interface ModelCache {
@@ -10,7 +10,6 @@ export interface ModelCache {
   loading?: boolean
 }
 
-const MODEL_ROWS = 50
 const MODEL_PAGE_SIZE = 8
 function modelName(model: GoModel): string {
   return model.name?.trim() || model.id
@@ -57,11 +56,6 @@ export const modelData = (
       ].filter(Boolean).join(' · '),
     }
   })
-  const legacyModels: ListRow[] = filtered.slice(0, MODEL_ROWS).map(model => ({
-    title: modelName(model),
-    subtitle: [model.name?.trim() ? model.id : '', 'Go'].filter(Boolean).join(' · ') || undefined,
-    trailing: isModelEnabled(model, cfg.modelVisibility) ? (locale === 'zh' ? '开' : 'On') : (locale === 'zh' ? '关' : 'Off'),
-  }))
   const modelsNote = !modelCache.catalog
     ? (modelCache.error ? t.unavailable : t.loading)
     : filtered.length === 0
@@ -71,7 +65,6 @@ export const modelData = (
     modelOptions,
     modelPageLabel: filtered.length === 0 ? '—' : t.pageLabel(page + 1, pageCount),
     modelQuery: state.modelQuery,
-    models: legacyModels,
     modelsNote,
   }
 }

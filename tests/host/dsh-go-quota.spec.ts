@@ -171,9 +171,8 @@ describe('DSH Go native console', () => {
       expect(measured.depth).toBeLessThanOrEqual(8)
     }
 
-    const v1 = panels.get('go-console').view({}, { locale: 'en-US', components: [] })
-    expect(v1.v).toBeUndefined()
-    expect(v1.type).toBe('stack')
+    const native = panels.get('go-console').view({}, { locale: 'en-US', components: [] })
+    expect(native).toMatchObject({ v: 2, type: 'tabs' })
   })
 
   it('publishes quota, account rows, pool state and Go model keys', async () => {
@@ -214,12 +213,14 @@ describe('DSH Go native console', () => {
     close()
   })
 
-  it('switches accounts by stable id and returns inline notices instead of toasts', async () => {
+  it('switches accounts by stable id and updates the quota notice', async () => {
     const { consolePanel, execute, selectSession, mutate } = await fixture()
     const { emit, close } = await consoleData(consolePanel, { sessionId: 's1' })
 
-    const switched = await consolePanel.actions['switch-account']({ sessionId: 's1' }, { value: { value: ID_A }, locale: 'zh-CN' })
-    expect(switched).toMatchObject({ patch: { quotaNotice: '已切换账号', quotaNoticeColor: 'green' } })
+    await consolePanel.actions['preview-account']({ sessionId: 's1' }, { value: { value: ID_A }, locale: 'zh-CN' })
+    const switched = await consolePanel.actions['switch-preview']({ sessionId: 's1' }, { locale: 'zh-CN' })
+    expect(switched).toEqual({ toast: '已切换账号' })
+    expect(emit.mock.lastCall?.[0]).toMatchObject({ quotaNotice: '已切换账号', quotaNoticeColor: 'green' })
     expect(selectSession).toHaveBeenCalledWith('s1', REF_A)
 
     await consolePanel.actions['set-plan']({ sessionId: 's1' }, { value: { value: 'go-teams' }, locale: 'zh-CN' })
@@ -485,7 +486,8 @@ describe('DSH Go native console', () => {
     selectSession.mockImplementation((_sessionId, ref) => { active = ref; return { ref } })
     const { close } = await consoleData(consolePanel, { sessionId: 's1' })
     await vi.waitFor(() => expect(readAccount).toHaveBeenLastCalledWith(REF_A))
-    await consolePanel.actions['switch-account']({ sessionId: 's1' }, { value: { value: ID_B }, locale: 'zh-CN' })
+    await consolePanel.actions['focus-account']({ sessionId: 's1' }, { value: { value: ID_B }, locale: 'zh-CN' })
+    await consolePanel.actions['set-session-account']({ sessionId: 's1' }, { locale: 'zh-CN' })
     await vi.waitFor(() => expect(readAccount).toHaveBeenLastCalledWith(REF_B))
     close()
   })
@@ -539,23 +541,41 @@ describe('DSH Go native console', () => {
     }
   })
 
-  it('degrades new components individually on an older v2 app', async () => {
+  it('connects every console action to the full v2 views regardless of the capability list', async () => {
     const { consolePanel, accountsPanel } = await fixture()
-    const view = JSON.stringify(consolePanel.view({ sessionId: 's1' }, v2Base))
-    expect(view).toContain('"type":"chips"')
-    expect(view).toContain('"type":"collapsible"')
-    expect(view).toContain('"type":"keyValue"')
-    expect(view).not.toContain('"type":"segmented"')
-    expect(view).not.toContain('"type":"accordion"')
-    expect(view).not.toContain('"type":"tag"')
-    expect(view).not.toContain('"type":"divider"')
-    expect(view).not.toContain('"type":"emptyState"')
-    expect(JSON.stringify(accountsPanel.view({}, v2Base))).not.toContain('"type":"tag"')
-
     const none = await fixture({ accounts: [] })
-    const empty = JSON.stringify(none.consolePanel.view({}, v2Base))
-    expect(empty).toContain('"type":"callout"')
-    expect(empty).not.toContain('"type":"emptyState"')
+    const referenced = new Set<string>()
+    function visit(node: unknown): void {
+      if (!node || typeof node !== 'object') return
+      for (const [key, value] of Object.entries(node)) {
+        if (['id', 'action', 'submit', 'onChange'].includes(key) && typeof value === 'string') referenced.add(value)
+        else visit(value)
+      }
+    }
+    for (const panel of [consolePanel, accountsPanel, none.consolePanel, none.accountsPanel]) {
+      for (const scope of [{}, { sessionId: 's1' }]) {
+        const view = panel.view(scope, v2Base)
+        expect(view).toEqual(panel.view(scope, v2))
+        visit(view)
+      }
+    }
+    expect(referenced).toEqual(new Set(Object.keys(consolePanel.actions)))
+  })
+
+  it('does not request models or quota while only the accounts panel is open', async () => {
+    const { accountsPanel, consolePanel, context, current, readAccount, readModels } = await fixture()
+    const close = accountsPanel.data({}, vi.fn(), v2)
+    current.baseURL = 'https://another.example/v1'
+    context.emit('settings/document-updated', 'opencode-go')
+    expect(readModels).not.toHaveBeenCalled()
+    expect(readAccount).not.toHaveBeenCalled()
+    const release = consolePanel.data({}, vi.fn(), v2)
+    await vi.waitFor(() => expect(readModels).toHaveBeenCalledOnce())
+    release()
+    current.baseURL = 'https://third.example/v1'
+    context.emit('settings/document-updated', 'opencode-go')
+    expect(readModels).toHaveBeenCalledOnce()
+    close()
   })
 
   it('patches the local rename draft when the edited account changes', async () => {

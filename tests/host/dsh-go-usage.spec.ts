@@ -114,7 +114,7 @@ describe('DSH Go usage history panel', () => {
     expect(view.v).toBe(2)
     expect(JSON.stringify(view)).toContain('usage-range')
     expect(JSON.stringify(view)).toContain('usage-metric')
-    expect(JSON.stringify(view)).toContain('"chips"')
+    expect(JSON.stringify(view)).toContain('"segmented"')
     expect(JSON.stringify(view)).toContain('"table"')
     const serialized = JSON.stringify(view)
     expect(serialized.indexOf('data.notice')).toBeLessThan(serialized.indexOf('data.totals.requests'))
@@ -200,15 +200,15 @@ describe('DSH Go usage history panel', () => {
     await expect(large.result()).resolves.toMatchObject({ toast: '数据过大，请在网页版导出' })
   })
 
-  it('falls back to the v1 read-only summary without v2 inputs', async () => {
+  it('always renders the interactive v2 history panel', async () => {
     const { panel } = await fixture()
     const view = panel.view({}, { locale: 'en-US', components: [] })
-    expect(view.v).toBeUndefined()
+    expect(view.v).toBe(2)
     expect(view.type).toBe('stack')
     expect(JSON.stringify(view)).toContain('data.totals.requests')
   })
 
-  it('uses segmented controls, a 2x2 grid and metric trends when available', async () => {
+  it('uses segmented controls, a 2x2 grid and metric trends', async () => {
     const { panel } = await fixture()
     const view = panel.view({}, capsFull)
     const serialized = JSON.stringify(view)
@@ -234,14 +234,13 @@ describe('DSH Go usage history panel', () => {
     close()
   })
 
-  it('degrades segmented and grid independently on an older v2 app', async () => {
+  it('uses the same v2 controls without inspecting the component list', async () => {
     const { panel } = await fixture()
-    const serialized = JSON.stringify(panel.view({}, capsBase))
-    expect(serialized).toContain('"type":"chips"')
-    expect(serialized).toContain('"type":"row"')
-    expect(serialized).not.toContain('"type":"segmented"')
-    expect(serialized).not.toContain('"type":"grid"')
-    expect(serialized).toContain('data.trends.tokens')
+    expect(panel.view({}, capsBase)).toEqual(panel.view({}, capsFull))
+    const none = await fixture({ accounts: [] })
+    const views = [panel, none.panel].map(panel => JSON.stringify(panel.view({}, capsBase))).join('')
+    const actions = [...views.matchAll(/"(?:onChange|action)":"([^"]+)"/g)].map(match => match[1])
+    expect(new Set(actions)).toEqual(new Set(Object.keys(panel.actions)))
   })
 
   it('collapses the account picker when only one account exists', async () => {
@@ -258,9 +257,7 @@ describe('DSH Go usage history panel', () => {
     expect(serialized).toContain('"type":"emptyState"')
     expect(serialized).toContain('usage-open-accounts')
     expect(serialized).not.toContain('"type":"segmented"')
-    const fallback = JSON.stringify(panel.view({}, capsBase))
-    expect(fallback).toContain('"type":"callout"')
-    expect(fallback).not.toContain('"type":"emptyState"')
+    expect(JSON.stringify(panel.view({}, capsBase))).toBe(serialized)
     expect(panel.actions['usage-open-accounts']({}, {})).toEqual({ open: 'panel:go-accounts' })
     const { emit, close } = await dataOf(panel)
     expect(emit.mock.lastCall?.[0].accountOptions).toEqual([])

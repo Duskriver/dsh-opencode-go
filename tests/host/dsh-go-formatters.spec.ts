@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { formatMoney, formatNumber, quotaRows, quotaTone } from '../../src/host/dsh-go/shared.ts'
+import { formatMoney, formatNumber, quotaProgress, quotaTone } from '../../src/host/dsh-go/shared.ts'
 import type { GoUsage, UsageWindow } from '../../src/shared/contracts.ts'
 
 describe('native quota display', () => {
@@ -14,7 +14,7 @@ describe('native quota display', () => {
     'uses the raw value %s for both progress and composer alerts', (percent, tone) => {
       const row: UsageWindow = { percent, status: 'ok', resetsAt: new Date().toISOString() }
       const usage: GoUsage = { rolling: row, weekly: row, monthly: row }
-      expect(quotaRows(usage, 'zh', Date.now(), undefined)[0]?.tone).toBe(tone)
+      expect(quotaProgress(usage, 'zh', Date.now(), undefined)[0]?.tone).toBe(tone)
       expect(quotaTone(usage)).toBe(tone)
     })
 })

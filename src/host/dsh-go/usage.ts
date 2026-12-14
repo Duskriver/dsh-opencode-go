@@ -20,7 +20,9 @@ import {
   eventString,
   formatMoney,
   formatNumber,
-  hasComponents,
+  type PanelHandlers,
+  type PanelNode,
+  type PanelView,
   isScope,
   language,
   noticeStyle,
@@ -38,7 +40,10 @@ import {
 const USAGE_TTL_MS = 60_000
 const USAGE_TABLE_ROWS = 8
 const USAGE_CHART_POINTS = 30
-const V2_COMPONENTS = ['select', 'chips'] as const
+type UsageAction =
+  | 'usage-account' | 'usage-range' | 'usage-metric' | 'usage-refresh'
+  | 'usage-open-accounts' | 'usage-export'
+
 type UsageMetric = 'tokens' | 'requests' | 'cost'
 
 type AnalyticsRemote = Pick<GoAnalyticsService, 'read' | 'exportCsv'>
@@ -279,11 +284,11 @@ export function installDshGoUsage(ctx: Context, options: DshGoUsageOptions): voi
       }
     }
 
-    const usageV2 = (caps: Caps | undefined, count: number): object => {
+    const view = (_scope: unknown, caps?: Caps): PanelView<UsageAction> => {
+      const count = accountsOf(config()).length
       const t = COPY[language(caps?.locale)]
-      const has = (name: string): boolean => hasComponents(caps, [name])
-      const choice = (label: string, bind: string, options: object, action: string): object => ({
-        type: has('segmented') ? 'segmented' : 'chips',
+      const choice = (label: string, bind: string, options: object, action: UsageAction): PanelNode<UsageAction> => ({
+        type: 'segmented',
         label,
         bind,
         options,
@@ -296,28 +301,23 @@ export function installDshGoUsage(ctx: Context, options: DshGoUsageOptions): voi
           accent: 'app',
           style: { gap: 'S' },
           children: [
-            ...has('emptyState')
-              ? [{
-                  type: 'emptyState',
-                  icon: 'chart',
-                  title: t.usageNoAccountsTitle,
-                  message: t.usageNoAccountsMessage,
-                  action: { label: t.usageGoAccounts, action: 'usage-open-accounts', icon: 'account' },
-                }]
-              : [{ type: 'callout', text: `${t.usageNoAccountsTitle} · ${t.usageNoAccountsMessage}`, tone: 'info' }],
+            {
+              type: 'emptyState',
+              icon: 'chart',
+              title: t.usageNoAccountsTitle,
+              message: t.usageNoAccountsMessage,
+              action: { label: t.usageGoAccounts, action: 'usage-open-accounts', icon: 'account' },
+            },
             {
               type: 'actions',
               items: [
-                ...has('emptyState')
-                  ? []
-                  : [{ label: t.usageGoAccounts, action: 'usage-open-accounts', icon: 'account' }],
                 { label: t.usageRefresh, action: 'usage-refresh', icon: 'refresh' },
               ],
             },
           ],
         }
       }
-      const metrics: object[] = [
+      const metrics: PanelNode<UsageAction>[] = [
         { type: 'metric', label: t.usageRequests, value: { $: 'data.totals.requests' }, trend: { $: 'data.trends.requests' } },
         { type: 'metric', label: t.usageTokens, value: { $: 'data.totals.tokens' }, trend: { $: 'data.trends.tokens' } },
         { type: 'metric', label: t.usageCacheHit, value: { $: 'data.totals.cacheHit' } },
@@ -334,7 +334,7 @@ export function installDshGoUsage(ctx: Context, options: DshGoUsageOptions): voi
             style: { card: 'tinted', padding: 'M', gap: 'S' },
             children: [
               ...count > 1
-                ? [{ type: 'select', label: t.usageAccount, bind: 'data.accountId', options: { $: 'data.accountOptions' }, onChange: 'usage-account' }]
+                ? [{ type: 'select', label: t.usageAccount, bind: 'data.accountId', options: { $: 'data.accountOptions' }, onChange: 'usage-account' as const }]
                 : [
                     { type: 'text', text: t.usageAccount, tone: 'muted', style: { size: 'caption' } },
                     { type: 'text', text: { $: 'data.accountLabel' }, style: { size: 'body', weight: 'semibold' } },
@@ -347,12 +347,7 @@ export function installDshGoUsage(ctx: Context, options: DshGoUsageOptions): voi
           {
             type: 'stack',
             style: { card: 'surface', padding: 'M', gap: 'S' },
-            children: has('grid')
-              ? [{ type: 'grid', columns: 2, children: metrics }]
-              : [
-                  { type: 'row', children: metrics.slice(0, 2) },
-                  { type: 'row', children: metrics.slice(2) },
-                ],
+            children: [{ type: 'grid', columns: 2, children: metrics }],
           },
           {
             type: 'stack',
@@ -378,32 +373,6 @@ export function installDshGoUsage(ctx: Context, options: DshGoUsageOptions): voi
           ] },
         ],
       }
-    }
-
-    const usageV1 = (caps?: Caps): object => {
-      const t = COPY[language(caps?.locale)]
-      return {
-        type: 'stack',
-        children: [
-          { type: 'keyValue', items: [
-            [t.usageAccount, { $: 'data.accountLabel' }],
-            [t.usageRequests, { $: 'data.totals.requests' }],
-            [t.usageTokens, { $: 'data.totals.tokens' }],
-            [t.usageCacheHit, { $: 'data.totals.cacheHit' }],
-            [t.usageSpend, { $: 'data.totals.cost' }],
-            [t.usageRange, { $: 'data.range' }],
-          ] },
-          { type: 'text', text: { $: 'data.notice' }, tone: 'muted' },
-          { type: 'text', text: t.usageByModel, tone: 'muted' },
-          { type: 'table', columns: [t.usageModel, t.usageRequests, t.usageTokens, t.usageSpend], rows: { $: 'data.rows' } },
-          { type: 'actions', items: [{ label: t.usageRefresh, action: 'usage-refresh', icon: 'refresh' }] },
-        ],
-      }
-    }
-
-    const view = (_scope: unknown, caps?: Caps): object => {
-      const canV2 = hasComponents(caps, V2_COMPONENTS)
-      return canV2 ? usageV2(caps, accountsOf(config()).length) : usageV1(caps)
     }
 
     const actions = panelActions({
@@ -464,7 +433,7 @@ export function installDshGoUsage(ctx: Context, options: DshGoUsageOptions): voi
           },
         }
       },
-    })
+    } satisfies PanelHandlers<UsageAction>)
 
     const data = (scope: unknown, emit: (data: UsageData) => void, caps?: Caps): (() => void) => {
       const normalized: Scope = isScope(scope) ? scope : {}

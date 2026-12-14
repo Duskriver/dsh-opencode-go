@@ -1,24 +1,29 @@
 import { GO_PLANS } from '../../shared/contracts.ts'
-import { COPY, hasComponents, isScope, language, planLabel, type Caps, type Copy, type SelectOption } from './shared.ts'
+import { COPY, type PanelNode, type PanelView, isScope, language, planLabel, type Caps, type Copy, type SelectOption } from './shared.ts'
 
-const V2_COMPONENTS = [
-  'tabs', 'keyValue', 'progress', 'text', 'actions', 'select', 'toggle',
-  'collapsible', 'form', 'textField', 'options', 'confirm', 'chips', 'callout',
-] as const
+export type ConsoleAction =
+  | 'refresh-quota' | 'refresh-view' | 'refresh-models' | 'preview-account'
+  | 'focus-account' | 'switch-preview' | 'set-default-account' | 'set-session-account'
+  | 'set-plan' | 'auto-switch' | 'set-auto-assign' | 'set-exclude-default'
+  | 'set-pool-participation' | 'pool-select-all' | 'pool-clear' | 'model-search'
+  | 'models-prev' | 'models-next' | 'models-toggle' | 'models-all-on'
+  | 'models-all-off' | 'move-account-up' | 'move-account-down' | 'rename-account'
+  | 'replace-key' | 'add-account' | 'remove-account'
+
+type Node = PanelNode<ConsoleAction>
 
 const planOptions = (): SelectOption[] =>
   GO_PLANS.map(plan => ({ label: planLabel(plan), value: plan }))
 
-const tabBody = (children: object[]): object => ({ type: 'stack', style: { gap: 'S' }, children })
-const card = (children: object[], kind: 'tinted' | 'surface' = 'surface'): object => ({
+const tabBody = (children: Node[]): Node => ({ type: 'stack', style: { gap: 'S' }, children })
+const card = (children: Node[], kind: 'tinted' | 'surface' = 'surface'): Node => ({
   type: 'stack',
   style: { card: kind, padding: 'M', gap: 'S' },
   children,
 })
-const has = (caps: Caps | undefined, name: string): boolean => hasComponents(caps, [name])
-const noticeLine = (field: string, styleField: string): object =>
+const noticeLine = (field: string, styleField: string): Node =>
   ({ type: 'text', text: { $: field }, tone: 'muted', style: { $: styleField } })
-const scopeLine = (): object => ({
+const scopeLine = (): Node => ({
   type: 'text',
   text: { $: 'data.scopeLine' },
   spans: [
@@ -30,23 +35,18 @@ const scopeLine = (): object => ({
   style: { size: 'caption' },
 })
 
-const quotaTab = (t: Copy, caps: Caps | undefined, session: boolean, count: number): object => {
+const quotaTab = (t: Copy, session: boolean, count: number): Node => {
   if (count === 0) {
     return {
       label: t.quotaTab,
       children: [tabBody([
-        ...has(caps, 'emptyState')
-          ? [{
-              type: 'emptyState',
-              icon: 'wallet',
-              title: t.quotaEmptyTitle,
-              message: t.quotaEmptyMessage,
-              action: { label: t.refreshView, action: 'refresh-view', icon: 'refresh' },
-            }]
-          : [
-              { type: 'callout', text: `${t.quotaEmptyTitle} · ${t.quotaEmptyMessage}`, tone: 'info' },
-              { type: 'actions', items: [{ label: t.refreshView, action: 'refresh-view', icon: 'refresh' }] },
-            ],
+        {
+          type: 'emptyState',
+          icon: 'wallet',
+          title: t.quotaEmptyTitle,
+          message: t.quotaEmptyMessage,
+          action: { label: t.refreshView, action: 'refresh-view', icon: 'refresh' },
+        },
       ])],
     }
   }
@@ -67,7 +67,7 @@ const quotaTab = (t: Copy, caps: Caps | undefined, session: boolean, count: numb
         scopeLine(),
       ], 'tinted'),
       ...count > 1
-        ? [{ type: 'select', label: t.previewLabel, bind: 'data.previewAccountId', options: { $: 'data.previewOptions' }, onChange: 'preview-account' }]
+        ? [{ type: 'select', label: t.previewLabel, bind: 'data.previewAccountId', options: { $: 'data.previewOptions' }, onChange: 'preview-account' as const }]
         : [],
       card([
         noticeLine('data.quotaNotice', 'data.quotaNoticeStyle'),
@@ -80,7 +80,7 @@ const quotaTab = (t: Copy, caps: Caps | undefined, session: boolean, count: numb
         items: [
           { label: t.refreshQuota, action: 'refresh-quota', icon: 'refresh' },
           ...count > 1
-            ? [{ label: session ? t.accountSetSession : t.switchToDefault, action: 'switch-preview', icon: 'account' }]
+            ? [{ label: session ? t.accountSetSession : t.switchToDefault, action: 'switch-preview' as const, icon: 'account' }]
             : [],
         ],
       },
@@ -88,7 +88,7 @@ const quotaTab = (t: Copy, caps: Caps | undefined, session: boolean, count: numb
   }
 }
 
-const accountGroups = (t: Copy): object[] => [
+const accountGroups = (t: Copy): Node[] => [
   {
     label: t.accountRename,
     children: [{
@@ -119,27 +119,18 @@ const accountGroups = (t: Copy): object[] => [
 
 const accountDetail = (
   t: Copy,
-  caps: Caps | undefined,
   session: boolean,
   count: number,
-): object[] => {
-  const identity = has(caps, 'tag')
-    ? {
-        type: 'row',
-        style: { gap: 'S' },
-        children: [
-          { type: 'tag', text: { $: 'data.focusedAccount.rankLabel' }, tone: 'info' },
-          { type: 'tag', text: { $: 'data.focusedAccount.stateLabel' }, tone: { $: 'data.focusedAccount.stateTone' } },
-          { type: 'tag', text: { $: 'data.focusedAccount.poolLabel' }, tone: { $: 'data.focusedAccount.poolTone' } },
-        ],
-      }
-    : {
-        type: 'keyValue',
-        items: [
-          [t.role, { $: 'data.focusedAccount.roleLabel' }],
-          [t.state, { $: 'data.focusedAccount.statusLabel' }],
-        ],
-      }
+): Node[] => {
+  const identity: Node = {
+    type: 'row',
+    style: { gap: 'S' },
+    children: [
+      { type: 'tag', text: { $: 'data.focusedAccount.rankLabel' }, tone: 'info' },
+      { type: 'tag', text: { $: 'data.focusedAccount.stateLabel' }, tone: { $: 'data.focusedAccount.stateTone' } },
+      { type: 'tag', text: { $: 'data.focusedAccount.poolLabel' }, tone: { $: 'data.focusedAccount.poolTone' } },
+    ],
+  }
   return [
     { type: 'text', text: t.accountDetails, style: { size: 'subtitle', weight: 'semibold' } },
     identity,
@@ -149,25 +140,23 @@ const accountDetail = (
       type: 'actions',
       items: [
         { label: t.accountSetDefault, action: 'set-default-account', icon: 'star' },
-        ...session ? [{ label: t.accountSetSession, action: 'set-session-account', icon: 'account' }] : [],
+        ...session ? [{ label: t.accountSetSession, action: 'set-session-account' as const, icon: 'account' }] : [],
       ],
     },
     ...count > 1
       ? [{
           type: 'actions',
           items: [
-            { label: t.accountMoveUp, action: 'move-account-up' },
-            { label: t.accountMoveDown, action: 'move-account-down' },
+            { label: t.accountMoveUp, action: 'move-account-up' as const },
+            { label: t.accountMoveDown, action: 'move-account-down' as const },
           ],
         }]
       : [],
-    ...has(caps, 'accordion')
-      ? [{ type: 'accordion', items: accountGroups(t) }]
-      : accountGroups(t).map(group => ({ type: 'collapsible', ...group })),
+    { type: 'accordion', items: accountGroups(t) },
   ]
 }
 
-const addAccountForm = (t: Copy, expanded: boolean): object => ({
+const addAccountForm = (t: Copy, expanded: boolean): Node => ({
   type: 'collapsible',
   label: t.addAccount,
   ...(expanded ? { expanded: true } : {}),
@@ -186,10 +175,9 @@ const addAccountForm = (t: Copy, expanded: boolean): object => ({
 
 const accountsTab = (
   t: Copy,
-  caps: Caps | undefined,
   session: boolean,
   count: number,
-): object => {
+): Node => {
   const summary = { type: 'text', text: { $: 'data.accountsSummary' }, style: { size: 'body', weight: 'semibold' } }
   const scope = scopeLine()
   const notice = noticeLine('data.accountsNotice', 'data.accountsNoticeStyle')
@@ -215,16 +203,16 @@ const accountsTab = (
         { type: 'toggle', label: t.autoSwitch, bind: 'data.autoSwitch', onChange: 'auto-switch' },
         addAccountForm(t, false),
       ]),
-      ...has(caps, 'divider') ? [{ type: 'divider' }] : [],
+      { type: 'divider' },
       card([
         { type: 'select', label: t.editAccount, bind: 'data.focusedAccountId', options: { $: 'data.accountOptions' }, onChange: 'focus-account' },
-        ...accountDetail(t, caps, session, count),
+        ...accountDetail(t, session, count),
       ]),
     ])],
   }
 }
 
-const poolTab = (t: Copy): object => ({
+const poolTab = (t: Copy): Node => ({
   label: t.poolTab,
   children: [tabBody([
     card([
@@ -244,7 +232,7 @@ const poolTab = (t: Copy): object => ({
   ])],
 })
 
-const modelsTab = (t: Copy): object => ({
+const modelsTab = (t: Copy): Node => ({
   label: t.modelsTab,
   children: [tabBody([
     card([
@@ -265,68 +253,17 @@ const modelsTab = (t: Copy): object => ({
   ])],
 })
 
-const consoleV2 = (caps: Caps | undefined, session: boolean, count: number): object => {
-  const t = COPY[language(caps?.locale)]
-  return {
-    v: 2, type: 'tabs', accent: 'app',
-    items: [quotaTab(t, caps, session, count), accountsTab(t, caps, session, count), poolTab(t), modelsTab(t)],
-  }
-}
-
-const accountsV2 = (caps: Caps | undefined, session: boolean, count: number): object => {
-  const t = COPY[language(caps?.locale)]
-  return { v: 2, type: 'tabs', accent: 'app', items: [accountsTab(t, caps, session, count), poolTab(t)] }
-}
-
-const consoleV1 = (caps?: Caps): object => {
-  const t = COPY[language(caps?.locale)]
-  return {
-    type: 'stack',
-    children: [
-      { type: 'keyValue', items: [
-        [t.accounts, { $: 'data.accountLabel' }],
-        [t.plan, { $: 'data.planLabel' }],
-        [t.currentAccount, { $: 'data.scopeLabel' }],
-        [t.updated, { $: 'data.updated' }],
-      ] },
-      { type: 'list', items: { $: 'data.quotaRows' } },
-      { type: 'text', text: { $: 'data.quotaNotice' }, tone: 'muted' },
-      { type: 'text', text: t.accounts, tone: 'muted' },
-      { type: 'list', items: { $: 'data.accounts' } },
-      { type: 'text', text: t.models, tone: 'muted' },
-      { type: 'list', items: { $: 'data.models' } },
-      { type: 'actions', items: [{ label: t.refreshQuota, action: 'refresh-quota', icon: 'refresh' }] },
-    ],
-  }
-}
-
-const accountsV1 = (caps?: Caps): object => {
-  const t = COPY[language(caps?.locale)]
-  return {
-    type: 'stack',
-    children: [
-      { type: 'text', text: t.accounts, tone: 'muted' },
-      { type: 'list', items: { $: 'data.accounts' } },
-      { type: 'text', text: t.poolTitle, tone: 'muted' },
-      { type: 'text', text: { $: 'data.pool.status' } },
-      { type: 'text', text: { $: 'data.accountsNotice' }, tone: 'muted' },
-    ],
-  }
-}
-
-const canV2 = (caps?: Caps): boolean => hasComponents(caps, V2_COMPONENTS)
-const viewFor = (
-  count: () => number,
-  v2: (caps: Caps | undefined, session: boolean, count: number) => object,
-  v1: (caps?: Caps) => object,
-) => (scope: unknown, caps?: Caps) => {
-  const session = isScope(scope) && typeof scope.sessionId === 'string' && scope.sessionId.length > 0
-  return canV2(caps) ? v2(caps, session, count()) : v1(caps)
-}
-
 export function consoleViews(count: () => number) {
-  return {
-    consoleView: viewFor(count, consoleV2, consoleV1),
-    accountsView: viewFor(count, accountsV2, accountsV1),
+  const viewFor = (full: boolean) => (scope: unknown, caps?: Caps) => {
+    const session = isScope(scope) && typeof scope.sessionId === 'string' && scope.sessionId.length > 0
+    const t = COPY[language(caps?.locale)]
+    const size = count()
+    const accounts = accountsTab(t, session, size)
+    const pool = poolTab(t)
+    return {
+      v: 2, type: 'tabs', accent: 'app',
+      items: full ? [quotaTab(t, session, size), accounts, pool, modelsTab(t)] : [accounts, pool],
+    } satisfies PanelView<ConsoleAction>
   }
+  return { consoleView: viewFor(true), accountsView: viewFor(false) }
 }

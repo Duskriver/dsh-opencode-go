@@ -5,13 +5,7 @@ import { accountsOf, PROFILE_ENTRY_ID, type GoPlan, type GoUsage } from '../../s
 export type Locale = 'zh' | 'en'
 export type Scope = { sessionId?: string }
 export type Event = { value?: unknown; locale?: string; action?: string }
-export interface Caps {
-  protocol?: number
-  app?: string
-  locale?: string
-  surfaces?: readonly string[]
-  components?: readonly string[]
-}
+export interface Caps { locale?: string }
 export type StripTone = 'good' | 'warn' | 'bad' | 'info' | 'muted'
 export interface StripData { text: string | null; icon?: string; tone?: StripTone }
 
@@ -27,9 +21,6 @@ export type NoticeStyle = { size: 'caption'; color?: 'green' | 'amber' | 'red' }
 export function noticeStyle(color: 'green' | 'amber' | 'red' | 'gray'): NoticeStyle {
   return color === 'gray' ? { size: 'caption' } : { size: 'caption', color }
 }
-export interface LegacyRow { title: string; subtitle?: string; trailing?: string }
-export interface ActionRef { id: string; args: Record<string, unknown> }
-export interface ListRow { title: string; subtitle?: string; trailing?: string; action?: ActionRef }
 export interface SelectOption { label: string; value: string; description?: string }
 
 
@@ -107,7 +98,6 @@ export interface ConsoleData {
   poolNoticeStyle: NoticeStyle
   accountCount: number
   quota: ProgressRow[]
-  quotaRows: LegacyRow[]
   previewAccountId: string
   previewAccountLabel: string
   previewPlanLabel: string
@@ -117,7 +107,6 @@ export interface ConsoleData {
   selectedAccount: string
   focusedAccountId: string
   accountsSummary: string
-  accounts: ListRow[]
   accountRows: AccountRow[]
   focusedAccount: AccountRow | null
   focusedPlan: GoPlan
@@ -126,11 +115,25 @@ export interface ConsoleData {
   pool: PoolView
   modelOptions: SelectOption[]
   modelPageLabel: string
-  models: ListRow[]
   modelQuery: string
   modelsNote: string
   form: AccountFormState
 }
+
+// Only describe the v2 container and event fields used by these panels.
+// Layout, styles and data bindings are owned by the native renderer.
+export interface PanelNode<A extends string> {
+  type?: string
+  children?: PanelNode<A>[]
+  items?: PanelNode<A>[]
+  action?: A | PanelNode<A>
+  id?: A
+  onChange?: A
+  submit?: A
+  [field: string]: unknown
+}
+export type PanelView<A extends string> = PanelNode<A> & { v: 2; type: 'stack' | 'tabs' }
+export type PanelHandlers<A extends string> = Record<A, (scope: Scope, event: Event) => unknown>
 
 export interface DshGoPanel<T> {
   view(scope: unknown, caps?: Caps): object
@@ -140,7 +143,7 @@ export interface DshGoPanel<T> {
 
 export interface DshGoBridge {
   panel<T>(id: string, definition: DshGoPanel<T>): void
-  strip?(id: string, data: (scope: unknown, emit: (data: StripData) => void, caps?: Caps) => () => void): void
+  strip(id: string, data: (scope: unknown, emit: (data: StripData) => void, caps?: Caps) => () => void): void
 }
 
 export interface DshGoConsoleOptions {
@@ -448,7 +451,7 @@ export type Copy = (typeof COPY)[Locale]
 
 export const language = (locale?: string): Locale => /^zh(?:[-_]|$)/i.test(locale ?? '') ? 'zh' : 'en'
 
-export function panelActions(handlers: Record<string, (scope: Scope, event: Event) => unknown>): DshGoPanel<unknown>['actions'] {
+export function panelActions(handlers: PanelHandlers<string>): DshGoPanel<unknown>['actions'] {
   return Object.fromEntries(Object.entries(handlers).map(([name, handle]) => [
     name, (scope: unknown, event: Event) => handle(isScope(scope) ? scope : {}, event),
   ]))
@@ -522,7 +525,7 @@ export function stripStatus(accountName: string, text: string): string {
   return account && budget >= 1 ? truncateText(account, budget) + ' ' + text : text
 }
 
-export function quotaRows(usage: GoUsage | undefined, locale: Locale, now: number, error: string | undefined): ProgressRow[] {
+export function quotaProgress(usage: GoUsage | undefined, locale: Locale, now: number, error: string | undefined): ProgressRow[] {
   const t = COPY[locale]
   const keys = [
     ['rolling', t.fiveHour],
@@ -574,11 +577,6 @@ export function clockLabel(at: number, locale: Locale): string {
   return new Intl.DateTimeFormat(locale === 'zh' ? 'zh-CN' : 'en-US', {
     hour: '2-digit', minute: '2-digit', hour12: false, timeZone: 'UTC',
   }).format(new Date(at))
-}
-
-export function hasComponents(caps: Caps | undefined, names: readonly string[]): boolean {
-  if (!caps?.components) return false
-  return names.every(name => caps.components!.includes(name))
 }
 
 export function eventString(event: Event, key: 'value' | 'bind' | 'id' | 'index'): string {
