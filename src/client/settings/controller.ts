@@ -7,6 +7,7 @@ import { MAX_TIMER_DELAY_MS } from '@deepseek-ai/dsh-timeout'
 import type { ConfigForm } from '@deepseek-ai/dsh-client-ui-settings/client'
 import {
   modelSettingsKey,
+  DEFAULT_TRANSPORT,
   DEFAULT_USAGE_DISPLAY,
   USAGE_DISPLAY_MODES,
   DEFAULT_USAGE_PILL_STYLE,
@@ -130,7 +131,7 @@ function formatField(field: TextField, value: unknown): string {
   if (field === 'appearanceTheme') return typeof value === 'string' ? value : DEFAULT_OPENCODE_GO_THEME
   if (field === 'goPlan') return resolveGoPlan(value)
   if (field === 'showSidebarQuota') return String(typeof value === 'boolean' ? value : DEFAULT_SHOW_SIDEBAR_QUOTA)
-  if (field === 'transport') return value === 'websocket' ? 'websocket' : 'http'
+  if (field === 'transport') return value === 'http' || value === 'websocket' ? value : DEFAULT_TRANSPORT
   return typeof value === 'string' || typeof value === 'number' ? String(value) : ''
 }
 

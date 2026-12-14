@@ -37,7 +37,7 @@ Requires DSH `0.2.1-rc.5` or later.
 
 ### 1. Install the plugin
 
-> **0.7.0-alpha.0 preview** uses HTTP SSE by default. Enable experimental WebSocket transport under Advanced. Install the tarball from this branch.
+> **0.7.0-alpha.0 preview** prefers WebSocket by default and uses HTTP SSE when WebSocket is unsupported or the connection fails. Install the tarball from this branch.
 
 #### Install the local tarball
 
@@ -160,16 +160,16 @@ Open the **Usage** tab in the sidebar console for the full-page view (or click *
 
 This preview pins `@opencode/ai@0.0.0-dev-1437`. Go's live `/models` directory supplies protocol declarations, capabilities, prices, multipliers and context limits. The plugin supports Chat Completions, Responses, Anthropic Messages and Google Generate Content. Older conversations keep readable history and recoverable signatures. Unsupported private state is discarded. Conversations from the retired provider never switch automatically to paid Go requests.
 
-Choose **Advanced → Transport** and select **Save** to apply the change or **Discard** to cancel it. The native DSH Go setting uses the same `transport` field. New installations and upgrades default to `http`.
+Choose **Advanced → Transport** and select **Save** to apply the change or **Discard** to cancel it. The native DSH Go setting uses the same `transport` field. New installations and existing profiles without a transport setting default to `websocket`. An explicit `http` selection is preserved.
 
 | Value | Behavior |
 | --- | --- |
-| `http` | Send the full context over HTTP SSE using the model's declared protocol. |
-| `websocket` | Experimental. Requires a stable session ID and a Responses or Chat Completions model on the official Go OpenAI endpoint. Eligible DeepSeek, GLM and Kimi models can use this mode. Messages, Gemini, custom gateways and calls without stable sessions stay on HTTP. |
+| `websocket` (default) | Prefer WebSocket for stable sessions with Responses or Chat Completions models on the official Go OpenAI endpoint, including eligible DeepSeek, GLM and Kimi models. Messages, Gemini, custom gateways and calls without stable sessions go directly to HTTP. |
+| `http` | Always send the full context over HTTP SSE using the model's declared protocol. |
 
 WebSockets use Responses frames with `store: false`. The SDK checks the context prefix and continues with `previous_response_id` when possible. An edit or compaction that changes the prefix causes a full upload. Connections are isolated by session, account and credential version, model, endpoint and proxy. Handshakes time out after 15 seconds. Sockets rotate on the next call after 45 minutes and close after 10 idle minutes. Both transports respect the configured HTTP, HTTPS or SOCKS5 proxy. A proxy failure never triggers a direct connection.
 
-A failed handshake, confirmed unsent request or explicit rejection of a continuation allows one fallback to the original HTTP protocol. Account failover requires no output, tool call or positive usage. When delivery is uncertain, automatic replay stops. Check whether the turn ran before retrying. Cancelling a request closes its connection.
+If the handshake fails, the request was confirmed unsent, or the gateway explicitly rejects WebSocket, the model protocol or the continuation in its first frame, the plugin retries once over the model's native HTTP protocol with the full context. Account failover requires no output, tool call or positive usage. When delivery is uncertain, automatic replay stops. Check whether the turn ran before retrying. Cancelling a request closes its connection.
 
 Run `npm test -- tests/host/websocket.spec.ts --reporter=verbose` for a local three-turn comparison. It counts JSON payload bytes at a mock gateway, excluding framing, TLS and compression. The test consumes no Go quota and does not measure production time to first token.
 

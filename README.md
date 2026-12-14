@@ -37,7 +37,7 @@
 
 ### 1. 安装插件
 
-> **0.7.0-alpha.0 预览版** 默认使用 HTTP SSE。WebSocket 需在高级设置中手动启用。请使用本分支提供的安装包。
+> **0.7.0-alpha.0 预览版** 默认优先使用 WebSocket。不支持或连接失败时自动使用 HTTP SSE。请使用本分支提供的安装包。
 
 #### 使用本地安装包
 
@@ -162,16 +162,16 @@
 
 本预览版锁定 `@opencode/ai@0.0.0-dev-1437`。插件从 Go 的 `/models` 读取协议、能力、价格、倍率和上下文上限。推理采用 Chat Completions、Responses、Anthropic Messages 或 Google Generate Content。旧对话保留可读内容和可恢复的签名，无法恢复的私有字段会被忽略。已下线渠道的历史会话不会自动切换到付费 Go 请求。
 
-在桌面端 **高级设置 → 传输协议** 选择后点击 **保存**。选择 **放弃** 可撤销未保存的更改。DSH Go 原生设置使用同一项 `transport`。首次安装或升级时默认使用 `http`。
+在桌面端 **高级设置 → 传输协议** 选择后点击 **保存**。选择 **放弃** 可撤销未保存的更改。DSH Go 原生设置使用同一项 `transport`。新安装和未设置此项的旧配置默认使用 `websocket`。已保存的 `http` 选择会保留。
 
 | 设置值 | 请求行为 |
 | --- | --- |
-| `http` | 按目录声明的原生协议使用 HTTP SSE，每轮发送完整上下文。 |
-| `websocket` | 实验功能。仅对有稳定会话 ID、使用官方 Go OpenAI 端点的 Responses 和 Chat Completions 模型启用，包括符合条件的 DeepSeek、GLM 和 Kimi。Messages、Gemini、自定义网关和无稳定会话 ID 的请求继续使用 HTTP。 |
+| `websocket`（默认） | 对有稳定会话 ID、使用官方 Go OpenAI 端点的 Responses 和 Chat Completions 模型优先使用 WebSocket，包括符合条件的 DeepSeek、GLM 和 Kimi。Messages、Gemini、自定义网关和无稳定会话 ID 的请求直接使用 HTTP。 |
+| `http` | 始终按目录声明的原生协议使用 HTTP SSE，每轮发送完整上下文。 |
 
 WebSocket 使用 Responses 帧和 `store: false`。SDK 检查上下文前缀，匹配时用 `previous_response_id` 续接。编辑或压缩历史后，前缀不再匹配时会发送完整上下文。连接按会话、账号及凭据版本、模型、端点和代理隔离。握手上限为 15 秒，使用满 45 分钟后在下次请求时轮换，空闲 10 分钟后释放。HTTP、HTTPS 和 SOCKS5 代理与 HTTP 请求共用配置，代理失败不会改为直连。
 
-握手失败、确认未发出或网关明确拒绝续接时，插件最多用模型原生 HTTP 协议回退一次。仅在没有输出、工具调用和正用量时才允许换号。发送后状态不明时，插件停止自动重放，请先核对本轮是否已执行。取消请求会关闭相应连接。
+握手失败、确认未发出，或网关在首帧明确拒绝 WebSocket、模型协议或续接时，插件会用完整上下文自动回退到模型原生 HTTP 协议，最多一次。仅在没有输出、工具调用和正用量时才允许换号。发送后状态不明时，插件停止自动重放，请先核对本轮是否已执行。取消请求会关闭相应连接。
 
 运行 `npm test -- tests/host/websocket.spec.ts --reporter=verbose` 可在本地复现三轮传输对比。测试只统计模拟网关收到的 JSON 请求体字节数，不含传输头、TLS 或压缩开销。它不衡量真实网关的首字延迟，也不会消耗 Go 额度。
 

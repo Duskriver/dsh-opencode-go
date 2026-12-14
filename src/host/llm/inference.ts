@@ -123,19 +123,24 @@ function route(api: Api, req: Request) {
   }
 }
 
+// Only explicit transport or protocol rejections allow resending an already sent turn.
+const HTTP_FALLBACK_CODES = new Set([
+  'previous_response_not_found', 'first_frame_timeout', 'websocket_connection_limit_reached',
+  'websocket_not_supported', 'unsupported_transport', 'unsupported_protocol', 'unsupported_model',
+])
+
 function observeFrame(attempt: Attempt, frame: string): void {
   if (attempt.observed) return
   let data
   try { data = JSON.parse(frame) } catch { attempt.observed = true; return }
   const error = data?.error ?? data?.response?.error ?? data
   const usage = data?.usage ?? data?.response?.usage
-  if ((data?.type !== 'error' && data?.type !== 'response.failed') || data?.response?.output?.length
+  if ((data?.type !== 'error' && data?.type !== 'response.failed') || data?.output?.length || data?.response?.output?.length
     || usage && Object.values(usage).some(value => typeof value === 'number' && value > 0)) {
     attempt.observed = true
     return
   }
-  if (error.code === 'previous_response_not_found' || error.code === 'first_frame_timeout'
-    || (error.code === 'websocket_connection_limit_reached' && error.param === 'first_frame_timeout')) {
+  if (HTTP_FALLBACK_CODES.has(error.code ?? error.type)) {
     attempt.rejected = 'fallback'
     return
   }
@@ -270,12 +275,14 @@ export class Inference {
         if (req.delivery.pending) throw ambiguousDelivery()
         throw new LlmError('WebSocket session closed', 'INVALID_PREPARED_CALL')
       }
-      const unsent = error instanceof AIError && error.reason._tag === 'Network' && error.reason.delivery === 'not-sent'
+      const delivery = error instanceof AIError && error.reason._tag === 'Network' ? error.reason.delivery : undefined
       if (!attempt.observed && attempt.rejected instanceof LlmError) {
         req.delivery.pending = false
-        throw attempt.rejected
+        // The SDK can identify a stale incremental request even without a gateway code.
+        // Preserve specific account and model errors for the normal routing policy.
+        if (delivery !== 'rejected' || !['INVALID_REQUEST', 'AI_ERROR'].includes(attempt.rejected.code)) throw attempt.rejected
       }
-      if (attempt.observed || (!unsent && attempt.rejected !== 'fallback')) {
+      if (attempt.observed || (delivery !== 'not-sent' && delivery !== 'rejected' && attempt.rejected !== 'fallback')) {
         if (!req.delivery.pending) throw error
         throw ambiguousDelivery()
       }

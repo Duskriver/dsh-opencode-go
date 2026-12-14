@@ -6,6 +6,7 @@ import type { TextField, EditableField, OpencodeGoSectionState } from './control
 import { STAGED_TEXT_FIELDS, type StagedTextField, NUMERIC_FIELD_LIMITS } from './controller.ts'
 import {
   DEFAULT_BASE_URL,
+  DEFAULT_TRANSPORT,
   DEFAULT_REFRESH_MINUTES,
   DEFAULT_STREAM_IDLE_TIMEOUT_MS,
   DEFAULT_REQUEST_PREPARATION_TIMEOUT_MS,
@@ -36,7 +37,7 @@ function numericBounds(field: TextField): { numeric: true; min?: number; max?: n
 
 const ADVANCED_FIELD_DEFAULTS: Record<StagedTextField, string> = {
   baseURL: DEFAULT_BASE_URL,
-  transport: 'http',
+  transport: DEFAULT_TRANSPORT,
   proxyURL: '',
   refreshMinutes: String(DEFAULT_REFRESH_MINUTES),
   streamIdleTimeoutMs: String(DEFAULT_STREAM_IDLE_TIMEOUT_MS),
@@ -99,7 +100,8 @@ function formatAdvancedDefault(
   const raw = ADVANCED_FIELD_DEFAULTS[field]
   if (!raw) return t('advancedDefaultEmpty')
   if (field === 'retryMode') return t('advancedDefaultValue', { value: t(`retryMode_${DEFAULT_RETRY_MODE}`) })
-  if (field === 'baseURL' || field === 'transport') return t('advancedDefaultValue', { value: field === 'transport' ? 'HTTP (SSE)' : raw })
+  if (field === 'transport') return t('advancedDefaultValue', { value: raw === 'websocket' ? t('websocketLabel') : 'HTTP (SSE)' })
+  if (field === 'baseURL') return t('advancedDefaultValue', { value: raw })
   const formatted = formatTokenCount(Number(raw), locale)
   const unit = formatAdvancedUnit(field, raw, t, locale)
   return t('advancedDefaultValue', { value: unit ? `${formatted} (${unit})` : formatted })

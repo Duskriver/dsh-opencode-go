@@ -8,6 +8,7 @@ import {
   DEFAULT_REQUEST_IMAGE_MAX_BYTES,
   DEFAULT_REQUEST_IMAGE_PIXEL_BUDGET,
   DEFAULT_BASE_URL,
+  DEFAULT_TRANSPORT,
   DEFAULT_REFRESH_MINUTES,
   DEFAULT_STREAM_IDLE_TIMEOUT_MS,
   DEFAULT_REQUEST_PREPARATION_TIMEOUT_MS,
@@ -43,8 +44,8 @@ export type { OpencodeGoConfig } from '../shared/contracts.ts'
 
 const fields = {
   enabled: z.boolean().default(true),
-  transport: z.union([z.const('http'), z.const('websocket')]).default('http')
-    .description({ zh: '传输协议（WebSocket 为实验功能）', en: 'Transport (WebSocket is experimental)' } as never),
+  transport: z.union([z.const('http'), z.const('websocket')]).default(DEFAULT_TRANSPORT)
+    .description({ zh: '传输协议（默认优先使用 WebSocket，不支持或连接失败时使用 HTTP）', en: 'Transport (prefer WebSocket by default and use HTTP if unsupported or unable to connect)' } as never),
   sidebarEntry: z.boolean().default(false),
   usageDisplay: z.union(USAGE_DISPLAY_MODES.map(mode => z.const(mode))).default(DEFAULT_USAGE_DISPLAY),
   showSidebarQuota: z.boolean().default(DEFAULT_SHOW_SIDEBAR_QUOTA),

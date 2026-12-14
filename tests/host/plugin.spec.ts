@@ -1367,9 +1367,10 @@ describe('profile forms and live configuration', () => {
     await vi.waitFor(() => expect(entry.options.config).toEqual({
       baseURL: gateway.url, modelLimits: { active: { contextWindow: 8192 } }, modelVisibility: { active: false },
     }))
-    expect(view().value).toMatchObject({ transport: 'http' })
-    await ctx.settings.update('opencode-go', { transport: 'websocket' }, view().revision)
     expect(view().value).toMatchObject({ transport: 'websocket' })
+    await ctx.settings.update('opencode-go', { transport: 'http' }, view().revision)
+    expect(view().value).toMatchObject({ transport: 'http' })
+    expect(entry.options.config).toMatchObject({ transport: 'http' })
     expect(entry.fiber).toBe(fiber)
     await expect.poll(() => ctx.llm.listProviders().map(provider => provider.id)).toEqual(['dsh-opencode-go'])
     expect(JSON.stringify(view().schema)).not.toContain('freeEnabled')

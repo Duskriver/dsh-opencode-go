@@ -201,17 +201,25 @@ describe("settings page and typed capacity editing", () => {
       expect(screen.getByRole('tabpanel', { name: en.settingsTabModels }).contains(choose)).toBe(true)
     })
 
-    it('stages the transport in advanced settings and offers reset', () => {
+    it('shows the WebSocket default and stages an HTTP override in advanced settings', () => {
       const reading = actions()
-      renderSection(stateOf({ transport: field('websocket', { overridden: true }) }), reading)
+      renderSection(stateOf(), reading)
       openAdvanced()
+      expect(screen.getByText(t('advancedDefaultValue', { value: 'WebSocket' }))).toBeTruthy()
       expect(screen.getByRole('radio', { name: en.websocketLabel }).getAttribute('aria-checked')).toBe('true')
       fireEvent.click(screen.getByRole('radio', { name: 'HTTP (SSE)' }))
       expect(reading.edit).toHaveBeenCalledWith('transport', 'http')
       expect(reading.save).not.toHaveBeenCalled()
+      expect(screen.queryByText('DeepSeek V4.1 Flash protocol')).toBeNull()
+    })
+
+    it('offers reset for a saved HTTP override', () => {
+      const reading = actions()
+      renderSection(stateOf({ transport: field('http', { overridden: true }) }), reading)
+      openAdvanced()
+      expect(screen.getByRole('radio', { name: 'HTTP (SSE)' }).getAttribute('aria-checked')).toBe('true')
       fireEvent.click(screen.getByRole('button', { name: en.advancedResetAll }))
       expect(reading.resetField).toHaveBeenCalledWith('transport')
-      expect(screen.queryByText('DeepSeek V4.1 Flash protocol')).toBeNull()
     })
 
     it('keeps the three usage display modes on the appearance tab and applies them immediately', () => {
@@ -1602,7 +1610,7 @@ describe('typed ConfigForm immediate writes and advanced drafts', () => {
 
   const stagedFields: ReadonlyArray<readonly [StagedTextField, string]> = [
     ['baseURL', 'https://gateway.example/v1'],
-    ['transport', 'websocket'],
+    ['transport', 'http'],
     ['proxyURL', 'socks5://localhost:1080'],
     ['refreshMinutes', '30'],
     ['streamIdleTimeoutMs', '2000'],
@@ -1645,7 +1653,7 @@ describe('typed ConfigForm immediate writes and advanced drafts', () => {
     expect(snapshot()).toMatchObject({ dirty: true, invalid: false })
     await controller.save()
     const directValues = {
-      baseURL: 'https://gateway.example/v1', transport: 'websocket',
+      baseURL: 'https://gateway.example/v1', transport: 'http',
       proxyURL: 'socks5://localhost:1080', refreshMinutes: 30, streamIdleTimeoutMs: 2000,
       requestPreparationTimeoutMs: 3000, requestTimeoutMs: 4000, maxImages: 5,
       maxRequestImageBytes: 1024, requestImagePixelBudget: 4096, requestImageMaxBytes: 512,
@@ -2011,6 +2019,19 @@ describe('typed ConfigForm immediate writes and advanced drafts', () => {
     expect(host.form.getSnapshot().value?.proxyURL).toBe('socks5://127.0.0.1:1080')
     controller.dispose()
     expect(host.listenerCount()).toBe(0)
+  })
+
+  it('uses WebSocket for missing transport settings and after clearing an HTTP override', async () => {
+    const { host, controller, actions, snapshot } = setup({})
+    expect(snapshot().transport).toMatchObject({ text: 'websocket', overridden: false })
+    actions.edit('transport', 'http')
+    await controller.save()
+    expect(host.form.getSnapshot().user).toEqual({ transport: 'http' })
+    actions.resetField('transport')
+    expect(snapshot().transport.text).toBe('websocket')
+    await controller.save()
+    expect(host.form.getSnapshot().user).toEqual({})
+    expect(snapshot().transport).toMatchObject({ text: 'websocket', overridden: false })
   })
 
   it('applies usage mode immediately and resets transport and usage mode to inherited values while preserving account selection', async () => {

@@ -574,8 +574,9 @@ describe('settings RPC and lifecycle', () => {
     expect(isNewModel({ id: 'a', releaseDate: '2026-02-30' }, now)).toBe(false)
     expect(sortModels([{ id: 'old' }, { id: 'retired', deprecated: true }, { id: 'new', releaseDate: '2026-11-02' }], now).map(model => model.id)).toEqual(['new', 'old', 'retired'])
   })
-  it('defaults to HTTP and the official gateway', () => {
-    expect(PlainConfig({})).toMatchObject({ baseURL: DEFAULT_BASE_URL, transport: 'http' })
+  it('prefers WebSocket on the official gateway and respects an explicit HTTP setting', () => {
+    expect(PlainConfig({})).toMatchObject({ baseURL: DEFAULT_BASE_URL, transport: 'websocket' })
+    expect(PlainConfig({ transport: 'http' }).transport).toBe('http')
   })
   it('probes the Go endpoint safely without leaking proxy credentials', async () => {
     const gateway = await mockGateway({ status: 200, body: modelsDocument({ alpha: modelEntry(), beta: modelEntry() }) })

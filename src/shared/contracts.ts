@@ -21,6 +21,8 @@ export function modelSettingsKey(model: { id: string; source?: ModelSource }): s
 
 export const DEFAULT_BASE_URL = 'https://opencode.ai/inference/go/v1'
 
+export const DEFAULT_TRANSPORT = 'websocket'
+
 export const DEFAULT_REFRESH_MINUTES = 60
 
 export const DEFAULT_STREAM_IDLE_TIMEOUT_MS = 300_000

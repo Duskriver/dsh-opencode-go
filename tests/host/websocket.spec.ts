@@ -34,10 +34,11 @@ function events(n: number, tool = false) {
 }
 
 type Action = 'normal' | 'handshake' | 'first_frame_timeout' | 'previous_response_not_found' | 'invalid_api_key' |
+  'websocket_connection_limit_reached' | 'unsupported_transport' | 'unsupported_protocol' | 'unsupported_model' | 'websocket_not_supported' |
   'insufficient_quota' | 'drop' | 'partial' | 'accepted' | 'usage' | 'hang' | 'tool' | 'other'
 
 async function gateway(protocol = 'chat-completions', settings: SocketSettings = {}) {
-  const config = configOf(DEFAULT_BASE_URL, { transport: 'websocket', apiKeyEnv: 'A', autoSwitch: true,
+  const config = configOf(DEFAULT_BASE_URL, { apiKeyEnv: 'A', autoSwitch: true,
     accounts: [{ id: 'a', name: 'A', apiKeyEnv: 'A' }, { id: 'b', name: 'B', apiKeyEnv: 'B' }] })
   const history: { method: string; body: Record<string, any>; bytes: number; auth?: string }[] = []
   const handshakes: { key: string; headers: Readonly<Record<string, string>>; url: string }[] = []
@@ -141,6 +142,18 @@ describe('Go WebSocket transport', () => {
     expect(g.history[1]?.body).toMatchObject({ previous_response_id: 'resp_1', input: [{ type: 'function_call_output', call_id: 'call_probe' }] })
   })
 
+  it.each(['unsupported_transport', 'unsupported_protocol', 'unsupported_model', 'websocket_not_supported', 'websocket_connection_limit_reached'] as const)(
+    'retries the original HTTP protocol once when the gateway rejects the first WebSocket request with %s', async action => {
+      const g = await gateway()
+      g.actions.push(action)
+      await g.answer()
+      expect(g.history.map(row => row.method)).toEqual(['ws', '/inference/go/openai/v1/chat/completions'])
+      expect(g.history[1]?.body.messages).toHaveLength(1)
+      expect(g.history[1]?.auth).toBe(g.history[0]?.auth)
+      expect(g.handshakes).toHaveLength(1)
+    },
+  )
+
   it.each(['handshake', 'previous_response_not_found', 'first_frame_timeout'] as const)('falls back exactly once after %s', async action => {
     const g = await gateway()
     const messages = action === 'handshake' ? g.input.messages : [...g.input.messages, await g.answer(), user('next')]
@@ -208,6 +221,16 @@ describe('WebSocket lifecycle and policy', () => {
     expect(g.history.map(x => x.method)).toEqual(['ws', 'ws', '/inference/go/openai/v1/responses'])
     expect(g.history[2]!.body.input).toHaveLength(3)
     expect(g.history[2]!.body.previous_response_id).toBeUndefined()
+  })
+
+  it('uses full HTTP context when the SDK confirms an invalid incremental request was rejected', async () => {
+    const g = await gateway()
+    const first = await g.answer()
+    g.actions.push('other')
+    await g.answer({ messages: [...g.input.messages, first, user('next')] })
+    expect(g.history.map(x => x.method)).toEqual(['ws', 'ws', '/inference/go/openai/v1/chat/completions'])
+    expect(g.history[1]!.body.previous_response_id).toBe('resp_1')
+    expect(g.history[2]!.body.messages).toHaveLength(3)
   })
 
   it('isolates concurrent sessions and clears the selected connection on deletion and credential changes', async () => {

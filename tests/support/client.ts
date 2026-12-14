@@ -112,7 +112,7 @@ export function sectionStateOf(overrides: Partial<OpencodeGoSectionState> = {}):
     goPlan: field('go'),
     showSidebarQuota: field('true'),
     showModelMultiplier: field('true'),
-    transport: field('http'),
+    transport: field('websocket'),
     baseURL: field('https://opencode.ai/zen/go/v1'),
     proxyURL: field(''),
     refreshMinutes: field('60'),
