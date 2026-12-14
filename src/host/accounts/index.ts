@@ -173,6 +173,25 @@ export class GoAccountManager {
     this.health.publish(ref, this.health.version(ref), parsed.ok ? { key: parsed.value } : 'unavailable')
   }
 
+  // The credential provider and settings store commit separately. Re-read both
+  // before compensating so a failed command cannot undo a newer owner's update.
+  private async discardUnusedKey({ settings, credentials }: Connection, ref: string, key: string): Promise<void> {
+    const id = credentialRef(ref)
+    if ((await credentials.resolve(id))?.value !== key) return
+    const row = accountSettingsRow(settings)
+    if (!row || accountsOf(row.value as AccountSettings).some(entry => entry.apiKeyEnv === ref)) return
+    await credentials.unset(id)
+  }
+
+  private async restoreRemovedKey(connection: Connection, account: GoAccount, previous: string): Promise<void> {
+    const id = credentialRef(account.apiKeyEnv)
+    if (this.connection !== connection || await connection.credentials.resolve(id)) return
+    const accounts = accountsOf(this.read(connection).value)
+    if (accounts.some(entry => entry.id === account.id && entry.apiKeyEnv === account.apiKeyEnv)) {
+      await connection.credentials.set(id, previous)
+    }
+  }
+
   private async executeCommand(connection: Connection, command: AccountCommand): Promise<SettingsWriteResult> {
     const { credentials } = connection
     let row = this.read(connection)
@@ -221,14 +240,18 @@ export class GoAccountManager {
       if (value.accounts?.some(account => account.id === command.id && account.apiKeyEnv === ref)) return 'applied'
       const previousRef = accountRefOf(value)
       const accounts = accountsOf(value)
-      const configured = await Promise.all(accounts.map(account => credentials.describe(credentialRef(account.apiKeyEnv))))
-      if (accounts.length >= MAX_ACCOUNTS || accounts.some(account => account.id === command.id || account.apiKeyEnv === ref)) return 'rejected'
+      const conflicts = (rows: readonly GoAccount[]) => rows.length >= MAX_ACCOUNTS
+        || rows.some(account => account.id === command.id || account.apiKeyEnv === ref)
+      if (conflicts(accounts)) return 'rejected'
+      const [target, ...configured] = await Promise.all([ref, ...accounts.map(entry => entry.apiKeyEnv)]
+        .map(ref => credentials.describe(credentialRef(ref))))
+      if (target.configured || !target.writable || conflicts(accountsOf(this.read(connection).value))) return 'rejected'
       await credentials.set(credentialRef(ref), command.key.trim())
       try {
         row = this.read(connection)
         value = row.value
         const retained = accountsOf(value)
-        if (retained.length >= MAX_ACCOUNTS || retained.some(account => account.id === command.id || account.apiKeyEnv === ref)) {
+        if (conflicts(retained)) {
           throw new Error('Account list changed while storing the credential')
         }
         const added: GoAccount = {
@@ -248,7 +271,7 @@ export class GoAccountManager {
         this.publishCredential(ref, command.key)
         return result
       } catch (error) {
-        await credentials.unset(credentialRef(ref)).catch(() => {
+        await this.discardUnusedKey(connection, ref, command.key.trim()).catch(() => {
           this.logger.warn('llm-opencode-go: could not clean up an unused account credential')
         })
         throw error
@@ -283,7 +306,11 @@ export class GoAccountManager {
       try {
         row = this.read(connection)
         value = row.value
-        const accounts = accountsOf(value).filter(entry => entry.apiKeyEnv !== command.ref)
+        const current = accountsOf(value)
+        if (!current.some(entry => entry.id === account.id && entry.apiKeyEnv === command.ref)) {
+          throw new Error('Account changed while removing the credential')
+        }
+        const accounts = current.filter(entry => entry.id !== account.id)
         const result = await write({
           accounts: [...accounts],
           apiKeyEnv: accounts[0]?.apiKeyEnv ?? accountRefOf(value),
@@ -292,7 +319,7 @@ export class GoAccountManager {
         this.health.forget(command.ref)
         return result
       } catch (error) {
-        if (previous && this.connection === connection && accountsOf(this.read(connection).value).some(entry => entry.id === account.id && entry.apiKeyEnv === command.ref)) await credentials.set(credentialRef(command.ref), previous.value).catch(() => {
+        if (previous) await this.restoreRemovedKey(connection, account, previous.value).catch(() => {
           this.logger.warn('llm-opencode-go: could not restore an account credential after a refused removal')
         })
         throw error

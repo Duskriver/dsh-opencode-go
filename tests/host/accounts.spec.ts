@@ -1069,6 +1069,65 @@ describe('serialized account commands and primary selection', () => {
     expect(host.value().accounts).toHaveLength(1)
   })
 
+  it('rejects an add that would overwrite an existing credential outside the account list', async () => {
+    const host = accountHarness()
+    const ref = ACCOUNT_REF_PREFIX + 'A'.repeat(32)
+    host.secrets.set(ref, 'existing-key')
+    expect(await host.manager.execute(addition())).toBe('rejected')
+    expect(host.credentials.set).not.toHaveBeenCalled()
+    expect(host.secrets.get(ref)).toBe('existing-key')
+    expect(host.settings.mutate).not.toHaveBeenCalled()
+  })
+
+  it('does not clean up a newer credential when the original account add loses a settings race', async () => {
+    const host = accountHarness()
+    const ref = ACCOUNT_REF_PREFIX + 'A'.repeat(32)
+    host.settings.mutate.mockImplementationOnce(async () => {
+      host.secrets.set(ref, 'replacement-key')
+      throw new Error('SETTINGS_CONFLICT')
+    })
+    expect(await host.manager.execute(addition())).toBe('unknown')
+    expect(host.secrets.get(ref)).toBe('replacement-key')
+  })
+
+  it('keeps a stored key when a concurrent settings edit has already adopted its ref', async () => {
+    const host = accountHarness()
+    const ref = ACCOUNT_REF_PREFIX + 'A'.repeat(32)
+    host.settings.mutate.mockImplementationOnce(async () => {
+      host.externalEdit({ accounts: [{ id: 'different-owner', name: 'Another row', apiKeyEnv: ref }] })
+      throw new Error('SETTINGS_CONFLICT')
+    })
+    expect(await host.manager.execute(addition())).toBe('unknown')
+    expect(host.secrets.get(ref)).toBe('synthetic-key-a')
+    expect(host.credentials.unset).not.toHaveBeenCalled()
+  })
+
+  it('does not overwrite a newer key when rolling back a refused removal', async () => {
+    const host = accountHarness()
+    await host.manager.execute(addition())
+    const ref = host.value().apiKeyEnv
+    host.settings.mutate.mockImplementationOnce(async () => {
+      host.secrets.set(ref, 'replacement-key')
+      throw new Error('SETTINGS_CONFLICT')
+    })
+    expect(await host.manager.execute({ kind: 'remove', ref })).toBe('unknown')
+    expect(host.secrets.get(ref)).toBe('replacement-key')
+  })
+
+  it('keeps a replacement row that reuses the reference during credential removal', async () => {
+    const host = accountHarness()
+    await host.manager.execute(addition())
+    const ref = host.value().apiKeyEnv
+    const replacement = { id: 'different-owner', name: 'Replacement', apiKeyEnv: ref }
+    host.credentials.unset.mockImplementationOnce(async () => {
+      host.externalEdit({ accounts: [replacement] })
+      host.secrets.set(ref, 'replacement-key')
+    })
+    expect(await host.manager.execute({ kind: 'remove', ref })).not.toBe('applied')
+    expect(host.value().accounts).toEqual([replacement])
+    expect(host.secrets.get(ref)).toBe('replacement-key')
+  })
+
   it('restores an owned credential if removing its metadata is refused', async () => {
     const host = accountHarness()
     await host.manager.execute(addition())
