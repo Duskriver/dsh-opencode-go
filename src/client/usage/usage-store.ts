@@ -13,7 +13,8 @@ export interface SharedUsageStore {
 }
 
 const DEFAULT_USAGE_TTL_MS = 10_000
-const ACTIVE_KEY = '__active__'
+const ACTIVE_KEY = Symbol('active')
+type UsageKey = string | typeof ACTIVE_KEY
 
 export function createSharedUsageStore(
   readers: {
@@ -23,8 +24,8 @@ export function createSharedUsageStore(
   },
   ttlMs = DEFAULT_USAGE_TTL_MS,
 ): SharedUsageStore {
-  const cache = new Map<string, UsageReading>()
-  const inflight = new Map<string, Promise<GoUsage>>()
+  const cache = new Map<UsageKey, UsageReading>()
+  const inflight = new Map<UsageKey, Promise<GoUsage>>()
   let currentEndpoint = readers.endpointKey?.() ?? ''
 
   const syncEndpoint = (): void => {
@@ -35,9 +36,8 @@ export function createSharedUsageStore(
     inflight.clear()
   }
 
-  const fetchKey = (key: string, loader: () => Promise<GoUsage>, force = false): Promise<GoUsage> => {
+  const fetchKey = (key: UsageKey, loader: () => Promise<GoUsage>, force = false): Promise<GoUsage> => {
     syncEndpoint()
-    const endpoint = currentEndpoint
     const now = Date.now()
     if (!force) {
       const cached = cache.get(key)
@@ -48,9 +48,9 @@ export function createSharedUsageStore(
       if (pending !== undefined) return pending
     }
     const request = loader().then(usage => {
-      if (currentEndpoint === endpoint) {
-        cache.set(key, { usage, updatedAt: Date.now() })
-      }
+      syncEndpoint()
+      if (inflight.get(key) !== request) throw new DOMException('Usage invalidated', 'AbortError')
+      cache.set(key, { usage, updatedAt: Date.now() })
       return usage
     }).finally(() => {
       if (inflight.get(key) === request) inflight.delete(key)

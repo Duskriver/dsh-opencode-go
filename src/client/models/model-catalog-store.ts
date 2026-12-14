@@ -10,7 +10,7 @@ export function endpointKeyOf(value: OpencodeGoSettings | undefined): string {
 
 export interface SharedModelCatalog {
   readonly store: SnapshotStore<readonly GoModel[] | null>
-  publish(catalog: GoModelCatalog, endpointKey: string): void
+  refresh(endpointKey: string): Promise<GoModelCatalog>
   ensureLoaded(endpointKey: string, ttlMs?: number): Promise<readonly GoModel[] | null>
   syncEndpoint(endpointKey: string): void
 }
@@ -20,7 +20,7 @@ export function createSharedModelCatalog(readModels: () => Promise<GoModelCatalo
   let currentEndpoint = ''
   let fetchedAt = 0
   let failedAt = 0
-  let inflight: { endpoint: string; promise: Promise<readonly GoModel[] | null> } | undefined
+  let inflight: Promise<GoModelCatalog> | undefined
 
   const syncEndpoint = (endpointKey: string): void => {
     if (endpointKey === currentEndpoint) return
@@ -31,11 +31,24 @@ export function createSharedModelCatalog(readModels: () => Promise<GoModelCatalo
     if (store.getSnapshot() !== null) store.set(null)
   }
 
-  const publish = (catalog: GoModelCatalog, endpointKey: string): void => {
-    currentEndpoint = endpointKey
-    fetchedAt = Date.now()
-    failedAt = 0
-    store.set(catalog.models)
+  const refresh = (endpointKey: string): Promise<GoModelCatalog> => {
+    syncEndpoint(endpointKey)
+    if (inflight) return inflight
+    // Request identity also guards an A → B → A endpoint change.
+    const request = readModels().then(catalog => {
+      if (inflight !== request) throw new DOMException('Endpoint changed', 'AbortError')
+      fetchedAt = Date.now()
+      failedAt = 0
+      store.set(catalog.models)
+      return catalog
+    }, error => {
+      if (inflight === request) failedAt = Date.now()
+      throw error
+    }).finally(() => {
+      if (inflight === request) inflight = undefined
+    })
+    inflight = request
+    return request
   }
 
   const ensureLoaded = (endpointKey: string, ttlMs = DEFAULT_CACHE_TTL_MS): Promise<readonly GoModel[] | null> => {
@@ -44,23 +57,8 @@ export function createSharedModelCatalog(readModels: () => Promise<GoModelCatalo
     const current = store.getSnapshot()
     if (current !== null && now - fetchedAt < ttlMs) return Promise.resolve(current)
     if (current === null && failedAt > 0 && now - failedAt < FAILURE_COOLDOWN_MS) return Promise.resolve(null)
-    if (inflight && inflight.endpoint === endpointKey) return inflight.promise
-
-    const request = readModels()
-      .then(catalog => {
-        if (currentEndpoint === endpointKey) publish(catalog, endpointKey)
-        return catalog.models
-      })
-      .catch(() => {
-        if (currentEndpoint === endpointKey) failedAt = Date.now()
-        return store.getSnapshot()
-      })
-      .finally(() => {
-        if (inflight?.promise === request) inflight = undefined
-      })
-    inflight = { endpoint: endpointKey, promise: request }
-    return request
+    return refresh(endpointKey).then(catalog => catalog.models, () => store.getSnapshot())
   }
 
-  return { store, publish, ensureLoaded, syncEndpoint }
+  return { store, refresh, ensureLoaded, syncEndpoint }
 }

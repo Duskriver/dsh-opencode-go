@@ -118,7 +118,6 @@ function mountSettings(ctx: ClientContext, scope: ConfigForm<OpencodeGoSettings>
     await modelsReady
     const result = await ctx.remote.opencodeGoModels.read()
     if (!result.ok) throw result.error
-    sharedCatalog.publish(result.value, endpointKey())
     return result.value
   }
   const probeConnection = async (input: ConnectionProbeInput): Promise<ConnectionProbeResult> => {
@@ -132,12 +131,10 @@ function mountSettings(ctx: ClientContext, scope: ConfigForm<OpencodeGoSettings>
     return result.value
   }
   const sharedCatalog = createSharedModelCatalog(readModelsCatalog)
-  const controller = new OpencodeGoSectionController(scope, ctx, async () => {
-    await modelsReady
-    const result = await ctx.remote.opencodeGoModels.read()
-    if (result.ok) sharedCatalog.publish(result.value, endpointKey())
-    return result
-  }, async ref => {
+  ctx.effect(() => scope.subscribe(() => sharedCatalog.syncEndpoint(endpointKey())))
+  const controller = new OpencodeGoSectionController(scope, ctx, async () => ({
+    ok: true, value: await sharedCatalog.refresh(endpointKey()),
+  }), async ref => {
     await modelsReady
     if (readAccount === undefined) throw new Error('OpenCode Go account usage is unavailable in this session')
     return readAccount(ref)
