@@ -35,7 +35,8 @@ declare module '@deepseek-ai/cordis' {
 
 export { OpencodeGoAdapter } from './host/llm/adapter.ts'
 
-export type { OpencodeGoAdapterOptions, OpencodeGoImageAccess, GoAccountSettlement } from './host/llm/adapter.ts'
+export type { OpencodeGoAdapterOptions, OpencodeGoImageAccess } from './host/llm/adapter.ts'
+export type { GoAccountSettlement } from './host/accounts/index.ts'
 
 export {
   DEFAULT_BASE_URL,
@@ -124,7 +125,7 @@ export function apply(ctx: Context, raw?: OpencodeGoConfig | LiveConfig): void {
       || subagents.isModelStep(options) && accountManager.isSessionBound(sessionId),
     isSessionCurrent: (sessionId: string, revision: number) => accountManager.isSessionCurrent(sessionId, revision),
     nextCallSequence: () => ++callSequence,
-    onAccountSettled: (event: import('./host/llm/adapter.ts').GoAccountSettlement) => { accountManager.settle(event) },
+    onAccountSettled: (event: import('./host/accounts/index.ts').GoAccountSettlement) => { accountManager.settle(event) },
     imageAccess: {
       resolveAttachments: () => ctx.get('attachments'),
       resolveImageAccess: (attachments: import('@deepseek-ai/dsh-attachment').AttachmentStore, ref: import('@deepseek-ai/dsh-attachment').ImageAttachmentRef) => resolveImageAttachmentAccess(

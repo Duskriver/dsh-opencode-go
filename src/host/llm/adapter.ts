@@ -55,6 +55,7 @@ import {
   DEFAULT_RATE_LIMIT_KEY_TTL_MS,
   gatewayKeyRejectionTtlMs,
   type GoSessionRoute,
+  type GoAccountSettlement,
 } from '../accounts/index.ts'
 import { accountGateway, credentialFingerprint, GoAccountHealth, type GoCooldown } from '../accounts/health.ts'
 
@@ -327,17 +328,6 @@ function withModelLimit(model: Model<Api>, limits: OpencodeGoModelLimits): Model
     maxTokens: limit.maxTokens ?? model.maxTokens,
     reasoningBudgetPresets: limit.thinkingBudgets ?? undefined,
   }
-}
-
-export interface GoAccountSettlement {
-  seq: number
-  generation: number
-  sessionId?: string
-  sessionRevision?: number
-  credentialVersion?: number
-  config: OpencodeGoConfig
-  ref: string
-  notice?: GoAccountSwitch
 }
 
 export interface OpencodeGoAdapterOptions extends OpencodeGoRequestExecutorOptions {

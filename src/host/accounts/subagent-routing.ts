@@ -3,7 +3,7 @@ import type { Agent } from '@deepseek-ai/dsh-agent'
 import type {} from '@deepseek-ai/dsh-session-projection'
 import { isAgentLoopRequest, type GenerateOptions } from '@deepseek-ai/dsh-llm'
 import { AsyncLocalStorage } from 'node:async_hooks'
-import { PROVIDER_ID } from '../llm/catalog.ts'
+import { PROVIDER_ID } from '../../shared/contracts.ts'
 
 type Session = Agent['session']
 type OwnSequence = Parameters<Session['isOwnSeq']>[0]
