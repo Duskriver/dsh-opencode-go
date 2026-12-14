@@ -5,7 +5,7 @@ import { OpencodeGoSection } from '../../src/client/settings/Section.tsx'
 import { AccountsCard } from '../../src/client/settings/Accounts.tsx'
 import { en } from '../../src/client/presentation.ts'
 import { OpencodeGoSectionController, type OpencodeGoSettings } from '../../src/client/settings/controller.ts'
-import { bindSnapshotSelector, createConfigForm, defaultClientSettings, openBatchMenu, openFilterSortMenu, translator } from '../support/client.ts'
+import { sectionController, bindSnapshotSelector, createConfigForm, defaultClientSettings, openBatchMenu, openFilterSortMenu, translator } from '../support/client.ts'
 import { accountHarness } from '../support/host.ts'
 
 describe("model availability and picker visibility", () => {
@@ -30,9 +30,7 @@ describe("model availability and picker visibility", () => {
     host.publish({ status: 'ready', writable: options.writable ?? true, value: { ...defaultClientSettings, ...(options.value ?? {}) }, base: {}, user: {} })
 
     const read = vi.fn(async () => ({ ok: true as const, value: options.catalog ?? { models, stale: false } }))
-    const controller = new OpencodeGoSectionController(host.form, { remote: {
-      credentials: { describe: async () => ({ ok: true, value: {} }) },
-    } } as never, read)
+    const controller = sectionController(host.form, { readModels: read })
     controllers.push(controller)
     const face = controller.inject()
     render(<OpencodeGoSection {...face} t={t} useOpencodeGo={bindSnapshotSelector(face.hooks.opencodeGo)} />)
@@ -619,8 +617,9 @@ describe("account cards, quota rows and ordering", () => {
       }
       return { ok: true, value: server.manager.subagentPool() }
     })
-    const controller = new OpencodeGoSectionController(host.form, { remote: { credentials } } as never,
-      async () => ({ ok: true, value: { models: [], stale: false } }), read, execute, readPool)
+    const controller = sectionController(host.form, {
+      describeCredentials: credentials.describe, readUsage: read, execute, readSubagentPool: readPool,
+    })
     controllers.push(controller)
     return { host, server, credentials, secrets: server.secrets, read, readPool, execute, controller, actions: controller.accountActions() }
   }

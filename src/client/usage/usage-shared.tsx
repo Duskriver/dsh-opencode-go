@@ -9,7 +9,6 @@ import {
   type AnalyticsQuery,
   type AnalyticsReport,
   type GoAccountSwitch,
-  type GoModelCatalog,
   type GoSessionAccount,
   type GoUsage,
   type UsageWindow,
@@ -27,7 +26,6 @@ export interface QuotaSurfaceSharedProps {
   settings: ConfigForm<OpencodeGoSettings>
   readUsage: (force?: boolean) => Promise<GoUsage>
   readAccountUsage?: (ref: string, force?: boolean) => Promise<GoUsage>
-  readModels?: () => Promise<GoModelCatalog>
   catalog?: SharedModelCatalog
   readAnalytics?: (query: AnalyticsQuery, signal?: AbortSignal) => Promise<AnalyticsReport>
   exportAnalytics?: (query: AnalyticsQuery, signal?: AbortSignal) => Promise<AnalyticsExport>

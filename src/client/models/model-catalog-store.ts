@@ -1,4 +1,4 @@
-import { createSnapshotStore, type SnapshotStore } from '@deepseek-ai/dsh-client-store'
+import { createSnapshotStore, type ObservableSnapshot } from '@deepseek-ai/dsh-client-store'
 import type { GoModel, GoModelCatalog, OpencodeGoSettings } from '../../shared/contracts.ts'
 
 export const DEFAULT_CACHE_TTL_MS = 5 * 60_000
@@ -8,57 +8,102 @@ export function endpointKeyOf(value: OpencodeGoSettings | undefined): string {
   return JSON.stringify([value?.baseURL ?? '', value?.proxyURL ?? ''])
 }
 
-export interface SharedModelCatalog {
-  readonly store: SnapshotStore<readonly GoModel[] | null>
-  refresh(endpointKey: string): Promise<GoModelCatalog>
-  ensureLoaded(endpointKey: string, ttlMs?: number): Promise<readonly GoModel[] | null>
-  syncEndpoint(endpointKey: string): void
+export type OpencodeGoModels =
+  | { readonly status: 'idle' }
+  | { readonly status: 'loading' }
+  | {
+    readonly status: 'ready'
+    readonly count: number
+    readonly preview: readonly string[]
+    readonly entries: readonly GoModel[]
+    readonly stale?: boolean
+    readonly message?: string
+    readonly refreshing?: boolean
+    readonly updatedAt?: number
+    readonly warning?: string
+  }
+  | { readonly status: 'failed'; readonly message?: string; readonly updatedAt?: number }
+
+export interface SharedModelCatalog extends ObservableSnapshot<OpencodeGoModels> {
+  refresh(): Promise<void>
+  ensureLoaded(ttlMs?: number): Promise<void>
+  syncEndpoint(): void
+  dispose(): void
 }
 
-export function createSharedModelCatalog(readModels: () => Promise<GoModelCatalog>): SharedModelCatalog {
-  const store = createSnapshotStore<readonly GoModel[] | null>(null)
-  let currentEndpoint = ''
-  let fetchedAt = 0
-  let failedAt = 0
-  let inflight: Promise<GoModelCatalog> | undefined
+function project(catalog: GoModelCatalog): OpencodeGoModels {
+  const { models, stale, error, updatedAt, warning } = catalog
+  if (stale && !models.length) return { status: 'failed', ...(error ? { message: error } : {}), updatedAt }
+  return {
+    status: 'ready', count: models.length, preview: models.map(model => model.name ?? model.id),
+    entries: models, stale, updatedAt, warning, ...(error ? { message: error } : {}),
+  }
+}
 
-  const syncEndpoint = (endpointKey: string): void => {
-    if (endpointKey === currentEndpoint) return
-    currentEndpoint = endpointKey
-    fetchedAt = 0
-    failedAt = 0
-    inflight = undefined
-    if (store.getSnapshot() !== null) store.set(null)
+export function createSharedModelCatalog(
+  readModels: () => Promise<GoModelCatalog>,
+  endpointKey: () => string,
+): SharedModelCatalog {
+  const store = createSnapshotStore<OpencodeGoModels>({ status: 'idle' })
+  let endpoint = endpointKey()
+  let generation = 0
+  let fetchedAt: number | undefined
+  let failedAt: number | undefined
+  let inflight: Promise<void> | undefined
+  let disposed = false
+
+  const syncEndpoint = (): void => {
+    const next = endpointKey()
+    if (next === endpoint || disposed) return
+    endpoint = next
+    generation++
+    fetchedAt = failedAt = inflight = undefined
+    store.set({ status: 'idle' })
   }
 
-  const refresh = (endpointKey: string): Promise<GoModelCatalog> => {
-    syncEndpoint(endpointKey)
+  const refresh = (): Promise<void> => {
+    syncEndpoint()
+    if (disposed) return Promise.resolve()
     if (inflight) return inflight
-    // Request identity also guards an A → B → A endpoint change.
+    const previous = store.getSnapshot()
+    const key = endpoint
+    const token = generation
+    const current = () => {
+      syncEndpoint()
+      return !disposed && token === generation && key === endpoint
+    }
     const request = readModels().then(catalog => {
-      if (inflight !== request) throw new DOMException('Endpoint changed', 'AbortError')
-      fetchedAt = Date.now()
-      failedAt = 0
-      store.set(catalog.models)
-      return catalog
+      if (!current()) return
+      const state = project(catalog)
+      if (state.status === 'failed') failedAt = Date.now()
+      else { fetchedAt = Date.now(); failedAt = undefined }
+      store.set(state)
     }, error => {
-      if (inflight === request) failedAt = Date.now()
-      throw error
+      if (!current()) return
+      failedAt = Date.now()
+      const message = error instanceof Error ? error.message : String(error?.message ?? error)
+      store.set(previous.status === 'ready'
+        ? { ...previous, refreshing: false, stale: true, message, warning: undefined }
+        : { status: 'failed', message })
     }).finally(() => {
       if (inflight === request) inflight = undefined
     })
     inflight = request
+    store.set(previous.status === 'ready' ? { ...previous, refreshing: true } : { status: 'loading' })
     return request
   }
 
-  const ensureLoaded = (endpointKey: string, ttlMs = DEFAULT_CACHE_TTL_MS): Promise<readonly GoModel[] | null> => {
-    syncEndpoint(endpointKey)
+  const ensureLoaded = (ttlMs = DEFAULT_CACHE_TTL_MS): Promise<void> => {
+    syncEndpoint()
+    if (inflight) return inflight
     const now = Date.now()
-    const current = store.getSnapshot()
-    if (current !== null && now - fetchedAt < ttlMs) return Promise.resolve(current)
-    if (current === null && failedAt > 0 && now - failedAt < FAILURE_COOLDOWN_MS) return Promise.resolve(null)
-    return refresh(endpointKey).then(catalog => catalog.models, () => store.getSnapshot())
+    if (failedAt !== undefined && now - failedAt < FAILURE_COOLDOWN_MS) return Promise.resolve()
+    if (failedAt === undefined && fetchedAt !== undefined && now - fetchedAt < ttlMs) return Promise.resolve()
+    return refresh()
   }
 
-  return { store, refresh, ensureLoaded, syncEndpoint }
+  return {
+    getSnapshot: store.getSnapshot, subscribe: store.subscribe, refresh, ensureLoaded, syncEndpoint,
+    dispose: () => { disposed = true; inflight = undefined },
+  }
 }

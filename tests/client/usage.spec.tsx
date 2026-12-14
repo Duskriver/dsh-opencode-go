@@ -5,6 +5,7 @@ import { flushSync } from 'react-dom'
 import { createSnapshotStore } from '@deepseek-ai/dsh-client-store'
 import type { ModelDirectoryState } from '@deepseek-ai/dsh-client-ui-model-selection/client'
 import type { GoUsage, AnalyticsQuery, GoSessionAccount, OpencodeGoTheme } from '../../src/shared/contracts.ts'
+import { createSharedModelCatalog } from '../../src/client/models/model-catalog-store.ts'
 import { UsagePill } from '../../src/client/usage/UsagePill.tsx'
 import { SidebarQuota, SidebarQuotaOverlay } from '../../src/client/usage/SidebarQuota.tsx'
 import { createSidebarQuotaPlacement } from '../../src/client/usage/sidebar-quota-placement.ts'
@@ -1942,9 +1943,10 @@ describe("conversation usage", () => {
         },
       ],
     })
+    const catalog = createSharedModelCatalog(readModels, () => 'default')
     await act(async () => {
       render(<UsagePill settings={settings} directory={directory('dsh-opencode-go')}
-        readUsage={vi.fn().mockResolvedValue(usage)} readModels={readModels} t={t} />)
+        readUsage={vi.fn().mockResolvedValue(usage)} catalog={catalog} t={t} />)
     })
     await act(async () => {
       fireEvent.click(trigger())
@@ -1961,7 +1963,7 @@ describe("conversation usage", () => {
     vi.setSystemTime(Date.parse('2026-11-16T02:00:00Z'))
     await act(async () => {
       render(<UsagePill settings={settings} directory={directory('dsh-opencode-go')}
-        readUsage={vi.fn().mockResolvedValue(usage)} readModels={readModels} t={t} />)
+        readUsage={vi.fn().mockResolvedValue(usage)} catalog={catalog} t={t} />)
     })
     await act(async () => {
       fireEvent.click(trigger())
@@ -1978,7 +1980,7 @@ describe("conversation usage", () => {
     })
     await act(async () => {
       render(<UsagePill settings={settings} directory={flatDirectory}
-        readUsage={vi.fn().mockResolvedValue(usage)} readModels={readModels} t={t} />)
+        readUsage={vi.fn().mockResolvedValue(usage)} catalog={catalog} t={t} />)
     })
     await act(async () => {
       fireEvent.click(trigger())

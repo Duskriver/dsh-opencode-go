@@ -5,7 +5,11 @@ import type { HostObservable, SnapshotSelectorHook } from '@deepseek-ai/dsh-clie
 import type { ConfigForm, ConfigFormSnapshot } from '@deepseek-ai/dsh-client-ui-settings/client'
 import type { SettingsPathOpView } from '@deepseek-ai/dsh-api-remotes/client'
 import { createSnapshotStore, type SnapshotStore } from '@deepseek-ai/dsh-client-store'
-import type { AnalyticsQuery, AnalyticsReport, AnalyticsTotals, GoModel, GoUsage, OpencodeGoSettings } from '../../src/shared/contracts.ts'
+import { OpencodeGoSectionController, type SectionServices } from '../../src/client/settings/controller.ts'
+import { createSharedModelCatalog, endpointKeyOf } from '../../src/client/models/model-catalog-store.ts'
+import { createSharedUsageStore } from '../../src/client/usage/usage-store.ts'
+import type { RemoteResult } from '@deepseek-ai/dsh-typert-protocol'
+import type { AnalyticsQuery, AnalyticsReport, AnalyticsTotals, GoModel, GoModelCatalog, GoUsage, OpencodeGoSettings } from '../../src/shared/contracts.ts'
 import type { GoAccountView, GoAccountsState, OpencodeGoModels, OpencodeGoSectionState } from '../../src/client/settings/controller.ts'
 import type { PageActions, PageReaders, PageShellProps, PageViewProps } from '../../src/client/pages/types.ts'
 import { en, zh } from '../../src/client/presentation.ts'
@@ -31,6 +35,31 @@ export function bindSnapshotSelector<T>(source: HostObservable<T>): SnapshotSele
 }
 
 export const defaultClientSettings: OpencodeGoSettings = { sidebarEntry: true }
+
+export function sectionController(form: ConfigForm<OpencodeGoSettings>, overrides: Partial<SectionServices> & {
+  readModels?: () => Promise<RemoteResult<GoModelCatalog>>
+  readUsage?: (ref: string) => Promise<GoUsage>
+} = {}) {
+  const endpointKey = () => endpointKeyOf(form.getSnapshot().value)
+  const catalog = createSharedModelCatalog(async () => {
+    if (!overrides.readModels) return { models: [], stale: false }
+    const result = await overrides.readModels()
+    if (!result.ok) throw result.error
+    return result.value
+  }, endpointKey)
+  const usage = createSharedUsageStore({
+    endpointKey,
+    readActive: async () => { throw new Error('unexpected active usage read') },
+    readAccount: overrides.readUsage ?? (async () => { throw new Error('unexpected account usage read') }),
+  })
+  return new OpencodeGoSectionController(form, {
+    catalog, usage,
+    describeCredentials: async () => ({ ok: true, value: {} }),
+    readSubagentPool: async () => ({ ok: true, value: { accounts: [], eligibleRefs: [], configuredCount: 0, ready: false } }),
+    execute: async () => 'unknown',
+    ...overrides,
+  })
+}
 
 class TestForm<T> implements ConfigForm<T> {
   private snapshot: ConfigFormSnapshot<T> = {

@@ -5,7 +5,7 @@ import { act, cleanup, fireEvent, render, screen, within } from '@testing-librar
 import { afterEach, describe, expect, it, vi, beforeEach } from 'vitest'
 import {
   createAnalyticsReport,
-  acceptFormWrites, bindSnapshotSelector, createConfigForm, defaultClientSettings, field, modelsOf as listing,
+  sectionController, acceptFormWrites, bindSnapshotSelector, createConfigForm, defaultClientSettings, field, modelsOf as listing,
   openBatchMenu, openFilterSortMenu, sectionActions as actions, sectionStateOf as stateOf, translator,
 } from '../support/client.ts'
 import * as store from '@deepseek-ai/dsh-client-store'
@@ -1054,12 +1054,10 @@ describe("settings page and typed capacity editing", () => {
       const host = createConfigForm<OpencodeGoSettings>()
       acceptFormWrites(host)
 
-      const controller = new OpencodeGoSectionController(host.form, { remote: {
-        credentials: { describe: async () => ({ ok: true, value: {} }) },
-      } } as never, async () => ({ ok: true, value: { stale: false, models: [
+      const controller = sectionController(host.form, { readModels: async () => ({ ok: true, value: { stale: false, models: [
         { id: 'budget', name: 'Budget Model', maxTokens: 32768, reasoningBudget: { min: 1024, max: 20000 } },
         { id: 'effort', name: 'Effort Model' },
-      ] } }))
+      ] } }) })
       host.publish({ status: 'ready', writable: true, value: { modelLimits: { budget: { contextWindow: 100000 } } }, user: {} })
       render(<OpencodeGoSection {...controller.inject()} t={t}
         useOpencodeGo={bindSnapshotSelector(controller.inject().hooks.opencodeGo)} />)
@@ -1089,11 +1087,9 @@ describe("settings page and typed capacity editing", () => {
     it('caps a thinking budget by the Host schema ceiling', async () => {
       const host = createConfigForm<OpencodeGoSettings>()
       acceptFormWrites(host)
-      const controller = new OpencodeGoSectionController(host.form, { remote: {
-        credentials: { describe: async () => ({ ok: true, value: {} }) },
-      } } as never, async () => ({ ok: true, value: { stale: false, models: [
+      const controller = sectionController(host.form, { readModels: async () => ({ ok: true, value: { stale: false, models: [
         { id: 'big', name: 'Big Budget', maxTokens: 4_000_000, reasoningBudget: { min: 1024, max: 2_000_000 } },
-      ] } }))
+      ] } }) })
       host.publish({ status: 'ready', writable: true, value: {}, user: {} })
       render(<OpencodeGoSection {...controller.inject()} t={t}
         useOpencodeGo={bindSnapshotSelector(controller.inject().hooks.opencodeGo)} />)
@@ -1123,10 +1119,7 @@ describe("settings page and typed capacity editing", () => {
       const base = { accounts, apiKeyEnv: 'ACCOUNT_A', autoSwitch: true, baseURL: 'https://opencode.ai/zen/go/v1' }
       const user = { accounts: [accounts[1]!, accounts[0]!], apiKeyEnv: 'ACCOUNT_B', baseURL: 'https://other.test/v1' }
       host.publish({ status: 'ready', writable: true, value: { ...base, ...user }, base, user })
-      const controller = new OpencodeGoSectionController(host.form, { remote: {
-        credentials: { describe: async () => ({ ok: true, value: {} }) },
-        opencodeGoModels: { read: async () => ({ ok: true, value: { models: [], stale: false } }) },
-      } } as never)
+      const controller = sectionController(host.form, { readModels: async () => ({ ok: true, value: { models: [], stale: false } }) })
       render(<OpencodeGoSection {...controller.inject()} t={t}
         useOpencodeGo={bindSnapshotSelector(controller.inject().hooks.opencodeGo)} />)
       try {
@@ -1148,10 +1141,7 @@ describe("settings page and typed capacity editing", () => {
       const base = { proxyURL: 'http://localhost:7890' }
 
       host.publish({ status: 'ready', writable: true, value: base, base, user: {} })
-      const controller = new OpencodeGoSectionController(host.form, { remote: {
-        credentials: { describe: async () => ({ ok: true, value: {} }) },
-        opencodeGoModels: { read: async () => ({ ok: true, value: { models: [], stale: false } }) },
-      } } as never)
+      const controller = sectionController(host.form, { readModels: async () => ({ ok: true, value: { models: [], stale: false } }) })
       render(<OpencodeGoSection {...controller.inject()} t={t}
         useOpencodeGo={bindSnapshotSelector(controller.inject().hooks.opencodeGo)} />)
       try {
@@ -1184,10 +1174,7 @@ describe("settings page and typed capacity editing", () => {
       const host = createConfigForm<OpencodeGoSettings>()
       acceptFormWrites(host)
 
-      const controller = new OpencodeGoSectionController(host.form, { remote: {
-        credentials: { describe: async () => ({ ok: true, value: {} }) },
-        opencodeGoModels: { read: async () => ({ ok: true, value: { models: [], stale: false } }) },
-      } } as never)
+      const controller = sectionController(host.form, { readModels: async () => ({ ok: true, value: { models: [], stale: false } }) })
       host.publish({ status: 'ready', writable: true, value: {}, base: {}, user: {} })
       render(<OpencodeGoSection {...controller.inject()} t={t}
         useOpencodeGo={bindSnapshotSelector(controller.inject().hooks.opencodeGo)} />)
@@ -1232,10 +1219,7 @@ describe("settings page and typed capacity editing", () => {
       const host = createConfigForm<OpencodeGoSettings>()
       acceptFormWrites(host)
 
-      const controller = new OpencodeGoSectionController(host.form, { remote: {
-        credentials: { describe: async () => ({ ok: true, value: {} }) },
-        opencodeGoModels: { read: async () => ({ ok: true, value: { models: [{ id: 'm', name: 'Model', contextWindow: 262144, maxTokens: 32768 }], stale: false } }) },
-      } } as never)
+      const controller = sectionController(host.form, { readModels: async () => ({ ok: true, value: { models: [{ id: 'm', name: 'Model', contextWindow: 262144, maxTokens: 32768 }], stale: false } }) })
       host.publish({ status: 'ready', writable: true,
         value: { modelLimits: { m: { contextWindow: 100000, maxTokens: 1024 } } }, user: {} })
       render(<OpencodeGoSection {...controller.inject()} t={t}
@@ -1278,13 +1262,7 @@ describe("settings page and typed capacity editing", () => {
       const host = createConfigForm<OpencodeGoSettings>()
       acceptFormWrites(host)
 
-      const ctx = {
-        remote: {
-          credentials: { describe: vi.fn(() => Promise.resolve({ ok: true, value: {} })), set: vi.fn() },
-          llm: { discoverModels: vi.fn(() => Promise.resolve({ ok: true, value: [] })) },
-        },
-      } as never
-      const controller = new OpencodeGoSectionController(host.form, ctx)
+      const controller = sectionController(host.form)
       host.publish({ status: 'ready', writable: true, value: { baseURL: 'https://opencode.ai/zen/go/v1' }, user: {} })
 
       render((
@@ -1319,10 +1297,7 @@ describe("advanced settings reset", () => {
     acceptFormWrites(host)
     const base = { proxyURL: '', refreshMinutes: 60, maxImages: 10 }
     host.publish({ status: 'ready', writable: true, value: { ...base, ...user }, base, user })
-    const controller = new OpencodeGoSectionController(host.form, { remote: {
-      credentials: { describe: async () => ({ ok: true, value: {} }) },
-      opencodeGoModels: { read: async () => ({ ok: true, value: { models: [], stale: false } }) },
-    } } as never)
+    const controller = sectionController(host.form, { readModels: async () => ({ ok: true, value: { models: [], stale: false } }) })
     render(<OpencodeGoSection {...controller.inject()} t={key => en[key]}
       useOpencodeGo={bindSnapshotSelector(controller.inject().hooks.opencodeGo)} />)
     await act(async () => { await Promise.resolve() })
@@ -1398,10 +1373,7 @@ describe("advanced settings reset", () => {
     }
     const user: Partial<OpencodeGoSettings> = { refreshMinutes: 120 }
     host.publish({ status: 'ready', writable: true, value: { ...base, ...user }, base, user })
-    const controller = new OpencodeGoSectionController(host.form, { remote: {
-      credentials: { describe: async () => ({ ok: true, value: {} }) },
-      opencodeGoModels: { read: async () => ({ ok: true, value: { models: [], stale: false } }) },
-    } } as never)
+    const controller = sectionController(host.form, { readModels: async () => ({ ok: true, value: { models: [], stale: false } }) })
     try {
       const injected = controller.inject()
       render(<OpencodeGoSection {...injected} useOpencodeGo={bindSnapshotSelector(injected.hooks.opencodeGo)} t={t} probeConnection={probe} />)
@@ -1496,9 +1468,7 @@ describe("installed Host localization", () => {
       { id: 'alpha', name: 'Alpha', releaseDate: '2026-09-23', contextWindow: 123456, maxTokens: 8192 },
       { id: 'missing', name: 'missing', configurationMissing: true },
     ] } }))
-    const controller = new OpencodeGoSectionController(settings.form, { remote: {
-      credentials: { describe: async () => ({ ok: true, value: {} }) },
-    } } as never, readModels)
+    const controller = sectionController(settings.form, { readModels })
     cleanups.push(() => controller.dispose())
     const face = controller.inject()
     const useOpencodeGo = bindSnapshotSelector(face.hooks.opencodeGo)
@@ -1594,7 +1564,7 @@ describe('typed ConfigForm immediate writes and advanced drafts', () => {
 
   function setup(value: OpencodeGoSettings = defaultClientSettings) {
     const host = createConfigForm(value)
-    const controller = new OpencodeGoSectionController(host.form, {} as never)
+    const controller = sectionController(host.form)
     controllers.push(controller)
     const actions = controller.inject()
     return { host, controller, actions, snapshot: actions.hooks.opencodeGo.getSnapshot }
@@ -1863,7 +1833,7 @@ describe('typed ConfigForm immediate writes and advanced drafts', () => {
 
   it('projects the sidebar entry off when the setting is absent', () => {
     const host = createConfigForm<OpencodeGoSettings>()
-    const controller = new OpencodeGoSectionController(host.form, {} as never)
+    const controller = sectionController(host.form)
     controllers.push(controller)
     const snapshot = controller.inject().hooks.opencodeGo.getSnapshot
     host.publish({ status: 'ready', writable: true, value: {} })
@@ -1980,7 +1950,7 @@ describe('typed ConfigForm immediate writes and advanced drafts', () => {
 
   it('projects the Host namespace status through loading, ready and unavailable', () => {
     const host = createConfigForm<OpencodeGoSettings>()
-    const controller = new OpencodeGoSectionController(host.form, {} as never)
+    const controller = sectionController(host.form)
     controllers.push(controller)
     const snapshot = controller.inject().hooks.opencodeGo.getSnapshot
     expect(snapshot()).toMatchObject({ status: 'loading' })
@@ -1992,8 +1962,7 @@ describe('typed ConfigForm immediate writes and advanced drafts', () => {
 
   it('reports a refused provider switch separately from a refused model visibility', async () => {
     const host = createConfigForm(defaultClientSettings)
-    const controller = new OpencodeGoSectionController(host.form, {} as never,
-      async () => ({ ok: true, value: { stale: false, models: [] } }))
+    const controller = sectionController(host.form)
     controllers.push(controller)
     const face = controller.inject()
     host.set.mockResolvedValueOnce(false)
@@ -2150,7 +2119,7 @@ describe('client registration and remote lifecycle', () => {
     expect(registration.inject!().getLocale()).toBe('en')
     expect(component).toBe(OpencodeGoSection)
     expect(harness.listeners.size).toBe(1)
-    expect(harness.settings.listenerCount()).toBe(3)
+    expect(harness.settings.listenerCount()).toBe(2)
     await harness.dispose()
     expect(harness.listeners.size).toBe(0)
     expect(harness.settings.listenerCount()).toBe(0)

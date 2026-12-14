@@ -17,14 +17,12 @@ import {
   DEFAULT_USAGE_PILL_BORDER,
   type GoAccount,
   type GoAccountSwitch,
-  type GoModel,
   type GoPlan,
   type GoUsage,
   type OpencodeGoTheme,
   type UsagePillStyle,
   type UsageWindow,
 } from '../../shared/contracts.ts'
-import { endpointKeyOf } from '../models/model-catalog-store.ts'
 import { AnalyticsDialog } from './AnalyticsDialog.tsx'
 import { formatDateTime, formatTokenCount, themeStyle, useGoThemeTokens } from '../presentation.ts'
 import { estimateModelQuota } from '../../shared/quota-estimate.ts'
@@ -49,6 +47,7 @@ export interface UsagePillProps extends QuotaSurfaceSharedProps {
 }
 
 const noSubscription = () => () => {}
+const noCatalog = () => undefined
 
 const focusableSelector = 'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
 
@@ -287,7 +286,6 @@ export function UsagePill({
 
   const goPlan = accountPlanOf(accounts.find(account => account.apiKeyEnv === callingRef),
     callingRef === defaultRef ? resolveGoPlan(config.value?.goPlan) : DEFAULT_GO_PLAN)
-  const endpointKey = endpointKeyOf(config.value)
 
   if (!visible) return null
   return <>
@@ -295,7 +293,6 @@ export function UsagePill({
       key={JSON.stringify([callingRef, config.value?.baseURL, config.value?.proxyURL, credentialRevision, accounts.map(a => [a.id, a.apiKeyEnv])])}
       readUsage={readSurfaceUsage}
       readAccountUsage={readAccountUsage}
-      readModels={props.readModels}
       catalog={props.catalog}
       readAnalytics={props.readAnalytics}
       t={props.t}
@@ -311,7 +308,6 @@ export function UsagePill({
       appearanceTheme={appearanceTheme}
       onAnalyticsOpenChange={openAnalytics}
       goPlan={goPlan}
-      endpointKey={endpointKey}
       activeModelId={provider === PROVIDER_ID ? selectedModel : undefined} />
     {props.readAnalytics ? <AnalyticsDialog open={analyticsOpen} onClose={() => { setAnalyticsOpen(false) }}
       analyticsReady={props.analyticsReady}
@@ -323,9 +319,9 @@ export function UsagePill({
 }
 
 function ComposerUsagePill({
-  readUsage, readAccountUsage, readModels, catalog, readAnalytics, t, getLocale, accounts, activeRef, callingRef,
+  readUsage, readAccountUsage, catalog, readAnalytics, t, getLocale, accounts, activeRef, callingRef,
   sessionNotice, writable, selectAccount, onAnalyticsOpenChange, pillStyle, pillBorder, appearanceTheme,
-  goPlan, endpointKey, activeModelId,
+  goPlan, activeModelId,
 }: Omit<QuotaSurfaceSharedProps, 'settings' | 'describeCredentials' | 'openSettings' | 'placement' | 'openUsagePage'> & {
   accounts: readonly GoAccount[]
   activeRef: string
@@ -337,7 +333,6 @@ function ComposerUsagePill({
   pillBorder: boolean
   appearanceTheme: OpencodeGoTheme
   goPlan: GoPlan
-  endpointKey: string
   activeModelId?: string
 }) {
   const { current, usage, failure, stale, refreshing, refresh } = useQuotaPolling(readUsage, true)
@@ -348,14 +343,9 @@ function ComposerUsagePill({
   const [rovingIndex, setRovingIndex] = useState(0)
   const [accountQuotas, setAccountQuotas] = useState<Readonly<Record<string, GoUsage | 'failed'>>>({})
   const [panelShiftX, setPanelShiftX] = useState(0)
-  const [localCatalogModels, setLocalCatalogModels] = useState<readonly GoModel[] | null>(null)
-  const readSharedCatalog = useCallback(() => catalog?.store.getSnapshot() ?? null, [catalog])
-  const subscribeSharedCatalog = useCallback(
-    (listener: () => void) => catalog?.store.subscribe(listener) ?? noSubscription(),
-    [catalog],
-  )
-  const sharedCatalogModels = useSyncExternalStore(subscribeSharedCatalog, readSharedCatalog, readSharedCatalog)
-  const catalogModels = catalog ? sharedCatalogModels : localCatalogModels
+  const catalogState = useSyncExternalStore(catalog?.subscribe ?? noSubscription,
+    catalog?.getSnapshot ?? noCatalog, catalog?.getSnapshot ?? noCatalog)
+  const catalogModels = catalogState?.status === 'ready' ? catalogState.entries : undefined
   const tokens = useGoThemeTokens(appearanceTheme)
   const root = useRef<HTMLSpanElement>(null)
   const triggerRef = useRef<HTMLButtonElement>(null)
@@ -397,17 +387,8 @@ function ComposerUsagePill({
   }, [open, focusTrigger])
 
   useEffect(() => {
-    if (!open || !activeModelId) return
-    if (catalog) {
-      catalog.syncEndpoint(endpointKey)
-      void catalog.ensureLoaded(endpointKey)
-      return
-    }
-    if (!readModels || localCatalogModels) return
-    let alive = true
-    void readModels().then(result => { if (alive) setLocalCatalogModels(result.models) }).catch(() => {})
-    return () => { alive = false }
-  }, [open, catalog, endpointKey, readModels, activeModelId, localCatalogModels])
+    if (open && activeModelId) void catalog?.ensureLoaded()
+  }, [open, catalog, activeModelId])
 
   useEffect(() => {
     if (!open) return

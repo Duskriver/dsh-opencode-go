@@ -8,6 +8,7 @@ import {
 } from '../shared/contracts.ts'
 import type { PageReaders } from './pages/types.ts'
 import type { ExecuteAccountCommand } from './settings/controller.ts'
+import { createSharedModelCatalog } from './models/model-catalog-store.ts'
 import { createSharedUsageStore } from './usage/usage-store.ts'
 
 function decode<T>(result: RemoteResult<T>, parse: (value: unknown) => T): T {
@@ -83,7 +84,11 @@ export function createGoRemotes(ctx: Context, mounted: Promise<unknown>, endpoin
       return decode(await analyticsService().exportCsv(query, signal), parseAnalyticsExport)
     },
   } satisfies PageReaders
-  return { readers, usage, readModels, probeConnection, readSubagentPool, execute, sessions: createSessionRemote(ctx, mounted) }
+  const describeCredentials: Context['remote']['credentials']['describe'] = refs => ctx.remote.credentials.describe(refs)
+  return {
+    readers, usage, catalog: createSharedModelCatalog(readModels, endpointKey),
+    probeConnection, describeCredentials, readSubagentPool, execute, sessions: createSessionRemote(ctx, mounted),
+  }
 }
 
 export function createSessionRemote(ctx: Context, mounted: Promise<unknown>) {

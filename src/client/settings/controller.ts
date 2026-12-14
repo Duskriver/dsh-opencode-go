@@ -1,3 +1,5 @@
+import type { OpencodeGoModels, SharedModelCatalog } from '../models/model-catalog-store.ts'
+import type { SharedUsageStore } from '../usage/usage-store.ts'
 import type {} from '@deepseek-ai/dsh-api-settings-controller/remote'
 import type { Context as ClientContext } from '@deepseek-ai/cordis'
 import type { SettingsPathOpView } from '@deepseek-ai/dsh-api-remotes/client'
@@ -35,8 +37,6 @@ import {
   accountsOf,
   accountRefOf,
   type GoAccount,
-  type GoModel,
-  type GoModelCatalog,
   type GoUsage,
   type AccountCommand,
   type SettingsWriteResult,
@@ -176,21 +176,15 @@ function sameValue(left: unknown, right: unknown): boolean {
   return keys.length === Object.keys(r).length && keys.every(key => Object.hasOwn(r, key) && sameValue(l[key], r[key]))
 }
 
-export type OpencodeGoModels =
-  | { readonly status: 'idle' }
-  | { readonly status: 'loading' }
-  | {
-    readonly status: 'ready'
-    readonly count: number
-    readonly preview: readonly string[]
-    readonly entries: readonly GoModel[]
-    readonly stale?: boolean
-    readonly message?: string
-    readonly refreshing?: boolean
-    readonly updatedAt?: number
-    readonly warning?: string
-  }
-  | { readonly status: 'failed'; readonly message?: string; readonly updatedAt?: number }
+export type { OpencodeGoModels } from '../models/model-catalog-store.ts'
+
+export interface SectionServices {
+  catalog: SharedModelCatalog
+  usage: SharedUsageStore
+  describeCredentials: ClientContext['remote']['credentials']['describe']
+  execute: ExecuteAccountCommand
+  readSubagentPool: () => Promise<RemoteResult<SubagentPoolStatus>>
+}
 
 export type ExecuteAccountCommand = (command: AccountCommand) => Promise<SettingsWriteResult>
 
@@ -316,8 +310,6 @@ export class OpencodeGoSectionController {
   private sidebarEntryFailed = false
   private writeFailed: ImmediateField | undefined
   private immediateSaving = 0
-  private models: OpencodeGoModels = { status: 'idle' }
-  private modelsRequest = 0
   private face: OpencodeGoSectionFace | undefined
   private accountRows = new Map<string, GoAccountView>()
   private accountBusy = false
@@ -335,42 +327,23 @@ export class OpencodeGoSectionController {
 
   constructor(
     private readonly scope: ConfigForm<OpencodeGoSettings>,
-    private readonly ctx: ClientContext,
-    private readonly readModels: () => Promise<RemoteResult<GoModelCatalog>> = async () => {
-      return ctx.remote.opencodeGoModels.read()
-    },
-    private readonly readUsage: (ref: string) => Promise<GoUsage> = async ref => {
-      const result = await ctx.remote.opencodeGoUsage.readAccount(ref)
-      if (!result.ok) throw result.error
-      return result.value
-    },
-    private readonly executeAccountCommand: ExecuteAccountCommand = async command => {
-      const result = await ctx.remote.opencodeGoAccounts.execute(command)
-      return result.ok ? result.value : 'unknown'
-    },
-    private readonly readSubagentPool: () => Promise<RemoteResult<SubagentPoolStatus> | undefined> = async () =>
-      ctx.remote.opencodeGoAccounts?.readSubagentPool?.(),
+    private readonly services: SectionServices,
   ) {
     this.syncAccounts()
     this.store = createSnapshotStore(this.projection())
-    const endpoint = () => [scope.getSnapshot().value?.baseURL, scope.getSnapshot().value?.proxyURL]
-    let network = endpoint()
-    this.unsubscribe = scope.subscribe(() => {
+    const stopCatalog = services.catalog.subscribe(() => this.publish())
+    const stopSettings = scope.subscribe(() => {
+      services.catalog.syncEndpoint()
       this.syncAccounts()
-      const next = endpoint()
-      if (!sameValue(network, next)) {
-        network = next
-        this.modelsRequest++
-        this.models = { status: 'idle' }
-      }
       this.publish()
     })
+    this.unsubscribe = () => { stopSettings(); stopCatalog() }
   }
 
   dispose(): void {
     this.disposed = true
     this.accountEpoch++
-    this.modelsRequest++
+    this.services.catalog.dispose()
     this.cancelPoolRetry()
     this.unsubscribe()
   }
@@ -556,7 +529,7 @@ export class OpencodeGoSectionController {
       appliedAppearanceTheme: snapshot.value?.appearanceTheme ?? DEFAULT_OPENCODE_GO_THEME,
       modelVisibility: snapshot.value?.modelVisibility ?? {}, pickerSaving: this.pickerSaving, pickerFailed: this.pickerFailed,
       enabledFailed: this.enabledFailed,
-      models: this.models,
+      models: this.services.catalog.getSnapshot(),
       modelLimits: { overridden: this.drafts.get('modelLimits')?.kind === 'limits' || !this.drafts.has('modelLimits') && this.stored('modelLimits'), invalid: false },
       modelLimitDraft: modelLimitsOf(this.value('modelLimits')),
     }
@@ -645,9 +618,10 @@ export class OpencodeGoSectionController {
   async setSidebarEntry(next: boolean): Promise<void> { await this.writePickerSetting('sidebarEntry', next) }
   async setModelEnabled(id: string | readonly string[], next: boolean): Promise<boolean> {
     const ids = typeof id === 'string' ? [id] : id
+    const models = this.services.catalog.getSnapshot()
     const missing = new Set(
-      this.models.status === 'ready'
-        ? this.models.entries.filter(model => model.configurationMissing).map(model => model.id)
+      models.status === 'ready'
+        ? models.entries.filter(model => model.configurationMissing).map(model => model.id)
         : [],
     )
     const validIds = [...new Set(ids.filter(key => key.length > 0 && !missing.has(key)))]
@@ -697,42 +671,7 @@ export class OpencodeGoSectionController {
     return this.face
   }
 
-  loadModels(): void {
-    const request = ++this.modelsRequest
-    const previous = this.models.status === 'ready' ? this.models : undefined
-    this.models = previous ? { ...previous, refreshing: true } : { status: 'loading' }
-    this.publish()
-    const failed = (message: string): void => {
-      this.models = previous
-        ? { ...previous, refreshing: false, stale: true, message, warning: undefined }
-        : { status: 'failed', message }
-    }
-    void this.readModels()
-      .then((response) => {
-        if (request !== this.modelsRequest) return
-        if (!response.ok) failed(response.error.message)
-        else if (response.value.stale && response.value.models.length === 0) {
-          this.models = { status: 'failed', ...(response.value.error ? { message: response.value.error } : {}),
-            updatedAt: response.value.updatedAt }
-        } else {
-          this.models = {
-            status: 'ready',
-            count: response.value.models.length,
-            preview: response.value.models.map(model => model.name ?? model.id),
-            entries: response.value.models,
-            stale: response.value.stale,
-            updatedAt: response.value.updatedAt, warning: response.value.warning,
-            ...(response.value.error ? { message: response.value.error } : {}),
-          }
-        }
-        this.publish()
-      })
-      .catch((error: unknown) => {
-        if (request !== this.modelsRequest) return
-        failed(error instanceof Error ? error.message : String(error))
-        this.publish()
-      })
-  }
+  loadModels(): void { void this.services.catalog.refresh() }
 
   accountState(): GoAccountsState {
     const config = this.scope.getSnapshot().value ?? {}
@@ -813,7 +752,7 @@ export class OpencodeGoSectionController {
     this.accountRefreshing = true
     this.publish()
     try {
-      const described = await this.ctx.remote.credentials.describe(accounts.map(account => account.apiKeyEnv))
+      const described = await this.services.describeCredentials(accounts.map(account => account.apiKeyEnv))
       if (this.disposed || epoch !== this.accountEpoch) return
       if (!described.ok) {
         this.accountFailure = 'read'
@@ -836,7 +775,7 @@ export class OpencodeGoSectionController {
         const previous = previousRows.get(ref)
         if (!info?.configured) return
         try {
-          const usage = await this.readUsage(ref)
+          const usage = await this.services.usage.readAccount(ref, true)
           if (this.disposed || epoch !== this.accountEpoch) return
           this.accountRows.set(ref, { ...account, configured: true, writable: info.writable, usage, updatedAt: Date.now() })
           this.publish()
@@ -876,7 +815,7 @@ export class OpencodeGoSectionController {
     const delays = [150, 500, 1200]
     const read = async (attempt: number): Promise<void> => {
       try {
-        const result = await this.readSubagentPool()
+        const result = await this.services.readSubagentPool()
         if (this.disposed || request !== this.poolRequest) return
         const delay = delays[attempt]
         if (!result?.ok) {
@@ -909,7 +848,7 @@ export class OpencodeGoSectionController {
   }
 
   accountActions(): GoAccountsActions {
-    const command = (request: AccountCommand) => this.executeAccountCommand(request).then(status => status === 'applied')
+    const command = (request: AccountCommand) => this.services.execute(request).then(status => status === 'applied')
     return {
       loadAccounts: () => { void this.refreshAccounts() },
       resetAddition: () => { this.addition = undefined },

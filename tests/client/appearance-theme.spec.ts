@@ -4,7 +4,7 @@ import {
   editableKeys,
   type OpencodeGoSettings,
 } from '../../src/client/settings/controller.ts'
-import { acceptFormWrites, createConfigForm } from '../support/client.ts'
+import { sectionController, acceptFormWrites, createConfigForm } from '../support/client.ts'
 
 const controllers: OpencodeGoSectionController[] = []
 afterEach(() => { for (const controller of controllers.splice(0)) controller.dispose() })
@@ -13,7 +13,7 @@ function setup(initial: { value?: OpencodeGoSettings; base?: OpencodeGoSettings;
   const host = createConfigForm<OpencodeGoSettings>()
   acceptFormWrites(host)
   host.publish({ status: 'ready', writable: true, value: initial.value ?? {}, base: initial.base ?? {}, user: initial.user ?? {} })
-  const controller = new OpencodeGoSectionController(host.form, {} as never)
+  const controller = sectionController(host.form)
   controllers.push(controller)
   const actions = controller.inject()
   return { controller, actions, form: host.form, set: host.set, unset: host.unset, mutate: host.mutate,

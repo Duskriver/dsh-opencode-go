@@ -18,7 +18,7 @@ import { isDshGoIslandContext, watchDshGoIsland } from './dsh-go-context.ts'
 import { installSettingsNavIcon } from './settings/NavIcon.tsx'
 import { openOpencodeGoSettings } from './settings/navigation.ts'
 import { installSettingsModelsEntry } from './settings/ModelsEntry.tsx'
-import { createSharedModelCatalog, endpointKeyOf } from './models/model-catalog-store.ts'
+import { endpointKeyOf } from './models/model-catalog-store.ts'
 import { createSidebarQuotaPlacement } from './usage/sidebar-quota-placement.ts'
 import {
   OpencodeGoSectionController,
@@ -65,12 +65,8 @@ export function apply(ctx: Context): void {
 function mountWeb(ctx: Context, settings: ConfigForm<OpencodeGoSettings>, mounted: Promise<unknown>): void {
   const endpoint = () => endpointKeyOf(settings.getSnapshot().value)
   const remote = createGoRemotes(ctx, mounted, endpoint)
-  const { readers, probeConnection } = remote
-  const catalog = createSharedModelCatalog(remote.readModels)
-  ctx.effect(() => settings.subscribe(() => catalog.syncEndpoint(endpoint())))
-  const controller = new OpencodeGoSectionController(settings, ctx, async () => ({
-    ok: true, value: await catalog.refresh(endpoint()),
-  }), ref => remote.usage.readAccount(ref, true), remote.execute, remote.readSubagentPool)
+  const { readers, catalog, probeConnection } = remote
+  const controller = new OpencodeGoSectionController(settings, remote)
   ctx.effect(() => () => controller.dispose())
 
   const credentialChanges = createSnapshotStore(0)
@@ -106,7 +102,7 @@ function mountWeb(ctx: Context, settings: ConfigForm<OpencodeGoSettings>, mounte
   const sidebarProps: Omit<SidebarQuotaProps, 'wide' | 'surface'> = {
     ...usageProps, activeConversation, placement,
     describeCredentials: async refs => {
-      const result = await ctx.remote.credentials.describe([...refs])
+      const result = await remote.describeCredentials([...refs])
       if (!result.ok) throw result.error
       return result.value
     },
