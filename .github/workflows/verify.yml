@@ -60,7 +60,7 @@ jobs:
           tarball="$PWD/$(npm pack --ignore-scripts --silent | tail -n 1)"
           cd "$consumer"
           npm init -y > /dev/null
-          npm install --no-audit --no-fund --ignore-scripts --strict-peer-deps \
+          npm install --save-exact --no-audit --no-fund --ignore-scripts --strict-peer-deps \
             "$tarball" \
             @deepseek-ai/cordis@~4.1.0 \
             @deepseek-ai/cordis-plugin-loader@~1.1.0 \
@@ -78,8 +78,21 @@ jobs:
             @deepseek-ai/dsh-launch-environment@0.2.2-rc.1 \
             @deepseek-ai/dsh-settings@0.2.2-rc.1 \
             @deepseek-ai/dsh-timeout@0.2.2-rc.1 \
-            @deepseek-ai/schemastery@^3.19.0
+            @deepseek-ai/schemastery@3.19.0
       - name: Run the installed-package smoke against the temporary consumer
         run: |
           node --expose-internals scripts/installed-smoke.mjs "$CONSUMER"
           node scripts/headless-smoke.mjs "$CONSUMER"
+      - name: Check published host and client declarations with DSH UI peers
+        run: |
+          set -euo pipefail
+          tsc="$PWD/node_modules/.bin/tsc"
+          cp tests/public-api.ts "$CONSUMER/public-api.mts"
+          cd "$CONSUMER"
+          npm install --save-exact --no-audit --no-fund --ignore-scripts --strict-peer-deps \
+            @deepseek-ai/dsh-client-store@0.2.2-rc.1 \
+            @deepseek-ai/dsh-client-ui-slots@0.2.2-rc.1 \
+            @deepseek-ai/dsh-client-ui-layout@0.2.2-rc.1 \
+            react@18.3.1 @types/react@~18.3.1
+          "$tsc" --ignoreConfig --noEmit --strict --module NodeNext --target ES2024 \
+            --types node --verbatimModuleSyntax public-api.mts
