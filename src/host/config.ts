@@ -2,17 +2,10 @@ import { diagnosticURL } from './transport.ts'
 import z from '@deepseek-ai/schemastery'
 import { installProfileMigrations, migrateGatewayBaseURL, removeRetiredSettings } from './migrations.ts'
 import { RetryPolicySchema, resolveRetryPolicy } from '@deepseek-ai/dsh-llm'
-import { MAX_TIMER_DELAY_MS } from '@deepseek-ai/dsh-timeout'
+import { SETTING_LIMITS, type NumericFieldLimit, type NumericSetting } from '../shared/setting-limits.ts'
 import {
-  DEFAULT_MAX_REQUEST_IMAGE_BYTES,
-  DEFAULT_REQUEST_IMAGE_MAX_BYTES,
-  DEFAULT_REQUEST_IMAGE_PIXEL_BUDGET,
   DEFAULT_BASE_URL,
   DEFAULT_TRANSPORT,
-  DEFAULT_REFRESH_MINUTES,
-  DEFAULT_STREAM_IDLE_TIMEOUT_MS,
-  DEFAULT_REQUEST_PREPARATION_TIMEOUT_MS,
-  DEFAULT_REQUEST_TIMEOUT_MS,
   DEFAULT_USAGE_DISPLAY,
   USAGE_DISPLAY_MODES,
   DEFAULT_USAGE_PILL_STYLE,
@@ -36,6 +29,15 @@ import {
 import type { Context } from '@deepseek-ai/cordis'
 
 export type { OpencodeGoConfig } from '../shared/contracts.ts'
+
+function numericSetting(name: NumericSetting) {
+  const { min, max, step, defaultValue }: NumericFieldLimit = SETTING_LIMITS[name]
+  let field = z.number().min(min)
+  if (step !== 'any') field = field.step(step)
+  if (max !== undefined) field = field.max(max)
+  if (defaultValue !== undefined) field = field.default(defaultValue)
+  return field
+}
 
 const fields = {
   enabled: z.boolean().default(true),
@@ -65,15 +67,15 @@ const fields = {
   excludeDefaultFromSubagentPool: z.boolean().default(false),
   baseURL: z.string().default(DEFAULT_BASE_URL),
   proxyURL: z.string().default(''),
-  refreshMinutes: z.number().step(1).min(1).max(7 * 24 * 60).default(DEFAULT_REFRESH_MINUTES),
-  streamIdleTimeoutMs: z.number().min(Number.MIN_VALUE).max(MAX_TIMER_DELAY_MS).default(DEFAULT_STREAM_IDLE_TIMEOUT_MS),
-  requestPreparationTimeoutMs: z.number().step(1).min(1).max(MAX_TIMER_DELAY_MS).default(DEFAULT_REQUEST_PREPARATION_TIMEOUT_MS),
-  requestTimeoutMs: z.number().step(1).min(1).max(MAX_TIMER_DELAY_MS).default(DEFAULT_REQUEST_TIMEOUT_MS),
+  refreshMinutes: numericSetting('refreshMinutes'),
+  streamIdleTimeoutMs: numericSetting('streamIdleTimeoutMs'),
+  requestPreparationTimeoutMs: numericSetting('requestPreparationTimeoutMs'),
+  requestTimeoutMs: numericSetting('requestTimeoutMs'),
   retryPolicy: RetryPolicySchema.default(defaultGoRetryPolicy()),
-  maxImages: z.number().step(1).min(1).max(Number.MAX_SAFE_INTEGER),
-  maxRequestImageBytes: z.number().step(1).min(1).default(DEFAULT_MAX_REQUEST_IMAGE_BYTES),
-  requestImagePixelBudget: z.number().step(1).min(1).default(DEFAULT_REQUEST_IMAGE_PIXEL_BUDGET),
-  requestImageMaxBytes: z.number().step(1).min(1).default(DEFAULT_REQUEST_IMAGE_MAX_BYTES),
+  maxImages: numericSetting('maxImages'),
+  maxRequestImageBytes: numericSetting('maxRequestImageBytes'),
+  requestImagePixelBudget: numericSetting('requestImagePixelBudget'),
+  requestImageMaxBytes: numericSetting('requestImageMaxBytes'),
   modelLimits: z.dict(z.union([z.const(null), z.object({
     contextWindow: z.union([z.const(null), z.number().step(1).min(1).max(Number.MAX_SAFE_INTEGER)]),
     maxTokens: z.union([z.const(null), z.number().step(1).min(1).max(Number.MAX_SAFE_INTEGER)]),

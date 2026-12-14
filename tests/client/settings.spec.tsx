@@ -974,7 +974,7 @@ describe("settings page and typed capacity editing", () => {
         expect(limit).toBeDefined()
         const input = screen.getByLabelText(label) as HTMLInputElement
         expect(input.type).toBe('number')
-        expect(input.step).toBe(limit.integer ? '1' : 'any')
+        expect(input.step).toBe(String(limit.step))
         expect(input.min).toBe(String(limit.min))
         expect(input.max).toBe(limit.max === undefined ? '' : String(limit.max))
       }

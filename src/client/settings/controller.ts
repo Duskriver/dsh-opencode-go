@@ -5,6 +5,7 @@ import type { Context as ClientContext } from '@deepseek-ai/cordis'
 import type { SettingsPathOpView } from '@deepseek-ai/dsh-api-remotes/client'
 import type { RemoteResult } from '@deepseek-ai/dsh-typert-protocol'
 import { createSnapshotStore, type SnapshotStore } from '@deepseek-ai/dsh-client-store'
+import { SETTING_LIMITS, type NumericFieldLimit } from '../../shared/setting-limits.ts'
 import { MAX_TIMER_DELAY_MS } from '@deepseek-ai/dsh-timeout'
 import type { ConfigForm } from '@deepseek-ai/dsh-client-ui-settings/client'
 import {
@@ -26,6 +27,8 @@ import {
   SETTINGS_NAMESPACE,
   RETRY_MODES,
   DEFAULT_RETRY_INITIAL_DELAY_MS,
+  DEFAULT_RETRY_MAX_RETRIES,
+  DEFAULT_RETRY_MAX_DELAY_MS,
   resolveGoRetryFields,
   mergeGoRetryPolicy,
   type RetryMode,
@@ -103,19 +106,10 @@ interface PlannedWrite { field: EditableField; draft: Draft; write: FieldWrite |
 
 type FieldWrite = { kind: 'set'; value: unknown } | { kind: 'clear' }
 
-export interface NumericFieldLimit { integer: boolean; min: number; max?: number }
-
 export const NUMERIC_FIELD_LIMITS: Partial<Record<TextField, NumericFieldLimit>> = {
-  refreshMinutes: { integer: true, min: 1, max: 7 * 24 * 60 },
-  streamIdleTimeoutMs: { integer: false, min: Number.MIN_VALUE, max: MAX_TIMER_DELAY_MS },
-  requestPreparationTimeoutMs: { integer: true, min: 1, max: MAX_TIMER_DELAY_MS },
-  requestTimeoutMs: { integer: true, min: 1, max: MAX_TIMER_DELAY_MS },
-  retryMaxRetries: { integer: true, min: 0, max: Number.MAX_SAFE_INTEGER },
-  retryMaxDelayMs: { integer: false, min: 1, max: MAX_TIMER_DELAY_MS },
-  maxImages: { integer: true, min: 1, max: Number.MAX_SAFE_INTEGER },
-  maxRequestImageBytes: { integer: true, min: 1 },
-  requestImagePixelBudget: { integer: true, min: 1 },
-  requestImageMaxBytes: { integer: true, min: 1 },
+  ...SETTING_LIMITS,
+  retryMaxRetries: { step: 1, min: 0, max: Number.MAX_SAFE_INTEGER, unit: 'count', defaultValue: DEFAULT_RETRY_MAX_RETRIES },
+  retryMaxDelayMs: { step: 'any', min: 1, max: MAX_TIMER_DELAY_MS, unit: 'ms', defaultValue: DEFAULT_RETRY_MAX_DELAY_MS },
 }
 
 function formatField(field: TextField, value: unknown): string {
@@ -158,7 +152,7 @@ function parseField(field: TextField, text: string, retryInitialDelayMs = DEFAUL
   const limit = NUMERIC_FIELD_LIMITS[field]
   if (limit === undefined) return undefined
   const value = Number(trimmed)
-  if (!Number.isFinite(value) || limit.integer && !Number.isSafeInteger(value)
+  if (!Number.isFinite(value) || limit.step === 1 && !Number.isSafeInteger(value)
     || value < limit.min || limit.max !== undefined && value > limit.max) return undefined
   if (field === 'retryMaxDelayMs' && value < retryInitialDelayMs) return undefined
   return { kind: 'set', value }

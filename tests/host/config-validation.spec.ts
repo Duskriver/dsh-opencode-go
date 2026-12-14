@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { readFile } from 'node:fs/promises'
+import { SETTING_LIMITS, type NumericFieldLimit, type NumericSetting } from '../../src/shared/setting-limits.ts'
 import { DEFAULT_CONFIG, PlainConfig, assertBaseURL, validateGoConfig } from '../../src/host/config.ts'
 import {
   DEFAULT_OPENCODE_GO_THEME,
@@ -16,6 +17,19 @@ import {
 function config(patch: Partial<OpencodeGoConfig> = {}): OpencodeGoConfig {
   return { ...DEFAULT_CONFIG, ...patch }
 }
+
+it.each(Object.keys(SETTING_LIMITS) as NumericSetting[])('matches the shared default and bounds for %s', key => {
+  const { min, max, step, defaultValue }: NumericFieldLimit = SETTING_LIMITS[key]
+  const meta = PlainConfig.dict![key]!.meta
+  expect(DEFAULT_CONFIG[key]).toBe(defaultValue)
+  expect(meta.min).toBe(min)
+  expect(meta.max).toBe(max)
+  expect(meta.step).toBe(step === 'any' ? undefined : step)
+  expect(PlainConfig({ [key]: min })[key]).toBe(min)
+  expect(() => PlainConfig({ [key]: 0 })).toThrow()
+  if (max !== undefined) expect(() => PlainConfig({ [key]: max + 1 })).toThrow()
+  if (step === 1) expect(() => PlainConfig({ [key]: 1.5 })).toThrow()
+})
 
 describe('subagent account settings', () => {
   it('starts with an explicit empty list even with a top-level credential reference', () => {

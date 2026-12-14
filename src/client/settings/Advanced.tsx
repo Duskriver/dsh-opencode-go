@@ -7,17 +7,8 @@ import { STAGED_TEXT_FIELDS, type StagedTextField, NUMERIC_FIELD_LIMITS } from '
 import {
   DEFAULT_BASE_URL,
   DEFAULT_TRANSPORT,
-  DEFAULT_REFRESH_MINUTES,
-  DEFAULT_STREAM_IDLE_TIMEOUT_MS,
-  DEFAULT_REQUEST_PREPARATION_TIMEOUT_MS,
-  DEFAULT_REQUEST_TIMEOUT_MS,
   DEFAULT_RETRY_MODE,
-  DEFAULT_RETRY_MAX_RETRIES,
   DEFAULT_RETRY_INITIAL_DELAY_MS,
-  DEFAULT_RETRY_MAX_DELAY_MS,
-  DEFAULT_MAX_REQUEST_IMAGE_BYTES,
-  DEFAULT_REQUEST_IMAGE_PIXEL_BUDGET,
-  DEFAULT_REQUEST_IMAGE_MAX_BYTES,
   type ConnectionProbeInput,
   type ProbeEndpointResult,
   RETRY_MODES,
@@ -25,30 +16,15 @@ import {
 import { ValueField } from './Fields.tsx'
 
 function numericBounds(field: TextField): { numeric: true; min?: number; max?: number; step: number | 'any' } {
-  const limit = NUMERIC_FIELD_LIMITS[field]
-  return {
-    numeric: true,
-    ...(limit !== undefined && limit.min !== undefined ? { min: limit.min } : {}),
-    ...(limit?.max === undefined ? {} : { max: limit.max }),
-    step: limit !== undefined && !limit.integer ? 'any' : 1,
-  }
+  const { min, max, step } = NUMERIC_FIELD_LIMITS[field]!
+  return { numeric: true, min, max, step }
 }
 
-const ADVANCED_FIELD_DEFAULTS: Record<StagedTextField, string> = {
-  baseURL: DEFAULT_BASE_URL,
-  transport: DEFAULT_TRANSPORT,
-  proxyURL: '',
-  refreshMinutes: String(DEFAULT_REFRESH_MINUTES),
-  streamIdleTimeoutMs: String(DEFAULT_STREAM_IDLE_TIMEOUT_MS),
-  requestPreparationTimeoutMs: String(DEFAULT_REQUEST_PREPARATION_TIMEOUT_MS),
-  requestTimeoutMs: String(DEFAULT_REQUEST_TIMEOUT_MS),
-  retryMode: DEFAULT_RETRY_MODE,
-  retryMaxRetries: String(DEFAULT_RETRY_MAX_RETRIES),
-  retryMaxDelayMs: String(DEFAULT_RETRY_MAX_DELAY_MS),
-  maxImages: '',
-  maxRequestImageBytes: String(DEFAULT_MAX_REQUEST_IMAGE_BYTES),
-  requestImagePixelBudget: String(DEFAULT_REQUEST_IMAGE_PIXEL_BUDGET),
-  requestImageMaxBytes: String(DEFAULT_REQUEST_IMAGE_MAX_BYTES),
+function defaultText(field: StagedTextField): string {
+  if (field === 'baseURL') return DEFAULT_BASE_URL
+  if (field === 'transport') return DEFAULT_TRANSPORT
+  if (field === 'retryMode') return DEFAULT_RETRY_MODE
+  return String(NUMERIC_FIELD_LIMITS[field]?.defaultValue ?? '')
 }
 
 function formatCompactNum(value: number): string {
@@ -65,24 +41,24 @@ function formatAdvancedUnit(
   if (!trimmed) return undefined
   const n = Number(trimmed)
   if (!Number.isFinite(n) || n <= 0) return undefined
-  if (field === 'refreshMinutes') {
+  const unit = NUMERIC_FIELD_LIMITS[field]?.unit
+  if (unit === 'minutes') {
     if (n < 60) return t('advancedUnitMinutes', { value: formatCompactNum(n) })
     if (n < 1440) return t('advancedUnitHours', { value: formatCompactNum(n / 60) })
     return t('advancedUnitDays', { value: formatCompactNum(n / 1440) })
   }
-  if (field === 'streamIdleTimeoutMs' || field === 'requestPreparationTimeoutMs'
-    || field === 'requestTimeoutMs' || field === 'retryMaxDelayMs') {
+  if (unit === 'ms') {
     if (n < 1000) return undefined
     if (n < 60_000) return t('advancedUnitSeconds', { value: formatCompactNum(n / 1000) })
     if (n < 3_600_000) return t('advancedUnitMinutes', { value: formatCompactNum(n / 60_000) })
     return t('advancedUnitHours', { value: formatCompactNum(n / 3_600_000) })
   }
-  if (field === 'maxRequestImageBytes' || field === 'requestImageMaxBytes') {
+  if (unit === 'bytes') {
     if (n < 1024) return undefined
     if (n < 1_048_576) return `${(n / 1024).toFixed(1)} KB`
     return `${(n / 1_048_576).toFixed(1)} MB`
   }
-  if (field === 'requestImagePixelBudget') {
+  if (unit === 'pixels') {
     if (n < 1_000_000) return `${formatTokenCount(Math.round(n), locale)} px`
     const side = Math.round(Math.sqrt(n))
     const mp = `${(n / 1_000_000).toFixed(1)} MP`
@@ -96,7 +72,7 @@ function formatAdvancedDefault(
   t: Translate,
   locale?: string,
 ): string {
-  const raw = ADVANCED_FIELD_DEFAULTS[field]
+  const raw = defaultText(field)
   if (!raw) return t('advancedDefaultEmpty')
   if (field === 'retryMode') return t('advancedDefaultValue', { value: t(`retryMode_${DEFAULT_RETRY_MODE}`) })
   if (field === 'transport') return t('advancedDefaultValue', { value: raw === 'websocket' ? t('websocketLabel') : 'HTTP (SSE)' })
@@ -121,7 +97,7 @@ function invalidDetailFor(
       max: formatTokenCount(limit.max!, locale),
     })
   }
-  if (limit.integer) {
+  if (limit.step === 1) {
     if (limit.max !== undefined && limit.max < Number.MAX_SAFE_INTEGER) {
       return t('invalidIntRangeDetail', {
         min: formatTokenCount(limit.min, locale),
@@ -189,7 +165,7 @@ export function AdvancedSettings({ state, t, locale, disabled, saving, invalidLa
   }
   const metaFor = (field: StagedTextField, label: string) => {
     const fieldState = state[field]
-    const matchesDefault = fieldState.text.trim() === ADVANCED_FIELD_DEFAULTS[field]
+    const matchesDefault = fieldState.text.trim() === defaultText(field)
     const liveUnit = !fieldState.invalid && !matchesDefault
       ? formatAdvancedUnit(field, fieldState.text, t, locale)
       : undefined
