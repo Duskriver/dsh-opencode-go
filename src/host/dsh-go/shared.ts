@@ -1,4 +1,5 @@
-import type { GoPlan, GoUsage } from '../../shared/contracts.ts'
+import type { Context } from '@deepseek-ai/cordis'
+import { accountsOf, PROFILE_ENTRY_ID, type GoPlan, type GoUsage } from '../../shared/contracts.ts'
 
 export type Locale = 'zh' | 'en'
 export type Scope = { sessionId?: string }
@@ -147,6 +148,34 @@ export interface DshGoConsoleOptions {
   current: () => import('../config.ts').OpencodeGoConfig
   accountManager: import('../accounts/index.ts').GoAccountManager
   now?: () => number
+}
+
+export function watchPanelInputs(
+  ctx: Context,
+  current: DshGoConsoleOptions['current'],
+  refresh: (networkChanged: boolean, changedRefs: ReadonlySet<string>) => void,
+): void {
+  const identity = () => {
+    const config = current()
+    return {
+      network: JSON.stringify([config.baseURL, config.proxyURL]),
+      accounts: new Map(accountsOf(config).map(account => [account.apiKeyEnv, account.id])),
+    }
+  }
+  let before = identity()
+  const sync = () => {
+    const after = identity()
+    const changed = new Set([...before.accounts.keys(), ...after.accounts.keys()])
+    for (const ref of changed) if (before.accounts.get(ref) === after.accounts.get(ref)) changed.delete(ref)
+    const networkChanged = before.network !== after.network
+    before = after
+    refresh(networkChanged, changed)
+  }
+  ctx.on('loader/volatile-update', sync)
+  ctx.on('settings/document-updated', ns => { if (ns === PROFILE_ENTRY_ID) sync() })
+  ctx.on('credentials/reference-updated', ref => {
+    if (before.accounts.has(ref)) refresh(false, new Set([ref]))
+  })
 }
 
 export const PLAN_LABEL: Record<GoPlan, string> = {

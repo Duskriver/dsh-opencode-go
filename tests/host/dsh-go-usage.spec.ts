@@ -70,7 +70,7 @@ async function fixture(options: {
     now: () => Date.parse('2026-12-02T00:00:00Z'),
   })
   await vi.waitFor(() => expect(panels.has('go-usage')).toBe(true))
-  return { panel: panels.get('go-usage'), read, exportCsv, sessionAccount }
+  return { context, current, panel: panels.get('go-usage'), read, exportCsv, sessionAccount }
 }
 
 async function dataOf(panel: any, scope: Record<string, unknown> = {}) {
@@ -168,6 +168,26 @@ describe('DSH Go usage history panel', () => {
     expect(emit.mock.lastCall?.[0].notice).toBe('当前账号没有可用的 API Key')
     expect(JSON.stringify(emit.mock.lastCall?.[0])).not.toContain('private detail')
     close()
+  })
+
+  it('invalidates history per credential, ignores late reports and translates failure per listener', async () => {
+    const old = Promise.withResolvers<AnalyticsReport>()
+    const { panel, read, context } = await fixture()
+    read.mockReturnValueOnce(old.promise)
+    const zh = vi.fn(), en = vi.fn()
+    const closeZh = panel.data({}, zh, { locale: 'zh-CN' })
+    const closeEn = panel.data({}, en, { locale: 'en-US' })
+    read.mockRejectedValueOnce(new RemoteError('opencode-go/analytics-unavailable', 'private', {
+      retryable: false, retainPrevious: false, reason: 'missing-credential',
+    }))
+    context.emit('credentials/reference-updated', REF_A)
+    await vi.waitFor(() => expect(zh.mock.lastCall?.[0].error).toBe('当前账号没有可用的 API Key'))
+    old.resolve(report())
+    await new Promise(resolve => setImmediate(resolve))
+    expect(en.mock.lastCall?.[0].error).toBe('The current account has no usable API key')
+    expect(en.mock.lastCall?.[0].totals.requests).toBe('—')
+    closeZh()
+    closeEn()
   })
 
   it('copies a small CSV and refuses a large one', async () => {

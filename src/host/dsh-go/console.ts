@@ -15,7 +15,6 @@ import {
   isGoPlan,
   isModelEnabled,
   modelSettingsKey,
-  PROFILE_ENTRY_ID,
   type GoAccount,
   type GoModel,
   type GoModelCatalog,
@@ -43,6 +42,7 @@ import {
   stripStatus,
   stripText,
   updatedText,
+  watchPanelInputs,
   type AccountFormState,
   type AccountRow,
   type Caps,
@@ -103,7 +103,7 @@ interface QuotaCache {
 interface ModelCache {
   catalog?: GoModelCatalog
   at: number
-  error?: string
+  error?: boolean
   loading?: boolean
 }
 interface Listener { scope: Scope; emit: (data: ConsoleData) => void; locale: Locale }
@@ -210,44 +210,42 @@ export function installDshGoConsole(ctx: Context, options: DshGoConsoleOptions):
       if (fresh) return Promise.resolve()
       const running = quotaInflight.get(ref)
       if (running) return running
-      const task = (async () => {
-        try {
-          const value = await usage.readAccount(ref)
-          quotaCache.set(ref, { usage: value, at: now() })
-        } catch (error: unknown) {
-          const failure = remoteErrorOf(error)
-          const missing = failure?.code === 'opencode-go/usage-unavailable' && failure.details.missingCredential
-          const previous = quotaCache.get(ref)
-          quotaCache.set(ref, {
-            ...(previous?.usage ? { usage: previous.usage } : {}),
-            at: previous?.at ?? 0,
-            failure: missing ? 'missing' : 'unavailable',
-          })
-        } finally {
-          quotaInflight.delete(ref)
-          notify()
-        }
-      })()
+      const task = usage.readAccount(ref).then(value => {
+        if (quotaInflight.get(ref) === task) quotaCache.set(ref, { usage: value, at: now() })
+      }, error => {
+        if (quotaInflight.get(ref) !== task) return
+        const failure = remoteErrorOf(error)
+        const details = failure?.code === 'opencode-go/usage-unavailable' ? failure.details : undefined
+        const retain = !details?.missingCredential && details?.retainPrevious && details.source && details.source === cached?.usage?.source
+        quotaCache.set(ref, {
+          ...(retain ? { usage: cached.usage } : {}),
+          at: retain ? cached.at : 0,
+          failure: details?.missingCredential ? 'missing' : 'unavailable',
+        })
+      }).finally(() => {
+        if (quotaInflight.get(ref) !== task) return
+        quotaInflight.delete(ref)
+        notify()
+      })
       quotaInflight.set(ref, task)
       return task
     }
 
-    const readModels = (locale: Locale, force: boolean): Promise<void> => {
+    const readModels = (force: boolean): Promise<void> => {
       if (!force && modelCache.catalog && now() - modelCache.at < MODEL_TTL_MS) return Promise.resolve()
       if (modelInflight) return modelInflight
       modelCache = { ...modelCache, loading: true }
-      modelInflight = (async () => {
-        try {
-          const catalog = await models.read()
-          modelCache = { catalog, at: now() }
-        } catch {
-          modelCache = { ...modelCache, at: now(), error: COPY[locale].unavailable }
-        } finally {
-          modelInflight = undefined
-          notify()
-        }
-      })()
-      return modelInflight
+      const task = models.read().then(catalog => {
+        if (modelInflight === task) modelCache = { catalog, at: now() }
+      }, () => {
+        if (modelInflight === task) modelCache = { ...modelCache, at: now(), error: true }
+      }).finally(() => {
+        if (modelInflight !== task) return
+        modelInflight = undefined
+        notify()
+      })
+      modelInflight = task
+      return task
     }
 
     let quotaTimer: ReturnType<typeof setInterval> | undefined
@@ -265,7 +263,7 @@ export function installDshGoConsole(ctx: Context, options: DshGoConsoleOptions):
       for (const ref of interestedRefs()) void readQuota(ref, force)
     }
     const syncQuotaTimer = (): void => {
-      const subscribed = listeners.size > 0 || stripListeners.size > 0
+      const subscribed = listeners.size > 0 || config().showComposerQuota && stripListeners.size > 0
       if (!subscribed) {
         if (quotaTimer !== undefined) { clearInterval(quotaTimer); quotaTimer = undefined }
         return
@@ -1027,7 +1025,7 @@ export function installDshGoConsole(ctx: Context, options: DshGoConsoleOptions):
       },
       'refresh-view': () => ({ refresh: true }),
       'refresh-models': (_scope, event) => {
-        void readModels(language(event.locale), true)
+        void readModels(true)
         return { toast: COPY[language(event.locale)].refreshStarted }
       },
       'preview-account': (scope, event) => {
@@ -1231,8 +1229,15 @@ export function installDshGoConsole(ctx: Context, options: DshGoConsoleOptions):
             if (!account || account.id.startsWith('legacy:') || typeof key !== 'string' || key.trim().length === 0 || key.length > 400) {
               return publishNotice(scope, 'accounts', t.accountKeyReplaceFailed, 'bad')
             }
+            const previous = quotaCache.get(account.apiKeyEnv)
+            const pending = quotaInflight.get(account.apiKeyEnv)
             const status = await options.accountManager.execute({ kind: 'replace-key', ref: account.apiKeyEnv, key: key.trim() })
             if (status === 'applied') {
+              if (previous === quotaCache.get(account.apiKeyEnv) && pending === quotaInflight.get(account.apiKeyEnv)) {
+                quotaCache.delete(account.apiKeyEnv)
+                quotaInflight.delete(account.apiKeyEnv)
+                refreshInterested()
+              }
               state.form.key = ''
               setNotice(scope, 'accounts', t.accountKeyReplaced, 'good')
               notify()
@@ -1342,7 +1347,7 @@ export function installDshGoConsole(ctx: Context, options: DshGoConsoleOptions):
         void readQuota(activeRef(normalized), false)
         void readQuota(previewRef(normalized), false)
       }
-      void readModels(locale, false)
+      void readModels(false)
       return () => {
         listeners.delete(listener)
         if (![...listeners].some(entry => scopeKey(entry.scope) === key)) states.delete(key)
@@ -1365,26 +1370,30 @@ export function installDshGoConsole(ctx: Context, options: DshGoConsoleOptions):
       bridge.strip('go-quota', (scope, emit, caps) => {
         const normalized: Scope = isScope(scope) ? scope : {}
         const locale = language(caps?.locale)
-        if (!config().showComposerQuota) {
-          emit({ text: null })
-          return () => {}
-        }
         const listener: StripListener = { scope: normalized, emit, locale }
         stripListeners.add(listener)
         try { emit(stripPayload(normalized, locale)) } catch {}
         syncQuotaTimer()
-        if (accountsOf(config()).length > 0) void readQuota(activeRef(normalized), false)
+        if (config().showComposerQuota && accountsOf(config()).length > 0) void readQuota(activeRef(normalized), false)
         return () => { stripListeners.delete(listener); syncQuotaTimer() }
       })
     }
 
-    ctx.inject(['settings'], settingsCtx => {
-      settingsCtx.on('settings/document-updated', ns => {
-        if (ns !== PROFILE_ENTRY_ID) return
-        notify()
-        syncQuotaTimer()
-        refreshInterested()
-      })
+    watchPanelInputs(ready, config, (networkChanged, changed) => {
+      if (networkChanged) {
+        quotaCache.clear()
+        quotaInflight.clear()
+        modelCache = { at: 0 }
+        modelInflight = undefined
+        if (listeners.size) void readModels(false)
+      }
+      for (const ref of changed) {
+        quotaCache.delete(ref)
+        quotaInflight.delete(ref)
+      }
+      notify()
+      syncQuotaTimer()
+      refreshInterested()
     })
   })
 }

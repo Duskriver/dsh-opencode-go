@@ -74,7 +74,7 @@ async function fixture(overrides: Partial<OpencodeGoConfig> = {}, clock: () => n
   await vi.waitFor(() => expect(panels.has('go-accounts')).toBe(true))
   await vi.waitFor(() => expect(strip).toHaveBeenCalledOnce())
   return {
-    panels,
+    context, current, panels,
     consolePanel: panels.get('go-console'),
     accountsPanel: panels.get('go-accounts'),
     strip: strip.mock.calls[0][1],
@@ -405,6 +405,56 @@ describe('DSH Go native console', () => {
     expect(readAccount).not.toHaveBeenCalled()
   })
 
+  it('starts and stops an already mounted strip when the setting changes', async () => {
+    const { context, current, strip, readAccount } = await fixture({ showComposerQuota: false })
+    const emit = vi.fn()
+    const close = strip({}, emit, { locale: 'en' })
+    expect(readAccount).not.toHaveBeenCalled()
+    current.showComposerQuota = true
+    context.emit('settings/document-updated', 'opencode-go')
+    await vi.waitFor(() => expect(emit.mock.lastCall?.[0].text).toContain('84%'))
+    current.showComposerQuota = false
+    context.emit('settings/document-updated', 'opencode-go')
+    expect(emit.mock.lastCall?.[0]).toEqual({ text: null })
+    close()
+  })
+
+  it('drops stale data on key or gateway changes and rejects late quota and directory responses', async () => {
+    const { context, current, consolePanel, readAccount, readModels } = await fixture()
+    const oldUsage = Promise.withResolvers<GoUsage>()
+    const oldModels = Promise.withResolvers<GoModelCatalog>()
+    readAccount.mockReturnValueOnce(oldUsage.promise)
+    readModels.mockReturnValueOnce(oldModels.promise)
+    const { emit, close } = await consoleData(consolePanel)
+    current.baseURL = 'https://new.example/v1'
+    context.emit('settings/document-updated', 'opencode-go')
+    await vi.waitFor(() => expect(emit.mock.lastCall?.[0].quota[1].percent).toBe(84))
+    oldUsage.resolve({ ...usage, weekly: { ...usage.weekly, percent: 11 } })
+    oldModels.resolve({ stale: false, models: [] })
+    await new Promise(resolve => setImmediate(resolve))
+    expect(emit.mock.lastCall?.[0].quota[1].percent).toBe(84)
+    expect(emit.mock.lastCall?.[0].modelOptions).toHaveLength(3)
+    readAccount.mockRejectedValueOnce(new RemoteError('opencode-go/usage-unavailable', 'private', {
+      retryable: false, retainPrevious: false, missingCredential: true,
+    }))
+    context.emit('credentials/reference-updated', REF_A)
+    await vi.waitFor(() => expect(emit.mock.lastCall?.[0].quotaNotice).toContain('还没有可用的 API Key'))
+    expect(emit.mock.lastCall?.[0].quota[1].percent).toBe(0)
+    close()
+  })
+
+  it('evicts previous quota when a forced refresh reports missing credentials', async () => {
+    const { consolePanel, readAccount } = await fixture()
+    const { emit, close } = await consoleData(consolePanel)
+    await vi.waitFor(() => expect(emit.mock.lastCall?.[0].quota[1].percent).toBe(84))
+    readAccount.mockRejectedValueOnce(new RemoteError('opencode-go/usage-unavailable', 'private', {
+      retryable: false, retainPrevious: false, missingCredential: true,
+    }))
+    consolePanel.actions['refresh-quota']({}, {})
+    await vi.waitFor(() => expect(emit.mock.lastCall?.[0].quota[1].percent).toBe(0))
+    close()
+  })
+
   it('refreshes the strip on the shared quota timer', async () => {
     vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
     try {
@@ -433,7 +483,7 @@ describe('DSH Go native console', () => {
     close()
   })
 
-  it('keeps the last quota and explains a missing credential', async () => {
+  it('explains a missing credential without private details', async () => {
     const { consolePanel, readAccount } = await fixture()
     readAccount.mockRejectedValueOnce(new RemoteError('opencode-go/usage-unavailable', 'private detail', {
       retryable: false, retainPrevious: false, missingCredential: true,

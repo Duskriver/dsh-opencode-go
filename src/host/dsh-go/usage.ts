@@ -7,6 +7,7 @@ import {
   accountPlanOf,
   accountRefOf,
   accountsOf,
+  type AnalyticsFailureReason,
   type AnalyticsDayRow,
   type AnalyticsRange,
   type AnalyticsReport,
@@ -28,6 +29,7 @@ import {
   planLabel,
   scopeKey,
   trendPoints,
+  watchPanelInputs,
   type Caps,
   type DshGoBridge,
   type Scope,
@@ -52,7 +54,7 @@ const freshState = (): UsageState => ({ range: '7d', metric: 'tokens' })
 interface UsageCache {
   report?: AnalyticsReport
   at: number
-  error?: string
+  error?: AnalyticsFailureReason | 'unknown'
   loading?: boolean
 }
 interface Listener { scope: Scope; emit: (data: UsageData) => void; locale: 'zh' | 'en' }
@@ -86,10 +88,14 @@ export interface DshGoUsageOptions {
   now?: () => number
 }
 
-function errorText(error: unknown, locale: 'zh' | 'en'): string {
+function errorDetails(error: unknown) {
+  const failure = remoteErrorOf(error)
+  return failure?.code === 'opencode-go/analytics-unavailable' ? failure.details : undefined
+}
+
+function errorText(reason: UsageCache['error'], locale: 'zh' | 'en'): string {
   const t = COPY[locale]
-  const failure = remoteErrorOf(error) as { code?: string; details?: { reason?: string } } | undefined
-  switch (failure?.details?.reason) {
+  switch (reason) {
     case 'missing-credential': return t.usageErrorMissing
     case 'credential-unavailable': return t.usageErrorCredential
     case 'invalid-proxy': return t.usageErrorProxy
@@ -168,28 +174,24 @@ export function installDshGoUsage(ctx: Context, options: DshGoUsageOptions): voi
       if (running) return running
       cache.set(key, { ...(cached?.report ? { report: cached.report } : {}), at: cached?.at ?? 0, loading: true })
       notify()
-      const task = (async () => {
-        try {
-          const report = await analytics.read({ accountRef: ref, range, ...(force ? { refresh: true } : {}) })
-          cache.set(key, { report, at: now() })
-        } catch (error: unknown) {
-          cache.set(key, {
-            ...(cached?.report ? { report: cached.report } : {}),
-            at: cached?.at ?? 0,
-            error: errorText(error, listenerLocale()),
-          })
-        } finally {
-          inflight.delete(key)
-          notify()
-        }
-      })()
+      const task = analytics.read({ accountRef: ref, range, ...(force ? { refresh: true } : {}) }).then(report => {
+        if (inflight.get(key) === task) cache.set(key, { report, at: now() })
+      }, error => {
+        if (inflight.get(key) !== task) return
+        const details = errorDetails(error)
+        const retain = details?.retainPrevious && details.source && details.source === cached?.report?.source
+        cache.set(key, {
+          ...(retain ? { report: cached.report } : {}),
+          at: retain ? cached.at : 0,
+          error: details?.reason ?? 'unknown',
+        })
+      }).finally(() => {
+        if (inflight.get(key) !== task) return
+        inflight.delete(key)
+        notify()
+      })
       inflight.set(key, task)
       return task
-    }
-
-    const listenerLocale = (): 'zh' | 'en' => {
-      const first = listeners.values().next()
-      return first.done ? 'zh' : first.value.locale
     }
 
     const build = (scope: Scope, locale: 'zh' | 'en'): UsageData => {
@@ -203,7 +205,7 @@ export function installDshGoUsage(ctx: Context, options: DshGoUsageOptions): voi
       const cached = key ? cache.get(key) : undefined
       const report = cached?.report
       const missing = accounts.length === 0
-      const error = missing ? t.usageErrorMissing : cached?.error ?? ''
+      const error = missing ? t.usageErrorMissing : cached?.error ? errorText(cached.error, locale) : ''
       const loading = !missing && (cached?.loading === true || (!report && !error))
       const empty = !missing && !loading && !error && (!report || report.totals.requests === '0')
       const accountOptions: SelectOption[] = accounts.map(account => ({
@@ -458,7 +460,7 @@ export function installDshGoUsage(ctx: Context, options: DshGoUsageOptions): voi
                 ? { copy: result.csv, toast: t.usageExported }
                 : { toast: t.usageTooLarge }
             } catch (error: unknown) {
-              return { toast: errorText(error, locale) }
+              return { toast: errorText(errorDetails(error)?.reason, locale) }
             }
           },
         }
@@ -483,6 +485,18 @@ export function installDshGoUsage(ctx: Context, options: DshGoUsageOptions): voi
       }
     }
 
+    watchPanelInputs(ready, config, (networkChanged, changed) => {
+      for (const key of cache.keys()) {
+        if (!networkChanged && !changed.has(key.split('\u0000')[0])) continue
+        cache.delete(key)
+        inflight.delete(key)
+      }
+      notify()
+      for (const { scope } of listeners) {
+        const selected = selectedAccount(scope)
+        if (selected) void load(selected.apiKeyEnv, stateFor(scope).range)
+      }
+    })
     bridge.panel('go-usage', { view, data, actions })
   })
 }
