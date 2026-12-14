@@ -13,7 +13,8 @@ import { createUserMessage, LlmError, type GenerateOptions, type StreamChunk } f
 import { Context } from '@deepseek-ai/cordis'
 import { Config, PlainConfig, type LiveConfig, type OpencodeGoConfig } from '../../src/host/config.ts'
 import { OpencodeGoAdapter, OpencodeGoRequestExecutor } from '../../src/host/llm/adapter.ts'
-import { createGoAccountRouter, accountFallback, gatewayKeyRejectionTtlMs, isGatewayKeyRejection } from '../../src/host/accounts/index.ts'
+import { createGoAccountRouter } from '../../src/host/accounts/index.ts'
+import { accountFallback, gatewayKeyRejectionTtlMs, isGatewayKeyRejection } from '../../src/host/llm/failover.ts'
 import { accountGateway, credentialFingerprint, GoAccountHealth } from '../../src/host/accounts/health.ts'
 import { apply } from '../../src/index.ts'
 import { mockGateway, listingBody, textEvents, closeMockGateways } from '../support/gateway.ts'
@@ -435,7 +436,7 @@ describe("seamless account fallback", () => {
 
   it('keeps model permission failures out of account fallback and key cooldown', () => {
     const failure = { code: 'PERMISSION_DENIED' }
-    expect(accountFallback({ failure, emitted: false, totalTokens: 0, aborted: false, hasNext: true })).toBeUndefined()
+    expect(accountFallback({ failure, emitted: false, billed: false, aborted: false })).toBeUndefined()
     expect(isGatewayKeyRejection(failure)).toBe(false)
   })
 

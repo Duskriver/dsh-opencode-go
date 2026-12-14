@@ -5,20 +5,16 @@ import {
   DEFAULT_REQUEST_TIMEOUT_MS,
   isModelEnabled,
   accountsOf,
-  accountRefOf,
   assertProxyURL,
-  type GoAccountSwitch,
   defaultGoRetryPolicy,
 } from '../../shared/contracts.ts'
 import { nextCatalogMultiplierTransitionMs, type PriceMultiplier } from '../../shared/pricing.ts'
 import { resolveActiveGoPlan, resolveModelCatalogBadge, type CatalogBadge } from '../../shared/model-badge.ts'
-import { hasPositiveUsage } from './failover.ts'
 import { contextBudget } from './replay.ts'
 import { ambiguousDelivery, Inference, type SocketSettings } from './inference.ts'
 import {
   LlmError,
   attributionHeaders,
-  isTokenDelta,
   resolveRetryPolicy,
   type ResolvedRetryPolicy,
   type GenerateOptions,
@@ -44,13 +40,12 @@ import {
   GoCatalogManager,
 } from './catalog.ts'
 import { createHash, randomUUID } from 'node:crypto'
+import type { GoSessionRoute, GoAccountRouter } from '../accounts/index.ts'
 import {
-  accountFallback,
-  DEFAULT_RATE_LIMIT_KEY_TTL_MS,
-  gatewayKeyRejectionTtlMs,
-  type GoSessionRoute,
-  type GoAccountRouter,
-} from '../accounts/index.ts'
+  accountCandidates, accountFallback, accountSettlement, finalAccountFailure, gatewayKeyRejectionTtlMs, GoAttemptSkipped,
+  hasGoOutput, hasPositiveUsage, preferCooldown, preferFailure, sameAccountEndpoint,
+  type AccountTrace, type AttemptFailure, type UsageChunk,
+} from './failover.ts'
 import { accountGateway, credentialFingerprint, GoAccountHealth, type GoCooldown } from '../accounts/health.ts'
 
 const DEFAULT_MAX_TOKENS = 65_536
@@ -89,42 +84,6 @@ export interface OpencodeGoRequestSnapshot {
   apiKey?: string
   checkApiKey?: (key: string) => void
   beforeSend?: () => void
-}
-
-type AccountSkip = { cooldown: GoCooldown } | 'missing' | 'ineligible' | 'duplicate'
-class GoAttemptSkipped extends Error {
-  constructor(readonly reason: AccountSkip) { super('OpenCode Go account became unavailable during preparation') }
-}
-
-function hasGoOutput(chunk: Exclude<StreamChunk, { type: 'usage' | 'finish' }>): boolean {
-  // A completed block can carry the entire result without a preceding delta.
-  return isTokenDelta(chunk) || chunk.type === 'block-end'
-    && (chunk.block.type !== 'text' && chunk.block.type !== 'reasoning' || Boolean(chunk.block.text))
-}
-
-function cooldownFailure(cooldown: GoCooldown): LlmError {
-  const code = cooldown.reason === 'rate-limit' ? 'RATE_LIMIT' : cooldown.reason === 'quota' ? 'QUOTA' : 'INVALID_CREDENTIAL'
-  const message = cooldown.reason === 'rate-limit' ? 'OpenCode Go account was rate limited and is cooling down'
-    : cooldown.reason === 'quota' ? 'OpenCode Go account quota is exhausted and cooling down'
-      : 'OpenCode Go credential was rejected and is cooling down'
-  return new LlmError(message, code, cooldown.reason === 'rate-limit'
-    ? { providerRetryAfterMs: Math.max(1, cooldown.until - Date.now()) } : undefined)
-}
-
-function failureRank(code: string | undefined): number {
-  switch (code) {
-    case 'RATE_LIMIT': return 4
-    case 'QUOTA': return 3
-    case 'AUTH':
-    case 'INVALID_CREDENTIAL': return 2
-    case 'MISSING_CREDENTIAL': return 1
-    default: return 0
-  }
-}
-
-function cooldownRank(cooldown: GoCooldown): number {
-  return failureRank(cooldown.reason === 'rate-limit' ? 'RATE_LIMIT'
-    : cooldown.reason === 'quota' ? 'QUOTA' : 'INVALID_CREDENTIAL')
 }
 
 function assertGoProvider(provider: string): void {
@@ -537,37 +496,14 @@ export class OpencodeGoAdapter extends LlmAdapter {
   private async *streamGoAccounts(options: GenerateOptions, snapshot: OpencodeGoDispatchSnapshot,
     routeConfig: OpencodeGoConfig, seq: number, settle: boolean,
   ): AsyncIterable<StreamChunk> {
-    type Finish = Extract<StreamChunk, { type: 'finish' }>
-    type Usage = Extract<StreamChunk, { type: 'usage' }>
     const gateway = accountGateway(snapshot.config)
     const { sessionAccount: session, routeSessionId } = snapshot
-    const pooled = session?.source === 'subagent-pool'
-    const preferred = pooled ? session.ref : session?.ref ?? accountRefOf(routeConfig)
-    const pool = pooled ? this.accountHealth.pool(routeConfig).eligibleRefs : []
-    const roster = new Map(accountsOf(routeConfig).map(account => [account.apiKeyEnv, account.id]))
-    const fallback = routeConfig.autoSwitch && preferred !== undefined
-    const backups = pooled ? pool : [...roster.keys()]
-    const ordered = preferred === undefined ? [] : [preferred, ...(fallback ? backups.filter(ref => ref !== preferred) : [])]
+    const pool = session?.source === 'subagent-pool' ? this.accountHealth.pool(routeConfig).eligibleRefs : []
+    const { pooled, preferred, roster, fallback, ordered } = accountCandidates(routeConfig, session, pool)
     const attemptedKeys = new Set<string>()
-    const skips = new Map<string, AccountSkip>()
-    let trace: { fromRef: string; reason: GoAccountSwitch['reason'] } | undefined
-    let lastFailure: { chunk: Finish; usage: Usage | undefined; retryUntil?: number } | { error: unknown; retryUntil?: number } | undefined
-    const failureOf = (entry: typeof lastFailure): LlmError['failure'] | undefined => {
-      if (entry === undefined) return undefined
-      if ('error' in entry) return entry.error instanceof LlmError ? entry.error.failure : undefined
-      return entry.chunk.reason.kind === 'error' ? entry.chunk.reason.failure : undefined
-    }
-    const retryUntilOf = (failure: LlmError['failure'] | undefined): number | undefined =>
-      failure?.code === 'RATE_LIMIT'
-        ? Date.now() + (gatewayKeyRejectionTtlMs(failure) ?? DEFAULT_RATE_LIMIT_KEY_TTL_MS) : undefined
-    const rememberFailure = (entry: NonNullable<typeof lastFailure>): void => {
-      if (lastFailure === undefined) { lastFailure = entry; return }
-      const nextRank = failureRank(failureOf(entry)?.code)
-      const currentRank = failureRank(failureOf(lastFailure)?.code)
-      if (nextRank > currentRank) { lastFailure = entry; return }
-      if (nextRank === currentRank && nextRank === failureRank('RATE_LIMIT')
-        && (entry.retryUntil ?? Infinity) < (lastFailure.retryUntil ?? Infinity)) lastFailure = entry
-    }
+    let bestCooldown: GoCooldown | undefined
+    let trace: AccountTrace | undefined
+    let failure: AttemptFailure | undefined
 
     const check = (ref: string, version?: number, fingerprint?: string, replay = false): void => {
       options.signal?.throwIfAborted()
@@ -594,14 +530,14 @@ export class OpencodeGoAdapter extends LlmAdapter {
     if (preferred === undefined) {
       const now = Date.now()
       for (const ref of pool) {
-        const cooldown = this.accountHealth.cooldown(ref, gateway, now)
+        const skipped = this.accountHealth.cooldown(ref, gateway, now)
           ?? session?.cooldowns?.find(entry => entry.ref === ref)?.cooldown
-        skips.set(ref, cooldown ? { cooldown } : 'missing')
+        bestCooldown = preferCooldown(bestCooldown, skipped)
       }
     }
 
     for (const ref of ordered) {
-      let usage: Usage | undefined
+      let usage: UsageChunk | undefined
       let billed = false
       let emitted = false
       let announced = false
@@ -611,28 +547,22 @@ export class OpencodeGoAdapter extends LlmAdapter {
       let version: number | undefined
       let retry = false
       const reject = (failure: LlmError['failure']): boolean => {
-        const reason = accountFallback({ failure, emitted, totalTokens: billed ? 1 : 0,
-          aborted: options.signal?.aborted === true, hasNext: true })
+        const reason = accountFallback({ failure, emitted, billed, aborted: options.signal?.aborted === true })
         if (!reason) return false
         const ttl = gatewayKeyRejectionTtlMs(failure)
         const current = this.options.config()
-        if (version !== undefined && ttl !== undefined && accountGateway(current) === gateway
-          && assertProxyURL(current.proxyURL) === assertProxyURL(snapshot.config.proxyURL)
-          && accountsOf(current).some(account => account.apiKeyEnv === ref && account.id === roster.get(ref))) {
+        if (version !== undefined && ttl !== undefined && sameAccountEndpoint(current, snapshot.config, ref, roster.get(ref))) {
           this.accountHealth.remember(ref, version, gateway, ttl, reason)
         }
         trace ??= { fromRef: ref, reason }
-        return Boolean(fallback)
+        return fallback
       }
       const announce = (): void => {
         if (!settle || announced || options.signal?.aborted) return
         announced = true
-        const notice = trace && ref !== preferred ? { ...trace, toRef: ref, at: Date.now() } : undefined
-        observe(() => this.options.accountRouter?.settle({
-          seq, generation: snapshot.generation, config: routeConfig, ref, notice,
-          ...(session && routeSessionId ? { sessionId: routeSessionId, sessionRevision: session.revision } : {}),
-          credentialVersion: version,
-        }))
+        observe(() => this.options.accountRouter?.settle(accountSettlement(
+          snapshot, { seq, config: routeConfig, ref, credentialVersion: version }, ref !== preferred ? trace : undefined, Date.now(),
+        )))
       }
       try {
         check(ref)
@@ -661,7 +591,7 @@ export class OpencodeGoAdapter extends LlmAdapter {
           }
           if (chunk.type === 'finish') {
             if (chunk.reason.kind === 'error' && reject(chunk.reason.failure)) {
-              rememberFailure({ chunk, usage, retryUntil: retryUntilOf(chunk.reason.failure) })
+              failure = preferFailure(failure, { chunk, usage }, Date.now())
               retry = true
               break
             }
@@ -684,7 +614,7 @@ export class OpencodeGoAdapter extends LlmAdapter {
         if (error instanceof LlmError && error.code === 'AMBIGUOUS_DELIVERY') throw error
         options.signal?.throwIfAborted()
         if (error instanceof GoAttemptSkipped) {
-          skips.set(ref, error.reason)
+          if (typeof error.reason === 'object') bestCooldown = preferCooldown(bestCooldown, error.reason.cooldown)
           if (ref === preferred && error.reason !== 'ineligible' && error.reason !== 'duplicate') {
             trace ??= { fromRef: ref, reason: error.reason === 'missing' ? 'credential' : error.reason.cooldown.reason }
           }
@@ -695,33 +625,14 @@ export class OpencodeGoAdapter extends LlmAdapter {
           if (usage) yield usage
           throw error
         }
-        rememberFailure({ error, retryUntil: retryUntilOf(error.failure) })
+        failure = preferFailure(failure, { error }, Date.now())
       }
     }
     options.signal?.throwIfAborted()
-    const cooldowns = [...skips.values()].flatMap(skip => typeof skip === 'object' ? [skip.cooldown] : [])
-    const bestSkip = cooldowns.reduce<GoCooldown | undefined>((best, next) => {
-      if (best === undefined) return next
-      const rank = cooldownRank(next) - cooldownRank(best)
-      return rank > 0 || (rank === 0 && next.until < best.until) ? next : best
-    }, undefined)
-    if (lastFailure === undefined) {
-      if (bestSkip) throw cooldownFailure(bestSkip)
-      throw new LlmError(session?.primaryRemoved && !routeConfig.autoSwitch
-        ? 'The session account was removed; select an OpenCode Go account'
-        : 'OpenCode Go has no usable credential for this request', 'MISSING_CREDENTIAL')
-    }
-    const lastCode = failureOf(lastFailure)?.code
-    const lastRank = failureRank(lastCode)
-    if (bestSkip) {
-      const skipRank = cooldownRank(bestSkip)
-      if (skipRank > lastRank) throw cooldownFailure(bestSkip)
-      if (skipRank === lastRank && lastCode === 'RATE_LIMIT'
-        && bestSkip.until < (lastFailure.retryUntil ?? Infinity)) throw cooldownFailure(bestSkip)
-    }
-    if ('error' in lastFailure) throw lastFailure.error
-    if (lastFailure.usage) yield lastFailure.usage
-    yield lastFailure.chunk
+    const result = finalAccountFailure(failure, bestCooldown, !!session?.primaryRemoved && !routeConfig.autoSwitch, Date.now())
+    if ('error' in result) throw result.error
+    if (result.usage) yield result.usage
+    yield result.chunk
   }
 
   forgetRejectedKey(ref: string, credentialChanged = true): void {

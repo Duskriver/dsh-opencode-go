@@ -1,7 +1,7 @@
 import type { Context } from '@deepseek-ai/cordis'
 import { TypertRemoteService, RemoteError } from '@deepseek-ai/dsh-typert-protocol'
 import type { GenerateOptions } from '@deepseek-ai/dsh-llm'
-import type { AccountCommand, GoAccountSwitch, GoSessionAccount, OpencodeGoConfig } from '../../shared/contracts.ts'
+import type { AccountCommand, GoSessionAccount, OpencodeGoConfig } from '../../shared/contracts.ts'
 import type { GoAccountHealth } from './health.ts'
 import type { routeSubagentSteps } from './subagent-routing.ts'
 import { GoAccountManager, sessionStream, type GoAccountSettlement, type GoSessionRoute } from './sessions.ts'
@@ -32,48 +32,6 @@ export function createGoAccountRouter(
       || steps.isModelStep(options) && manager.isSessionBound(id),
     settle: event => manager.settle(event),
   }
-}
-
-export interface AttemptOutcome {
-  failure?: { code: string }
-  emitted: boolean
-  totalTokens: number
-  aborted: boolean
-  hasNext: boolean
-}
-
-export function accountFallback(outcome: AttemptOutcome): GoAccountSwitch['reason'] | undefined {
-  if (outcome.emitted || outcome.totalTokens > 0 || outcome.aborted || !outcome.hasNext) return undefined
-  switch (outcome.failure?.code) {
-    case 'RATE_LIMIT': return 'rate-limit'
-    case 'QUOTA': return 'quota'
-    case 'AUTH':
-    case 'MISSING_CREDENTIAL':
-    case 'INVALID_CREDENTIAL': return 'credential'
-    default: return undefined
-  }
-}
-
-export const REJECTED_KEY_TTL_MS = 5 * 60_000
-
-export const DEFAULT_RATE_LIMIT_KEY_TTL_MS = 15_000
-
-export const MIN_RATE_LIMIT_KEY_TTL_MS = 1_000
-
-export function isGatewayKeyRejection(failure: { code: string }): boolean {
-  return ['INVALID_CREDENTIAL', 'AUTH', 'RATE_LIMIT', 'QUOTA'].includes(failure.code)
-}
-
-export function gatewayKeyRejectionTtlMs(failure: { code: string; providerRetryAfterMs?: number }): number | undefined {
-  if (!isGatewayKeyRejection(failure)) return undefined
-  if (failure.code === 'RATE_LIMIT') {
-    const raw = failure.providerRetryAfterMs
-    const delay = typeof raw === 'number' && Number.isFinite(raw) && raw > 0
-      ? Math.ceil(raw)
-      : DEFAULT_RATE_LIMIT_KEY_TTL_MS
-    return Math.min(Math.max(delay, MIN_RATE_LIMIT_KEY_TTL_MS), REJECTED_KEY_TTL_MS)
-  }
-  return REJECTED_KEY_TTL_MS
 }
 
 export class GoAccountsService extends TypertRemoteService {
