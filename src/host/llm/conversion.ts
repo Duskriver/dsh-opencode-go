@@ -463,6 +463,11 @@ export async function* toStreamChunks(
   const segments = new GeminiSegments()
   const output: ContentBlock[] = []
   const active = new Map<string, { index: number; text: string }>()
+  const started = (key: string, event: StreamEvent['type']) => {
+    const part = active.get(key)
+    if (!part) throw new LlmError(`OpenCode stream received ${event} without its start event`, 'STREAM_PROTOCOL_ERROR')
+    return part
+  }
   let next = 0
   try {
     for await (const event of events) {
@@ -486,7 +491,7 @@ export async function* toStreamChunks(
         case 'reasoning-end': {
           const type = event.type === 'text-delta' || event.type === 'text-end' ? 'text' : 'reasoning'
           const key = type + event.id
-          const part = active.get(key)!
+          const part = started(key, event.type)
           if (event.type === 'text-end' || event.type === 'reasoning-end') {
             active.delete(key)
             const block = output[part.index] = { type, text: event.text ?? part.text }
@@ -498,7 +503,7 @@ export async function* toStreamChunks(
           break
         }
         case 'tool-input-delta': {
-          const part = active.get('tool-call' + event.id)!
+          const part = started('tool-call' + event.id, event.type)
           part.text += event.text
           yield { type: 'tool-call-delta', index: part.index, id: brandString<ToolCallId>(event.id), argumentsDelta: event.text }
           break
