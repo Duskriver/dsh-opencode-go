@@ -1,9 +1,9 @@
 import css from './AboutPage.module.css'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
-import { Button, Tag } from '@deepseek-ai/dsh-client-ui-primitives'
+import { Button, Tag, writeClipboard } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import { CLIENT_BUILD_INFO } from '../build-info.ts'
 import { GoRowIcon } from '../GoMark.tsx'
-import { formatDateTime } from '../presentation.ts'
+import { formatDateTime } from '../format.ts'
 import type { PageViewProps } from './types.ts'
 
 const REPO_URL = 'https://github.com/Duskriver/dsh-opencode-go'
@@ -30,7 +30,7 @@ function redactProxy(raw: string): string {
   }
 }
 
-export function buildDiagnosticsMarkdown(
+function buildDiagnosticsMarkdown(
   state: PageViewProps['state'],
   historyAvailable: boolean,
 ): string {
@@ -43,15 +43,15 @@ export function buildDiagnosticsMarkdown(
   const lines = [
     '### dsh-opencode-go diagnostics',
     `- Version: v${CLIENT_BUILD_INFO.version} (${CLIENT_BUILD_INFO.packageName})`,
-    `- Minimum host: ${CLIENT_BUILD_INFO.minHost}`,
+    `- Supported DSH versions: ${CLIENT_BUILD_INFO.supportedHosts}`,
     `- Service enabled: ${state.enabled ? 'yes' : 'no'}`,
-    `- Free channel: ${state.freeEnabled.text === 'true' ? 'enabled' : 'disabled'}`,
+    `- Transport: ${state.transport.text}`,
     `- Sidebar entry: ${state.sidebarEntry ? 'enabled' : 'disabled'}`,
     `- Console history: ${historyAvailable ? 'available' : 'unavailable'}`,
     `- Theme / Pill: ${state.appliedAppearanceTheme} / ${state.usagePillStyle.text} (border=${state.usagePillBorder.text}, display=${state.usageDisplay.text})`,
-    `- Accounts: ${configured}/${entries.length} configured${unreadable > 0 ? `, ${unreadable} unreadable` : ''}, autoSwitch=${state.accounts.autoSwitch ? 'on' : 'off'}`,
+    `- Accounts: ${configured}/${entries.length} configured${unreadable > 0 ? `, ${unreadable} unreadable` : ''}, pool enabled=${entries.filter(row => row.enabled !== false).length}`,
     `- Models catalog: ${modelStatus}`,
-    `- Endpoints: go=${redactEndpoint(state.baseURL.text)}, free=${redactEndpoint(state.freeBaseURL.text)}, proxy=${redactProxy(state.proxyURL.text)}`,
+    `- Endpoints: go=${redactEndpoint(state.baseURL.text)}, proxy=${redactProxy(state.proxyURL.text)}`,
   ]
   if (state.models.status === 'failed' && state.models.message) {
     lines.push(`- Catalog error: ${state.models.message}`)
@@ -59,32 +59,6 @@ export function buildDiagnosticsMarkdown(
     lines.push(`- Catalog notice: ${state.models.message}`)
   }
   return lines.join('\n')
-}
-
-async function copyText(text: string): Promise<boolean> {
-  try {
-    if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
-      await navigator.clipboard.writeText(text)
-      return true
-    }
-  } catch {}
-  if (typeof document === 'undefined') return false
-  const textarea = document.createElement('textarea')
-  textarea.value = text
-  textarea.setAttribute('readonly', '')
-  textarea.style.position = 'fixed'
-  textarea.style.opacity = '0'
-  document.body.appendChild(textarea)
-  textarea.select()
-  let copied = false
-  try {
-    copied = typeof document.execCommand === 'function' && document.execCommand('copy')
-  } catch {
-    copied = false
-  } finally {
-    textarea.remove()
-  }
-  return copied
 }
 
 function InfoRow({ label, value, mono = false }: { label: string; value: ReactNode; mono?: boolean }): ReactNode {
@@ -111,13 +85,12 @@ export function AboutPage({ state, actions, locale }: PageViewProps): ReactNode 
   useEffect(() => () => { if (copyTimer.current !== undefined) clearTimeout(copyTimer.current) }, [])
   const total = state.accounts.entries.length
   const history = actions.readers?.readAnalytics !== undefined
-  const freeEnabled = state.freeEnabled.text === 'true'
   const refreshedAt = state.accounts.entries.reduce((latest, entry) => Math.max(latest, entry.updatedAt ?? 0), 0)
   const refreshed = refreshedAt > 0
     ? formatDateTime(refreshedAt, locale, { hour: '2-digit', minute: '2-digit', second: '2-digit' })
     : t('aboutNa')
   const onCopyDiagnostics = async (): Promise<void> => {
-    const ok = await copyText(buildDiagnosticsMarkdown(state, history))
+    const ok = await writeClipboard(buildDiagnosticsMarkdown(state, history))
     setCopyState(ok ? 'copied' : 'failed')
     if (copyTimer.current !== undefined) clearTimeout(copyTimer.current)
     copyTimer.current = setTimeout(() => { setCopyState('idle') }, 2500)
@@ -133,7 +106,7 @@ export function AboutPage({ state, actions, locale }: PageViewProps): ReactNode 
       </div>
       <dl className={css.rows}>
         <InfoRow label={t('aboutPackage')} value={CLIENT_BUILD_INFO.packageName} mono />
-        <InfoRow label={t('aboutHost')} value={CLIENT_BUILD_INFO.minHost} mono />
+        <InfoRow label={t('aboutHost')} value={CLIENT_BUILD_INFO.supportedHosts} mono />
         <InfoRow label={t('aboutEntry')} value={state.sidebarEntry ? t('aboutEntryValue') : t('aboutEntryHidden')} mono />
         <InfoRow label={t('aboutBuild')} value={CLIENT_BUILD_INFO.build} />
       </dl>
@@ -156,7 +129,6 @@ export function AboutPage({ state, actions, locale }: PageViewProps): ReactNode 
       </div>
       <dl className={css.rows}>
         <InfoRow label={t('nav')} value={<StateTag available={state.enabled} t={t} on="pageStatusOn" off="pageStatusOff" />} />
-        <InfoRow label={t('groupFree')} value={<StateTag available={freeEnabled} t={t} />} />
         <InfoRow label={t('aboutHistory')} value={<StateTag available={history} t={t} />} />
         <InfoRow label={t('accountsTitle')} value={String(total)} mono />
         <InfoRow label={t('aboutLastRefresh')} value={refreshed} mono />

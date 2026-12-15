@@ -1,18 +1,19 @@
-import css from './Section.module.css'
+import shared from './Section.module.css'
+import css from './Appearance.module.css'
 import usageCss from '../usage/UsagePill.module.css'
-import { UsageTriggerPreview } from '../usage/UsagePill.tsx'
+import { UsageTriggerPreview } from '../usage/UsageTrigger.tsx'
+import { Switch } from '@deepseek-ai/dsh-client-ui-primitives/client'
+import type { Translate } from '../i18n/index.ts'
 import { GoRowIcon } from '../GoMark.tsx'
-import { Switch } from '@deepseek-ai/dsh-client-ui-primitives'
-import { type Translate, type GoThemeTokens, GO_THEME_TOKENS, useHostScheme, themeStyle } from '../presentation.ts'
-import type { TextField, EditableField, OpencodeGoSectionState } from './controller.ts'
+import { type GoThemeTokens, GO_THEME_TOKENS, themeStyle } from '../theme/tokens.ts'
+import { useHostScheme } from '../theme/host-scheme.ts'
+import type { TextField, OpencodeGoSectionState } from './controller.ts'
 import {
+  SIDEBAR_QUOTA_STYLES, resolveSidebarQuotaStyle, type SidebarQuotaStyle,
   USAGE_DISPLAY_MODES,
   USAGE_PILL_STYLES,
   DEFAULT_USAGE_PILL_STYLE,
   DEFAULT_SHOW_MODEL_MULTIPLIER,
-  SIDEBAR_QUOTA_STYLES,
-  DEFAULT_SIDEBAR_QUOTA_STYLE,
-  type SidebarQuotaStyle,
   type UsagePillStyle,
   OPENCODE_GO_THEMES,
 } from '../../shared/contracts.ts'
@@ -33,13 +34,17 @@ export function AppearanceSettings({ state, t, disabled, saving, onEdit, resetFi
   disabled: boolean
   saving: boolean
   onEdit: (field: TextField, text: string) => void
-  resetField: (field: EditableField) => void
+  resetField: (field: TextField) => void
   surface?: 'settings' | 'page'
 }) {
   const scheme = useHostScheme()
   const draftTheme = state.appearanceTheme.text === 'classic' ? 'classic' : 'native'
   const tokens = GO_THEME_TOKENS[draftTheme][scheme]
   const locked = disabled || state.saving
+  const selectedQuotaStyle = resolveSidebarQuotaStyle(state.sidebarQuotaStyle.text)
+  const quotaStyleId = 'opencode-go-sidebar-quota-style'
+  const composerUsageEnabled = state.showComposerUsage.text !== 'false'
+  const sidebarOff = state.showSidebarQuota.text !== 'true'
   const themeId = 'opencode-go-appearance-theme'
   const themeDescribedBy = state.appearanceTheme.invalid ? `${themeId}-hint ${themeId}-error` : `${themeId}-hint`
   const styleId = 'opencode-go-usage-pill-style'
@@ -48,24 +53,18 @@ export function AppearanceSettings({ state, t, disabled, saving, onEdit, resetFi
     ? (state.usagePillStyle.text as UsagePillStyle)
     : DEFAULT_USAGE_PILL_STYLE
   const borderEnabled = state.usagePillBorder?.text !== 'false'
-  const selectedQuotaStyle = (SIDEBAR_QUOTA_STYLES as readonly string[]).includes(state.sidebarQuotaStyle?.text ?? '')
-    ? state.sidebarQuotaStyle.text as SidebarQuotaStyle
-    : DEFAULT_SIDEBAR_QUOTA_STYLE
-  const quotaStyleId = 'opencode-go-sidebar-quota-style'
   const composerOff = state.usageDisplay?.text === 'off'
-  const composerUsageEnabled = state.showComposerUsage?.text !== 'false'
-  const sidebarOff = state.showSidebarQuota.text !== 'true'
   const canReset = APPEARANCE_TAB_FIELDS.some(field => state[field]?.overridden || state[field]?.invalid)
   const writeFailed = state.writeFailed !== undefined
     && (APPEARANCE_TAB_FIELDS as readonly string[]).includes(state.writeFailed)
-  return <section className={surface === 'page' ? css.cardPage : css.card}>
-    <div className={css.cardBody}>
-      <div className={css.rows}>
-        <div className={css.groupHead}>{t('appearanceGroupTheme')}</div>
+  return <section className={surface === 'page' ? shared.cardPage : shared.card}>
+    <div className={shared.cardBody}>
+      <div className={shared.rows}>
+        <div className={shared.groupHead}>{t('appearanceGroupTheme')}</div>
         <fieldset className={css.appearanceStyles} role="radiogroup" aria-labelledby={`${themeId}-label`}
           aria-describedby={themeDescribedBy} aria-invalid={state.appearanceTheme.invalid || undefined}>
           <legend className={css.appearanceLegend}>
-            <span id={`${themeId}-label`} className={css.rowTitle}>{t('appearanceThemeLabel')}</span>
+            <span id={`${themeId}-label`} className={shared.rowTitle}>{t('appearanceThemeLabel')}</span>
           </legend>
           <p id={`${themeId}-hint`} className={css.appearanceHint}>{t('appearanceThemeHint')}</p>
           <div className={css.appearanceThemeGrid}>
@@ -103,10 +102,10 @@ export function AppearanceSettings({ state, t, disabled, saving, onEdit, resetFi
             </label>)}
           </div>
           {state.appearanceTheme.invalid
-            ? <p id={`${themeId}-error`} className={css.rowInvalid} role="alert">{t('invalidValue')}</p> : null}
+            ? <p id={`${themeId}-error`} className={shared.rowInvalid} role="alert">{t('invalidValue')}</p> : null}
         </fieldset>
 
-        <div className={css.groupHead}>{t('appearanceGroupComposer')}</div>
+        <div className={shared.groupHead}>{t('appearanceGroupComposer')}</div>
         <ValueField
           id="opencode-go-usage-display"
           label={t('usageDisplayLabel')}
@@ -120,12 +119,12 @@ export function AppearanceSettings({ state, t, disabled, saving, onEdit, resetFi
         />
         {composerOff ? <p className={css.causalNotice} role="status">{t('usageDisplayOffNote')}</p> : null}
         <div className={css.appearanceToggle}>
-          <div className={css.settingCopy}>
-            <div className={css.rowLabel}>
-              <span className={css.rowTitle}>{t('showComposerUsageLabel')}</span>
+          <div className={shared.settingCopy}>
+            <div className={shared.rowLabel}>
+              <span className={shared.rowTitle}>{t('showComposerUsageLabel')}</span>
               <HintMark hint={t('showComposerUsageHint')} />
             </div>
-            <p className={css.settingDesc}>{t('showComposerUsageSummary')}</p>
+            <p className={shared.settingDesc}>{t('showComposerUsageSummary')}</p>
           </div>
           <Switch checked={composerUsageEnabled} label={t('showComposerUsageLabel')}
             disabled={locked}
@@ -145,7 +144,7 @@ export function AppearanceSettings({ state, t, disabled, saving, onEdit, resetFi
           <fieldset className={css.appearanceStyles} role="radiogroup" aria-labelledby={`${styleId}-label`}
             aria-describedby={styleDescribedBy} aria-invalid={state.usagePillStyle.invalid || undefined}>
             <legend className={css.appearanceLegend}>
-              <span id={`${styleId}-label`} className={css.rowTitle}>{t('usagePillStyleLabel')}</span>
+              <span id={`${styleId}-label`} className={shared.rowTitle}>{t('usagePillStyleLabel')}</span>
             </legend>
             <p id={`${styleId}-hint`} className={css.appearanceHint}>{t('usagePillStylePreviewHint')}</p>
             <div className={css.appearanceSandbox} style={themeStyle(tokens)} aria-hidden="true" data-appearance-sandbox="">
@@ -195,14 +194,14 @@ export function AppearanceSettings({ state, t, disabled, saving, onEdit, resetFi
               })}
             </div>
             {state.usagePillStyle.invalid
-              ? <p id={`${styleId}-error`} className={css.rowInvalid} role="alert">{t('invalidValue')}</p> : null}
+              ? <p id={`${styleId}-error`} className={shared.rowInvalid} role="alert">{t('invalidValue')}</p> : null}
           </fieldset>
           <div className={css.appearanceToggle}>
-            <div className={css.settingCopy}>
-              <div className={css.rowLabel}>
-                <span className={css.rowTitle}>{t('usagePillBorderLabel')}</span>
+            <div className={shared.settingCopy}>
+              <div className={shared.rowLabel}>
+                <span className={shared.rowTitle}>{t('usagePillBorderLabel')}</span>
               </div>
-              <p className={css.settingDesc}>{t('usagePillBorderSummary')}</p>
+              <p className={shared.settingDesc}>{t('usagePillBorderSummary')}</p>
             </div>
             <Switch checked={borderEnabled} label={t('usagePillBorderLabel')}
               disabled={locked}
@@ -210,14 +209,14 @@ export function AppearanceSettings({ state, t, disabled, saving, onEdit, resetFi
           </div>
         </div>
 
-        <div className={css.groupHead}>{t('appearanceGroupWorkspace')}</div>
+        <div className={shared.groupHead}>{t('appearanceGroupWorkspace')}</div>
         <div className={css.appearanceToggle}>
-          <div className={css.settingCopy}>
-            <div className={css.rowLabel}>
-              <span className={css.rowTitle}>{t('showSidebarQuotaLabel')}</span>
+          <div className={shared.settingCopy}>
+            <div className={shared.rowLabel}>
+              <span className={shared.rowTitle}>{t('showSidebarQuotaLabel')}</span>
               <HintMark hint={t('showSidebarQuotaHint')} />
             </div>
-            <p className={css.settingDesc}>{t('showSidebarQuotaSummary')}</p>
+            <p className={shared.settingDesc}>{t('showSidebarQuotaSummary')}</p>
           </div>
           <Switch checked={!sidebarOff} label={t('showSidebarQuotaLabel')}
             disabled={locked}
@@ -228,7 +227,7 @@ export function AppearanceSettings({ state, t, disabled, saving, onEdit, resetFi
           <fieldset className={css.appearanceStyles} role="radiogroup" aria-labelledby={`${quotaStyleId}-label`}
             aria-describedby={`${quotaStyleId}-hint`} aria-invalid={state.sidebarQuotaStyle?.invalid || undefined}>
             <legend className={css.appearanceLegend}>
-              <span id={`${quotaStyleId}-label`} className={css.rowTitle}>{t('sidebarQuotaStyleLabel')}</span>
+              <span id={`${quotaStyleId}-label`} className={shared.rowTitle}>{t('sidebarQuotaStyleLabel')}</span>
             </legend>
             <p id={`${quotaStyleId}-hint`} className={css.appearanceHint}>{t('sidebarQuotaStyleHint')}</p>
             <div className={css.quotaStyleGrid}>
@@ -246,16 +245,16 @@ export function AppearanceSettings({ state, t, disabled, saving, onEdit, resetFi
               </label>)}
             </div>
             {state.sidebarQuotaStyle?.invalid
-              ? <p className={css.rowInvalid} role="alert">{t('invalidValue')}</p> : null}
+              ? <p className={shared.rowInvalid} role="alert">{t('invalidValue')}</p> : null}
           </fieldset>
         </div>
         <div className={css.appearanceToggle}>
-          <div className={css.settingCopy}>
-            <div className={css.rowLabel}>
-              <span className={css.rowTitle}>{t('showModelMultiplierLabel')}</span>
+          <div className={shared.settingCopy}>
+            <div className={shared.rowLabel}>
+              <span className={shared.rowTitle}>{t('showModelMultiplierLabel')}</span>
               <HintMark hint={t('showModelMultiplierHint')} />
             </div>
-            <p className={css.settingDesc}>{t('showModelMultiplierSummary')}</p>
+            <p className={shared.settingDesc}>{t('showModelMultiplierSummary')}</p>
           </div>
           <Switch checked={(state.showModelMultiplier?.text ?? String(DEFAULT_SHOW_MODEL_MULTIPLIER)) !== 'false'}
             label={t('showModelMultiplierLabel')}
@@ -263,9 +262,9 @@ export function AppearanceSettings({ state, t, disabled, saving, onEdit, resetFi
             onChange={next => { onEdit('showModelMultiplier', String(next)) }} />
         </div>
       </div>
-      {writeFailed ? <p className={css.failedNote} role="alert">{t('immediateWriteFailed')}</p> : null}
-      <div className={css.cardActions}>
-        <button type="button" className={css.reset}
+      {writeFailed ? <p className={shared.failedNote} role="alert">{t('immediateWriteFailed')}</p> : null}
+      <div className={shared.cardActions}>
+        <button type="button" className={shared.reset}
           disabled={disabled || saving || !canReset}
           onClick={() => {
             for (const field of APPEARANCE_TAB_FIELDS) {

@@ -1,9 +1,12 @@
-import { apply, accountCommands, inject as clientInject } from '../../src/client/index.ts'
+import { usageRemote } from '../../src/shared/rpc.ts'
+import { sessionTransport } from '../support/session-stream.ts'
+import { createGoRemotes } from '../../src/client/remotes.ts'
+import { apply, inject as clientInject } from '../../src/client/index.ts'
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi, beforeEach } from 'vitest'
 import {
   createAnalyticsReport,
-  acceptFormWrites, bindSnapshotSelector, createConfigForm, defaultClientSettings, field, modelsOf as listing,
+  testHostTheme, testUsageStore, sectionController, acceptFormWrites, bindSnapshotSelector, createConfigForm, defaultClientSettings, field, modelsOf as listing,
   openBatchMenu, openFilterSortMenu, sectionActions as actions, sectionStateOf as stateOf, translator,
 } from '../support/client.ts'
 import * as store from '@deepseek-ai/dsh-client-store'
@@ -14,14 +17,14 @@ import {
   NUMERIC_FIELD_LIMITS,
   OpencodeGoSectionController,
   STAGED_TEXT_FIELDS,
-  editableKeys,
+  TEXT_FIELDS,
   type ImmediateTextField,
   type OpencodeGoSettings,
   type StagedTextField,
   type TextField,
 } from '../../src/client/settings/controller.ts'
-import { en, zh, type OpencodeGoKey } from '../../src/client/presentation.ts'
-import { DEFAULT_BASE_URL, DEFAULT_FREE_BASE_URL, MAX_THINKING_BUDGET_TOKENS, type AnalyticsQuery } from '../../src/shared/contracts.ts'
+import { en, zh, type OpencodeGoKey } from '../../src/client/i18n/index.ts'
+import { DEFAULT_BASE_URL, type AnalyticsQuery } from '../../src/shared/contracts.ts'
 import { readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { resolve } from 'node:path'
@@ -29,13 +32,15 @@ import { runInNewContext } from 'node:vm'
 import * as React from 'react'
 import * as jsx from 'react/jsx-runtime'
 import { Context } from '@deepseek-ai/cordis'
-import * as primitives from '@deepseek-ai/dsh-client-ui-primitives'
+import * as primitives from '@deepseek-ai/dsh-client-ui-primitives/client'
+import { hostSchemeOf } from '../../src/client/theme/host-scheme.ts'
+import type { ThemeRuntime as HostThemeRuntime, ThemeSettings } from '@deepseek-ai/dsh-client-ui-theme/client'
 import type { LocaleRuntime as HostLocaleRuntime, LocaleSettings } from '@deepseek-ai/dsh-client-locale/client'
 import type { ModelDirectoryState } from '@deepseek-ai/dsh-client-ui-model-selection/client'
 import { UsagePill, type UsagePillProps } from '../../src/client/usage/UsagePill.tsx'
 import { SidebarQuota, SidebarQuotaOverlay, type SidebarQuotaProps } from '../../src/client/usage/SidebarQuota.tsx'
 
-describe("settings page and typed capacity editing", () => {
+describe("settings page and catalog capacities", () => {
 
   const t = translator()
 
@@ -170,49 +175,36 @@ describe("settings page and typed capacity editing", () => {
     })
 
     it.each((['en', 'zh'] as const).flatMap(locale => [384_000, 65_536, 32_768, undefined].map(maxTokens => ({ locale, maxTokens }))))(
-      'shows the effective output default and catalog maximum in $locale for $maxTokens tokens', ({ locale, maxTokens }) => {
+      'shows read-only catalog capacities in $locale for $maxTokens tokens', ({ locale, maxTokens }) => {
         const translate = translator(locale)
         renderSection(stateOf({ models: listing([{ id: 'capacity', name: 'Capacity', contextWindow: 1_000_000, maxTokens }]) }), {}, { locale })
-        const output = screen.getByRole<HTMLInputElement>('spinbutton', { name: translate('limitsOutputLabel', { name: 'Capacity' }) })
-        expect(output.value).toBe('')
-        expect(output.placeholder).toBe(maxTokens === undefined ? translate('capacityMissing') : String(Math.min(maxTokens, 65_536)))
-        expect(output.getAttribute('max')).toBe(maxTokens === undefined ? null : String(maxTokens))
-        const hint = document.getElementById(output.getAttribute('aria-describedby')!)!.textContent
-        const expected = maxTokens !== undefined && maxTokens > 65_536
-          ? locale === 'zh' ? '默认：65,536 tokens（模型上限：384,000 tokens）' : 'Default: 65,536 tokens (catalog max: 384,000 tokens)'
-          : translate('capacityDefault', { value: maxTokens?.toLocaleString(locale) ?? translate('capacityMissing') })
-        expect(hint).toBe(expected)
-        const context = screen.getByRole<HTMLInputElement>('spinbutton', { name: translate('limitsContextLabel', { name: 'Capacity' }) })
-        expect(context.placeholder).toBe('1000000')
-        expect(document.getElementById(context.getAttribute('aria-describedby')!)?.textContent)
-          .toBe(translate('capacityDefault', { value: (1_000_000).toLocaleString(locale) }))
+        const details = within(screen.getByRole('region', { name: translate('modelDetails') }))
+        expect(details.getByText(translate('limitsOutput'))).toBeTruthy()
+        expect(details.getByText(maxTokens?.toLocaleString(locale) ?? translate('capacityMissing'))).toBeTruthy()
+        expect(details.getByText((1_000_000).toLocaleString(locale))).toBeTruthy()
+        expect(details.queryByRole('spinbutton')).toBeNull()
       },
     )
 
-    it('keeps an explicit max output override and a two-column model row with its override indicator', () => {
-      renderSection(stateOf({ models: listing([{ id: 'wide', name: 'A very long model name', maxTokens: 384_000 }]),
-        modelLimitDraft: { wide: { maxTokens: 98_304 } } }))
-      const output = screen.getByRole<HTMLInputElement>('spinbutton', { name: t('limitsOutputLabel', { name: 'A very long model name' }) })
-      expect(output.value).toBe('98304')
-      expect(output.placeholder).toBe('65536')
-      const choose = screen.getByRole('button', { name: 'A very long model name' })
-      expect(choose.querySelector('[title="' + en.overridden + '"]')).toBeTruthy()
-      expect(Array.from(choose.parentElement!.children).map(child => child.getAttribute('role'))).toEqual([null, 'switch'])
-      expect(screen.getByRole('tabpanel', { name: en.settingsTabModels }).contains(choose)).toBe(true)
+    it('shows the WebSocket default and stages an HTTP override in advanced settings', () => {
+      const reading = actions()
+      renderSection(stateOf(), reading)
+      openAdvanced()
+      expect(screen.getByText(t('advancedDefaultValue', { value: 'WebSocket' }))).toBeTruthy()
+      expect(screen.getByRole('radio', { name: en.websocketLabel }).getAttribute('aria-checked')).toBe('true')
+      fireEvent.click(screen.getByRole('radio', { name: 'HTTP (SSE)' }))
+      expect(reading.edit).toHaveBeenCalledWith('transport', 'http')
+      expect(reading.save).not.toHaveBeenCalled()
+      expect(screen.queryByText('DeepSeek V4.1 Flash protocol')).toBeNull()
     })
 
-    it('stages the independent Free gateway URL in advanced settings and offers reset', () => {
+    it('offers reset for a saved HTTP override', () => {
       const reading = actions()
-      renderSection(stateOf({ freeBaseURL: field('https://free.example/v1', { overridden: true }) }), reading)
+      renderSection(stateOf({ transport: field('http', { overridden: true }) }), reading)
       openAdvanced()
-      const input = screen.getByRole('textbox', { name: en.freeBaseURLLabel })
-      expect((input as HTMLInputElement).value).toBe('https://free.example/v1')
-      fireEvent.change(input, { target: { value: 'https://new-free.example/v1' } })
-      expect(reading.edit).toHaveBeenCalledWith('freeBaseURL', 'https://new-free.example/v1')
-      expect(reading.save).not.toHaveBeenCalled()
+      expect(screen.getByRole('radio', { name: 'HTTP (SSE)' }).getAttribute('aria-checked')).toBe('true')
       fireEvent.click(screen.getByRole('button', { name: en.advancedResetAll }))
-      expect(reading.resetField).toHaveBeenCalledWith('freeBaseURL')
-      expect(screen.queryByText('DeepSeek V4.1 Flash protocol')).toBeNull()
+      expect(reading.resetField).toHaveBeenCalledWith('transport')
     })
 
     it('keeps the three usage display modes on the appearance tab and applies them immediately', () => {
@@ -237,29 +229,6 @@ describe("settings page and typed capacity editing", () => {
       selectTab('appearance')
       const choices = within(screen.getByRole('radiogroup', { name: en.usageDisplayLabel })).getAllByRole('radio')
       expect(choices.every(choice => (choice as HTMLButtonElement).disabled)).toBe(true)
-    })
-
-    it('applies the Free channel opt-in from the overview, next to the provider switch', () => {
-      const reading = actions()
-      renderSection(stateOf({ freeEnabled: field('true', { overridden: true }) }), reading, { foldedModels: true })
-      const free = screen.getByRole<HTMLButtonElement>('switch', { name: en.freeEnabledLabel })
-      expect(free.getAttribute('aria-checked')).toBe('true')
-      expect(free.title).toBe('')
-      expect(screen.getByText(en.freeEnabledSummary)).toBeTruthy()
-      expect(screen.getByRole('button', { name: en.freeEnabledHint })).toBeTruthy()
-      fireEvent.click(free)
-      expect(reading.edit).toHaveBeenCalledExactlyOnceWith('freeEnabled', 'false')
-      expect(reading.save).not.toHaveBeenCalled()
-
-      selectTab('advanced')
-      fireEvent.click(screen.getByRole('button', { name: en.advancedResetAll }))
-      expect(reading.resetField).not.toHaveBeenCalledWith('freeEnabled')
-      expect(screen.queryByText(en.groupFree)).toBeNull()
-    })
-
-    it('disables the Free channel switch in a read-only deployment', () => {
-      renderSection(stateOf({ writable: false }), {}, { foldedModels: true })
-      expect(screen.getByRole<HTMLButtonElement>('switch', { name: en.freeEnabledLabel }).disabled).toBe(true)
     })
 
     it('opts the sidebar entry in from the overview and nowhere else', () => {
@@ -305,14 +274,6 @@ describe("settings page and typed capacity editing", () => {
       }
     })
 
-    it('reports a refused Free-channel write from its own overview card', () => {
-      renderSection(stateOf({ writeFailed: 'freeEnabled' }), {}, { foldedModels: true })
-      const overview = document.getElementById('opencode-go-panel-overview') as HTMLElement
-      const freeCard = within(overview).getByRole('switch', { name: en.freeEnabledLabel }).closest('section') as HTMLElement
-      expect(within(freeCard).getByRole('alert').textContent).toBe(en.immediateWriteFailed)
-      expect(screen.queryByText(en.sidebarEntryFailed)).toBeNull()
-    })
-
     it('marks only the tabs that still keep a draft', () => {
       renderSection(stateOf({
         appearanceTheme: field('classic', { overridden: true }),
@@ -335,11 +296,6 @@ describe("settings page and typed capacity editing", () => {
       selectTab('appearance')
       const appearance = document.getElementById('opencode-go-panel-appearance') as HTMLElement
       expect(within(appearance).getByRole('alert').textContent).toBe(en.immediateWriteFailed)
-
-      cleanup()
-      renderSection(stateOf({ writeFailed: 'freeEnabled' }), {}, { foldedModels: true })
-      selectTab('appearance')
-      expect(screen.queryByText(en.immediateWriteFailed)).toBeNull()
     })
 
     it('explains on the advanced card that only it waits for Save', () => {
@@ -403,7 +359,7 @@ describe("settings page and typed capacity editing", () => {
       const order: [string, string][] = [
         [en.groupConnection, en.baseURLLabel],
         [en.groupCacheTimeouts, en.refreshMinutesLabel],
-        [en.groupImages, en.maxImagesLabel],
+        [en.groupRetryPolicy, en.retryModeLabel],
       ]
       for (const [heading, firstRow] of order) {
         expect(advanced).toContain(heading)
@@ -473,10 +429,9 @@ describe("settings page and typed capacity editing", () => {
     it('keeps deprecated gateway models configurable and changes picker visibility immediately', () => {
       const acts = actions()
       renderSection(stateOf({ models: listing([{ id: 'old', name: 'Old model', deprecated: true }]),
-        modelLimitDraft: { absent: { maxTokens: 10 } },
       }), acts)
       expect(screen.queryByRole('button', { name: /absent/ })).toBeNull()
-      expect(screen.getByLabelText(t('limitsOutputLabel', { name: 'Old model' })).hasAttribute('disabled')).toBe(false)
+      expect(screen.getByText(en.limitsOutput)).toBeTruthy()
       const toggle = screen.getByRole('switch', { name: t('modelVisibleLabel', { name: 'Old model' }) })
       expect(toggle.getAttribute('aria-checked')).toBe('false')
       fireEvent.click(toggle)
@@ -501,8 +456,8 @@ describe("settings page and typed capacity editing", () => {
     it('shows one selected model editor immediately alongside the searchable list', () => {
       renderSection(stateOf({ models: listing([{ id: 'm', name: 'Model' }]) }))
       expect(screen.getByRole('group', { name: en.modelsLabel })).toBeTruthy()
-      expect(screen.getByLabelText(t('limitsContextLabel', { name: 'Model' }))).toBeTruthy()
-      expect(screen.queryByRole('button', { name: en.limitsLabel })).toBeNull()
+      expect(screen.getByText(en.limitsContext)).toBeTruthy()
+      expect(screen.queryByRole('button', { name: 'Model capacities' })).toBeNull()
     })
 
     it('names every input modality in catalog order, including the ones the model does not accept', () => {
@@ -521,16 +476,6 @@ describe("settings page and typed capacity editing", () => {
       const pane = screen.getByRole('region', { name: en.modelDetails })
       expect(within(pane).getByText(en.modalityUnknown)).toBeTruthy()
       expect(within(pane).queryByText(en.modalityVideo)).toBeNull()
-    })
-
-    it('marks a model carrying a capacity override in the compact list', () => {
-      renderSection(stateOf({
-        models: listing([{ id: 'm', name: 'Model' }]),
-        modelLimitDraft: { m: { contextWindow: 1024 } },
-      }))
-      const nav = screen.getByRole('group', { name: en.modelsLabel })
-      expect(nav.querySelector('[title="' + en.overridden + '"]')).toBeTruthy()
-      expect(screen.getByText(t('limitsSummary', { count: 1 }))).toBeTruthy()
     })
 
     it('keeps the compact row to the model name and its badges', () => {
@@ -567,170 +512,13 @@ describe("settings page and typed capacity editing", () => {
       expect(screen.getByRole('region', { name: en.modelDetails }).querySelector('[data-state="upstream"]')).toBeNull()
     })
 
-    it('makes model capacities searchable and commits a settled numeric edit', () => {
-      const edits = actions()
-      renderSection(stateOf({
-        models: listing([
-          { id: 'deepseek-v4.1-flash', name: 'DeepSeek V4.1 Flash', contextWindow: 262_144, maxTokens: 32_768 },
-          { id: 'kimi-k2', name: 'Kimi K2', contextWindow: 131_072, maxTokens: 16_384 },
-        ]),
-        modelLimitDraft: { 'deepseek-v4.1-flash': { contextWindow: 131_072 } },
-      }), edits)
-
-      expect(screen.getByRole('region', { name: en.modelDetails })).toBeTruthy()
-      const context = screen.getByLabelText(t('limitsContextLabel', { name: 'DeepSeek V4.1 Flash' })) as HTMLInputElement
-      expect(context.type).toBe('number')
-      expect(context.value).toBe('131072')
-
-      fireEvent.change(context, { target: { value: '262144' } })
-      expect(edits.editModelLimits).not.toHaveBeenCalled()
-      fireEvent.blur(context)
-      expect(edits.editModelLimits).toHaveBeenCalledWith({"deepseek-v4.1-flash":{"contextWindow":262144}})
-
-      const filter = screen.getByLabelText(en.limitsFilterLabel)
-      fireEvent.change(filter, { target: { value: 'kimi' } })
-      expect(screen.queryByRole('button', { name: /DeepSeek V4\.1 Flash/ })).toBeNull()
-      expect(screen.getByRole('button', { name: /Kimi K2/ })).toBeTruthy()
-
-      fireEvent.change(filter, { target: { value: 'not-there' } })
-      expect(screen.getByText(t('limitsNoMatches', { query: 'not-there' }))).toBeTruthy()
-    })
-
-    it('offers a clear action that returns a model to its catalog capacities', () => {
-      const edits = actions()
-      renderSection(stateOf({
-        models: listing([{ id: 'deepseek-v4.1-flash', name: 'DeepSeek V4.1 Flash', contextWindow: 262_144 }]),
-        modelLimitDraft: { 'deepseek-v4.1-flash': { contextWindow: 131_072 } },
-      }), edits)
-
-      fireEvent.click(screen.getByRole('button', { name: en.limitsResetModel }))
-      expect(edits.editModelLimits).toHaveBeenCalledWith({"deepseek-v4.1-flash":null})
-    })
-
-    it('clears one capacity field without dropping the other or restoring an inherited value', () => {
-      const edits = actions()
-      renderSection(stateOf({
-        models: listing([{ id: 'm', name: 'Model' }]),
-        modelLimitDraft: { m: { contextWindow: 123456, maxTokens: 1024 }, previous: null },
-      }), edits)
-      fireEvent.change(screen.getByLabelText(t('limitsContextLabel', { name: 'Model' })), { target: { value: '' } })
-      fireEvent.blur(screen.getByLabelText(t('limitsContextLabel', { name: 'Model' })))
-      expect(edits.editModelLimits).toHaveBeenCalledWith({"m":{"contextWindow":null,"maxTokens":1024},"previous":null})
-      openBatchMenu()
-      fireEvent.click(screen.getByRole('button', { name: en.limitsResetAll }))
-      expect(edits.editModelLimits).toHaveBeenCalledWith({"m":null,"previous":null})
-    })
-
-    it('commits a capacity on Enter as well as on blur, without waiting for Save', () => {
-      const edits = actions()
-      renderSection(stateOf({
-        models: listing([{ id: 'm', name: 'Model', contextWindow: 262_144 }]),
-        modelLimitDraft: { m: { contextWindow: 131_072 } },
-      }), edits)
-      const input = () => screen.getByLabelText<HTMLInputElement>(t('limitsContextLabel', { name: 'Model' }))
-      fireEvent.change(input(), { target: { value: '200000' } })
-      fireEvent.keyDown(input(), { key: 'Enter' })
-      expect(edits.editModelLimits).toHaveBeenLastCalledWith({ m: { contextWindow: 200000 } })
-      fireEvent.change(input(), { target: { value: '150000' } })
-      expect(edits.editModelLimits).toHaveBeenCalledTimes(1)
-      fireEvent.blur(input())
-      expect(edits.editModelLimits).toHaveBeenLastCalledWith({ m: { contextWindow: 150000 } })
-      expect(screen.queryByRole('button', { name: en.save })).toBeNull()
-    })
-
-    it('waits for blur or Enter instead of committing a paused keystroke', () => {
-      vi.useFakeTimers()
-      try {
-        const edits = actions()
-        renderSection(stateOf({
-          models: listing([{ id: 'm', name: 'Model', contextWindow: 262_144 }]),
-          modelLimitDraft: { m: { contextWindow: 131_072 } },
-        }), edits)
-        const input = screen.getByLabelText<HTMLInputElement>(t('limitsContextLabel', { name: 'Model' }))
-        fireEvent.change(input, { target: { value: '250000' } })
-        act(() => { vi.advanceTimersByTime(5000) })
-        expect(edits.editModelLimits).not.toHaveBeenCalled()
-        fireEvent.keyDown(input, { key: 'Enter' })
-        expect(edits.editModelLimits).toHaveBeenCalledExactlyOnceWith({ m: { contextWindow: 250000 } })
-      } finally { vi.useRealTimers() }
-    })
-
-    it('keeps refused capacity text in the field and never commits it', () => {
-      const edits = actions()
-      renderSection(stateOf({
-        models: listing([{ id: 'm', name: 'Model', contextWindow: 262_144 }]),
-        modelLimitDraft: { m: { contextWindow: 131_072 } },
-      }), edits)
-      const input = () => screen.getByLabelText<HTMLInputElement>(t('limitsContextLabel', { name: 'Model' }))
-      fireEvent.change(input(), { target: { value: '1.5' } })
-      expect(input().getAttribute('aria-invalid')).toBe('true')
-      fireEvent.blur(input())
-      expect(edits.editModelLimits).not.toHaveBeenCalled()
-      expect(input().value).toBe('1.5')
-      fireEvent.change(input(), { target: { value: '2' } })
-      expect(input().hasAttribute('aria-invalid')).toBe(false)
-      fireEvent.blur(input())
-      expect(edits.editModelLimits).toHaveBeenCalledExactlyOnceWith({ m: { contextWindow: 2 } })
-    })
-
-    it('commits an empty capacity as a clear only when a value is saved', () => {
-      const edits = actions()
-      renderSection(stateOf({
-        models: listing([{ id: 'm', name: 'Model', contextWindow: 262_144 }]),
-        modelLimitDraft: { m: { contextWindow: 131_072 } },
-      }), edits)
-      const input = () => screen.getByLabelText<HTMLInputElement>(t('limitsContextLabel', { name: 'Model' }))
-      fireEvent.change(input(), { target: { value: '' } })
-      fireEvent.blur(input())
-      expect(edits.editModelLimits).toHaveBeenCalledExactlyOnceWith({ m: { contextWindow: null } })
-
-      cleanup()
-      const idle = actions()
-      renderSection(stateOf({ models: listing([{ id: 'm', name: 'Model', contextWindow: 262_144 }]) }), idle)
-      const empty = screen.getByLabelText<HTMLInputElement>(t('limitsContextLabel', { name: 'Model' }))
-      fireEvent.change(empty, { target: { value: '' } })
-      fireEvent.blur(empty)
-      expect(idle.editModelLimits).not.toHaveBeenCalled()
-    })
-
-    it('syncs an idle capacity field from the saved value and the selected model', () => {
-      const state = stateOf({
-        models: listing([{ id: 'a', name: 'A', contextWindow: 262_144 }]),
-        modelLimitDraft: { a: { contextWindow: 131_072 } },
-      })
-      const store = renderSection(state)
-      const input = () => screen.getByLabelText<HTMLInputElement>(t('limitsContextLabel', { name: 'A' }))
-      expect(input().value).toBe('131072')
-      act(() => { store.set({ ...state, modelLimitDraft: { a: { contextWindow: 100_000 } } }) })
-      expect(input().value).toBe('100000')
-      act(() => { store.set({ ...state, models: listing([{ id: 'b', name: 'B', contextWindow: 200_000 }]),
-        modelLimitDraft: { b: { contextWindow: 50_000 } } }) })
-      expect(screen.getByLabelText<HTMLInputElement>(t('limitsContextLabel', { name: 'B' })).value).toBe('50000')
-    })
-
-    it('keeps capacity inputs live while their own write is in flight', () => {
-      renderSection(stateOf({ saving: true, models: listing([{ id: 'm', name: 'Model' }]) }))
-      expect(screen.getByLabelText(t('limitsContextLabel', { name: 'Model' })).hasAttribute('disabled')).toBe(false)
-    })
-
-    it('reports a refused capacity write inside the models tab only', () => {
-      renderSection(stateOf({ writeFailed: 'modelLimits', models: listing([{ id: 'm', name: 'Model' }]) }))
-      const panel = document.getElementById('opencode-model-panel') as HTMLElement
-      expect(within(panel).getByRole('alert').textContent).toBe(en.immediateWriteFailed)
-      selectTab('overview')
-      expect(screen.queryByText(en.immediateWriteFailed)).toBeNull()
-
-      cleanup()
-      renderSection(stateOf({ writeFailed: 'freeEnabled', models: listing([{ id: 'm', name: 'Model' }]) }))
-      expect(screen.queryByRole('alert')).toBeNull()
-    })
-
-    it('does not count explicit catalog resets as customized models', () => {
-      renderSection(stateOf({ models: listing([{ id: 'm', name: 'Model' }]), modelLimitDraft: { m: null } }))
-      expect(screen.getByText(t('limitsSummary', { count: 0 }))).toBeTruthy()
-      expect(screen.queryByRole('button', { name: en.limitsResetModel })).toBeNull()
-      openBatchMenu()
-      expect(screen.getByRole<HTMLButtonElement>('button', { name: en.limitsResetAll }).disabled).toBe(true)
+    it('shows the selected gateway capacities when filtering the catalog', () => {
+      renderSection(stateOf({ models: listing([{ id: 'a', name: 'First', contextWindow: 131072 },
+        { id: 'b', name: 'Second', contextWindow: 262144 }]) }))
+      fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'Second' } })
+      expect(screen.getByText('262,144')).toBeTruthy()
+      expect(screen.queryByText('131,072')).toBeNull()
+      expect(screen.queryByRole('spinbutton')).toBeNull()
     })
 
     it('keeps the model editor on its own tab', () => {
@@ -770,55 +558,22 @@ describe("settings page and typed capacity editing", () => {
       expect(screen.queryByRole('alert')).toBeNull()
     })
 
-    it('groups refresh with the source controls under the tab strip that names the page', () => {
+    it('keeps refresh in the models toolbar', () => {
       renderSection(stateOf({ models: listing([{ id: 'm', name: 'Model' }]) }))
       expect(screen.queryByRole('heading', { level: 3, name: en.modelsLabel })).toBeNull()
 
       const refresh = screen.getByRole('button', { name: en.modelsRefresh })
-      const sources = screen.getByRole('tablist', { name: en.modelSourcesLabel })
       const filters = screen.getByRole('group', { name: en.filterLabel })
       const toolbar = document.getElementById('opencode-go-models')?.firstElementChild
-      expect(toolbar?.contains(sources)).toBe(true)
       expect(toolbar?.contains(refresh)).toBe(true)
       expect(filters.contains(refresh)).toBe(false)
     })
 
-    it('keeps the quiet status footer below the split pane and houses reset-all inside the batch menu', () => {
-      renderSection(stateOf({
-        models: listing([{ id: 'm', name: 'Model' }]),
-        modelLimitDraft: { m: { contextWindow: 1024 } },
-      }))
-      const tally = screen.getByText(t('limitsSummary', { count: 1 }))
-      const note = screen.getByText(en.visibilityHint)
-      expect(tally.parentElement).toBe(note.parentElement)
-      const batchTrigger = screen.getByRole('button', { name: en.modelsBatchMenuLabel })
-      fireEvent.click(batchTrigger)
-      const action = screen.getByRole<HTMLButtonElement>('button', { name: en.limitsResetAll })
-      expect(action.disabled).toBe(false)
-      fireEvent.keyDown(document, { key: 'Escape' })
-      expect(screen.queryByRole('button', { name: en.limitsResetAll })).toBeNull()
-      expect(document.activeElement).toBe(batchTrigger)
-
-      cleanup()
-      renderSection(stateOf({
-        writable: false,
-        models: listing([{ id: 'm', name: 'Model' }]),
-        modelLimitDraft: { m: { contextWindow: 1024 } },
-      }))
+    it('keeps only model visibility operations in the batch menu', () => {
+      renderSection(stateOf({ models: listing([{ id: 'm', name: 'Model' }]) }))
       openBatchMenu()
-      expect(screen.getByRole<HTMLButtonElement>('button', { name: en.limitsResetAll }).disabled).toBe(true)
-    })
-
-    it('never invents gateway membership from offline saved overrides, but permits clearing them', () => {
-      const edits = actions()
-      renderSection(stateOf({ models: { status: 'failed', message: 'offline' },
-        modelLimitDraft: { retired: { maxTokens: 1024 }, reset: null },
-      }), edits)
-      expect(screen.queryByRole('button', { name: /retired/ })).toBeNull()
-      expect(screen.getByText(t('limitsSummary', { count: 0 }))).toBeTruthy()
-      openBatchMenu()
-      fireEvent.click(screen.getByRole('button', { name: en.limitsResetAll }))
-      expect(edits.editModelLimits).toHaveBeenCalledWith({"retired":null,"reset":null})
+      expect(within(screen.getByRole('group', { name: en.modelsBatchMenuLabel })).getAllByRole('button')).toHaveLength(2)
+      expect(screen.getByText(en.visibilityHint)).toBeTruthy()
     })
 
     it('reports a reading listing, an empty listing, and a failed one', () => {
@@ -861,11 +616,11 @@ describe("settings page and typed capacity editing", () => {
     it('names each tab only in the tab strip, not again inside the panel', () => {
       renderSection(stateOf())
       openAdvanced()
-      expect(screen.queryByRole('heading', { level: 3, name: en.advancedLabel })).toBeNull()
+      expect(screen.queryByRole('heading', { level: 3, name: 'Advanced settings' })).toBeNull()
       expect(screen.getByRole('button', { name: en.advancedResetAll })).toBeTruthy()
 
       selectTab('appearance')
-      expect(screen.queryByRole('heading', { level: 3, name: en.usageAppearanceLabel })).toBeNull()
+      expect(screen.queryByRole('heading', { level: 3, name: 'Appearance' })).toBeNull()
       expect(screen.getByRole('button', { name: en.usageAppearanceReset })).toBeTruthy()
     })
 
@@ -890,7 +645,7 @@ describe("settings page and typed capacity editing", () => {
 
       selectTab('overview')
       const enabledSwitch = screen.getByRole('switch', { name: en.enabledLabel })
-      const accountsButton = screen.getByRole('button', { name: new RegExp(en.accountsTitle) })
+      const accountsButton = screen.getByRole('button', { name: new RegExp(en.poolTitle) })
       expect(enabledSwitch.compareDocumentPosition(accountsButton) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
     })
 
@@ -948,10 +703,6 @@ describe("settings page and typed capacity editing", () => {
         baseURL: field('https://opencode.ai/zen/go/v1', { overridden: true }),
         refreshMinutes: field('not-a-number', { overridden: true, invalid: true }),
         streamIdleTimeoutMs: field('300000', { overridden: true }),
-        maxImages: field('30', { overridden: true }),
-        maxRequestImageBytes: field('20971520', { overridden: true }),
-        requestImagePixelBudget: field('4194304', { overridden: true }),
-        requestImageMaxBytes: field('1048576', { overridden: true }),
       }), edits)
 
       openAdvanced()
@@ -959,10 +710,6 @@ describe("settings page and typed capacity editing", () => {
         [en.baseURLLabel, 'baseURL', false],
         [en.refreshMinutesLabel, 'refreshMinutes', true],
         [en.streamIdleTimeoutMsLabel, 'streamIdleTimeoutMs', true],
-        [en.maxImagesLabel, 'maxImages', true],
-        [en.maxRequestImageBytesLabel, 'maxRequestImageBytes', true],
-        [en.requestImagePixelBudgetLabel, 'requestImagePixelBudget', true],
-        [en.requestImageMaxBytesLabel, 'requestImageMaxBytes', true],
       ]
       fields.forEach(([label, name, numeric]) => {
         const input = screen.getByLabelText(label) as HTMLInputElement
@@ -988,20 +735,26 @@ describe("settings page and typed capacity editing", () => {
         [en.requestTimeoutMsLabel, 'requestTimeoutMs'],
         [en.retryMaxRetriesLabel, 'retryMaxRetries'],
         [en.retryMaxDelayMsLabel, 'retryMaxDelayMs'],
-        [en.maxImagesLabel, 'maxImages'],
-        [en.maxRequestImageBytesLabel, 'maxRequestImageBytes'],
-        [en.requestImagePixelBudgetLabel, 'requestImagePixelBudget'],
-        [en.requestImageMaxBytesLabel, 'requestImageMaxBytes'],
       ]
+      expect(screen.getAllByRole('spinbutton')).toHaveLength(fields.length)
       for (const [label, name] of fields) {
         const limit = NUMERIC_FIELD_LIMITS[name]!
         expect(limit).toBeDefined()
         const input = screen.getByLabelText(label) as HTMLInputElement
         expect(input.type).toBe('number')
-        expect(input.step).toBe(limit.integer ? '1' : 'any')
-        expect(input.min).toBe(String(limit.min))
+        expect(input.step).toBe(String(limit.step))
+        expect(input.min).toBe(String(name === 'retryMaxDelayMs' ? 500 : limit.min))
         expect(input.max).toBe(limit.max === undefined ? '' : String(limit.max))
       }
+    })
+
+    it('shows the configured initial delay as the maximum delay floor, including its error hint', () => {
+      renderSection(stateOf({ retryInitialDelayMs: 75, retryMaxDelayMs: field('74', { invalid: true }) }))
+      openAdvanced()
+      const input = screen.getByLabelText(en.retryMaxDelayMsLabel) as HTMLInputElement
+      expect(input.min).toBe('75')
+      expect(input.getAttribute('aria-invalid')).toBe('true')
+      expect(screen.getByText(/initial retry delay \(75 ms\)/)).toBeTruthy()
     })
 
     it('returns only the customized rows from each reset', () => {
@@ -1074,69 +827,6 @@ describe("settings page and typed capacity editing", () => {
   })
 
   describe('OpencodeGoSectionController through the component', () => {
-    it('writes and removes a custom budget immediately without changing capacities', async () => {
-      const host = createConfigForm<OpencodeGoSettings>()
-      acceptFormWrites(host)
-
-      const controller = new OpencodeGoSectionController(host.form, { remote: {
-        credentials: { describe: async () => ({ ok: true, value: {} }) },
-      } } as never, async () => ({ ok: true, value: { stale: false, models: [
-        { id: 'budget', name: 'Budget Model', maxTokens: 32768, reasoningBudget: { min: 1024, max: 20000 } },
-        { id: 'effort', name: 'Effort Model' },
-      ] } }))
-      host.publish({ status: 'ready', writable: true, value: { modelLimits: { budget: { contextWindow: 100000 } } }, user: {} })
-      render(<OpencodeGoSection {...controller.inject()} t={t}
-        useOpencodeGo={bindSnapshotSelector(controller.inject().hooks.opencodeGo)} />)
-      try {
-        await act(async () => { await Promise.resolve() })
-        openModelLimits()
-        fireEvent.click(screen.getByText(en.thinkingBudgets))
-        const input = () => screen.getByLabelText<HTMLInputElement>(t('thinkingBudgetAddLabel', { name: 'Budget Model' }))
-        const add = () => screen.getByRole<HTMLButtonElement>('button', { name: en.thinkingBudgetAdd })
-        for (const value of ['512', '1.5', '20001']) {
-          fireEvent.change(input(), { target: { value } })
-          expect(input().getAttribute('aria-invalid')).toBe('true')
-          expect(add().disabled).toBe(true)
-        }
-        fireEvent.change(input(), { target: { value: '4096' } })
-        await act(async () => { fireEvent.click(add()) })
-        expect(host.set).toHaveBeenLastCalledWith('modelLimits', { budget: { contextWindow: 100000, thinkingBudgets: [4096] } })
-        expect(host.form.getSnapshot().value?.modelLimits).toEqual({ budget: { contextWindow: 100000, thinkingBudgets: [4096] } })
-        await act(async () => { fireEvent.click(screen.getByRole('button', { name: t('thinkingBudgetRemove', { value: 4096 }) })) })
-        expect(host.set).toHaveBeenLastCalledWith('modelLimits', { budget: { contextWindow: 100000, thinkingBudgets: null } })
-        expect(host.form.getSnapshot().value?.modelLimits).toEqual({ budget: { contextWindow: 100000, thinkingBudgets: null } })
-        fireEvent.click(screen.getByRole('button', { name: 'Effort Model' }))
-        expect(screen.queryByText(en.thinkingBudgets)).toBeNull()
-      } finally { controller.dispose() }
-    })
-
-    it('caps a thinking budget by the Host schema ceiling', async () => {
-      const host = createConfigForm<OpencodeGoSettings>()
-      acceptFormWrites(host)
-      const controller = new OpencodeGoSectionController(host.form, { remote: {
-        credentials: { describe: async () => ({ ok: true, value: {} }) },
-      } } as never, async () => ({ ok: true, value: { stale: false, models: [
-        { id: 'big', name: 'Big Budget', maxTokens: 4_000_000, reasoningBudget: { min: 1024, max: 2_000_000 } },
-      ] } }))
-      host.publish({ status: 'ready', writable: true, value: {}, user: {} })
-      render(<OpencodeGoSection {...controller.inject()} t={t}
-        useOpencodeGo={bindSnapshotSelector(controller.inject().hooks.opencodeGo)} />)
-      try {
-        await act(async () => { await Promise.resolve() })
-        openModelLimits()
-        fireEvent.click(screen.getByText(en.thinkingBudgets))
-        const input = screen.getByLabelText<HTMLInputElement>(t('thinkingBudgetAddLabel', { name: 'Big Budget' }))
-        const add = () => screen.getByRole<HTMLButtonElement>('button', { name: en.thinkingBudgetAdd })
-        expect(input.max).toBe(String(MAX_THINKING_BUDGET_TOKENS))
-        fireEvent.change(input, { target: { value: String(MAX_THINKING_BUDGET_TOKENS + 1) } })
-        expect(input.getAttribute('aria-invalid')).toBe('true')
-        expect(add().disabled).toBe(true)
-        fireEvent.change(input, { target: { value: String(MAX_THINKING_BUDGET_TOKENS) } })
-        expect(input.getAttribute('aria-invalid')).toBe('false')
-        expect(add().disabled).toBe(false)
-      } finally { controller.dispose() }
-    })
-
     it('preserves the current account when resetting advanced settings', async () => {
       const host = createConfigForm<OpencodeGoSettings>()
       acceptFormWrites(host)
@@ -1144,13 +834,10 @@ describe("settings page and typed capacity editing", () => {
         { id: 'a', name: 'Primary', apiKeyEnv: 'ACCOUNT_A' },
         { id: 'b', name: 'Backup', apiKeyEnv: 'ACCOUNT_B' },
       ]
-      const base = { accounts, apiKeyEnv: 'ACCOUNT_A', autoSwitch: true, baseURL: 'https://opencode.ai/zen/go/v1' }
+      const base = { accounts, apiKeyEnv: 'ACCOUNT_A', baseURL: 'https://opencode.ai/zen/go/v1' }
       const user = { accounts: [accounts[1]!, accounts[0]!], apiKeyEnv: 'ACCOUNT_B', baseURL: 'https://other.test/v1' }
       host.publish({ status: 'ready', writable: true, value: { ...base, ...user }, base, user })
-      const controller = new OpencodeGoSectionController(host.form, { remote: {
-        credentials: { describe: async () => ({ ok: true, value: {} }) },
-        opencodeGoModels: { read: async () => ({ ok: true, value: { models: [], stale: false } }) },
-      } } as never)
+      const controller = sectionController(host.form, { readModels: async () => ({ ok: true, value: { models: [], stale: false } }) })
       render(<OpencodeGoSection {...controller.inject()} t={t}
         useOpencodeGo={bindSnapshotSelector(controller.inject().hooks.opencodeGo)} />)
       try {
@@ -1172,10 +859,7 @@ describe("settings page and typed capacity editing", () => {
       const base = { proxyURL: 'http://localhost:7890' }
 
       host.publish({ status: 'ready', writable: true, value: base, base, user: {} })
-      const controller = new OpencodeGoSectionController(host.form, { remote: {
-        credentials: { describe: async () => ({ ok: true, value: {} }) },
-        opencodeGoModels: { read: async () => ({ ok: true, value: { models: [], stale: false } }) },
-      } } as never)
+      const controller = sectionController(host.form, { readModels: async () => ({ ok: true, value: { models: [], stale: false } }) })
       render(<OpencodeGoSection {...controller.inject()} t={t}
         useOpencodeGo={bindSnapshotSelector(controller.inject().hooks.opencodeGo)} />)
       try {
@@ -1204,111 +888,11 @@ describe("settings page and typed capacity editing", () => {
       } finally { controller.dispose() }
     })
 
-    it('saves an optional image count, rejects invalid counts, and clears or resets the override', async () => {
-      const host = createConfigForm<OpencodeGoSettings>()
-      acceptFormWrites(host)
-
-      const controller = new OpencodeGoSectionController(host.form, { remote: {
-        credentials: { describe: async () => ({ ok: true, value: {} }) },
-        opencodeGoModels: { read: async () => ({ ok: true, value: { models: [], stale: false } }) },
-      } } as never)
-      host.publish({ status: 'ready', writable: true, value: {}, base: {}, user: {} })
-      render(<OpencodeGoSection {...controller.inject()} t={t}
-        useOpencodeGo={bindSnapshotSelector(controller.inject().hooks.opencodeGo)} />)
-      try {
-        await act(async () => { await Promise.resolve() })
-        openAdvanced()
-        const input = () => screen.getByLabelText<HTMLInputElement>(en.maxImagesLabel)
-        expect(input().value).toBe('')
-        expect(document.getElementById(input().getAttribute('aria-describedby') ?? '')?.textContent)
-          .toBe(en.maxImagesHint)
-        for (const value of ['0', '-1', '1.5', '9007199254740992']) {
-          fireEvent.change(input(), { target: { value } })
-          expect(input().getAttribute('aria-invalid')).toBe('true')
-          expect(screen.getByText<HTMLButtonElement>(en.save).disabled).toBe(true)
-        }
-        fireEvent.change(input(), { target: { value: '30' } })
-        fireEvent.click(screen.getByText(en.discard))
-        expect(input().value).toBe('')
-        expect(host.set).not.toHaveBeenCalled()
-        fireEvent.change(input(), { target: { value: '30' } })
-        await act(async () => { screen.getByText(en.save).click() })
-        expect(host.mutate).toHaveBeenCalledWith([{ op: 'set', path: ['maxImages'], value: 30 }], expect.any(Number))
-        expect(input().value).toBe('30')
-        fireEvent.change(input(), { target: { value: '' } })
-        await act(async () => { screen.getByText(en.save).click() })
-        expect(host.mutate).toHaveBeenCalledWith([{ op: 'unset', path: ['maxImages'] }], expect.any(Number))
-        expect(host.form.getSnapshot().value?.maxImages).toBeUndefined()
-        expect(input().value).toBe('')
-
-        act(() => { host.publish({ value: { maxImages: 30 }, base: { maxImages: 60 }, user: { maxImages: 30 } }) })
-        fireEvent.click(screen.getByRole('button', { name: en.advancedResetAll }))
-        expect(input().value).toBe('60')
-        await act(async () => { screen.getByText(en.save).click() })
-        expect(host.form.getSnapshot().value?.maxImages).toBe(60)
-        expect(host.form.getSnapshot().user).toEqual({})
-      } finally {
-        controller.dispose()
-      }
-    })
-
-    it('writes, clears and resets capacities immediately while preserving explicit catalog choices', async () => {
-      const host = createConfigForm<OpencodeGoSettings>()
-      acceptFormWrites(host)
-
-      const controller = new OpencodeGoSectionController(host.form, { remote: {
-        credentials: { describe: async () => ({ ok: true, value: {} }) },
-        opencodeGoModels: { read: async () => ({ ok: true, value: { models: [{ id: 'm', name: 'Model', contextWindow: 262144, maxTokens: 32768 }], stale: false } }) },
-      } } as never)
-      host.publish({ status: 'ready', writable: true,
-        value: { modelLimits: { m: { contextWindow: 100000, maxTokens: 1024 } } }, user: {} })
-      render(<OpencodeGoSection {...controller.inject()} t={t}
-        useOpencodeGo={bindSnapshotSelector(controller.inject().hooks.opencodeGo)} />)
-      try {
-        await act(async () => { await Promise.resolve() })
-        openModelLimits()
-        const input = () => screen.getByLabelText<HTMLInputElement>(t('limitsContextLabel', { name: 'Model' }))
-        expect(input().value).toBe('100000')
-        fireEvent.change(input(), { target: { value: '200000' } })
-        expect(screen.queryByRole('button', { name: en.save })).toBeNull()
-        expect(host.set).not.toHaveBeenCalled()
-        fireEvent.blur(input())
-        await act(async () => { await Promise.resolve() })
-        expect(host.set).toHaveBeenLastCalledWith('modelLimits', { m: { contextWindow: 200000, maxTokens: 1024 } })
-        expect(host.form.getSnapshot().value?.modelLimits?.m?.contextWindow).toBe(200000)
-        expect(screen.getByText(t('capacityDefault', { value: '262,144' }) + ' · ' + en.overridden)).toBeTruthy()
-
-        fireEvent.click(screen.getByRole('button', { name: en.limitsResetModel }))
-        await act(async () => { await Promise.resolve() })
-        expect(host.set).toHaveBeenLastCalledWith('modelLimits', { m: null })
-        expect(input().value).toBe('')
-        expect(screen.getByText(t('limitsSummary', { count: 0 }))).toBeTruthy()
-
-        fireEvent.change(input(), { target: { value: '150000' } })
-        fireEvent.blur(input())
-        await act(async () => { await Promise.resolve() })
-        expect(host.set).toHaveBeenLastCalledWith('modelLimits', { m: { contextWindow: 150000, maxTokens: null, thinkingBudgets: null } })
-        openBatchMenu()
-        fireEvent.click(screen.getByRole('button', { name: en.limitsResetAll }))
-        await act(async () => { await Promise.resolve() })
-        expect(host.set).toHaveBeenLastCalledWith('modelLimits', { m: null })
-        expect(host.form.getSnapshot().value?.modelLimits).toEqual({ m: null })
-      } finally {
-        controller.dispose()
-      }
-    })
-
     it('drives a staged edit end to end against the ConfigForm', async () => {
       const host = createConfigForm<OpencodeGoSettings>()
       acceptFormWrites(host)
 
-      const ctx = {
-        remote: {
-          credentials: { describe: vi.fn(() => Promise.resolve({ ok: true, value: {} })), set: vi.fn() },
-          llm: { discoverModels: vi.fn(() => Promise.resolve({ ok: true, value: [] })) },
-        },
-      } as never
-      const controller = new OpencodeGoSectionController(host.form, ctx)
+      const controller = sectionController(host.form)
       host.publish({ status: 'ready', writable: true, value: { baseURL: 'https://opencode.ai/zen/go/v1' }, user: {} })
 
       render((
@@ -1341,12 +925,9 @@ describe("advanced settings reset", () => {
   async function mount(user: Partial<OpencodeGoSettings> = {}) {
     const host = createConfigForm<OpencodeGoSettings>()
     acceptFormWrites(host)
-    const base = { proxyURL: '', refreshMinutes: 60, maxImages: 10 }
+    const base = { proxyURL: '', refreshMinutes: 60 }
     host.publish({ status: 'ready', writable: true, value: { ...base, ...user }, base, user })
-    const controller = new OpencodeGoSectionController(host.form, { remote: {
-      credentials: { describe: async () => ({ ok: true, value: {} }) },
-      opencodeGoModels: { read: async () => ({ ok: true, value: { models: [], stale: false } }) },
-    } } as never)
+    const controller = sectionController(host.form, { readModels: async () => ({ ok: true, value: { models: [], stale: false } }) })
     render(<OpencodeGoSection {...controller.inject()} t={key => en[key]}
       useOpencodeGo={bindSnapshotSelector(controller.inject().hooks.opencodeGo)} />)
     await act(async () => { await Promise.resolve() })
@@ -1376,14 +957,14 @@ describe("advanced settings reset", () => {
   it('resets an invalid numeric draft even when no advanced value is overridden', async () => {
     const { host, controller } = await mount()
     try {
-      const count = screen.getByLabelText<HTMLInputElement>(en.maxImagesLabel)
-      fireEvent.change(count, { target: { value: '-1' } })
-      expect(count.getAttribute('aria-invalid')).toBe('true')
+      const refresh = screen.getByLabelText<HTMLInputElement>(en.refreshMinutesLabel)
+      fireEvent.change(refresh, { target: { value: '-1' } })
+      expect(refresh.getAttribute('aria-invalid')).toBe('true')
       const reset = screen.getByRole<HTMLButtonElement>('button', { name: en.advancedResetAll })
       expect(reset.disabled).toBe(false)
       fireEvent.click(reset)
-      expect(count.value).toBe('10')
-      expect(count.hasAttribute('aria-invalid')).toBe(false)
+      expect(refresh.value).toBe('60')
+      expect(refresh.hasAttribute('aria-invalid')).toBe(false)
       expect(reset.disabled).toBe(true)
       expect(host.mutate).not.toHaveBeenCalled()
     } finally { controller.dispose() }
@@ -1408,27 +989,19 @@ describe("advanced settings reset", () => {
   it('shows human-readable unit conversions, per-field reset, specific invalid details and runs the connection probe', async () => {
     const t = translator()
     const probe = vi.fn().mockResolvedValue({
-      go: { ok: true, status: 200, latencyMs: 128, modelCount: 9 },
-      free: { ok: false, status: 503, latencyMs: 40, error: 'HTTP 503' },
+      ok: true, status: 200, latencyMs: 128, modelCount: 9,
     })
     const host = createConfigForm<OpencodeGoSettings>()
     acceptFormWrites(host)
     const base: Partial<OpencodeGoSettings> = {
       baseURL: DEFAULT_BASE_URL,
-      freeBaseURL: DEFAULT_FREE_BASE_URL,
       proxyURL: '',
       refreshMinutes: 60,
       streamIdleTimeoutMs: 300_000,
-      maxRequestImageBytes: 20 * 1024 * 1024,
-      requestImagePixelBudget: 2048 * 2048,
-      freeEnabled: false,
     }
-    const user: Partial<OpencodeGoSettings> = { refreshMinutes: 120, freeEnabled: true }
+    const user: Partial<OpencodeGoSettings> = { refreshMinutes: 120 }
     host.publish({ status: 'ready', writable: true, value: { ...base, ...user }, base, user })
-    const controller = new OpencodeGoSectionController(host.form, { remote: {
-      credentials: { describe: async () => ({ ok: true, value: {} }) },
-      opencodeGoModels: { read: async () => ({ ok: true, value: { models: [], stale: false } }) },
-    } } as never)
+    const controller = sectionController(host.form, { readModels: async () => ({ ok: true, value: { models: [], stale: false } }) })
     try {
       const injected = controller.inject()
       render(<OpencodeGoSection {...injected} useOpencodeGo={bindSnapshotSelector(injected.hooks.opencodeGo)} t={t} probeConnection={probe} />)
@@ -1438,8 +1011,6 @@ describe("advanced settings reset", () => {
       expect(screen.getByText('≈ 2 h')).toBeTruthy()
       expect(screen.queryByText('≈ 5 min')).toBeNull()
       expect(screen.getByText('Default: 300,000 (5 min)')).toBeTruthy()
-      expect(screen.getByText('Default: 20,971,520 (20.0 MB)')).toBeTruthy()
-      expect(screen.getByText('Default: 4,194,304 (4.2 MP (2048×2048))')).toBeTruthy()
 
       const resetRefresh = screen.getByRole('button', { name: t('advancedResetField', { label: en.refreshMinutesLabel }) })
       fireEvent.click(resetRefresh)
@@ -1452,21 +1023,24 @@ describe("advanced settings reset", () => {
       await act(async () => { fireEvent.click(screen.getByRole('button', { name: en.probeConnection })) })
       expect(probe).toHaveBeenCalledWith({
         baseURL: DEFAULT_BASE_URL,
-        freeBaseURL: DEFAULT_FREE_BASE_URL,
         proxyURL: '',
-        includeFree: true,
       })
       expect(screen.getByText(t('probeOk', { latency: 128, count: 9 }))).toBeTruthy()
-      expect(screen.getByText(t('probeFailed', { error: 'HTTP 503' }))).toBeTruthy()
+      const pending = Promise.withResolvers<{ ok: true; latencyMs: number; modelCount: number }>()
+      probe.mockReturnValueOnce(pending.promise)
+      fireEvent.click(screen.getByRole('button', { name: en.probeConnection }))
+      fireEvent.change(screen.getByLabelText(en.baseURLLabel), { target: { value: 'https://another.gateway/v1' } })
+      expect(screen.queryByText(t('probeOk', { latency: 128, count: 9 }))).toBeNull()
+      await act(async () => pending.resolve({ ok: true, latencyMs: 10, modelCount: 2 }))
+      expect(screen.queryByText(t('probeOk', { latency: 10, count: 2 }))).toBeNull()
+      expect(screen.getByRole<HTMLButtonElement>('button', { name: en.probeConnection }).disabled).toBe(false)
     } finally { controller.dispose() }
   })
 })
 
-describe("installed Host localization", () => {
+describe("installed Host locale and theme services", () => {
 
   const require = createRequire(import.meta.url)
-
-  const localeBundle = readFileSync(require.resolve('@deepseek-ai/dsh-client-locale/client'), 'utf8')
 
   const namespace = 'settings.opencode-go'
 
@@ -1487,24 +1061,52 @@ describe("installed Host localization", () => {
     vi.useRealTimers()
   })
 
-  function createLocale(languages: string[], preference?: string) {
-    vi.stubGlobal('navigator', { languages, language: languages[0] ?? '' })
+  function loadBundle<Exports>(path: string): Exports {
     const table = new Map<string, unknown>([
       ['react', React], ['react/jsx-runtime', jsx],
       ['@deepseek-ai/dsh-client-store', store],
-      ['@deepseek-ai/dsh-client-ui-primitives', primitives],
+      ['@deepseek-ai/dsh-client-ui-primitives/client', primitives],
     ])
-    type Exports = { LocaleRuntime: typeof HostLocaleRuntime }
     let registration: { factory: (require: (id: string) => unknown) => Exports } | undefined
-    runInNewContext(localeBundle, {
+    runInNewContext(readFileSync(require.resolve(path), 'utf8'), {
       document, navigator, console,
       window: { __ModuleLoader__: { load: (entry: typeof registration) => { registration = entry } } },
     })
-    if (!registration) throw new Error('installed locale bundle did not register')
-    const { LocaleRuntime } = registration.factory(id => {
-      if (!table.has(id)) throw new Error(`Unprovided locale dependency: ${id}`)
+    if (!registration) throw new Error('installed client bundle did not register')
+    return registration.factory(id => {
+      if (!table.has(id)) throw new Error(`Unprovided client dependency: ${id}`)
       return table.get(id)
     })
+  }
+
+  it('subscribes to real Cordis theme changes, including a custom theme id, then releases the listener', () => {
+    const { ThemeRuntime } = loadBundle<{ ThemeRuntime: typeof HostThemeRuntime }>('@deepseek-ai/dsh-client-ui-theme/client')
+    const ctx = new Context()
+    cleanups.push(() => ctx.fiber.dispose())
+    const settings = createConfigForm<ThemeSettings>({
+      preference: 'light', fontSize: 14, codeFontSize: 13, terminalFontSize: 12,
+      textFontFamily: '', codeFontFamily: '', terminalFontFamily: '',
+    })
+    acceptFormWrites(settings)
+    const theme = new ThemeRuntime(ctx, settings.form)
+    ctx.provide('theme', theme)
+    const scheme = hostSchemeOf(ctx)
+    const changed = vi.fn(() => scheme.getSnapshot())
+    const unregister = theme.register({ id: 'evening', colorScheme: 'dark', tokens: {} })
+    expect(scheme.getSnapshot()).toBe('light')
+    const stop = scheme.subscribe(changed)
+    theme.setTheme('evening')
+    expect(changed).toHaveLastReturnedWith('dark')
+    stop()
+    theme.setTheme('light')
+    expect(scheme.getSnapshot()).toBe('light')
+    expect(changed).toHaveBeenCalledTimes(1)
+    unregister()
+  })
+
+  function createLocale(languages: string[], preference?: string) {
+    vi.stubGlobal('navigator', { languages, language: languages[0] ?? '' })
+    const { LocaleRuntime } = loadBundle<{ LocaleRuntime: typeof HostLocaleRuntime }>('@deepseek-ai/dsh-client-locale/client')
     const host = createConfigForm<LocaleSettings>()
     host.publish({ status: 'ready', writable: true, value: preference ? { preference } : {}, base: {}, user: {} })
     const ctx = new Context()
@@ -1521,14 +1123,12 @@ describe("installed Host localization", () => {
 
   async function mountSurfaces(locale: HostLocaleRuntime) {
     const settings = createConfigForm<OpencodeGoSettings>()
-    settings.publish({ status: 'ready', writable: true, value: defaultClientSettings, base: {}, user: {} })
+    settings.publish({ status: 'ready', writable: true, value: { ...defaultClientSettings, accounts: [{ id: 'primary', name: 'Work', apiKeyEnv: 'OPENCODE_API_KEY' }] }, base: {}, user: {} })
     const readModels = vi.fn(async () => ({ ok: true as const, value: { stale: false, models: [
       { id: 'alpha', name: 'Alpha', releaseDate: '2026-09-23', contextWindow: 123456, maxTokens: 8192 },
       { id: 'missing', name: 'missing', configurationMissing: true },
     ] } }))
-    const controller = new OpencodeGoSectionController(settings.form, { remote: {
-      credentials: { describe: async () => ({ ok: true, value: {} }) },
-    } } as never, readModels)
+    const controller = sectionController(settings.form, { readModels })
     cleanups.push(() => controller.dispose())
     const face = controller.inject()
     const useOpencodeGo = bindSnapshotSelector(face.hooks.opencodeGo)
@@ -1543,7 +1143,7 @@ describe("installed Host localization", () => {
     const getLocale = () => locale.getSnapshot().active
     const usageTranslate = (key: string) => t(key as OpencodeGoKey)
     const sectionProps = { ...face, t, getLocale, useOpencodeGo }
-    const usageProps = { directory, settings: settings.form, readUsage, t: usageTranslate, getLocale }
+    const usageProps = { directory, settings: settings.form, usageStore: testUsageStore(readUsage), t: usageTranslate, getLocale }
     function Surfaces() {
       React.useSyncExternalStore(subscribe, getSnapshot, getSnapshot)
       return <>
@@ -1562,8 +1162,8 @@ describe("installed Host localization", () => {
     expect(screen.getAllByText(copy.newBadge).length).toBeGreaterThan(0)
     expect(screen.getByText(copy.configurationMissing)).toBeTruthy()
     expect(screen.getByRole('button', { name: copy.modelsRefresh })).toBeTruthy()
-    expect(screen.getByRole('button', { name: `${copy.usageTitle}: ${copy.usageRollingShort} 0% · ${copy.usageWeekShort} 10% · ${copy.accountDefault}` }).textContent)
-      .toBe(`${copy.usageRollingShort} 0% · ${copy.usageWeekShort} 10% · ${copy.accountDefault}`)
+    expect(screen.getByRole('button', { name: `${copy.usageTitle}: ${copy.usageRollingShort} 0% · ${copy.usageWeekShort} 10% · Work` }).textContent)
+      .toBe(`${copy.usageRollingShort} 0% · ${copy.usageWeekShort} 10% · Work`)
   }
 
   it.each([
@@ -1578,7 +1178,7 @@ describe("installed Host localization", () => {
     expectCopy(active)
     expect(host.set).not.toHaveBeenCalled()
     const copy = active === 'zh' ? zh : en
-    fireEvent.click(screen.getByRole('button', { name: `${copy.usageTitle}: ${copy.usageRollingShort} 0% · ${copy.usageWeekShort} 10% · ${copy.accountDefault}` }))
+    fireEvent.click(screen.getByRole('button', { name: `${copy.usageTitle}: ${copy.usageRollingShort} 0% · ${copy.usageWeekShort} 10% · Work` }))
     expect(screen.getByRole('dialog', { name: copy.usageTitle })).toBeTruthy()
     expect(screen.getByRole('progressbar', { name: copy.usage_monthly })).toBeTruthy()
     expect(screen.getAllByTitle(new RegExp(`^${copy.usageResets} `))).toHaveLength(3)
@@ -1599,7 +1199,7 @@ describe("installed Host localization", () => {
     fireEvent.click(document.getElementById('opencode-go-tab-advanced') as HTMLElement)
     const refreshInput = screen.getByLabelText(zh.refreshMinutesLabel)
     fireEvent.change(refreshInput, { target: { value: '30' } })
-    fireEvent.click(screen.getByRole('button', { name: `${zh.usageTitle}: ${zh.usageRollingShort} 0% · ${zh.usageWeekShort} 10% · ${zh.accountDefault}` }))
+    fireEvent.click(screen.getByRole('button', { name: `${zh.usageTitle}: ${zh.usageRollingShort} 0% · ${zh.usageWeekShort} 10% · Work` }))
     expect(snapshot().dirty).toBe(true)
 
     await act(async () => { locale.setLocale('en') })
@@ -1624,7 +1224,7 @@ describe('typed ConfigForm immediate writes and advanced drafts', () => {
 
   function setup(value: OpencodeGoSettings = defaultClientSettings) {
     const host = createConfigForm(value)
-    const controller = new OpencodeGoSectionController(host.form, {} as never)
+    const controller = sectionController(host.form)
     controllers.push(controller)
     const actions = controller.inject()
     return { host, controller, actions, snapshot: actions.hooks.opencodeGo.getSnapshot }
@@ -1635,17 +1235,15 @@ describe('typed ConfigForm immediate writes and advanced drafts', () => {
     ['usagePillStyle', 'concentric', 'concentric'],
     ['usagePillBorder', 'false', false],
     ['appearanceTheme', 'classic', 'classic'],
-    ['goPlan', 'go-plus', 'go-plus'],
     ['showSidebarQuota', 'true', true],
     ['showComposerUsage', 'false', false],
     ['sidebarQuotaStyle', 'gauge', 'gauge'],
     ['showModelMultiplier', 'false', false],
-    ['freeEnabled', 'true', true],
   ]
 
   const stagedFields: ReadonlyArray<readonly [StagedTextField, string]> = [
     ['baseURL', 'https://gateway.example/v1'],
-    ['freeBaseURL', 'https://free.example/v1'],
+    ['transport', 'http'],
     ['proxyURL', 'socks5://localhost:1080'],
     ['refreshMinutes', '30'],
     ['streamIdleTimeoutMs', '2000'],
@@ -1654,17 +1252,13 @@ describe('typed ConfigForm immediate writes and advanced drafts', () => {
     ['retryMode', 'normal'],
     ['retryMaxRetries', '8'],
     ['retryMaxDelayMs', '45000'],
-    ['maxImages', '5'],
-    ['maxRequestImageBytes', '1024'],
-    ['requestImagePixelBudget', '4096'],
-    ['requestImageMaxBytes', '512'],
   ]
 
   it('writes every immediate field through settings.set and keeps no draft', async () => {
     const { host, controller, actions, snapshot } = setup()
     expect(IMMEDIATE_TEXT_FIELDS).toEqual(immediateFields.map(([field]) => field))
     expect(STAGED_TEXT_FIELDS).toEqual(stagedFields.map(([field]) => field))
-    expect(editableKeys).toEqual(expect.arrayContaining([...IMMEDIATE_TEXT_FIELDS, ...STAGED_TEXT_FIELDS, 'modelLimits']))
+    expect(TEXT_FIELDS).toEqual(expect.arrayContaining([...IMMEDIATE_TEXT_FIELDS, ...STAGED_TEXT_FIELDS]))
 
     for (const [field, text, value] of immediateFields) {
       actions.edit(field, text)
@@ -1688,10 +1282,9 @@ describe('typed ConfigForm immediate writes and advanced drafts', () => {
     expect(snapshot()).toMatchObject({ dirty: true, invalid: false })
     await controller.save()
     const directValues = {
-      baseURL: 'https://gateway.example/v1', freeBaseURL: 'https://free.example/v1',
+      baseURL: 'https://gateway.example/v1', transport: 'http',
       proxyURL: 'socks5://localhost:1080', refreshMinutes: 30, streamIdleTimeoutMs: 2000,
-      requestPreparationTimeoutMs: 3000, requestTimeoutMs: 4000, maxImages: 5,
-      maxRequestImageBytes: 1024, requestImagePixelBudget: 4096, requestImageMaxBytes: 512,
+      requestPreparationTimeoutMs: 3000, requestTimeoutMs: 4000,
     }
     const retryPolicy = {
       mode: 'normal',
@@ -1711,12 +1304,10 @@ describe('typed ConfigForm immediate writes and advanced drafts', () => {
   })
 
   it.each([
-    ['freeEnabled', 'maybe'],
     ['usageDisplay', 'neon'],
     ['usagePillStyle', 'neon'],
     ['usagePillBorder', 'maybe'],
     ['appearanceTheme', 'system'],
-    ['goPlan', 'enterprise'],
     ['showSidebarQuota', '1'],
   ] as const)('refuses the invalid immediate %s=%s without a draft or a write', async (field, text) => {
     const { host, controller, actions, snapshot } = setup()
@@ -1736,14 +1327,14 @@ describe('typed ConfigForm immediate writes and advanced drafts', () => {
     const { host, actions, snapshot } = setup()
     if (outcome === 'refused') host.set.mockResolvedValueOnce(false)
     else host.set.mockRejectedValueOnce(new Error('offline'))
-    actions.edit('freeEnabled', 'true')
-    await vi.waitFor(() => { expect(snapshot().writeFailed).toBe('freeEnabled') })
+    actions.edit('showModelMultiplier', 'false')
+    await vi.waitFor(() => { expect(snapshot().writeFailed).toBe('showModelMultiplier') })
     expect(snapshot()).toMatchObject({ dirty: false, invalid: false, failed: false })
-    expect(snapshot().freeEnabled).toMatchObject({ text: 'false', overridden: false })
+    expect(snapshot().showModelMultiplier).toMatchObject({ text: 'true', overridden: false })
     expect(host.form.getSnapshot().user).toEqual({})
-    actions.edit('freeEnabled', 'true')
+    actions.edit('showModelMultiplier', 'false')
     await vi.waitFor(() => { expect(snapshot().writeFailed).toBeUndefined() })
-    expect(host.form.getSnapshot().user).toEqual({ freeEnabled: true })
+    expect(host.form.getSnapshot().user).toEqual({ showModelMultiplier: false })
   })
 
   it('keeps a refused field named until that same field is retried', async () => {
@@ -1773,15 +1364,6 @@ describe('typed ConfigForm immediate writes and advanced drafts', () => {
     expect(snapshot()).toMatchObject({ failed: false, dirty: false })
   })
 
-  it('names a refused capacity write as modelLimits and keeps it out of the advanced draft', async () => {
-    const { host, actions, snapshot } = setup()
-    host.set.mockResolvedValueOnce(false)
-    actions.editModelLimits({ m: { maxTokens: 4096 } })
-    await vi.waitFor(() => { expect(snapshot().writeFailed).toBe('modelLimits') })
-    expect(host.mutate).not.toHaveBeenCalled()
-    expect(snapshot()).toMatchObject({ dirty: false, invalid: false, failed: false })
-  })
-
   it('reports saving while an immediate write is in flight without blocking the advanced draft', async () => {
     const { host, actions, snapshot } = setup()
     const pending = Promise.withResolvers<boolean>()
@@ -1798,25 +1380,10 @@ describe('typed ConfigForm immediate writes and advanced drafts', () => {
     expect(host.mutate).not.toHaveBeenCalled()
   })
 
-  it('writes the complete capacity map immediately and leaves no capacity draft', async () => {
-    const { host, actions, snapshot } = setup({ modelLimits: { m: { maxTokens: 8192 } } })
-    const limits = { m: { contextWindow: 131072, maxTokens: 8192, thinkingBudgets: [4096] } }
-    actions.editModelLimits(limits)
-    limits.m.maxTokens = 1
-    expect(host.set).toHaveBeenCalledExactlyOnceWith('modelLimits',
-      { m: { contextWindow: 131072, maxTokens: 8192, thinkingBudgets: [4096] } })
-    expect(snapshot()).toMatchObject({ dirty: false, invalid: false,
-      modelLimitDraft: { m: { contextWindow: 131072, maxTokens: 8192, thinkingBudgets: [4096] } } })
-    expect(host.mutate).not.toHaveBeenCalled()
-    actions.resetField('modelLimits')
-    expect(host.unset).toHaveBeenLastCalledWith('modelLimits')
-    expect(snapshot().dirty).toBe(false)
-  })
-
   it('keeps dirty, invalid and Save scoped to the advanced draft', async () => {
     const { host, controller, actions, snapshot } = setup()
     actions.edit('usageDisplay', 'off')
-    actions.edit('freeEnabled', 'true')
+    actions.edit('showModelMultiplier', 'false')
     actions.edit('baseURL', 'not-a-url')
     expect(host.set).toHaveBeenCalledTimes(2)
     expect(host.mutate).not.toHaveBeenCalled()
@@ -1825,24 +1392,24 @@ describe('typed ConfigForm immediate writes and advanced drafts', () => {
     expect(host.mutate).not.toHaveBeenCalled()
     actions.discard()
     expect(snapshot()).toMatchObject({ dirty: false, invalid: false })
-    expect(host.form.getSnapshot().value).toMatchObject({ usageDisplay: 'off', freeEnabled: true })
-    expect(host.form.getSnapshot().user).toMatchObject({ usageDisplay: 'off', freeEnabled: true })
+    expect(host.form.getSnapshot().value).toMatchObject({ usageDisplay: 'off', showModelMultiplier: false })
+    expect(host.form.getSnapshot().user).toMatchObject({ usageDisplay: 'off', showModelMultiplier: false })
   })
 
   it('resets immediate fields immediately and stages advanced clears for Save', async () => {
-    const value = { apiKeyEnv: 'ACCOUNT_A', freeEnabled: true, usageDisplay: 'always' as const,
-      showSidebarQuota: true, usagePillStyle: 'concentric' as const, usagePillBorder: false, appearanceTheme: 'classic' as const, goPlan: 'go-plus' as const }
+    const value = { apiKeyEnv: 'ACCOUNT_A', showModelMultiplier: true, usageDisplay: 'always' as const,
+      showSidebarQuota: true, usagePillStyle: 'concentric' as const, usagePillBorder: false, appearanceTheme: 'classic' as const }
     const { host, controller, actions, snapshot } = setup(value)
-    const base = { freeEnabled: false, usageDisplay: 'auto' as const, showSidebarQuota: true,
-      usagePillStyle: 'badge' as const, usagePillBorder: true, appearanceTheme: 'native' as const, goPlan: 'go' as const }
+    const base = { showModelMultiplier: false, usageDisplay: 'auto' as const, showSidebarQuota: true,
+      usagePillStyle: 'badge' as const, usagePillBorder: true, appearanceTheme: 'native' as const }
     host.publish({ base, user: value })
-    for (const field of ['freeEnabled', 'usageDisplay', 'showSidebarQuota', 'usagePillStyle', 'usagePillBorder', 'appearanceTheme', 'goPlan'] as const) {
+    for (const field of ['showModelMultiplier', 'usageDisplay', 'showSidebarQuota', 'usagePillStyle', 'usagePillBorder', 'appearanceTheme'] as const) {
       actions.resetField(field)
       expect(host.unset).toHaveBeenLastCalledWith(field)
     }
     expect(host.mutate).not.toHaveBeenCalled()
     expect(snapshot()).toMatchObject({
-      freeEnabled: { text: 'false', overridden: false }, usageDisplay: { text: 'auto' },
+      showModelMultiplier: { text: 'false', overridden: false }, usageDisplay: { text: 'auto' },
       showSidebarQuota: { text: 'true' }, usagePillStyle: { text: 'badge' },
       usagePillBorder: { text: 'true' },
       appearanceTheme: { text: 'native' }, appliedAppearanceTheme: 'native',
@@ -1897,7 +1464,7 @@ describe('typed ConfigForm immediate writes and advanced drafts', () => {
 
   it('projects the sidebar entry off when the setting is absent', () => {
     const host = createConfigForm<OpencodeGoSettings>()
-    const controller = new OpencodeGoSectionController(host.form, {} as never)
+    const controller = sectionController(host.form)
     controllers.push(controller)
     const snapshot = controller.inject().hooks.opencodeGo.getSnapshot
     host.publish({ status: 'ready', writable: true, value: {} })
@@ -1920,16 +1487,6 @@ describe('typed ConfigForm immediate writes and advanced drafts', () => {
     expect(host.form.getSnapshot().value?.refreshMinutes).toBe(15)
   })
 
-  it('blocks an invalid image count without writing', async () => {
-    const { host, controller, actions, snapshot } = setup()
-    actions.edit('maxImages', '-1')
-    expect(snapshot()).toMatchObject({ dirty: true, invalid: true, maxImages: { invalid: true } })
-    await controller.save()
-    expect(host.mutate).not.toHaveBeenCalled()
-    actions.discard()
-    expect(snapshot()).toMatchObject({ dirty: false, invalid: false })
-  })
-
   const invalidNumericDrafts: ReadonlyArray<readonly [TextField, string]> = [
     ['refreshMinutes', '0'], ['refreshMinutes', '-1'], ['refreshMinutes', '1.5'], ['refreshMinutes', '10081'], ['refreshMinutes', 'abc'],
     ['streamIdleTimeoutMs', '0'], ['streamIdleTimeoutMs', '-1'], ['streamIdleTimeoutMs', '2147483648'], ['streamIdleTimeoutMs', 'Infinity'],
@@ -1938,10 +1495,6 @@ describe('typed ConfigForm immediate writes and advanced drafts', () => {
     ['requestTimeoutMs', '0'], ['requestTimeoutMs', '-1'], ['requestTimeoutMs', '1.5'], ['requestTimeoutMs', '2147483648'],
     ['retryMaxRetries', '-1'], ['retryMaxRetries', '1.5'], ['retryMaxRetries', '9007199254740992'], ['retryMaxRetries', 'abc'],
     ['retryMaxDelayMs', '0'], ['retryMaxDelayMs', '499'], ['retryMaxDelayMs', '-1'], ['retryMaxDelayMs', '2147483648'], ['retryMaxDelayMs', 'Infinity'],
-    ['maxImages', '0'], ['maxImages', '-1'], ['maxImages', '1.5'], ['maxImages', '9007199254740992'],
-    ['maxRequestImageBytes', '0'], ['maxRequestImageBytes', '1.5'],
-    ['requestImagePixelBudget', '0'], ['requestImagePixelBudget', '1.5'],
-    ['requestImageMaxBytes', '0'], ['requestImageMaxBytes', '1.5'],
   ]
 
   it.each(invalidNumericDrafts)('marks %s=%s invalid and blocks Save', async (field, text) => {
@@ -1959,8 +1512,6 @@ describe('typed ConfigForm immediate writes and advanced drafts', () => {
     ['refreshMinutes', '1', 1], ['refreshMinutes', '10080', 10080],
     ['streamIdleTimeoutMs', '0.5', 0.5], ['streamIdleTimeoutMs', '2147483647', 2147483647],
     ['requestPreparationTimeoutMs', '1', 1], ['requestTimeoutMs', '2147483647', 2147483647],
-    ['maxImages', '1', 1], ['maxImages', '9007199254740991', Number.MAX_SAFE_INTEGER],
-    ['maxRequestImageBytes', '1', 1], ['requestImagePixelBudget', '1', 1], ['requestImageMaxBytes', '1', 1],
   ]
 
   it.each(validNumericDrafts)('accepts the in-range advanced draft %s=%s', async (field, text, expected) => {
@@ -1981,6 +1532,7 @@ describe('typed ConfigForm immediate writes and advanced drafts', () => {
         backoff: { initialDelayMs: 250, maxDelayMs: 30_000, jitterRatio: 0.25 },
       },
     })
+    expect(snapshot().retryInitialDelayMs).toBe(250)
     actions.edit('retryMaxDelayMs', '250')
     expect(snapshot().retryMaxDelayMs).toMatchObject({ invalid: false, overridden: true })
     await controller.save()
@@ -2014,7 +1566,7 @@ describe('typed ConfigForm immediate writes and advanced drafts', () => {
 
   it('projects the Host namespace status through loading, ready and unavailable', () => {
     const host = createConfigForm<OpencodeGoSettings>()
-    const controller = new OpencodeGoSectionController(host.form, {} as never)
+    const controller = sectionController(host.form)
     controllers.push(controller)
     const snapshot = controller.inject().hooks.opencodeGo.getSnapshot
     expect(snapshot()).toMatchObject({ status: 'loading' })
@@ -2026,8 +1578,7 @@ describe('typed ConfigForm immediate writes and advanced drafts', () => {
 
   it('reports a refused provider switch separately from a refused model visibility', async () => {
     const host = createConfigForm(defaultClientSettings)
-    const controller = new OpencodeGoSectionController(host.form, {} as never,
-      async () => ({ ok: true, value: { stale: false, models: [] } }))
+    const controller = sectionController(host.form)
     controllers.push(controller)
     const face = controller.inject()
     host.set.mockResolvedValueOnce(false)
@@ -2057,22 +1608,35 @@ describe('typed ConfigForm immediate writes and advanced drafts', () => {
     expect(host.listenerCount()).toBe(0)
   })
 
-  it('applies usage mode immediately and resets Free gateway and usage mode to inherited values while preserving account selection', async () => {
-    const value = { apiKeyEnv: 'ACCOUNT_A', usageDisplay: 'always' as const, freeBaseURL: 'https://free.example/v1' }
+  it('uses WebSocket for missing transport settings and after clearing an HTTP override', async () => {
+    const { host, controller, actions, snapshot } = setup({})
+    expect(snapshot().transport).toMatchObject({ text: 'websocket', overridden: false })
+    actions.edit('transport', 'http')
+    await controller.save()
+    expect(host.form.getSnapshot().user).toEqual({ transport: 'http' })
+    actions.resetField('transport')
+    expect(snapshot().transport.text).toBe('websocket')
+    await controller.save()
+    expect(host.form.getSnapshot().user).toEqual({})
+    expect(snapshot().transport).toMatchObject({ text: 'websocket', overridden: false })
+  })
+
+  it('applies usage mode immediately and resets transport and usage mode to inherited values while preserving account selection', async () => {
+    const value = { apiKeyEnv: 'ACCOUNT_A', usageDisplay: 'always' as const, transport: 'websocket' }
     const { host, controller, actions, snapshot } = setup(value)
-    host.publish({ base: { usageDisplay: 'auto', freeBaseURL: 'https://opencode.ai/inference/v1' }, user: value })
+    host.publish({ base: { usageDisplay: 'auto', transport: 'http' }, user: value })
     actions.edit('usageDisplay', 'off')
     expect(host.set).toHaveBeenLastCalledWith('usageDisplay', 'off')
-    actions.edit('freeBaseURL', 'https://new-free.example/v1')
+    actions.edit('transport', 'http')
     expect(host.set).toHaveBeenCalledTimes(1)
     await controller.save()
-    expect(host.form.getSnapshot().value).toMatchObject({ apiKeyEnv: 'ACCOUNT_A', usageDisplay: 'off', freeBaseURL: 'https://new-free.example/v1' })
+    expect(host.form.getSnapshot().value).toMatchObject({ apiKeyEnv: 'ACCOUNT_A', usageDisplay: 'off', transport: 'http' })
     actions.resetField('usageDisplay')
     expect(host.unset).toHaveBeenLastCalledWith('usageDisplay')
-    actions.resetField('freeBaseURL')
+    actions.resetField('transport')
     await controller.save()
     expect(snapshot().usageDisplay.text).toBe('auto')
-    expect(snapshot().freeBaseURL.text).toBe('https://opencode.ai/inference/v1')
+    expect(snapshot().transport.text).toBe('http')
     expect(host.form.getSnapshot().value?.apiKeyEnv).toBe('ACCOUNT_A')
   })
 })
@@ -2083,14 +1647,18 @@ describe('client registration and remote lifecycle', () => {
     const effects: unknown[] = []
     const listeners = new Set<(ref: string) => void>()
     const slotsRegister = vi.fn(() => () => {})
-    const slotsInject = vi.fn((_slot: string, install: () => void) => install())
+    const slotsInject = vi.fn((_slot: string, install: () => () => void) => {
+      const stop = install()
+      effects.push(stop)
+      return stop
+    })
     const localeRegister = vi.fn(() => () => {})
     const deferredAnalytics: Array<() => void> = []
     const analyticsRead = vi.fn(async (query: AnalyticsQuery, _signal?: AbortSignal) => ({ ok: true, value: createAnalyticsReport(query) }))
-    const analyticsExport = vi.fn(async (_query: AnalyticsQuery, _signal?: AbortSignal) => ({ ok: true, value: { filename: 'usage.csv', csv: 'date,requests\n2026-11-05,12\n' } }))
     const configForms = { get: vi.fn(() => settings.form) }
     const serviceRequests: string[][] = []
     const ctx = {
+      ...testHostTheme(),
       configForms,
       inject: (services: string[], install: (ready: unknown) => void) => {
         serviceRequests.push([...services])
@@ -2118,8 +1686,9 @@ describe('client registration and remote lifecycle', () => {
         $mount: vi.fn(async () => () => {}),
         $on: vi.fn((_event: string, listener: (ref: string) => void) => { listeners.add(listener); return () => listeners.delete(listener) }),
         opencodeGoModels: { read: vi.fn(async () => ({ ok: true, value: { models: [], stale: false } })) },
+        opencodeGoUsage: { read: vi.fn(), readAccount: vi.fn() },
         opencodeGoAccounts: { execute: vi.fn(async () => ({ ok: true, value: 'applied' })) },
-        opencodeGoAnalytics: { read: analyticsRead, exportCsv: analyticsExport },
+        opencodeGoAnalytics: { read: analyticsRead },
         credentials: { describe: vi.fn(async (refs: string[]) => ({ ok: true, value: Object.fromEntries(
       refs.map(ref => [ref, { configured: true, writable: true }]),
     ) })) },
@@ -2127,7 +1696,7 @@ describe('client registration and remote lifecycle', () => {
       },
       slots: { inject: slotsInject, register: slotsRegister },
     }
-    return { ctx, settings, slotsRegister, slotsInject, localeRegister, configForms, analyticsRead, analyticsExport, listeners, serviceRequests, deferredAnalytics,
+    return { ctx, settings, slotsRegister, slotsInject, localeRegister, configForms, analyticsRead, listeners, serviceRequests, deferredAnalytics,
       dispose: async () => { for (const effect of effects.splice(0).reverse()) { const dispose = await effect; if (typeof dispose === 'function') dispose() } },
     }
   }
@@ -2166,7 +1735,7 @@ describe('client registration and remote lifecycle', () => {
     expect(registration.inject!().getLocale()).toBe('en')
     expect(component).toBe(OpencodeGoSection)
     expect(harness.listeners.size).toBe(1)
-    expect(harness.settings.listenerCount()).toBe(3)
+    expect(harness.settings.listenerCount()).toBe(2)
     await harness.dispose()
     expect(harness.listeners.size).toBe(0)
     expect(harness.settings.listenerCount()).toBe(0)
@@ -2175,19 +1744,17 @@ describe('client registration and remote lifecycle', () => {
   it('declares only the client services the browser half actually uses', async () => {
     const harness = conversationHarness()
     try {
-      expect(clientInject).toEqual(['slots', 'locale', 'remote', 'remote.credentials'])
+      expect(clientInject).toEqual(['slots', 'locale', 'remote', 'remote.credentials', 'theme'])
       const nested = [...new Set(harness.serviceRequests.map(services => [...services].sort().join(',')))].sort()
       expect(nested).toEqual([
-        'configForms,remote.opencodeGoModels',
+        'configForms,remote.opencodeGoAccounts,remote.opencodeGoModels,remote.opencodeGoUsage',
         'layout',
         'modelDirectories',
-        'remote.opencodeGoAccounts',
         'remote.opencodeGoAnalytics',
         'remote.opencodeGoSessionUsage',
-        'remote.opencodeGoUsage',
       ].sort())
       const declared = new Set<string>([...clientInject, ...harness.serviceRequests.flat()])
-      const sources = ['index.ts', 'settings/controller.ts', 'settings/Section.tsx', 'usage/UsagePill.tsx', 'usage/AnalyticsDialog.tsx', 'presentation.ts']
+      const sources = ['index.ts', 'remotes.ts', 'usage/ConversationUsage.tsx', 'settings/controller.ts', 'settings/Section.tsx', 'usage/UsagePill.tsx', 'usage/AnalyticsDialog.tsx', 'theme/host-scheme.ts']
         .map(name => readFileSync(resolve('src/client', name), 'utf8'))
         .map(text => text.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/[^\n]*/g, ''))
         .join('\n')
@@ -2197,16 +1764,14 @@ describe('client registration and remote lifecycle', () => {
     } finally { await harness.dispose() }
   })
 
-  it('forwards account-scoped history and CSV queries with cancellation through the conversation pill', async () => {
+  it('forwards account-scoped history queries with cancellation through the conversation pill', async () => {
     const harness = conversationHarness()
     const face = harness.props
     const query: AnalyticsQuery = { accountRef: 'ACCOUNT_A', range: '7d' }
     const controller = new AbortController()
     try {
       await expect(face.readAnalytics!(query, controller.signal)).resolves.toMatchObject({ accountRef: 'ACCOUNT_A', period: '7d' })
-      await expect(face.exportAnalytics!(query, controller.signal)).resolves.toMatchObject({ filename: 'usage.csv' })
       expect(harness.analyticsRead).toHaveBeenCalledExactlyOnceWith(query, controller.signal)
-      expect(harness.analyticsExport).toHaveBeenCalledExactlyOnceWith(query, controller.signal)
     } finally { await harness.dispose() }
   })
 
@@ -2235,22 +1800,40 @@ describe('client registration and remote lifecycle', () => {
     } finally { view.unmount(); await harness.dispose() }
   })
 
-  it('uses the account service only for its live connection', async () => {
-    let connect!: (ready: unknown) => void
+  it('waits for the common mount and stops using the namespace on disconnect', async () => {
+    const mount = Promise.withResolvers<void>()
     let disconnect!: () => void
     const execute = vi.fn(async () => ({ ok: true, value: 'applied' }))
-    const read = vi.fn(async () => ({ ok: true, value: { accounts: [], eligibleRefs: [], configuredCount: 0, ready: false } }))
-    const poolConnection = vi.fn()
-    const command = accountCommands({ inject: (_services: unknown, install: typeof connect) => { connect = install } } as never, poolConnection)
-    await expect(command({ kind: 'auto-switch', value: true })).resolves.toBe('unknown')
-    connect({ remote: { opencodeGoAccounts: { execute, readSubagentPool: read } }, effect: (install: () => () => void) => { disconnect = install() } })
-    await expect(command({ kind: 'auto-switch', value: true })).resolves.toBe('applied')
-    await expect(poolConnection.mock.lastCall?.[0]()).resolves.toMatchObject({ ok: true, value: { ready: false } })
+    const readPool = vi.fn(async () => ({ ok: true, value: { accounts: [], eligibleRefs: [], configuredCount: 0, ready: false } }))
+    const ctx = { remote: { opencodeGoAccounts: { execute, readPool } },
+      effect: (install: () => () => void) => { disconnect = install() }, inject: vi.fn() }
+    const remote = createGoRemotes(ctx as never, mount.promise, () => ({}))
+    const writing = remote.execute({ kind: 'set-account-enabled', ref: 'ACCOUNT_A', value: true })
+    const reading = remote.readPool()
+    await Promise.resolve()
+    expect(execute).not.toHaveBeenCalled()
+    expect(readPool).not.toHaveBeenCalled()
+    mount.resolve()
+    await expect(writing).resolves.toBe('applied')
+    await expect(reading).resolves.toMatchObject({ ok: true, value: { ready: false } })
     disconnect()
-    await expect(command({ kind: 'auto-switch', value: false })).resolves.toBe('unknown')
-    expect(execute).toHaveBeenCalledExactlyOnceWith({ kind: 'auto-switch', value: true })
-    expect(poolConnection).toHaveBeenLastCalledWith(undefined)
+    await expect(remote.execute({ kind: 'set-account-enabled', ref: 'ACCOUNT_A', value: false })).resolves.toBe('unknown')
+    await expect(remote.readPool()).rejects.toMatchObject({ name: 'AbortError' })
+    expect(execute).toHaveBeenCalledExactlyOnceWith({ kind: 'set-account-enabled', ref: 'ACCOUNT_A', value: true })
+    expect(readPool).toHaveBeenCalledOnce()
   })
+  it('rejects invalid service responses before they enter the UI stores', async () => {
+    const harness = conversationHarness()
+    const { props } = harness
+    try {
+      const codec = usageRemote.descriptors.find(row => row.method === 'read')!.result
+      if (codec.mode !== 'strict') throw new Error('Expected strict usage codec')
+      expect(() => codec.decode!({ rolling: {} })).toThrow('Invalid OpenCode Go usage')
+      harness.analyticsRead.mockResolvedValueOnce({ ok: true, value: createAnalyticsReport({ accountRef: 'ACCOUNT_B', range: '7d' }) })
+      await expect(props.readAnalytics!({ accountRef: 'ACCOUNT_A', range: '7d' })).rejects.toThrow('identity mismatch')
+    } finally { await harness.dispose() }
+  })
+
   it('registers the conversation pill without falling back to profile writes and filters credential invalidations', async () => {
     const harness = clientHarness()
     harness.settings.publish({ value: { accounts: [{ id: 'a', name: 'Primary', apiKeyEnv: 'ACCOUNT_A' }], apiKeyEnv: 'ACCOUNT_A' } })
@@ -2258,7 +1841,8 @@ describe('client registration and remote lifecycle', () => {
       current: { provider: 'dsh-opencode-go', model: 'alpha' }, routable: true,
       groups: [], failures: [], status: 'ready', error: null,
     })
-    const quota = { rolling: { status: 'ok', percent: 10, resetsAt: '2026-12-01T00:00:00Z' } }
+    const sample = { status: 'ok', percent: 10, resetsAt: '2026-12-01T00:00:00Z' }
+    const quota = { rolling: sample, weekly: sample, monthly: sample }
     const read = vi.fn(async () => ({ ok: true, value: quota }))
     Object.assign(harness.ctx, { sessions: {}, modelDirectories: { directoryFor: vi.fn(() => ({ store: directory })) } })
     Object.assign(harness.ctx.remote, { session: {}, opencodeGoUsage: { read } })
@@ -2271,17 +1855,16 @@ describe('client registration and remote lifecycle', () => {
     expect(face.placement).toBeUndefined()
     expect(face.describeCredentials).toBeUndefined()
     expect(face.openSettings).toBeUndefined()
-    await expect(face.readUsage()).resolves.toEqual(quota)
-    expect(face.credentialChanges!.getSnapshot()).toBe(0)
+    await expect(face.usageStore.readActive()).resolves.toEqual(quota)
+    expect(face.usageStore.getRevision()).toBe(0)
     for (const listener of harness.listeners) listener('SOME_OTHER_KEY')
-    expect(face.credentialChanges!.getSnapshot()).toBe(0)
+    expect(face.usageStore.getRevision()).toBe(0)
     for (const listener of harness.listeners) listener('ACCOUNT_A')
-    expect(face.credentialChanges!.getSnapshot()).toBe(1)
-    await expect(face.selectAccount!('MISSING')).resolves.toBe(false)
-    await expect(face.selectAccount!('ACCOUNT_A')).resolves.toBe(false)
+    expect(face.usageStore.getRevision()).toBe(1)
+    // Only the mounted composer binds a session-local selector.
+    expect(face.selectAccount).toBeUndefined()
     expect(harness.ctx.remote.opencodeGoAccounts.execute).not.toHaveBeenCalled()
-    harness.settings.publish({ writable: false })
-    await expect(face.selectAccount!('ACCOUNT_A')).resolves.toBe(false)
+    expect(harness.listeners.size).toBe(1)
     await harness.dispose()
     expect(harness.listeners.size).toBe(0)
   })
@@ -2399,14 +1982,11 @@ describe('client registration and remote lifecycle', () => {
     })
     const quota = { status: 'ok', percent: 10, resetsAt: '2026-12-01T00:00:00Z' }
     const read = vi.fn(async () => ({ ok: true, value: { rolling: quota, weekly: quota, monthly: quota } }))
-    const overrides = new Map<string, string>()
-    const readSession = vi.fn(async (id: string) => ({ ok: true, value: { ref: overrides.get(id) ?? 'ACCOUNT_A' } }))
-    const selectSession = vi.fn(async (id: string, ref: string) => {
-      overrides.set(id, ref)
-      return readSession(id)
-    })
+    const transport = sessionTransport()
+    const { selectSession } = transport.accounts
     Object.assign(harness.ctx, { modelDirectories: { directoryFor: () => ({ store: directory }) } })
-    Object.assign(harness.ctx.remote.opencodeGoAccounts, { readSession, selectSession })
+    Object.assign(harness.ctx.remote, { $stream: transport.$stream })
+    Object.assign(harness.ctx.remote.opencodeGoAccounts, transport.accounts)
     Object.assign(harness.ctx.remote, { opencodeGoUsage: { read, readAccount: read } })
     apply(harness.ctx as never)
     type BoundUsageProps = UsagePillProps & { sessionId: string }

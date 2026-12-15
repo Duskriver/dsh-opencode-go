@@ -1,17 +1,18 @@
 import type { GoAccount } from '../../shared/contracts.ts'
 import { useEffect } from 'react'
-import { AnalyticsDashboard, useAnalyticsReady } from '../usage/AnalyticsDialog.tsx'
+import { AnalyticsDashboard } from '../usage/AnalyticsDialog.tsx'
+import { useAnalyticsReady } from '../usage/analytics-data.ts'
 import { consumeUsageAccount, useUsageNavigation } from './nav.ts'
 import type { PageViewProps } from './types.ts'
 import css from './Page.module.css'
 
 function toAccounts(entries: PageViewProps['state']['accounts']['entries']): GoAccount[] {
-  return entries.map(({ id, name, apiKeyEnv }) => ({ id, name, apiKeyEnv }))
+  return entries.map(({ id, name, apiKeyEnv, enabled }) => ({ id, name, apiKeyEnv, enabled }))
 }
 
 export function UsagePage(props: PageViewProps) {
   const { state, actions } = props
-  const { analyticsReady, readAnalytics, exportAnalytics, readAccountUsage } = actions.readers ?? {}
+  const { analyticsReady, readAnalytics, usageStore } = actions.readers ?? {}
   const ready = useAnalyticsReady(analyticsReady)
   const request = useUsageNavigation()
   useEffect(() => {
@@ -32,8 +33,7 @@ export function UsagePage(props: PageViewProps) {
         key={request.revision}
         variant="page"
         readAnalytics={readAnalytics}
-        exportAnalytics={exportAnalytics}
-        readQuota={readAccountUsage}
+        usageStore={usageStore}
         accounts={toAccounts(state.accounts.entries)}
         activeRef={request.accountRef ?? state.accounts.activeRef}
         theme={state.appliedAppearanceTheme}

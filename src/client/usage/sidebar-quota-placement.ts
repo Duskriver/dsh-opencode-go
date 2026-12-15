@@ -7,9 +7,9 @@ export const SIDEBAR_QUOTA_VIEWPORT_MARGIN = 12
 export const SIDEBAR_QUOTA_DEFAULT_WIDTH = 320
 
 export const SIDEBAR_QUOTA_MIN_WIDTH = 260
-export const SIDEBAR_QUOTA_MAX_WIDTH = 480
+const SIDEBAR_QUOTA_MAX_WIDTH = 480
 
-export type SidebarQuotaPlacementMode = 'docked' | 'floating'
+type SidebarQuotaPlacementMode = 'docked' | 'floating'
 
 export type SidebarQuotaResizeDirection = 'e' | 'w'
 
@@ -20,7 +20,7 @@ export interface SidebarQuotaPoint {
   y: number
 }
 
-export interface SidebarQuotaStoredPlacement {
+interface SidebarQuotaStoredPlacement {
   mode: SidebarQuotaPlacementMode
   x?: number
   y?: number
@@ -103,17 +103,17 @@ export function sidebarQuotaTopMargin(
   return Math.ceil(Math.max(margin, (root.hasAttribute('data-fullscreen') ? 0 : clearance) + 20))
 }
 
-export interface SidebarQuotaCardSize {
+interface SidebarQuotaCardSize {
   width: number
   height: number
 }
 
-export interface SidebarQuotaViewport {
+interface SidebarQuotaViewport {
   width: number
   height: number
 }
 
-export const MIN_FLOATING_CHROME: SidebarQuotaCardSize = { width: 110, height: 78 }
+const MIN_FLOATING_CHROME: SidebarQuotaCardSize = { width: 110, height: 78 }
 
 export function sidebarQuotaViewport(): SidebarQuotaViewport {
   return {

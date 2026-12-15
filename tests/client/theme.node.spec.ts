@@ -1,15 +1,6 @@
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
-import {
-  CHART_BAR_OPACITY,
-  GO_THEME_FALLBACKS,
-  GO_THEME_TOKENS,
-  NATIVE_THEME_FALLBACKS,
-  QUOTA_TRACK_PERCENT,
-  themeStyle,
-  type GoThemeScheme,
-  type GoThemeTokens,
-} from '../../src/client/presentation.ts'
+import { GO_THEME_FALLBACKS, GO_THEME_TOKENS, NATIVE_THEME_FALLBACKS, QUOTA_TRACK_PERCENT, themeStyle, type GoThemeScheme, type GoThemeTokens } from '../../src/client/theme/tokens.ts'
 
 function luminance(hex: string): number {
   const channel = (offset: number): number => {
@@ -38,24 +29,14 @@ function blend(foreground: string, background: string, alpha: number): string {
 
 const SCHEMES: readonly GoThemeScheme[] = ['light', 'dark']
 const SURFACES: readonly (keyof GoThemeTokens)[] = ['bg', 'surface', 'surface2']
-const CHART_COLORS = ['accent', 'accent2', 'quotaMonthly', 'cacheRead', 'cacheWrite'] as const
 
 for (const [theme, fallbacks] of [['native', NATIVE_THEME_FALLBACKS], ['classic', GO_THEME_FALLBACKS]] as const) {
   describe(`${theme} local fallbacks`, () => {
-    it.each(SCHEMES)('keeps every chart series legible on every surface in %s', scheme => {
+    it.each(SCHEMES)('keeps the accent legible on every surface in %s', scheme => {
       const tokens = fallbacks[scheme]
-      for (const color of CHART_COLORS) {
-        for (const surface of SURFACES) expectContrastAtLeast3(tokens[color], tokens[surface], `${scheme} ${color}/${surface}`)
-      }
-    })
-
-    it.each(SCHEMES)('keeps every rendered chart bar legible on every surface in %s', scheme => {
-      const tokens = fallbacks[scheme]
-      for (const color of CHART_COLORS) {
-        for (const surface of SURFACES) {
-          const rendered = blend(tokens[color], tokens[surface], CHART_BAR_OPACITY)
-          expectContrastAtLeast3(rendered, tokens[surface], `${scheme} rendered ${color}/${surface}`)
-        }
+      for (const surface of SURFACES) {
+        expectContrastAtLeast3(tokens.accent, tokens[surface], scheme + ' accent/' + surface)
+        expectContrastAtLeast3(tokens.quotaMonthly, tokens[surface], scheme + ' monthly/' + surface)
       }
     })
 
@@ -82,10 +63,6 @@ const HOST_SURFACE_ANCHORS: Record<GoThemeScheme, readonly string[]> = {
   dark: ['#151517', '#232324', '#2c2c2e'],
 }
 
-const HOST_INDEPENDENT_TOKENS = ['borderStrong', 'accent2', 'quotaMonthly', 'cacheRead', 'cacheWrite'] as const
-
-const HOST_STATE_CHART_SERIES = ['accent2', 'cacheRead', 'cacheWrite'] as const
-
 const QUOTA_TRACK_ALPHA = QUOTA_TRACK_PERCENT / 100
 
 function expectQuotaTrackVisible(track: string, surface: string, label: string): void {
@@ -93,19 +70,15 @@ function expectQuotaTrackVisible(track: string, surface: string, label: string):
 }
 
 describe('Native contrast-checked tokens ignore the Host palette', () => {
-  it.each(SCHEMES)('resolves the strong control boundary and state chart series to static values in %s', scheme => {
+  it.each(SCHEMES)('uses a fixed strong control boundary in %s', scheme => {
     const tokens = GO_THEME_TOKENS.native[scheme]
-    for (const token of HOST_INDEPENDENT_TOKENS) {
-      expect(tokens[token], `${scheme} ${token} must not follow a Host var()`).toMatch(/^#[0-9a-f]{6}$/)
-    }
+    expect(tokens.borderStrong).toMatch(/^#[0-9a-f]{6}$/)
   })
 
-  it.each(SCHEMES)('keeps them at WCAG 1.4.11 3:1 across the Host surface range in %s', scheme => {
+  it.each(SCHEMES)('keeps the strong border at WCAG 1.4.11 3:1 across the Host surface range in %s', scheme => {
     const tokens = GO_THEME_TOKENS.native[scheme]
-    for (const token of HOST_INDEPENDENT_TOKENS) {
-      for (const surface of HOST_SURFACE_ANCHORS[scheme]) {
-        expectContrastAtLeast3(tokens[token], surface, `${scheme} ${token}/host ${surface}`)
-      }
+    for (const surface of HOST_SURFACE_ANCHORS[scheme]) {
+      expectContrastAtLeast3(tokens.borderStrong, surface, scheme + ' borderStrong/host ' + surface)
     }
   })
 
@@ -114,16 +87,6 @@ describe('Native contrast-checked tokens ignore the Host palette', () => {
     for (const surface of HOST_SURFACE_ANCHORS[scheme]) {
       const track = blend(text, surface, QUOTA_TRACK_ALPHA)
       expectQuotaTrackVisible(track, surface, `${scheme} track/host ${surface}`)
-    }
-  })
-
-  it.each(SCHEMES)('keeps the rendered state chart series at 3:1 across the Host surface range in %s', scheme => {
-    const tokens = GO_THEME_TOKENS.native[scheme]
-    for (const token of HOST_STATE_CHART_SERIES) {
-      for (const surface of HOST_SURFACE_ANCHORS[scheme]) {
-        const rendered = blend(tokens[token], surface, CHART_BAR_OPACITY)
-        expectContrastAtLeast3(rendered, surface, `${scheme} rendered ${token}/host ${surface}`)
-      }
     }
   })
 })
@@ -195,11 +158,11 @@ describe('themeStyle', () => {
     const style = themeStyle(GO_THEME_TOKENS.native.light) as Record<string, string>
     const expected = [
       '--go-bg', '--go-surface', '--go-surface-2', '--go-border', '--go-border-strong',
-      '--go-text', '--go-muted', '--go-accent', '--go-accent-2', '--go-accent-soft', '--go-quota-monthly', '--go-on-accent',
-      '--go-cache-read', '--go-cache-write', '--go-shadow', '--go-success', '--go-warning', '--go-danger',
+      '--go-text', '--go-muted', '--go-accent', '--go-accent-soft', '--go-quota-monthly', '--go-on-accent',
+      '--go-shadow', '--go-success', '--go-warning', '--go-danger',
       '--go-font', '--go-display-font', '--go-number-font', '--go-radius-small', '--go-radius-control',
       '--go-radius-pill', '--go-radius-option', '--go-radius-card', '--go-radius-popover', '--go-radius-modal', '--go-focus-width',
-      '--go-display-weight', '--go-display-tracking', '--go-track', '--go-chart-bar-opacity',
+      '--go-display-weight', '--go-display-tracking', '--go-track',
     ]
     for (const property of expected) expect(style[property], property).toBeTruthy()
     expect(style['--go-track']).toContain('color-mix(in srgb,')
@@ -209,39 +172,20 @@ describe('themeStyle', () => {
       expect(style[property]).not.toContain('@import')
     }
   })
-
-  it.each([
-    ['native', 'light'], ['native', 'dark'], ['classic', 'light'], ['classic', 'dark'],
-  ] as const)('publishes the rendered chart-bar opacity for %s %s', (theme, scheme) => {
-    const style = themeStyle(GO_THEME_TOKENS[theme][scheme]) as Record<string, string>
-    expect(style['--go-chart-bar-opacity']).toBe(String(CHART_BAR_OPACITY))
-  })
-})
-
-describe('AnalyticsDialog chart-bar rendering', () => {
-  it('paints unselected bars with the opacity the contrast tests composite', () => {
-    const css = readFileSync(new URL('../../src/client/usage/AnalyticsDialog.module.css', import.meta.url), 'utf8')
-    const rule = css.match(/(?:^|\n)\.barStack\s*\{([^}]*)\}/)
-    expect(rule, '.barStack rule must exist').not.toBeNull()
-    const declaration = rule![1].match(/opacity:\s*([^;]+)/)
-    expect(declaration, '.barStack must declare its rendered opacity').not.toBeNull()
-    const painted = declaration![1].trim()
-    const customProperty = painted.match(/^var\(--go-chart-bar-opacity,\s*(\d*\.?\d+)\)$/)
-    expect(customProperty, `.barStack opacity must read var(--go-chart-bar-opacity, <fallback>), got ${painted}`).not.toBeNull()
-    expect(Number(customProperty![1])).toBe(CHART_BAR_OPACITY)
-  })
 })
 
 describe('quota bar tracks', () => {
   const tracks: ReadonlyArray<readonly [string, readonly string[]]> = [
-    ['settings/Section.module.css', ['.accountBar', '.accountUsage progress']],
-    ['usage/AnalyticsDialog.module.css', ['.quotaWindow progress', '.rankTrack']],
-    ['usage/UsagePill.module.css', ['.win progress', '.sidebarWindow progress', '.miniProgress', '.sidebarQuotaLine progress', '.sidebarCompactRow progress']],
+    ['settings/Accounts.module.css', ['.accountBar', '.accountUsage progress']],
+    ['usage/AnalyticsDialog.module.css', ['.quotaWindow progress']],
+    ['usage/UsagePill.module.css', ['.win progress', '.miniProgress']],
+    ['usage/SidebarQuota.module.css', ['.sidebarQuotaLine progress', '.sidebarCompactRow progress']],
   ]
   const clearedPseudoBars: ReadonlyArray<readonly [string, readonly string[]]> = [
-    ['settings/Section.module.css', ['.accountUsage progress::-webkit-progress-bar']],
+    ['settings/Accounts.module.css', ['.accountUsage progress::-webkit-progress-bar']],
     ['usage/AnalyticsDialog.module.css', ['.quotaWindow progress::-webkit-progress-bar']],
-    ['usage/UsagePill.module.css', ['.win progress::-webkit-progress-bar', '.sidebarWindow progress::-webkit-progress-bar', '.miniProgress::-webkit-progress-bar', '.sidebarQuotaLine progress::-webkit-progress-bar', '.sidebarCompactRow progress::-webkit-progress-bar']],
+    ['usage/UsagePill.module.css', ['.win progress::-webkit-progress-bar', '.miniProgress::-webkit-progress-bar']],
+    ['usage/SidebarQuota.module.css', ['.sidebarQuotaLine progress::-webkit-progress-bar', '.sidebarCompactRow progress::-webkit-progress-bar']],
   ]
 
   function ruleBody(css: string, selector: string): string | null {
@@ -300,6 +244,7 @@ describe('settings page host-height contract', () => {
 
 describe('model split-pane scroll contract', () => {
   const sectionCss = readFileSync(new URL('../../src/client/settings/Section.module.css', import.meta.url), 'utf8')
+  const modelsCss = readFileSync(new URL('../../src/client/settings/Models.module.css', import.meta.url), 'utf8')
   const pageCss = readFileSync(new URL('../../src/client/pages/Page.module.css', import.meta.url), 'utf8')
   const analyticsCss = readFileSync(new URL('../../src/client/usage/AnalyticsDialog.module.css', import.meta.url), 'utf8')
   const pillCss = readFileSync(new URL('../../src/client/usage/UsagePill.module.css', import.meta.url), 'utf8')
@@ -311,20 +256,20 @@ describe('model split-pane scroll contract', () => {
   }
 
   it('bounds the model grid row track so both panes overflow independently inside auto-height shells', () => {
-    const layoutBody = allRuleBodies(sectionCss, '.modelLayout')
+    const layoutBody = allRuleBodies(modelsCss, '.modelLayout')
     expect(layoutBody).toMatch(/grid-template-rows:\s*minmax\(0,\s*1fr\)/)
     expect(layoutBody).toMatch(/max-height:\s*clamp\(/)
-    const pageLayoutBody = allRuleBodies(sectionCss, '.cardModelsPage .modelLayout')
+    const pageLayoutBody = allRuleBodies(modelsCss, '.cardModelsPage .modelLayout')
     expect(pageLayoutBody).toMatch(/max-height:\s*none/)
-    expect(allRuleBodies(sectionCss, '.cardModelsPage .modelDetails')).toMatch(/overflow:\s*visible/)
-    const stackedMatch = sectionCss.match(/@container\s*\(max-width:\s*440px\)\s*\{([\s\S]*?)\n\}/)
+    expect(allRuleBodies(modelsCss, '.cardModelsPage .modelDetails')).toMatch(/overflow:\s*visible/)
+    const stackedMatch = modelsCss.match(/@container\s*\(max-width:\s*440px\)\s*\{([\s\S]*?)\n\}/)
     expect(stackedMatch, '@container (max-width: 440px) block must exist').not.toBeNull()
     expect(stackedMatch![1]).toMatch(/grid-template-rows:\s*auto/)
   })
 
   it('keeps both model panes scrollable with parent scroll chaining and contained outer scrollers', () => {
     for (const selector of ['.modelList', '.modelDetails']) {
-      const body = allRuleBodies(sectionCss, selector)
+      const body = allRuleBodies(modelsCss, selector)
       expect(body, `${selector} must scroll vertically`).toMatch(/overflow-y:\s*auto/)
       expect(body, `${selector} must allow shrinking to its grid track`).toMatch(/min-height:\s*0/)
       expect(body, `${selector} must allow vertical scroll chaining to the parent page`).toMatch(/overscroll-behavior-y:\s*auto/)
@@ -337,33 +282,33 @@ describe('model split-pane scroll contract', () => {
     expect(allRuleBodies(sectionCss, '.pageBody')).toMatch(/overscroll-behavior:\s*contain/)
     expect(allRuleBodies(pageCss, '.scroller')).toMatch(/overscroll-behavior:\s*contain/)
     expect(sectionCss).toContain('@supports not (scrollbar-color: auto)')
+    expect(modelsCss).toContain('@supports not (scrollbar-color: auto)')
     expect(pageCss).toContain('@supports not (scrollbar-color: auto)')
   })
 
   it('contains horizontal overscroll and uses contrast-checked scrollbars on page tabs, analytics, and usage popover', () => {
     expect(allRuleBodies(pageCss, '.tabs')).toMatch(/overscroll-behavior-x:\s*contain/)
     expect(allRuleBodies(analyticsCss, '.shell')).toMatch(/overscroll-behavior:\s*contain/)
-    expect(allRuleBodies(analyticsCss, '.chartScroll')).toMatch(/overscroll-behavior-x:\s*contain/)
     expect(allRuleBodies(analyticsCss, '.tableScroll')).toMatch(/overscroll-behavior-x:\s*contain/)
     expect(analyticsCss).toContain('--go-border-strong')
     expect(analyticsCss).toContain('@supports not (scrollbar-color: auto)')
     expect(allRuleBodies(pillCss, '.body')).toContain('--go-border-strong')
   })
 
-  it('enables inline container queries on console settings pages and sidebar quota card without constraining height', () => {
+  it('keeps the sidebar width responsive and the composer portal themed', () => {
+    const sidebar = readFileSync(new URL('../../src/client/usage/SidebarQuota.module.css', import.meta.url), 'utf8')
+    const composer = readFileSync(new URL('../../src/client/usage/ComposerUsage.module.css', import.meta.url), 'utf8')
+    expect(allRuleBodies(sidebar, '.sidebarCard')).toMatch(/container-type:\s*inline-size/)
+    expect(allRuleBodies(sidebar, '.sidebarCard')).not.toContain('container-type: size')
+    expect(allRuleBodies(composer, '.panel')).toMatch(/font-family:\s*var\(--go-font\)/)
+    expect(allRuleBodies(composer, '.barButton i')).toContain('var(--go-chart-bar-opacity, .88)')
+    expect(allRuleBodies(sidebar, '.sidebarTrendBar i')).toContain('var(--go-chart-bar-opacity, .88)')
+  })
+
+  it('enables inline container queries on console settings pages without constraining height', () => {
     const settingsPagesCss = allRuleBodies(pageCss, '.settingsPage')
     expect(settingsPagesCss).toMatch(/container-type:\s*inline-size/)
     expect(settingsPagesCss).not.toContain('container-type: size')
-    const sidebarCardCss = allRuleBodies(pillCss, '.sidebarCard')
-    expect(sidebarCardCss).toMatch(/container-type:\s*inline-size/)
-    expect(sidebarCardCss).not.toContain('container-type: size')
-  })
-
-  it('keeps ComposerUsage portal font inheritance and contrast-checked bar opacity', () => {
-    const composerCss = readFileSync(new URL('../../src/client/usage/ComposerUsage.module.css', import.meta.url), 'utf8')
-    expect(allRuleBodies(composerCss, '.panel')).toMatch(/font-family:\s*var\(--go-font\)/)
-    expect(allRuleBodies(composerCss, '.barButton i')).toContain('var(--go-chart-bar-opacity, .88)')
-    expect(allRuleBodies(pillCss, '.sidebarTrendBar i')).toContain('var(--go-chart-bar-opacity, .88)')
   })
 })
 

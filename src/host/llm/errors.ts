@@ -1,0 +1,153 @@
+import { AIError } from '@opencode/ai'
+import {
+  CONTEXT_WINDOW_EXCEEDED_CODE, QUOTA_EXCEEDED_CODE, LlmError,
+  isContextWindowExceededError, isQuotaExceededError,
+} from '@deepseek-ai/dsh-llm'
+import { redact } from '../redaction.ts'
+
+const MAX_BODY_BYTES = 16 * 1024
+
+interface ContextBudget {
+  contextWindow?: number
+  maxTokens?: number
+  estimatedContextTokens?: number
+}
+
+export interface GatewayDiagnostics extends ContextBudget {
+  provider: string
+  model: string
+  apiKey: string
+  proxyURL?: string
+}
+
+function untypedCode(message: string): string {
+  // Untyped errors can still come from a custom connector or the caller.
+  if (isContextWindowExceededError(message)) return CONTEXT_WINDOW_EXCEEDED_CODE
+  if (isQuotaExceededError(message)) return QUOTA_EXCEEDED_CODE
+  if (/\b(?:401|403)\b/.test(message)) return 'AUTH'
+  if (/\b429\b|rate.?limit/i.test(message)) return 'RATE_LIMIT'
+  if (/\b(?:400|413)\b|invalid.?request|failed to buffer the request body:\s*length limit exceeded|payload too large|request body too large/i.test(message)) return 'INVALID_REQUEST'
+  if (/\b5\d\d\b/.test(message)) return 'SERVER'
+  if (/\btime(?:d)?\s*out\b|timeout/i.test(message)) return 'TIMEOUT'
+  if (/stream ended (?:before|without)\b/i.test(message)) return 'TRANSPORT'
+  if (/\b(?:network|connection|socket|fetch)\b|\bECONN[A-Z]+\b/i.test(message)
+    || /\b(?:other side closed|HTTP2 request did not get a response|WebSocket closed unexpectedly)\b/i.test(message)
+    || /\bterminated\b|premature close/i.test(message)) {
+    return 'TRANSPORT'
+  }
+  return 'AI_ERROR'
+}
+
+// Go can supply a more specific rejection than the SDK's generic HTTP reason.
+// The same codes are sent on the first rejected WebSocket frame.
+export function gatewayCode(
+  reason: AIError['reason'] | undefined, status = 0, body?: string | Record<string, unknown>, budget: ContextBudget = {},
+): string {
+  let error: { type?: unknown; code?: unknown; message?: unknown } | undefined
+  let modelOnly = false
+  try {
+    const parsed = typeof body === 'string' ? JSON.parse(body) : body
+    error = parsed?.error && typeof parsed.error === 'object' ? parsed.error : parsed
+    modelOnly = parsed !== null && typeof parsed === 'object' && !Array.isArray(parsed)
+      && typeof parsed.model === 'string' && Object.keys(parsed).length === 1
+  } catch {}
+  const types = [error?.type, error?.code, reason && 'code' in reason ? reason.code : undefined]
+    .filter((value): value is string => typeof value === 'string')
+    .map(value => value.replace(/[^a-z0-9]/gi, '').toLowerCase())
+  if (types.some(type => ['modelerror', 'modelnotfound', 'unknownmodel'].includes(type))) return 'UNKNOWN_MODEL'
+  if (types.some(type => [
+    'creditserror', 'monthlylimiterror', 'userlimiterror', 'gousagelimiterror',
+    'budgetlimiterror', 'freeusagelimiterror', 'freelimitgoactiveerror',
+    'billingerror', 'creditlimitexceeded', 'usagenotincluded',
+    'insufficientquota', 'quotaexceeded',
+  ].includes(type))) return 'QUOTA'
+  if (types.some(type => ['autherror', 'authenticationerror', 'invalidapikey', 'invalidkey'].includes(type))) return 'INVALID_CREDENTIAL'
+  if (types.some(type => ['regionerror', 'datapolicyerror', 'permissionerror', 'permissiondenied'].includes(type))) return 'PERMISSION_DENIED'
+  if (types.some(type => ['ratelimiterror', 'ratelimitexceeded'].includes(type)) && reason?._tag !== 'QuotaExceeded') return 'RATE_LIMIT'
+  // A proxy's 5xx page can quote an unrelated provider error. Only a
+  // structured gateway code above can turn it into an account rejection.
+  if (status === 408 || status === 504) return 'TIMEOUT'
+  if (status >= 500) return 'SERVER'
+  const message = typeof error?.message === 'string' ? error.message : typeof body === 'string' ? body : ''
+  switch (reason?._tag) {
+    case 'ContextOverflow': return CONTEXT_WINDOW_EXCEEDED_CODE
+    case 'QuotaExceeded':
+      // The SDK also tags generic 402 responses as quota. Go uses 402
+      // for permission denials, which must not rotate accounts; a malformed
+      // 400 mentioning credits without a quota code stays INVALID_REQUEST.
+      if (status === 0 || status === 401 || status === 403 || status === 429) return QUOTA_EXCEEDED_CODE
+      break
+    case 'RateLimit': return isQuotaExceededError(message) ? QUOTA_EXCEEDED_CODE : 'RATE_LIMIT'
+    case 'Timeout': return 'TIMEOUT'
+    case 'Network':
+      if (reason.delivery !== 'rejected') return reason.transport === 'http' && reason.operation === 'request' ? 'NETWORK' : 'TRANSPORT'
+      break
+    case 'PayloadTooLarge':
+    case 'InvalidReasoning':
+    case 'MediaLimit': return 'INVALID_REQUEST'
+    case 'Provider':
+      if (reason.problem === 'incomplete-stream') return 'TRANSPORT'
+      if (reason.problem === 'internal') return 'SERVER'
+      break
+  }
+
+  // Generic Authentication / InvalidRequest and raw WebSocket rejections
+  // need the gateway's status to distinguish permission, key and model errors.
+  if (status === 404) return 'UNKNOWN_MODEL'
+  if (status === 429) return isQuotaExceededError(message) ? QUOTA_EXCEEDED_CODE : 'RATE_LIMIT'
+  if (reason?._tag === 'Authentication' || [401, 402, 403].includes(status)) {
+    if (isQuotaExceededError(message)) return QUOTA_EXCEEDED_CODE
+    if (/(?:invalid|incorrect|expired)[ _-]?(?:api[ _-]?)?key|invalid credential/i.test(message)) return 'INVALID_CREDENTIAL'
+    return status === 402 || status === 403 ? 'PERMISSION_DENIED' : 'AUTH'
+  }
+  if (reason?._tag === 'InvalidRequest' || [400, 413, 422].includes(status)) {
+    if (isContextWindowExceededError([error?.type, error?.code, message].join(' '))) return 'CONTEXT_WINDOW_EXCEEDED'
+    const { contextWindow, estimatedContextTokens, maxTokens = 0 } = budget
+    if (status === 400 && modelOnly && contextWindow !== undefined && Number.isFinite(contextWindow) && contextWindow > 0
+      && estimatedContextTokens !== undefined && Number.isFinite(estimatedContextTokens) && estimatedContextTokens >= 0
+      && Number.isFinite(maxTokens) && maxTokens >= 0
+      && estimatedContextTokens + maxTokens >= contextWindow * 0.8) return 'CONTEXT_WINDOW_EXCEEDED'
+    return 'INVALID_REQUEST'
+  }
+  return 'AI_ERROR'
+}
+
+// The SDK parses retry hints. Correct absolute dates for server clock skew and
+// retain Retry-After on HTTP errors whose SDK reason carries no delay.
+function retryDelay(headers: Readonly<Record<string, string>>, retryAfterMs?: number): number | undefined {
+  const raw = headers['retry-after']?.trim()
+  if (raw && !headers['retry-after-ms']?.trim() && /^[a-z]/i.test(raw)) {
+    const server = Date.parse(headers.date)
+    const until = Date.parse(raw)
+    if (Number.isFinite(until)) return until - (Number.isFinite(server) ? server : Date.now())
+  }
+  return retryAfterMs ?? (raw && /^\d+$/.test(raw) ? Number(raw) * 1000 : undefined)
+}
+
+// Only expose the redacted SDK message and bounded diagnostics. Never read the
+// HTTP stream again or forward the raw response, headers, or cause.
+export function gatewayFailure(options: GatewayDiagnostics, error: unknown): LlmError['failure'] {
+  const raw = error instanceof Error ? error.message : String(error)
+  let message = options.provider + '/' + options.model + ': ' + redact(raw, options)
+  if (error instanceof LlmError) return { ...error.failure, message }
+  if (!(error instanceof AIError)) return { code: untypedCode(raw), message }
+
+  const { http, body } = error.reason
+  if (!http || http.status < 400) return { code: gatewayCode(error.reason), message }
+  const { status } = http
+  const bytes = Buffer.from((body ?? '').slice(0, MAX_BODY_BYTES + 1))
+  const truncated = bytes.length > MAX_BODY_BYTES
+  const text = bytes.subarray(0, MAX_BODY_BYTES).toString('utf8').replace(/\uFFFD$/, '')
+  const code = gatewayCode(error.reason, status, text, options)
+  const presence = text ? 'nonempty' : body === undefined ? 'unavailable' : 'empty'
+  message += ` [HTTP ${status}; response body: ${presence}${truncated ? ', truncated' : ''}${body === undefined ? ', incomplete read' : ''}]`
+  if ([400, 413, 422].includes(status)) {
+    const { maxTokens, contextWindow } = options
+    const allowance = typeof maxTokens === 'number' ? `max_tokens=${maxTokens}` : 'output allowance unavailable'
+    const window = typeof contextWindow === 'number' ? `; context window=${contextWindow}` : ''
+    message += ` [${allowance}${window}. For context capacity failures, compact the conversation (/compact), then retry.]`
+  }
+  const delay = retryDelay(http.headers, error.retryAfterMs)
+  return { code, message, status,
+    ...(delay !== undefined && Number.isSafeInteger(delay) && delay > 0 && { providerRetryAfterMs: delay }) }
+}

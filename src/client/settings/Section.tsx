@@ -1,15 +1,16 @@
 import css from './Section.module.css'
-import { Button, Switch } from '@deepseek-ai/dsh-client-ui-primitives'
-import { type Translate, useGoThemeTokens, themeStyle } from '../presentation.ts'
+import { Button, Switch } from '@deepseek-ai/dsh-client-ui-primitives/client'
+import type { Translate } from '../i18n/index.ts'
+import { type HostScheme, HostSchemeProvider, useGoThemeTokens } from '../theme/host-scheme.ts'
+import { themeStyle } from '../theme/tokens.ts'
 import { useEffect, useRef, useState } from 'react'
 import type { OpencodeGoSectionFace, OpencodeGoSectionState } from './controller.ts'
 import { STAGED_TEXT_FIELDS } from './controller.ts'
-import { type ConnectionProbeInput, type ConnectionProbeResult, resolveGoPlan } from '../../shared/contracts.ts'
+import { type ConnectionProbeInput, type ProbeEndpointResult } from '../../shared/contracts.ts'
 import type { InjectFace } from '@deepseek-ai/dsh-client-ui-slots'
 import { AccountsCard } from './Accounts.tsx'
 import { AdvancedSettings } from './Advanced.tsx'
 import { AppearanceSettings } from './Appearance.tsx'
-import { HintMark } from './Fields.tsx'
 import { ModelsSettings } from './Models.tsx'
 
 const SETTINGS_TABS = ['overview', 'models', 'appearance', 'advanced'] as const
@@ -19,9 +20,10 @@ export type { OpencodeGoSectionState } from './controller.ts'
 
 export interface OpencodeGoSectionInjected extends OpencodeGoSectionFace {
   t: Translate
+  hostScheme?: HostScheme
   getLocale?: () => string
   openPage?: () => void
-  probeConnection?: (input: ConnectionProbeInput) => Promise<ConnectionProbeResult>
+  probeConnection?: (input: ConnectionProbeInput) => Promise<ProbeEndpointResult>
 }
 
 export type SectionProps = InjectFace<OpencodeGoSectionInjected>
@@ -29,13 +31,13 @@ export type OpencodeGoSectionProps = Partial<SectionProps>
 
 export function hasSectionProps(props: OpencodeGoSectionProps): props is SectionProps {
   return typeof props.useOpencodeGo === 'function' && typeof props.t === 'function'
-    && typeof props.edit === 'function' && typeof props.editModelLimits === 'function' && typeof props.resetField === 'function'
+    && typeof props.edit === 'function' && typeof props.resetField === 'function'
     && typeof props.save === 'function' && typeof props.discard === 'function'
     && typeof props.loadModels === 'function' && typeof props.setEnabled === 'function' && typeof props.setSidebarEntry === 'function'
     && typeof props.setModelEnabled === 'function'
     && typeof props.loadAccounts === 'function' && typeof props.addAccount === 'function' && typeof props.renameAccount === 'function'
-    && typeof props.removeAccount === 'function' && typeof props.selectAccount === 'function' && typeof props.setAutoSwitch === 'function'
-    && typeof props.replaceAccountKey === 'function' && typeof props.moveAccount === 'function'
+    && typeof props.removeAccount === 'function' && typeof props.setAccountEnabled === 'function'
+    && typeof props.replaceAccountKey === 'function' && typeof props.refreshPool === 'function'
 }
 
 export function useLoadModels(state: OpencodeGoSectionState, loadModels?: () => void) {
@@ -58,11 +60,11 @@ export function SettingsContent({ tab, state, actions, locale, surface }: {
   switch (tab) {
     case 'accounts':
       return <AccountsCard state={state.accounts} actions={actions} writable={state.writable} t={t} locale={locale}
-        fallbackPlan={resolveGoPlan(state.goPlan?.text)} surface={surface} />
+        surface={surface} />
     case 'models':
       return <ModelsSettings state={state} t={t} locale={locale} disabled={disabled} surface={surface}
-        onEdit={actions.editModelLimits} setModelEnabled={actions.setModelEnabled} loadModels={actions.loadModels}
-        onEnableFree={() => { edit('freeEnabled', 'true') }} />
+        setModelEnabled={actions.setModelEnabled} loadModels={actions.loadModels}
+        />
     case 'appearance':
       return <AppearanceSettings state={state} t={t} disabled={disabled} saving={state.saving}
         onEdit={edit} resetField={resetField} surface={surface} />
@@ -73,7 +75,8 @@ export function SettingsContent({ tab, state, actions, locale, surface }: {
 }
 
 export function OpencodeGoSection(props: OpencodeGoSectionProps) {
-  return hasSectionProps(props) ? <Loaded {...props} /> : null
+  if (!hasSectionProps(props)) return null
+  return <HostSchemeProvider source={props.hostScheme}><Loaded {...props} /></HostSchemeProvider>
 }
 
 function Loaded(props: SectionProps) {
@@ -154,22 +157,6 @@ function Loaded(props: SectionProps) {
           />
         </div>
         {state.enabledFailed ? <p className={css.failedNote} role="alert">{t('enabledFailed')}</p> : null}
-      </section>
-      <section className={css.card}>
-        <div className={css.overviewToggle}>
-          <div className={css.settingCopy}>
-            <h3 className={css.cardTitle}>{t('freeEnabledLabel')}<HintMark hint={t('freeEnabledHint')} /></h3>
-            <p className={css.settingDesc}>{t('freeEnabledSummary')}</p>
-          </div>
-          <Switch
-            checked={state.freeEnabled.text === 'true'}
-            label={t('freeEnabledLabel')}
-            disabled={disabled || state.saving}
-            onChange={next => { props.edit('freeEnabled', String(next)) }}
-          />
-        </div>
-        {state.writeFailed === 'freeEnabled'
-          ? <p className={css.failedNote} role="alert">{t('immediateWriteFailed')}</p> : null}
       </section>
       <section className={css.card}>
         <div className={css.overviewToggle}>

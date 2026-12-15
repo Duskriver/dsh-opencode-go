@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { context, mountRemotes, invokeRemote } from '../support/host.ts'
 import { ANALYTICS_MAX_BYTES, GoAnalyticsService, type AnalyticsOptions } from '../../src/host/analytics.ts'
 import {
-  DEFAULT_BASE_URL, parseAnalyticsQuery, parseAnalyticsReport, parseAnalyticsExport,
+  DEFAULT_BASE_URL, parseAnalyticsQuery, parseAnalyticsReport,
   type AnalyticsQuery, type AnalyticsReport, type AnalyticsTotals,
 } from '../../src/shared/contracts.ts'
 
@@ -69,17 +69,20 @@ describe('official usage history aggregates', () => {
       cacheWrite5mTokens: '21', cacheWrite1hTokens: '33', cacheWriteTokens: '54',
       tokens: '9007199254757656', costMicroCents: '9007199254840993140',
     })
+    expect(report).not.toHaveProperty('byDay')
+    const daily = parseAnalyticsReport(await h.service.read({ ...QUERY, includeDays: true }))
+    expect(daily.byDay).toHaveLength(30)
+    expect(daily.byDay?.slice(-3).map(row => [row.day, row.requests])).toEqual([
+      ['2026-11-04', '1'], ['2026-11-05', '0'], ['2026-11-06', '5'],
+    ])
+    expect(h.fetcher).toHaveBeenCalledTimes(1)
     expect(report.byModel).toHaveLength(2)
     expect(report.byModel.map(row => [row.provider, row.model])).toEqual([
       ['opencode-go', 'model-one'], ['another-provider', 'model-one'],
     ])
-    expect(report.byDay).toHaveLength(30)
-    expect(report.byDay[0].day).toBe('2026-10-08')
-    expect(report.byDay.at(-1)?.day).toBe('2026-11-06')
-    expect(report.byDay.find(row => row.day === '2026-11-05')?.requests).toBe('0')
     for (const field of Object.keys(report.totals) as (keyof AnalyticsTotals)[]) {
+      expect(daily.byDay?.reduce((sum, row) => sum + BigInt(row[field]), 0n).toString()).toBe(report.totals[field])
       expect(report.byModel.reduce((sum, row) => sum + BigInt(row[field]), 0n).toString()).toBe(report.totals[field])
-      expect(report.byDay.reduce((sum, row) => sum + BigInt(row[field]), 0n).toString()).toBe(report.totals[field])
     }
     expect(report.range).toEqual({ from: Date.parse('2026-10-08T00:00:00Z'), to: NOW })
     expect(report.timeZone).toBe('UTC')
@@ -98,7 +101,7 @@ describe('official usage history aggregates', () => {
     expect((await h.service.read(QUERY)).totals.costMicroCents).toBe('100000000')
   })
 
-  it('requests seven days for today, filters UTC days, and exports the same selected rows', async () => {
+  it('shares the seven-day CSV with today and filters both ranges by UTC date', async () => {
     const h = harness()
     h.fetcher.mockResolvedValueOnce(response(csv([
       record({ day: '2026-11-05', requests: '999' }), record(), record({ day: '2026-11-07', requests: '999' }),
@@ -107,21 +110,17 @@ describe('official usage history aggregates', () => {
     const report = await h.service.read(query)
     expect(report.totals.requests).toBe('3')
     expect(report.range.from).toBe(Date.parse('2026-11-06T00:00:00Z'))
-    expect(report.byDay).toHaveLength(1)
-    const exported = await h.service.exportCsv(query)
-    expect(exported.csv).toBe(csv([record()]))
-    expect(exported.filename).toBe('opencode-usage-today-2026-11-06.csv')
     expect(h.fetcher).toHaveBeenCalledTimes(1)
     expect(h.fetcher.mock.calls[0][0]).toContain('range=7d')
-    expect((await h.service.read({ ...QUERY, range: '7d' })).byDay).toHaveLength(7)
+    expect((await h.service.read({ ...QUERY, range: '7d' })).totals.requests).toBe('1002')
     expect(h.fetcher).toHaveBeenCalledTimes(1)
   })
 
-  it('supports ninety dense UTC days and a genuinely empty official export', async () => {
+  it('supports ninety UTC days and a genuinely empty official export', async () => {
     const h = harness()
     h.fetcher.mockResolvedValueOnce(response(csv([])))
     const report = await h.service.read({ ...QUERY, range: '90d' })
-    expect(report.byDay).toHaveLength(90)
+    expect(report.range.from).toBe(Date.parse('2026-08-09T00:00:00Z'))
     expect(Object.values(report.totals).every(value => value === '0')).toBe(true)
     expect(report.byModel).toEqual([])
     expect(h.fetcher.mock.calls[0][0]).toContain('range=90d')
@@ -134,26 +133,13 @@ describe('official usage history aggregates', () => {
     const report = await h.service.read(QUERY)
     expect(report.byModel[0].model).toBe('model, "one"')
     expect(JSON.stringify(report)).not.toContain('名字')
-    expect((await h.service.exportCsv(QUERY)).csv).toBe(body)
   })
 
-  it('accepts LF and reordered columns while preserving their official export order', async () => {
+  it('accepts LF and reordered columns', async () => {
     const h = harness()
     const reversed = [HEADER, record()].map(row => [...row].reverse().join(',')).join('\n')
     h.fetcher.mockResolvedValueOnce(response(reversed))
     expect((await h.service.read(QUERY)).totals.requests).toBe('3')
-  })
-
-  it('exports formula-like text as literal text while preserving signed USD amounts', async () => {
-    const h = harness()
-    h.fetcher.mockResolvedValueOnce(response(csv([
-      record({ user_name: '\tName', model: '+model', cost_usd: '-1.2e-2' }),
-      record({ provider: '  ＝label', cost_usd: '@invalid' }),
-    ])))
-    expect((await h.service.exportCsv(QUERY)).csv).toBe(csv([
-      record({ user_name: "'\tName", model: "'+model", cost_usd: '-1.2e-2' }),
-      record({ provider: "'  ＝label", cost_usd: "'@invalid" }),
-    ]))
   })
 
   it('tolerates blank lines, display-only cost_usd formats and trailing extra fields', async () => {
@@ -168,11 +154,6 @@ describe('official usage history aggregates', () => {
     const report = await h.service.read(QUERY)
     expect(report.totals.requests).toBe('12')
     expect(report.totals.costMicroCents).toBe(String(1234567n * 4n))
-    const exported = await h.service.exportCsv(QUERY)
-    const lines = exported.csv.trimEnd().split('\r\n')
-    expect(lines).toHaveLength(5)
-    expect(exported.csv).toContain('1.23456789e-2')
-    expect(exported.csv).not.toContain('gateway-extra-column')
     const headerOnly = harness()
     headerOnly.fetcher.mockResolvedValueOnce(response(HEADER.join(',') + '\r\n\r\n'))
     expect((await headerOnly.service.read(QUERY)).totals.requests).toBe('0')
@@ -204,14 +185,13 @@ describe('official usage history aggregates', () => {
 })
 
 describe('official history identity and cache isolation', () => {
-  it('validates current credentials on each call, shares read/export for 30s, and bypasses on refresh', async () => {
+  it('validates current credentials on each call, caches parsed rows for 30s, and bypasses on refresh', async () => {
     const h = harness()
     const first = await h.service.read(QUERY)
     h.time(NOW + 29_999)
     expect((await h.service.read(QUERY)).generatedAt).toBe(first.generatedAt)
-    await h.service.exportCsv(QUERY)
     expect(h.fetcher).toHaveBeenCalledTimes(1)
-    expect(h.resolveApiKey).toHaveBeenCalledTimes(3)
+    expect(h.resolveApiKey).toHaveBeenCalledTimes(2)
     h.time(NOW + 30_000)
     await h.service.read(QUERY)
     expect(h.fetcher).toHaveBeenCalledTimes(2)
@@ -226,9 +206,9 @@ describe('official history identity and cache isolation', () => {
     expect(cache.size).toBe(1)
     const entry = [...cache.values()][0]!
     expect(entry).not.toHaveProperty('csv')
-    expect(Array.isArray(entry.header)).toBe(true)
+    expect(entry).not.toHaveProperty('header')
+    expect(Object.keys((entry.rows as object[])[0]!).sort()).toEqual(['day', 'model', 'provider', 'totals'])
     expect(Array.isArray(entry.rows)).toBe(true)
-    expect((await h.service.exportCsv(QUERY)).csv).toBe(csv())
     expect(h.fetcher).toHaveBeenCalledTimes(1)
   })
 
@@ -273,13 +253,26 @@ describe('official history identity and cache isolation', () => {
     gate.resolve(response())
   })
 
+  it.each(['proxy', 'removed account', 'credential'])('aborts in-flight history on a %s change', async change => {
+    const h = harness()
+    h.fetcher.mockImplementationOnce(() => new Promise<Response>(() => {}))
+    const pending = h.service.read(QUERY)
+    await vi.waitFor(() => expect(h.fetcher).toHaveBeenCalledTimes(1))
+    if (change === 'proxy') h.proxy('http://proxy.invalid:8080')
+    if (change === 'removed account') h.refs(['ACCOUNT_B'])
+    if (change === 'credential') h.ctx.emit('credentials/reference-updated', QUERY.accountRef)
+    else h.ctx.emit('loader/volatile-update', [[change === 'proxy' ? 'proxyURL' : 'accounts']])
+    await expect(pending).rejects.toMatchObject({ details: { reason: 'network', retainPrevious: false } })
+    expect(h.fetcher.mock.calls[0][1]?.signal?.aborted).toBe(true)
+  })
+
   it('does not reuse a cache across UTC midnight even when less than thirty seconds old', async () => {
     const h = harness()
     h.time(Date.parse('2026-11-06T23:59:59Z'))
     await h.service.read(QUERY)
     h.time(Date.parse('2026-11-07T00:00:01Z'))
     const next = await h.service.read({ ...QUERY, range: 'today' })
-    expect(next.byDay[0].day).toBe('2026-11-07')
+    expect(next.range.from).toBe(Date.parse('2026-11-07T00:00:00Z'))
     expect(next.totals.requests).toBe('0')
     expect(h.fetcher).toHaveBeenCalledTimes(2)
   })
@@ -363,6 +356,16 @@ describe('bounded and cancellable official history requests', () => {
     expect(h.fetcher.mock.calls.every(call => call[1]?.redirect === 'error')).toBe(true)
   })
 
+  it('cancels a non-CSV response before reading its body', async () => {
+    const h = harness()
+    const cancel = vi.fn()
+    const body = new ReadableStream({ cancel })
+    h.fetcher.mockResolvedValueOnce(new Response(body, { headers: { 'content-type': 'text/html' } }))
+    await expect(h.service.read(QUERY)).rejects.toMatchObject({ details: { reason: 'invalid-response' } })
+    expect(cancel).toHaveBeenCalledOnce()
+    expect(body.locked).toBe(false)
+  })
+
   it('rejects wrong content type, invalid UTF-8, and actual oversized streamed bytes', async () => {
     for (const result of [
       new Response('<html>sign in</html>', { headers: { 'content-type': 'text/html' } }),
@@ -412,13 +415,13 @@ describe('bounded and cancellable official history requests', () => {
     h.fetcher.mockReturnValueOnce(gate.promise)
     const abort = new AbortController()
     const first = h.service.read(QUERY, abort.signal)
-    const second = h.service.exportCsv(QUERY)
+    const second = h.service.read(QUERY)
     await vi.waitFor(() => expect(h.fetcher).toHaveBeenCalledTimes(1))
     abort.abort(new Error('first stopped'))
     await expect(first).rejects.toThrow('first stopped')
     expect(h.fetcher.mock.calls[0][1]?.signal?.aborted).toBe(false)
     gate.resolve(response())
-    expect((await second).csv).toBe(csv())
+    expect((await second).totals.requests).toBe('3')
     expect((await h.service.read(QUERY)).totals.requests).toBe('3')
     expect(h.fetcher).toHaveBeenCalledTimes(1)
   })
@@ -453,10 +456,41 @@ describe('bounded and cancellable official history requests', () => {
     await old
     expect((await h.service.read(QUERY)).totals.requests).toBe(fresh.totals.requests)
   })
+
+  it('does not abort a healthy concurrent fetch or clear its cache when an older resolve fails late', async () => {
+    const h = harness()
+    const slowResolve = Promise.withResolvers<string>()
+    const fetchGate = Promise.withResolvers<Response>()
+    let resolveCount = 0
+    h.resolveApiKey.mockImplementation(() => {
+      resolveCount++
+      return resolveCount === 1 ? slowResolve.promise : Promise.resolve('live-api-key')
+    })
+    let signalB: AbortSignal | undefined
+    h.fetcher.mockImplementationOnce((_url, init) => {
+      signalB = init?.signal ?? undefined
+      return fetchGate.promise
+    })
+    const callA = h.service.read(QUERY)
+    const callB = h.service.read(QUERY)
+    await vi.waitFor(() => expect(h.fetcher).toHaveBeenCalledTimes(1))
+
+    slowResolve.reject(new Error('transient keychain error'))
+    await expect(callA).rejects.toMatchObject({
+      code: 'opencode-go/analytics-unavailable',
+      details: { reason: 'credential-unavailable' },
+    })
+    expect(signalB?.aborted).toBe(false)
+
+    fetchGate.resolve(response(csv([record({ requests: '7' })])))
+    await expect(callB).resolves.toMatchObject({ totals: { requests: '7' } })
+    expect((await h.service.read(QUERY)).totals.requests).toBe('7')
+    expect(h.fetcher).toHaveBeenCalledTimes(1)
+  })
 })
 
 describe('official analytics RPC contracts', () => {
-  it('registers read and exportCsv with the actual Host gateway', async () => {
+  it('registers read with the actual Host gateway', async () => {
     const h = harness()
     const ctx = context()
     await mountRemotes(ctx)
@@ -464,8 +498,6 @@ describe('official analytics RPC contracts', () => {
     const invoke = (method: string) => invokeRemote(ctx, { namespace: 'opencodeGoAnalytics', method, args: { query: QUERY } })
     const report = await invoke('read') as AnalyticsReport
     expect(report.totals.requests).toBe('3')
-    const exported = parseAnalyticsExport(await invoke('exportCsv'))
-    expect(exported.csv).toBe(csv())
     expect(h.fetcher).toHaveBeenCalledTimes(1)
   })
 
@@ -481,6 +513,5 @@ describe('official analytics RPC contracts', () => {
     const report = await harness().service.read(QUERY)
     expect(() => parseAnalyticsReport({ ...report, totals: { ...report.totals, requests: 3 } })).toThrow()
     expect(() => parseAnalyticsReport({ ...report, totals: { ...report.totals, requests: '-1' } })).toThrow()
-    expect(() => parseAnalyticsExport({ filename: '../private.csv', csv: '' })).toThrow()
   })
 })

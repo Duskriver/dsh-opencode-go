@@ -1,14 +1,11 @@
 import { build } from 'esbuild'
-import { googleFetchEsbuildPlugin } from './google-fetch-bridge.mjs'
 import { transform } from 'lightningcss'
 import { rollup } from 'rollup'
 import { dts } from 'rollup-plugin-dts'
 import ts from 'typescript'
 import { readFile, mkdir, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
-import { findPackageJSON } from 'node:module'
-import { pathToFileURL } from 'node:url'
+import { isAbsolute, join, relative, resolve, sep } from 'node:path'
 
 const args = process.argv.slice(2)
 if (args.length > 1 || (args.length === 1 && args[0] !== '--check')) {
@@ -46,95 +43,41 @@ async function compile(output) {
   const pkg = JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8'))
   await rm(output, { recursive: true, force: true })
   await mkdir(output, { recursive: true })
-  const hostExternals = ['@deepseek-ai/*', 'undici', 'openai', '@anthropic-ai/sdk']
+  const hostExternals = ['@deepseek-ai/*', 'undici', '@opencode/ai']
   const bundleOptions = { bundle: true, minify: true, legalComments: 'none' }
-  const host = await build({
+  await build({
     ...bundleOptions, keepNames: true, supported: { 'template-literal': false },
     entryPoints: ['src/index.ts'], outdir: output, splitting: true, chunkNames: 'chunk-[hash]',
-    external: hostExternals, format: 'esm', platform: 'node', target: 'node22', metafile: true,
-    plugins: [googleFetchEsbuildPlugin()],
-    banner: { js: "import { createRequire as __createRequire } from 'node:module'; var require = __createRequire(import.meta.url);" },
+    external: hostExternals, format: 'esm', platform: 'node', target: 'node22',
   })
-  await build({
-    ...bundleOptions,
-    entryPoints: ['src/host/free/free-http-worker.ts'], outfile: join(output, 'free-http-worker.js'),
-    format: 'esm', platform: 'node', target: 'es2022',
-  })
-  const bundledTypes = ['opencode-go-pi-ai', '@earendil-works/pi-telemetry', '@earendil-works/pi-schema']
-  const sdkDirectory = resolve('node_modules/opencode-go-pi-ai')
-  const sdk = JSON.parse(await readFile(join(sdkDirectory, 'package.json'), 'utf8'))
-  const declarations = await rollup({
-    input: {
-      index: 'src/index.ts',
-      'client/index': 'src/client/index.ts',
-      'shared/contracts': 'src/shared/contracts.ts',
-    },
-    external: id => !id.startsWith('.') && !isAbsolute(id)
-      && !bundledTypes.some(name => id === name || id.startsWith(`${name}/`)),
-    plugins: [{
-      name: 'private-sdk-types',
-      resolveId: id => id === 'opencode-go-pi-ai' ? join(sdkDirectory, sdk.types) : undefined,
-    }, dts({ respectExternal: true })],
-    onwarn(warning, warn) {
-      if (warning.code === 'UNRESOLVED_IMPORT') throw new Error(warning.message)
-      warn(warning)
-    },
-  })
-  try {
-    const printer = ts.createPrinter({ removeComments: true, newLine: ts.NewLineKind.LineFeed })
-    await declarations.write({
-      dir: join(output, 'types'),
-      format: 'es',
-      entryFileNames: '[name].d.ts',
-      chunkFileNames: '[name].d.ts',
-      plugins: [{
-        name: 'strip-declaration-comments',
-        renderChunk(code, chunk) {
-          return printer.printFile(ts.createSourceFile(chunk.fileName, code, ts.ScriptTarget.Latest))
-        },
-      }],
+  // Keep each exported declaration self-contained without a private contracts entry.
+  for (const entry of ['index', 'client/index']) {
+    const declarations = await rollup({
+      input: 'src/' + entry + '.ts',
+      external: id => !id.startsWith('.') && !isAbsolute(id),
+      plugins: [dts({ respectExternal: true })],
+      onwarn(warning, warn) {
+        if (warning.code === 'UNRESOLVED_IMPORT') throw new Error(warning.message)
+        warn(warning)
+      },
     })
-  } finally {
-    await declarations.close()
-  }
-  const sdkEntry = pathToFileURL(resolve('node_modules/opencode-go-pi-ai/dist/index.js'))
-  const bundledPackages = new Set(bundledTypes.map(name => dirname(findPackageJSON(name, sdkEntry))))
-  for (const artifact of Object.values(host.metafile.outputs)) {
-    for (const [path, input] of Object.entries(artifact.inputs)) {
-      if (!input.bytesInOutput) continue
-      const match = path.match(/^(.*node_modules\/(?:@[^/]+\/)?[^/]+)\//)
-      if (match) bundledPackages.add(resolve(match[1]))
+    try {
+      const printer = ts.createPrinter({ removeComments: true, newLine: ts.NewLineKind.LineFeed })
+      await declarations.write({
+        file: join(output, 'types', entry + '.d.ts'),
+        format: 'es',
+        plugins: [{
+          name: 'strip-declaration-comments',
+          renderChunk(code, chunk) {
+            return printer.printFile(ts.createSourceFile(chunk.fileName, code, ts.ScriptTarget.Latest))
+          },
+        }],
+      })
+    } finally {
+      await declarations.close()
     }
   }
-  const licenses = []
-  for (const directory of [...bundledPackages].sort()) {
-    const manifest = JSON.parse(await readFile(join(directory, 'package.json'), 'utf8'))
-    const filename = (await readdir(directory)).find(name => /^licen[sc]e(?:\.(?:txt|md))?$/i.test(name))
-    const licensePath = filename ? join(directory, filename)
-      : ['@earendil-works/pi-ai', '@earendil-works/pi-telemetry', '@earendil-works/pi-schema'].includes(manifest.name)
-        ? new URL(`./licenses/pi-${manifest.version}-LICENSE`, import.meta.url) : undefined
-    const embedded = !licensePath && manifest.name === 'data-uri-to-buffer' && manifest.version === '4.0.1'
-      ? (await readFile(join(directory, 'README.md'), 'utf8')).match(/License\n-+\n\n([\s\S]*?)\n\n\[rfc\]:/)?.[1] : undefined
-    if (!licensePath && !embedded) throw new Error(`Missing license for bundled package ${manifest.name}`)
-    let license = licensePath ? await readFile(licensePath, 'utf8') : embedded
-    if (manifest.name === '@google/genai') {
-      license = 'Copyright 2025 Google LLC\nCopyright 2026 Google LLC\n'
-        + 'Modified by dsh-opencode-go to use request-scoped fetch.\n\n' + license
-    }
-    if (manifest.name === 'web-streams-polyfill') {
-      license = 'Copyright 2024 Mattias Buelens, Diwank Singh Tomer and other contributors.\n\n' + license
-    }
-    if (manifest.name === '@earendil-works/pi-schema') {
-      license += '\n\nIncludes code adapted from TypeBox 1.3.27 (MIT):\n\n'
-        + await readFile(join(directory, 'LICENSES/typebox-LICENSE'), 'utf8')
-    }
-    license = license.replace(/\r\n?/g, '\n').replace(/[ \t]+$/gm, '').trim()
-    licenses.push(`${manifest.name}@${manifest.version}\n\n${license}\n`)
-  }
-  await writeFile(join(output, 'vendor-licenses.txt'), licenses.join('\n---\n\n'))
-
-  const external = ['react', 'react/jsx-runtime', 'react-dom', '@deepseek-ai/cordis', '@deepseek-ai/dsh-client-store', '@deepseek-ai/dsh-client-ui-slots', '@deepseek-ai/dsh-client-ui-primitives']
-  const seenCssIds = new Map()
+  const external = ['react', 'react/jsx-runtime', 'react-dom', '@deepseek-ai/cordis', '@deepseek-ai/dsh-client-store', '@deepseek-ai/dsh-client-ui-slots', '@deepseek-ai/dsh-client-ui-primitives/client']
   const cssPlugin = {
     name: 'plugin-css-modules',
     setup(build) {
@@ -150,12 +93,7 @@ async function compile(output) {
             return item.name
           })].join(' '),
         ]))
-        const id = pkg.name + '/' + basename(args.path)
-        const existingPath = seenCssIds.get(id)
-        if (existingPath !== undefined && existingPath !== args.path) {
-          throw new Error(`Duplicate CSS module style id "${id}": ${existingPath} and ${args.path}`)
-        }
-        seenCssIds.set(id, args.path)
+        const id = pkg.name + '/' + args.path
         return {
           loader: 'js',
           resolveDir: resolve('src/client'),
@@ -171,6 +109,12 @@ async function compile(output) {
     banner: { js: `window.__ModuleLoader__.load({ id: ${JSON.stringify(pkg.name)}, factory: (require) => { var module = { exports: {} }; var exports = module.exports;` },
     footer: { js: 'return module.exports; } });' },
   })
+  const bundle = await readFile(join(output, 'client.js'), 'utf8')
+  for (const input of Object.keys(result.metafile.inputs)) {
+    if (!input.startsWith('plugin-css:')) continue
+    const path = input.slice('plugin-css:'.length)
+    if (!bundle.includes(pkg.name + '/' + path)) throw new Error('Missing path-scoped CSS injection ID for ' + path)
+  }
   for (const output of Object.values(result.metafile.outputs)) {
     for (const item of output.imports) {
       if (item.external && !external.includes(item.path)) throw new Error(`Unsupported DSH client external: ${item.path}`)
@@ -180,6 +124,6 @@ async function compile(output) {
     version: pkg.version,
     clientExternals: external,
     hostExternals,
-    sdkVersion: sdk.version,
+    sdkVersion: pkg.dependencies['@opencode/ai'],
   }, null, 2) + '\n')
 }

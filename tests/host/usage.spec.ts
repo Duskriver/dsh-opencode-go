@@ -2,7 +2,7 @@ import { describe, afterEach, expect, it, vi } from 'vitest'
 import { createServer } from 'node:http'
 import { brotliCompressSync, deflateSync, gzipSync } from 'node:zlib'
 import { Context } from '@deepseek-ai/cordis'
-import { GoUsageService } from '../../src/host/accounts/index.ts'
+import { GoUsageService } from '../../src/host/usage.ts'
 import { parseGoUsage } from '../../src/shared/contracts.ts'
 import { fetchJsonResponse, readUsageError } from '../../src/host/transport.ts'
 import { mountRemotes, invokeRemote } from '../support/host.ts'
@@ -50,6 +50,27 @@ describe("official quota RPC", () => {
     ])
     status = 401
     await expect(read()).rejects.toThrow('HTTP 401')
+  })
+
+  it.each(['gateway', 'proxy', 'account'])('does not send a credential after a %s change during resolution', async change => {
+    const ctx = new Context()
+    cleanups.push(() => ctx.fiber.dispose())
+    const pending = Promise.withResolvers<string>()
+    let baseURL = 'https://gateway.invalid/v1', proxyURL = '', refs = ['ACCOUNT_A']
+    const fetcher = vi.spyOn(globalThis, 'fetch').mockRejectedValue(new Error('unexpected fetch'))
+    try {
+      const service = new GoUsageService(ctx, {
+        baseURL: () => baseURL, proxyURL: () => proxyURL, accountRefs: () => refs,
+        resolveApiKey: () => pending.promise,
+      })
+      const read = service.readAccount('ACCOUNT_A')
+      if (change === 'gateway') baseURL = 'https://other.invalid/v1'
+      if (change === 'proxy') proxyURL = 'http://proxy.invalid:8080'
+      if (change === 'account') refs = []
+      pending.resolve('fixture-key')
+      await expect(read).rejects.toMatchObject({ code: 'opencode-go/usage-unavailable', details: { retainPrevious: false } })
+      expect(fetcher).not.toHaveBeenCalled()
+    } finally { fetcher.mockRestore() }
   })
 
   it('keeps unavailable or malformed usage distinct from zero', () => {
@@ -303,6 +324,21 @@ describe("safe upstream reasons", () => {
     }
   })
 
+  it('stops at the exact byte cap even when the response never ends and releases the reader', async () => {
+    const cancel = vi.fn()
+    const extraRead = vi.fn()
+    const response = new Response(new ReadableStream({
+      start(controller) { controller.enqueue(Buffer.from(' '.repeat(16 * 1024 - 5) + 'priva')) },
+      pull: extraRead,
+      cancel,
+    }, { highWaterMark: 0 }))
+    const reason = await readUsageError(response, options())
+    expect(reason).toBe('[REDACTED]…')
+    expect(extraRead).not.toHaveBeenCalled()
+    expect(cancel).toHaveBeenCalledOnce()
+    expect(response.body?.locked).toBe(false)
+  })
+
   it('cancels an oversized body and redacts a key crossing the byte limit', async () => {
     const cancel = vi.fn()
     let reads = 0
@@ -315,6 +351,14 @@ describe("safe upstream reasons", () => {
     const result = await readUsageError(new Response(body), options())
     expect(cancel).toHaveBeenCalledOnce()
     expect(reads).toBe(1)
+    expect(result).toBe('[REDACTED]…')
+  })
+
+  it('redacts a form-encoded proxy password truncated in a lowercase escape', async () => {
+    const partial = 'proxy+pass%2f%2'
+    const result = await readUsageError(new Response(' '.repeat(16 * 1024 - partial.length) + partial), {
+      ...options(), proxyURL: 'http://alice:proxy%20pass%2F%2B@proxy.invalid',
+    })
     expect(result).toBe('[REDACTED]…')
   })
 

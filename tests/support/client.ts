@@ -5,10 +5,14 @@ import type { HostObservable, SnapshotSelectorHook } from '@deepseek-ai/dsh-clie
 import type { ConfigForm, ConfigFormSnapshot } from '@deepseek-ai/dsh-client-ui-settings/client'
 import type { SettingsPathOpView } from '@deepseek-ai/dsh-api-remotes/client'
 import { createSnapshotStore, type SnapshotStore } from '@deepseek-ai/dsh-client-store'
-import type { AnalyticsQuery, AnalyticsReport, AnalyticsTotals, GoModel, GoUsage, OpencodeGoSettings } from '../../src/shared/contracts.ts'
+import { OpencodeGoSectionController, type SectionServices } from '../../src/client/settings/controller.ts'
+import { createSharedModelCatalog, endpointKeyOf } from '../../src/client/models/model-catalog-store.ts'
+import { createSharedUsageStore } from '../../src/client/usage/usage-store.ts'
+import type { RemoteResult } from '@deepseek-ai/dsh-typert-protocol'
+import type { AnalyticsQuery, AnalyticsReport, AnalyticsTotals, GoModel, GoModelCatalog, GoUsage, OpencodeGoSettings } from '../../src/shared/contracts.ts'
 import type { GoAccountView, GoAccountsState, OpencodeGoModels, OpencodeGoSectionState } from '../../src/client/settings/controller.ts'
 import type { PageActions, PageReaders, PageShellProps, PageViewProps } from '../../src/client/pages/types.ts'
-import { en, zh } from '../../src/client/presentation.ts'
+import { en, zh } from '../../src/client/i18n/index.ts'
 
 beforeEach(() => {
   vi.stubGlobal('ResizeObserver', class {
@@ -24,13 +28,57 @@ beforeEach(() => {
 })
 afterEach(() => { cleanup(); localStorage.clear() })
 
+export function testHostTheme(initial: 'dark' | 'light' = 'light') {
+  let active = { id: 'custom-theme', colorScheme: initial }
+  const listeners = new Set<() => void>()
+  const theme = { getTheme: () => ({ preference: 'system', active }) }
+  return {
+    theme,
+    on: vi.fn((event: string, listener: () => void) => {
+      if (event !== 'theme/change') throw new Error('Unexpected Host event ' + event)
+      listeners.add(listener)
+      return () => { listeners.delete(listener) }
+    }),
+    setScheme(colorScheme: 'dark' | 'light') {
+      active = { ...active, colorScheme }
+      for (const listener of listeners) listener()
+    },
+    themeListenerCount: () => listeners.size,
+  }
+}
+
 export function bindSnapshotSelector<T>(source: HostObservable<T>): SnapshotSelectorHook<T> {
   return function useSnapshotSelector<R>(selector: (snapshot: T) => R): R {
     return selector(useSyncExternalStore(source.subscribe, source.getSnapshot, source.getSnapshot))
   }
 }
 
-export const defaultClientSettings: OpencodeGoSettings = { freeEnabled: false, sidebarEntry: true }
+export const defaultClientSettings: OpencodeGoSettings = { sidebarEntry: true }
+
+export function sectionController(form: ConfigForm<OpencodeGoSettings>, overrides: Partial<SectionServices> & {
+  readModels?: () => Promise<RemoteResult<GoModelCatalog>>
+  readUsage?: (ref: string) => Promise<GoUsage>
+} = {}) {
+  const endpointKey = () => endpointKeyOf(form.getSnapshot().value)
+  const catalog = createSharedModelCatalog(async () => {
+    if (!overrides.readModels) return { models: [], stale: false }
+    const result = await overrides.readModels()
+    if (!result.ok) throw result.error
+    return result.value
+  }, endpointKey)
+  const usage = createSharedUsageStore({
+    settings: () => form.getSnapshot().value,
+    readActive: async () => { throw new Error('unexpected active usage read') },
+    readAccount: overrides.readUsage ?? (async () => { throw new Error('unexpected account usage read') }),
+  })
+  return new OpencodeGoSectionController(form, {
+    catalog, usage,
+    describeCredentials: async () => ({ ok: true, value: {} }),
+    readPool: async () => ({ ok: true, value: { accounts: [], eligibleRefs: [], configuredCount: 0, ready: false } }),
+    execute: async () => 'unknown',
+    ...overrides,
+  })
+}
 
 class TestForm<T> implements ConfigForm<T> {
   private snapshot: ConfigFormSnapshot<T> = {
@@ -65,7 +113,11 @@ export function acceptFormWrites<T>(host: ReturnType<typeof createConfigForm<T>>
     const user = { ...snapshot.user as object } as Record<string, unknown>
     for (const op of ops) {
       const field = op.path[0]!
-      if (op.path.length !== 1) throw new Error('This form fixture supports top-level field batches')
+      if (op.path.length === 2 && op.op === 'set') {
+        for (const doc of [value, user]) doc[field] = { ...doc[field] as object, [op.path[1]!]: structuredClone(op.value) }
+        continue
+      }
+      if (op.path.length !== 1) throw new Error('Unsupported fixture path')
       if (op.op === 'set') { value[field] = structuredClone(op.value); user[field] = structuredClone(op.value) }
       else { delete user[field]; value[field] = (snapshot.base as Record<string, unknown> | undefined)?.[field] }
     }
@@ -109,13 +161,11 @@ export function sectionStateOf(overrides: Partial<OpencodeGoSectionState> = {}):
     usagePillStyle: field('badge'),
     usagePillBorder: field('true'),
     appearanceTheme: field('native'),
-    goPlan: field('go'),
     showSidebarQuota: field('false'),
     showComposerUsage: field('true'),
     sidebarQuotaStyle: field('segmented'),
     showModelMultiplier: field('true'),
-    freeEnabled: field('false'),
-    freeBaseURL: field('https://opencode.ai/inference/v1'),
+    transport: field('websocket'),
     baseURL: field('https://opencode.ai/zen/go/v1'),
     proxyURL: field(''),
     refreshMinutes: field('60'),
@@ -125,12 +175,7 @@ export function sectionStateOf(overrides: Partial<OpencodeGoSectionState> = {}):
     retryMode: field('normal'),
     retryMaxRetries: field('5'),
     retryMaxDelayMs: field('30000'),
-    maxImages: field(''),
-    maxRequestImageBytes: field('20971520'),
-    requestImagePixelBudget: field('4194304'),
-    requestImageMaxBytes: field('1048576'),
-    modelLimits: { overridden: false, invalid: false },
-    modelLimitDraft: {},
+    retryInitialDelayMs: 500,
     models: { status: 'idle' },
     accounts: accountsStateOf([]),
     ...overrides,
@@ -138,7 +183,7 @@ export function sectionStateOf(overrides: Partial<OpencodeGoSectionState> = {}):
 }
 
 export function pageStateOf(overrides: Partial<OpencodeGoSectionState> = {}) {
-  return sectionStateOf({ sidebarEntry: false, accounts: accountsStateOf([], { autoSwitch: true }), ...overrides })
+  return sectionStateOf({ sidebarEntry: false, accounts: accountsStateOf([]), ...overrides })
 }
 
 export function accountsStateOf(
@@ -148,9 +193,6 @@ export function accountsStateOf(
   return {
     entries,
     activeRef: entries[0]?.apiKeyEnv ?? 'OPENCODE_API_KEY',
-    autoSwitch: false,
-    autoAssignSubagents: false,
-    excludeDefaultFromSubagentPool: false,
     busy: false,
     blocked: false,
     refreshing: false,
@@ -170,7 +212,6 @@ export function modelsOf(entries: readonly GoModel[]): OpencodeGoModels {
 export function sectionActions() {
   return {
     edit: vi.fn(),
-    editModelLimits: vi.fn(),
     resetField: vi.fn(),
     save: vi.fn(),
     discard: vi.fn(),
@@ -180,12 +221,12 @@ export function sectionActions() {
     setModelEnabled: vi.fn(),
     loadAccounts: vi.fn(),
     addAccount: vi.fn(async () => true),
+    resetAddition: vi.fn(),
+    setAccountEnabled: vi.fn(async () => true),
+    refreshPool: vi.fn(),
     renameAccount: vi.fn(async () => true),
     removeAccount: vi.fn(async () => true),
-    selectAccount: vi.fn(async () => true),
-    setAutoSwitch: vi.fn(async () => true),
     replaceAccountKey: vi.fn(async () => true),
-    moveAccount: vi.fn(async () => true),
   }
 }
 
@@ -208,19 +249,24 @@ export const analyticsCounts: AnalyticsTotals = {
   tokens: '6500', costMicroCents: '123400000',
 }
 
-const emptyCounts = { ...analyticsCounts }
-for (const key of Object.keys(emptyCounts) as (keyof AnalyticsTotals)[]) emptyCounts[key] = '0'
-
 export function createAnalyticsReport(query: Partial<AnalyticsQuery> = {}, overrides: Partial<AnalyticsReport> = {}): AnalyticsReport {
   return {
     accountRef: query.accountRef ?? 'OPENCODE_API_KEY', source: 'fixture-identity',
     generatedAt: Date.UTC(2026, 10, 6, 12), period: query.range ?? '30d',
     range: { from: Date.UTC(2026, 10, 5), to: Date.UTC(2026, 10, 6, 12) }, timeZone: 'UTC',
     totals: { ...analyticsCounts },
+    byDay: [{ day: '2026-11-05', ...analyticsCounts }, { day: '2026-11-06', ...analyticsCounts }],
     byModel: [{ provider: 'opencode-go', model: 'deepseek-v4.1-flash', ...analyticsCounts }],
-    byDay: [{ day: '2026-11-05', ...analyticsCounts }, { day: '2026-11-06', ...emptyCounts }],
     ...overrides,
   }
+}
+
+// Disable the freshness window for tests driving consecutive physical responses.
+export function testUsageStore(
+  readActive: () => Promise<GoUsage>,
+  readAccount: (ref: string) => Promise<GoUsage> = () => readActive(),
+) {
+  return createSharedUsageStore({ readActive, readAccount }, 0)
 }
 
 export function readersOf(overrides: Partial<PageReaders> = {}): PageReaders {
@@ -230,10 +276,8 @@ export function readersOf(overrides: Partial<PageReaders> = {}): PageReaders {
     monthly: { percent: 21, status: 'ok', resetsAt: '2026-12-01T00:00:00Z' },
   })
   return {
-    readUsage: vi.fn(usage),
-    readAccountUsage: vi.fn(usage),
+    usageStore: testUsageStore(usage),
     readAnalytics: vi.fn(async (query: AnalyticsQuery) => createAnalyticsReport(query)),
-    exportAnalytics: vi.fn(async () => ({ filename: 'usage.csv', csv: 'date,requests\n2026-11-05,12\n' })),
     ...overrides,
   }
 }
@@ -245,11 +289,16 @@ export function pagePropsOf(overrides: {
   go?: (tab: string) => void
 } = {}): PageViewProps {
   const readers = overrides.readers === null ? undefined : readersOf(overrides.readers)
+  const state = pageStateOf(overrides.state)
   const actions: PageActions = {
-    ...sectionActions(), t: translator(), getLocale: () => 'en-US', readers, ...overrides.actions,
+    ...sectionActions(), t: translator(), getLocale: () => 'en-US', readers,
+    loadAccounts: vi.fn(() => {
+      for (const { apiKeyEnv } of state.accounts.entries) void readers?.usageStore?.readAccount(apiKeyEnv, true).catch(() => {})
+    }),
+    ...overrides.actions,
   }
   return {
-    state: pageStateOf(overrides.state),
+    state,
     actions,
     locale: 'en-US',
     go: overrides.go ?? (() => {}),

@@ -1,0 +1,41 @@
+import { expect, it } from 'vitest'
+import type { ConfigFormSnapshot } from '@deepseek-ai/dsh-client-ui-settings/client'
+import type { OpencodeGoSettings } from '../../src/shared/contracts.ts'
+import { editDraft, planDraft } from '../../src/client/settings/advanced-draft.ts'
+
+const snapshot: ConfigFormSnapshot<OpencodeGoSettings> = {
+  status: 'ready', writable: true, revision: 3, user: {}, base: {},
+  value: { retryPolicy: { mode: 'normal', retryableCodes: ['RATE_LIMIT'], backoff: {
+    initialDelayMs: 75, maxDelayMs: 1_000, jitterRatio: 0.3,
+  } } },
+}
+
+it('combines virtual retry edits into one policy without changing the draft or snapshot', () => {
+  const original = structuredClone(snapshot)
+  const invalid = editDraft(new Map(), 'retryMaxRetries', { kind: 'text', text: '-1' })
+  const always = editDraft(invalid, 'retryMode', { kind: 'text', text: 'always' })
+  const delay = editDraft(always, 'retryMaxDelayMs', { kind: 'text', text: '100' })
+  expect(planDraft(snapshot, invalid).invalid).toBe(true)
+  expect(planDraft(snapshot, always).fields.retryMaxRetries.invalid).toBe(false)
+  const plan = planDraft(snapshot, delay)
+  expect(plan.ops).toEqual([{ op: 'set', path: ['retryPolicy'], value: {
+    mode: 'always', backoff: { initialDelayMs: 75, maxDelayMs: 100, jitterRatio: 0.3 },
+  } }])
+  expect(planDraft(snapshot, delay)).toEqual(plan)
+  expect(snapshot).toEqual(original)
+  expect(invalid.size).toBe(1)
+  expect(always.size).toBe(1)
+})
+
+it('checks the live backoff floor and preserves custom retry codes through independent scalar edits', () => {
+  const short = editDraft(new Map(), 'retryMaxDelayMs', { kind: 'text', text: '74' })
+  expect(planDraft(snapshot, short)).toMatchObject({ invalid: true, dirty: true })
+  const delay = editDraft(short, 'retryMaxDelayMs', { kind: 'text', text: '75' })
+  const draft = editDraft(delay, 'refreshMinutes', { kind: 'text', text: '120' })
+  expect(planDraft(snapshot, draft).ops).toMatchObject([
+    { op: 'set', path: ['refreshMinutes'], value: 120 },
+    { op: 'set', path: ['retryPolicy'], value: {
+      mode: 'normal', retryableCodes: ['RATE_LIMIT'], backoff: { initialDelayMs: 75, maxDelayMs: 75, jitterRatio: 0.3 },
+    } },
+  ])
+})

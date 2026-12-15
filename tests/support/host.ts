@@ -5,9 +5,9 @@ import Gateway, { type InvokeRemoteRequest } from '@deepseek-ai/dsh-api-gateway'
 import type { PeerScope } from '@deepseek-ai/dsh-typert-protocol'
 import { createUserMessage, type GenerateOptions, type StreamChunk } from '@deepseek-ai/dsh-llm'
 import { PlainConfig, validateGoConfig, type OpencodeGoConfig } from '../../src/host/config.ts'
-import { GoAccountManager, type AccountSettingsWriter } from '../../src/host/accounts/index.ts'
+import { GoAccountManager, type AccountSettingsWriter, type GoAccountRouter } from '../../src/host/accounts/index.ts'
 import { GoAccountHealth } from '../../src/host/accounts/health.ts'
-import { registerGoRemotes } from '../../src/index.ts'
+import { registerGoRemotes } from '../../src/host/remotes.ts'
 import { PROVIDER_ID } from '../../src/shared/contracts.ts'
 
 const contexts = new Set<Context>()
@@ -24,7 +24,8 @@ export function context(): Context {
 }
 
 export function configOf(baseURL: string, overrides: Partial<OpencodeGoConfig> = {}): OpencodeGoConfig {
-  return PlainConfig({ baseURL, streamIdleTimeoutMs: 5000, ...overrides })
+  const accounts = [{ id: 'primary', name: 'Primary', apiKeyEnv: overrides.apiKeyEnv ?? 'OPENCODE_API_KEY' }]
+  return PlainConfig({ baseURL, accounts, streamIdleTimeoutMs: 5000, ...overrides })
 }
 
 export function requestOf(overrides: Partial<GenerateOptions> = {}): GenerateOptions {
@@ -57,6 +58,17 @@ export function invokeRemote(ctx: Context, request: Omit<InvokeRemoteRequest, 'p
   const peer = owners.get(ctx)
   if (!peer) throw new Error('mountRemotes must precede an invocation')
   return ctx.typertGateway.invoke({ ...request, peer })
+}
+
+export function testAccountRouter(overrides: Partial<GoAccountRouter> = {}): GoAccountRouter {
+  return {
+    health: new GoAccountHealth(),
+    capture: () => 0,
+    session: () => ({ revision: 1 }),
+    isSessionCurrent: () => true,
+    settle: () => {},
+    ...overrides,
+  }
 }
 
 export function accountHarness(initial: Partial<OpencodeGoConfig> = { accounts: [] }) {

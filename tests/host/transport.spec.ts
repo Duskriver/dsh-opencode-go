@@ -4,25 +4,27 @@ import { once } from 'node:events'
 import { Socket } from 'node:net'
 import { setTimeout as delay } from 'node:timers/promises'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { AI, AIError } from '@opencode/ai'
+import { model as chat } from '@opencode/ai/providers/openai-compatible'
+import { toStreamChunks } from '../../src/host/llm/conversion.ts'
+import { diagnosticURL } from '../../src/host/redaction.ts'
 import {
   bareHostConnector,
-  diagnosticURL,
   fetchJsonResponse,
   readJsonResponse,
   transportFailure,
-  GatewayDiagnostics,
   ProxyTransport,
 } from '../../src/host/transport.ts'
 import { Context } from '@deepseek-ai/cordis'
-import { createUserMessage } from '@deepseek-ai/dsh-llm'
+import { gatewayFailure } from '../../src/host/llm/errors.ts'
+import { createUserMessage, LlmError } from '@deepseek-ai/dsh-llm'
 import { OpencodeGoAdapter } from '../../src/host/llm/adapter.ts'
 import { assertProxyURL } from '../../src/shared/contracts.ts'
-import { GoUsageService } from '../../src/host/accounts/index.ts'
+import { GoUsageService } from '../../src/host/usage.ts'
 import { configOf } from '../support/host.ts'
 import { mockProxy } from '../support/proxy.ts'
 import { closeMockGateways, googleTextEvents, listingBody, mockGateway, textEvents } from '../support/gateway.ts'
 import { modelsDocument, modelEntry, protocolEntry } from '../support/data.ts'
-import { matchesGoogleModuleId } from '../../scripts/google-fetch-bridge.mjs'
 
 describe("bounded HTTP", () => {
   const cleanups: Array<() => Promise<unknown>> = []
@@ -416,45 +418,122 @@ describe("bounded HTTP", () => {
   })
 })
 
+const diagnostics = { provider: 'test', model: 'test', apiKey: 'fixture-key' }
+
+async function sdkFailure(fetch: typeof globalThis.fetch) {
+  const client = AI.make({ fetch })
+  try {
+    const model = chat('test', { apiKey: diagnostics.apiKey, baseURL: 'https://gateway.invalid/v1' })
+    const events = client.stream({ model, prompt: 'hello' })
+    for await (const chunk of toStreamChunks(events, 'chat-completions', diagnostics)) {
+      if (chunk.type === 'finish' && chunk.reason.kind === 'error') return chunk.reason.failure
+    }
+    throw new Error('Expected the SDK request to fail')
+  } finally { await client.dispose() }
+}
+
+describe('gateway evidence', () => {
+  it.each([0, 1])('uses one SDK body read, distinguishing an exact 16 KiB preview from %d extra bytes', async extra => {
+    const text = 'x'.repeat(16 * 1024 + extra)
+    const response = new Response(text, { status: 500 })
+    const clone = vi.spyOn(response, 'clone')
+    const failure = await sdkFailure(async () => response)
+    expect(failure.message.includes('truncated')).toBe(extra > 0)
+    expect(failure.message).toContain('response body: nonempty')
+    expect(failure.code).toBe('SERVER')
+    expect(response.bodyUsed).toBe(true)
+    expect(clone).not.toHaveBeenCalled()
+  })
+
+  it('falls back to SDK errors without gateway evidence and prioritizes a failed fetch', async () => {
+    expect(gatewayFailure(diagnostics, new LlmError('failed', 'STREAM_PROTOCOL_ERROR')).code).toBe('STREAM_PROTOCOL_ERROR')
+    expect((await sdkFailure(async () => { throw new Error('network request failed') })).code).toBe('NETWORK')
+  })
+
+  it('does not expose the SDK raw body or HTTP headers on the error finish', async () => {
+    const failure = await sdkFailure(async () => Response.json({
+      error: { message: 'Access denied for fixture-key', details: 'private-body' },
+    }, { status: 403, headers: { 'x-private': 'private-header' } }))
+    expect(failure).toMatchObject({ status: 403, code: 'PERMISSION_DENIED' })
+    expect(JSON.stringify(failure)).not.toMatch(/fixture-key|private-header|private-body/)
+  })
+
+  it('corrects a Retry-After date for server clock skew', async () => {
+    const headers = { date: 'Wed, 21 Oct 2015 07:28:00 GMT', 'retry-after': 'Wed, 21 Oct 2015 07:28:30 GMT' }
+    const failure = await sdkFailure(async () => Response.json({}, { status: 429, headers }))
+    expect(failure.providerRetryAfterMs).toBe(30_000)
+  })
+
+  it('handles malformed Unicode in a credential without throwing during error reporting', () => {
+    const apiKey = 'bad-key-\ud800'
+    const message = apiKey + ' ' + JSON.stringify(apiKey) + ' ' + encodeURIComponent(apiKey.toWellFormed())
+    expect(gatewayFailure({ ...diagnostics, apiKey }, new LlmError(message, 'AUTH')).message).not.toContain('bad-key')
+  })
+})
+
+type ErrorTag = 'Authentication' | 'QuotaExceeded' | 'InvalidRequest' | 'Provider' | 'ContextOverflow' | 'InvalidOutput'
+function httpError(status: number, body: unknown, tag: ErrorTag = 'InvalidRequest', message = 'error') {
+  const context = { message, body: JSON.stringify(body), http: { status, headers: {}, url: 'https://gateway.invalid' } }
+  const reason = tag === 'Provider' ? new AIError.Provider({ ...context, problem: 'internal' }) : new AIError[tag](context)
+  return new AIError({ reason })
+}
+
 describe("HTTP classification", () => {
   it.each([
-    [500, { error: { message: 'upstream request 401 did not complete' } }, 'AUTH', 'SERVER'],
-    [500, { error: { message: 'Diagnostic: previous request had insufficient credits' } }, 'QUOTA', 'SERVER'],
-    [502, 'insufficient credits', 'QUOTA', 'SERVER'],
-    [504, { error: { message: 'insufficient credits' } }, 'QUOTA', 'TIMEOUT'],
-    [400, { error: { message: 'insufficient credits' } }, 'QUOTA', 'INVALID_REQUEST'],
-    [500, { error: { type: 'CreditsError', message: 'Limit reached' } }, 'SERVER', 'QUOTA'],
-    [402, { error: { message: 'insufficient credits' } }, 'AUTH', 'QUOTA'],
-    [401, { error: { type: 'ModelError', message: 'invalid API key for this model' } }, 'AUTH', 'UNKNOWN_MODEL'],
-    [401, { error: { type: 'AuthError', message: 'Access denied' } }, 'PI_AI_ERROR', 'INVALID_CREDENTIAL'],
-    [403, { error: { type: 'RegionError', message: 'Unavailable in region' } }, 'AUTH', 'PERMISSION_DENIED'],
-    [403, { error: { type: 'DataPolicyError', message: 'Privacy policy restriction' } }, 'AUTH', 'PERMISSION_DENIED'],
-    [402, { error: { type: 'PermissionError', message: 'Access denied' } }, 'AUTH', 'PERMISSION_DENIED'],
-    [403, { error: { code: 'permission_denied', message: 'Access denied' } }, 'AUTH', 'PERMISSION_DENIED'],
-    [403, { error: { message: 'Access denied' } }, 'AUTH', 'PERMISSION_DENIED'],
-    [402, { message: 'Payment required' }, 'AUTH', 'PERMISSION_DENIED'],
-    [403, { error: { message: 'Invalid API key' } }, 'AUTH', 'INVALID_CREDENTIAL'],
-    [402, { error: { message: 'Expired key' } }, 'AUTH', 'INVALID_CREDENTIAL'],
-    [401, { error: { message: 'insufficient credits' } }, 'AUTH', 'QUOTA'],
-    [401, {}, 'AUTH', 'AUTH'],
-    [429, { error: { type: 'RateLimitError' } }, 'PI_AI_ERROR', 'RATE_LIMIT'],
-    [429, { error: { type: 'FreeUsageLimitError', message: 'Free models work in OpenCode (https://opencode.ai)' } }, 'PI_AI_ERROR', 'QUOTA'],
-    [429, { type: 'FreeUsageLimitError', message: 'Free models require OpenCode' }, 'PI_AI_ERROR', 'QUOTA'],
-    [429, { error: { type: 'FreeUsageLimitError', message: 'Limit reached' } }, 'RATE_LIMIT', 'QUOTA'],
-    [500, { error: { message: 'Diagnostic: Free models work in OpenCode' } }, 'QUOTA', 'SERVER'],
-    [400, {}, 'CONTEXT_WINDOW_EXCEEDED', 'CONTEXT_WINDOW_EXCEEDED'],
-    [400, { error: { code: 'context_length_exceeded', message: 'Limit reached' } }, 'INVALID_REQUEST', 'CONTEXT_WINDOW_EXCEEDED'],
-    [422, { error: { type: 'context_window_exceeded', message: 'Limit reached' } }, 'INVALID_REQUEST', 'CONTEXT_WINDOW_EXCEEDED'],
-    [400, { message: 'Prompt exceeds the model context window' }, 'INVALID_REQUEST', 'CONTEXT_WINDOW_EXCEEDED'],
-    [413, 'request body too large', 'INVALID_REQUEST', 'INVALID_REQUEST'],
-    [400, { model: 'deepseek-v4.1-flash' }, 'INVALID_REQUEST', 'INVALID_REQUEST'],
-    [502, { error: { message: 'previous request: context_length_exceeded' } }, 'CONTEXT_WINDOW_EXCEEDED', 'SERVER'],
-    [504, {}, 'SERVER', 'TIMEOUT'],
-  ] as const)('classifies HTTP %s from captured response evidence', async (status, body, fallback, expected) => {
-    const diagnostics = new GatewayDiagnostics({ provider: 'test', model: 'test', apiKey: 'fixture-key',
-      fetch: async () => Response.json(body, { status }) })
-    await diagnostics.fetch('https://gateway.example/v1')
-    expect(await diagnostics.failureCode(fallback)).toBe(expected)
+    [500, { error: { message: 'upstream request 401 did not complete' } }, 'Authentication', 'SERVER'],
+    [500, { error: { message: 'Diagnostic: previous request had insufficient credits' } }, 'QuotaExceeded', 'SERVER'],
+    [502, 'insufficient credits', 'QuotaExceeded', 'SERVER'],
+    [504, { error: { message: 'insufficient credits' } }, 'QuotaExceeded', 'TIMEOUT'],
+    [400, { error: { message: 'insufficient credits' } }, 'QuotaExceeded', 'INVALID_REQUEST'],
+    [500, { error: { type: 'CreditsError', message: 'Limit reached' } }, 'Provider', 'QUOTA'],
+    [402, { error: { message: 'insufficient credits' } }, 'Authentication', 'QUOTA'],
+    [401, { error: { type: 'ModelError', message: 'invalid API key for this model' } }, 'Authentication', 'UNKNOWN_MODEL'],
+    [401, { error: { type: 'AuthError', message: 'Access denied' } }, 'InvalidOutput', 'INVALID_CREDENTIAL'],
+    [403, { error: { type: 'RegionError', message: 'Unavailable in region' } }, 'Authentication', 'PERMISSION_DENIED'],
+    [403, { error: { type: 'DataPolicyError', message: 'Privacy policy restriction' } }, 'Authentication', 'PERMISSION_DENIED'],
+    [402, { error: { type: 'PermissionError', message: 'Access denied' } }, 'Authentication', 'PERMISSION_DENIED'],
+    [403, { error: { code: 'permission_denied', message: 'Access denied' } }, 'Authentication', 'PERMISSION_DENIED'],
+    [403, { error: { message: 'Access denied' } }, 'Authentication', 'PERMISSION_DENIED'],
+    [402, { message: 'Payment required' }, 'Authentication', 'PERMISSION_DENIED'],
+    [402, { message: 'Permission required' }, 'QuotaExceeded', 'PERMISSION_DENIED'],
+    [402, { message: 'insufficient credits' }, 'QuotaExceeded', 'QUOTA'],
+    [403, { error: { message: 'Invalid API key' } }, 'Authentication', 'INVALID_CREDENTIAL'],
+    [402, { error: { message: 'Expired key' } }, 'Authentication', 'INVALID_CREDENTIAL'],
+    [401, { error: { message: 'insufficient credits' } }, 'Authentication', 'QUOTA'],
+    [401, {}, 'Authentication', 'AUTH'],
+    [429, { error: { type: 'RateLimitError' } }, 'InvalidOutput', 'RATE_LIMIT'],
+    [429, { error: { type: 'RateLimitError' } }, 'QuotaExceeded', 'QUOTA'],
+    [400, {}, 'ContextOverflow', 'CONTEXT_WINDOW_EXCEEDED'],
+    [400, { error: { code: 'context_length_exceeded', message: 'Limit reached' } }, 'InvalidRequest', 'CONTEXT_WINDOW_EXCEEDED'],
+    [422, { error: { type: 'context_window_exceeded', message: 'Limit reached' } }, 'InvalidRequest', 'CONTEXT_WINDOW_EXCEEDED'],
+    [400, { message: 'Prompt exceeds the model context window' }, 'InvalidRequest', 'CONTEXT_WINDOW_EXCEEDED'],
+    [413, 'request body too large', 'InvalidRequest', 'INVALID_REQUEST'],
+    [400, { model: 'deepseek-v4.1-flash' }, 'InvalidRequest', 'INVALID_REQUEST'],
+    [502, { error: { message: 'previous request: context_length_exceeded' } }, 'ContextOverflow', 'SERVER'],
+    [504, {}, 'Provider', 'TIMEOUT'],
+  ] as const)('classifies HTTP %s from captured response evidence', (status, body, tag, expected) => {
+    expect(gatewayFailure(diagnostics, httpError(status, body, tag)).code).toBe(expected)
+  })
+
+  it.each(
+    [400, 401, 402, 403, 429].flatMap(status => [
+      'BudgetLimitError',
+      'FreeUsageLimitError',
+      'FreeLimitGoActiveError',
+      'BillingError',
+      'CreditLimitExceeded',
+      'UsageNotIncluded',
+      'CreditsError',
+      'GoUsageLimitError',
+    ].map(type => [status, type] as const)),
+  )('classifies SDK quota error %s on HTTP %s as QUOTA for failover', (status, type) => {
+    const error = httpError(status, { error: { type, message: 'Blocked by account quota' } }, 'QuotaExceeded')
+    expect(gatewayFailure(diagnostics, error).code).toBe('QUOTA')
+  })
+
+  it('keeps SDK QuotaExceeded on 401/403 as QUOTA when body lacks prose keywords', () => {
+    expect(gatewayFailure(diagnostics, httpError(403, { error: { message: 'Blocked' } }, 'QuotaExceeded')).code).toBe('QUOTA')
+    expect(gatewayFailure(diagnostics, httpError(401, { error: { message: 'Blocked' } }, 'QuotaExceeded')).code).toBe('QUOTA')
   })
 
   it.each([
@@ -467,11 +546,8 @@ describe("HTTP classification", () => {
     { estimatedContextTokens: 95_000, maxTokens: 10_000, contextWindow: undefined, expected: 'INVALID_REQUEST' },
     { estimatedContextTokens: undefined, maxTokens: 100_000, contextWindow: 100_000, expected: 'INVALID_REQUEST' },
     { estimatedContextTokens: 95_000, maxTokens: 10_000, contextWindow: 0, expected: 'INVALID_REQUEST' },
-  ])('uses request capacity to classify a model-only 400: %j', async ({ expected, ...budget }) => {
-    const diagnostics = new GatewayDiagnostics({ provider: 'test', model: 'test', apiKey: 'fixture-key', ...budget,
-      fetch: async () => Response.json({ model: 'test' }, { status: 400 }) })
-    await diagnostics.fetch('https://gateway.example/v1')
-    expect(await diagnostics.failureCode('INVALID_REQUEST')).toBe(expected)
+  ])('uses request capacity to classify a model-only 400: %j', ({ expected, ...budget }) => {
+    expect(gatewayFailure({ ...diagnostics, ...budget }, httpError(400, { model: 'test' })).code).toBe(expected)
   })
 
   it.each([
@@ -483,13 +559,33 @@ describe("HTTP classification", () => {
     { status: 413, body: { model: 'test' }, expected: 'INVALID_REQUEST' },
     { status: 422, body: { model: 'test' }, expected: 'INVALID_REQUEST' },
     { status: 500, body: { model: 'test' }, expected: 'SERVER' },
-  ])('keeps unrelated failures unchanged near capacity: %j', async ({ status, body, expected }) => {
-    const diagnostics = new GatewayDiagnostics({ provider: 'test', model: 'test', apiKey: 'fixture-key',
-      estimatedContextTokens: 95_000, maxTokens: 10_000, contextWindow: 100_000,
-      fetch: async () => Response.json(body, { status }) })
-    await diagnostics.fetch('https://gateway.example/v1')
-    expect(await diagnostics.failureCode('INVALID_REQUEST')).toBe(expected)
+  ])('keeps unrelated failures unchanged near capacity: %j', ({ status, body, expected }) => {
+    expect(gatewayFailure({ ...diagnostics, estimatedContextTokens: 95_000, maxTokens: 10_000, contextWindow: 100_000 },
+      httpError(status, body)).code).toBe(expected)
   })
+})
+
+it('scrubs credential variants and arbitrary URL parameters from gateway messages', () => {
+  const apiKey = 'api/"ke+y'
+  const basic = Buffer.from('user:pass@word').toString('base64')
+  const secrets = [apiKey, encodeURIComponent(apiKey), JSON.stringify(apiKey).slice(1, -1), basic, 'pass@word', 'pass%40word']
+  const message = [...secrets, 'https://host.invalid/path?tenant=hidden-query#hidden-fragment',
+    'https://[bad?tenant=hidden-invalid', 'Bearer hidden-bearer'].join(' ')
+  const detail = gatewayFailure({ ...diagnostics, apiKey, proxyURL: 'http://user:pass%40word@proxy.test' }, httpError(401, message, 'Authentication', message)).message
+  expect(detail).toContain('https://host.invalid/path')
+  expect(detail).not.toContain('hidden-')
+  for (const secret of secrets) expect(detail).not.toContain(secret)
+})
+
+it('redacts mixed-case URI and form encodings and JSON-escaped URL parameters', () => {
+  const apiKey = 'fixture/a+b!~'
+  const encodings = [
+    'fixture%2fa%2Bb!~', 'fixture%2Fa%2bb%21~', new URLSearchParams({ key: apiKey }).toString().slice(4),
+  ]
+  const message = [...encodings, 'https:\\/\\/edge.invalid\\/v1?tenant=hidden-query#hidden-fragment'].join(' ')
+  const detail = gatewayFailure({ ...diagnostics, apiKey }, httpError(403, message, 'Authentication', message)).message
+  expect(detail).not.toMatch(/fixture|hidden-/)
+  expect(detail).toContain('https://edge.invalid/v1')
 })
 
 describe("proxy dispatch", () => {
@@ -514,7 +610,7 @@ describe("proxy dispatch", () => {
   const responseEvents = [
     { type: 'response.created', response: { id: 'resp' } },
     { type: 'response.output_item.added', output_index: 0, item: { ...responseMessage, content: [] } },
-    { type: 'response.output_text.delta', output_index: 0, content_index: 0, delta: 'hello' },
+    { type: 'response.output_text.delta', item_id: 'msg', output_index: 0, content_index: 0, delta: 'hello' },
     { type: 'response.output_item.done', output_index: 0, item: responseMessage },
     { type: 'response.completed', response: { id: 'resp', status: 'completed', output: [responseMessage], usage: { input_tokens: 3, output_tokens: 1, total_tokens: 4 } } },
   ].map(event => JSON.stringify(event))
@@ -694,29 +790,5 @@ describe("proxy dispatch", () => {
     await (await captured(gateway.url + '/models')).json()
     expect(first.destinations.length).toBeGreaterThan(before)
     expect(transport.forProxy('')).toBeUndefined()
-  })
-})
-
-describe("guarded SDK bridge", () => {
-  const sdk = String.raw`C:\work\node_modules\@google\genai\dist\node\index.mjs`
-
-  const adapter = String.raw`C:\work\node_modules\opencode-go-pi-ai\dist\api\google-generative-ai.js`
-
-  it.each([
-    ['C:/work/node_modules/@google/genai/dist/node/index.mjs', sdk],
-    ['/C:/work/node_modules/@google/genai/dist/node/index.mjs?v=hash', sdk],
-    ['C:/work/node_modules/opencode-go-pi-ai/dist/api/google-generative-ai.js', adapter],
-    ['/project/node_modules/@google/genai/dist/node/index.mjs?import', '/project/node_modules/@google/genai/dist/node/index.mjs'],
-    ['//server/share/node_modules/@google/genai/dist/node/index.mjs', String.raw`\\server\share\node_modules\@google\genai\dist\node\index.mjs`],
-  ])('binds normalized loader ID %s to its native module path', (id, filename) => {
-    expect(matchesGoogleModuleId(id, filename)).toBe(true)
-  })
-
-  it.each([
-    'C:/other/node_modules/@google/genai/dist/node/index.mjs',
-    'D:/work/node_modules/@google/genai/dist/node/index.mjs',
-    'C:/work/node_modules/@google/genai/dist/web/index.mjs',
-  ])('leaves other Google SDK modules untouched: %s', id => {
-    expect(matchesGoogleModuleId(id, sdk)).toBe(false)
   })
 })

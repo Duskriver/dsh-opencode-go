@@ -1,10 +1,10 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   OpencodeGoSectionController,
-  editableKeys,
+  TEXT_FIELDS,
   type OpencodeGoSettings,
 } from '../../src/client/settings/controller.ts'
-import { acceptFormWrites, createConfigForm } from '../support/client.ts'
+import { sectionController, acceptFormWrites, createConfigForm } from '../support/client.ts'
 
 const controllers: OpencodeGoSectionController[] = []
 afterEach(() => { for (const controller of controllers.splice(0)) controller.dispose() })
@@ -13,7 +13,7 @@ function setup(initial: { value?: OpencodeGoSettings; base?: OpencodeGoSettings;
   const host = createConfigForm<OpencodeGoSettings>()
   acceptFormWrites(host)
   host.publish({ status: 'ready', writable: true, value: initial.value ?? {}, base: initial.base ?? {}, user: initial.user ?? {} })
-  const controller = new OpencodeGoSectionController(host.form, {} as never)
+  const controller = sectionController(host.form)
   controllers.push(controller)
   const actions = controller.inject()
   return { controller, actions, form: host.form, set: host.set, unset: host.unset, mutate: host.mutate,
@@ -23,7 +23,7 @@ function setup(initial: { value?: OpencodeGoSettings; base?: OpencodeGoSettings;
 describe('appearance theme immediate writes', () => {
   it('defaults to native and applies a classic choice as soon as it changes', async () => {
     const { controller, actions, set, mutate, snapshot } = setup()
-    expect(editableKeys).toContain('appearanceTheme')
+    expect(TEXT_FIELDS).toContain('appearanceTheme')
     expect(snapshot()).toMatchObject({
       appearanceTheme: { text: 'native', overridden: false, invalid: false },
       appliedAppearanceTheme: 'native',
@@ -98,14 +98,14 @@ describe('appearance theme immediate writes', () => {
     expect(form.getSnapshot().value?.appearanceTheme).toBe('classic')
   })
 
-  it('projects legacy plain pill style as borderless badge until overridden', async () => {
+  it('tracks the explicit border independently from the style', async () => {
     const { actions, set, snapshot } = setup({
-      value: { usagePillStyle: 'plain' as never },
-      user: { usagePillStyle: 'plain' as never },
+      value: { usagePillStyle: 'badge', usagePillBorder: false },
+      user: { usagePillStyle: 'badge', usagePillBorder: false },
     })
     expect(snapshot()).toMatchObject({
       usagePillStyle: { text: 'badge', overridden: true, invalid: false },
-      usagePillBorder: { text: 'false', overridden: false, invalid: false },
+      usagePillBorder: { text: 'false', overridden: true, invalid: false },
     })
     actions.edit('usagePillBorder', 'true')
     expect(set).toHaveBeenCalledWith('usagePillBorder', true)

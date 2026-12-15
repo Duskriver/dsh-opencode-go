@@ -1,4 +1,4 @@
-import type { ModelCost } from './sdk-types.ts'
+import type { GoModel, GoModelPrice, GoModelPriceTier } from './models.ts'
 
 export function validReleaseDate(value: unknown): value is string {
   return typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value)
@@ -7,7 +7,7 @@ export function validReleaseDate(value: unknown): value is string {
 
 type Comparison<T> = { in?: T[]; eq?: T; gt?: T; gte?: T; lt?: T; lte?: T }
 
-export interface PricingCondition {
+interface PricingCondition {
   all?: PricingCondition[]
   any?: PricingCondition[]
   utc_days?: Comparison<string>
@@ -115,14 +115,14 @@ function matchesCondition(node: PricingCondition, utcDay: string, utcHour: strin
   return true
 }
 
-export function isRecurringMultiplierCondition(node: PricingCondition): boolean {
+function isRecurringMultiplierCondition(node: PricingCondition): boolean {
   if (node.utc_days !== undefined || node.utc_hours !== undefined) return true
   if (node.all?.some(isRecurringMultiplierCondition)) return true
   if (node.any?.some(isRecurringMultiplierCondition)) return true
   return false
 }
 
-export interface MultiplierBreakdown {
+interface MultiplierBreakdown {
   readonly total: number
   readonly recurring: number
   readonly dated: number
@@ -130,15 +130,24 @@ export interface MultiplierBreakdown {
   readonly upcomingDateChange?: { readonly date: string; readonly factor: number }
 }
 
-function collectConditionDates(node: PricingCondition, out: string[]): void {
+function collectDateBoundaries(node: PricingCondition, dates: Set<string>): void {
   if (node.date !== undefined) {
-    if (node.date.eq !== undefined) out.push(node.date.eq)
-    if (node.date.gte !== undefined) out.push(node.date.gte)
-    if (node.date.gt !== undefined) out.push(addUtcDays(node.date.gt, 1))
-    if (node.date.in !== undefined) out.push(...node.date.in)
+    for (const key of ['eq', 'gte', 'lt'] as const) {
+      const value = node.date[key]
+      if (value !== undefined) dates.add(value)
+    }
+    for (const key of ['gt', 'lte'] as const) {
+      const value = node.date[key]
+      if (value !== undefined) dates.add(addUtcDays(value, 1))
+    }
+    if (node.date.eq !== undefined) dates.add(addUtcDays(node.date.eq, 1))
+    for (const value of node.date.in ?? []) {
+      dates.add(value)
+      dates.add(addUtcDays(value, 1))
+    }
   }
-  node.all?.forEach(child => collectConditionDates(child, out))
-  node.any?.forEach(child => collectConditionDates(child, out))
+  node.all?.forEach(child => collectDateBoundaries(child, dates))
+  node.any?.forEach(child => collectDateBoundaries(child, dates))
 }
 
 function addUtcDays(isoDate: string, days: number): string {
@@ -163,6 +172,17 @@ function matchesDateConstraint(node: PricingCondition, utcDate: string): boolean
   return true
 }
 
+function dateFactorsAt(multipliers: readonly PriceMultiplier[], utcDate: string): { dated: number; recurring: number } {
+  let dated = 1
+  let recurring = 1
+  for (const rule of multipliers) {
+    if (!matchesDateConstraint(rule.when, utcDate)) continue
+    if (isRecurringMultiplierCondition(rule.when)) recurring *= rule.factor
+    else dated *= rule.factor
+  }
+  return { dated, recurring }
+}
+
 export function evaluateMultiplierBreakdown(
   multipliers: readonly PriceMultiplier[] | undefined,
   nowMs = Date.now(),
@@ -174,17 +194,9 @@ export function evaluateMultiplierBreakdown(
   let recurring = 1
   let dated = 1
   let maxRecurringPeak: number | undefined
-  let upcomingDateChange: { date: string; factor: number } | undefined
-  const recordUpcomingDate = (node: PricingCondition, factor: number): void => {
-    const candidates: string[] = []
-    collectConditionDates(node, candidates)
-    for (const date of candidates) {
-      if (date > utcDate && (upcomingDateChange === undefined || date < upcomingDateChange.date)) {
-        upcomingDateChange = { date, factor }
-      }
-    }
-  }
+  const boundaryDates = new Set<string>()
   for (const rule of multipliers) {
+    collectDateBoundaries(rule.when, boundaryDates)
     const isRecurring = isRecurringMultiplierCondition(rule.when)
     const matched = matchesCondition(rule.when, utcDay, utcHour, utcDate)
     if (isRecurring) {
@@ -192,15 +204,25 @@ export function evaluateMultiplierBreakdown(
       if (dateActive && rule.factor > 1 && (maxRecurringPeak === undefined || rule.factor > maxRecurringPeak)) {
         maxRecurringPeak = rule.factor
       }
-      if (matched) {
-        recurring *= rule.factor
-      } else if (!dateActive && rule.factor !== 1) {
-        recordUpcomingDate(rule.when, rule.factor)
-      }
+      if (matched) recurring *= rule.factor
     } else if (matched) {
       dated *= rule.factor
-    } else if (rule.factor !== 1) {
-      recordUpcomingDate(rule.when, rule.factor)
+    }
+  }
+  let upcomingDateChange: { date: string; factor: number } | undefined
+  const futureDates = [...boundaryDates].filter(date => date > utcDate).sort()
+  if (futureDates.length > 0) {
+    const current = dateFactorsAt(multipliers, utcDate)
+    for (const date of futureDates) {
+      const next = dateFactorsAt(multipliers, date)
+      if (next.dated !== current.dated) {
+        upcomingDateChange = { date, factor: next.dated }
+        break
+      }
+      if (next.recurring !== current.recurring) {
+        upcomingDateChange = { date, factor: next.dated * next.recurring }
+        break
+      }
     }
   }
   return {
@@ -210,10 +232,6 @@ export function evaluateMultiplierBreakdown(
     ...(maxRecurringPeak === undefined ? {} : { maxRecurringPeak }),
     ...(upcomingDateChange === undefined ? {} : { upcomingDateChange }),
   }
-}
-
-export function evaluatePriceMultiplier(multipliers: readonly PriceMultiplier[] | undefined, nowMs = Date.now()): number {
-  return evaluateMultiplierBreakdown(multipliers, nowMs).total
 }
 
 function collectBoundaryMinutes(comparison: Comparison<string>, minutes: Set<number>): void {
@@ -238,20 +256,7 @@ function collectRuleBoundaries(
 ): void {
   if (node.utc_days !== undefined) hasDays.value = true
   if (node.utc_hours !== undefined) collectBoundaryMinutes(node.utc_hours, minutes)
-  if (node.date !== undefined) {
-    for (const key of ['eq', 'gte', 'lt'] as const) {
-      const value = node.date[key]
-      if (value !== undefined) dates.add(value)
-    }
-    for (const key of ['gt', 'lte'] as const) {
-      const value = node.date[key]
-      if (value !== undefined) dates.add(addUtcDays(value, 1))
-    }
-    for (const value of node.date.in ?? []) {
-      dates.add(value)
-      dates.add(addUtcDays(value, 1))
-    }
-  }
+  if (node.date !== undefined) collectDateBoundaries({ date: node.date }, dates)
   node.all?.forEach(child => collectRuleBoundaries(child, minutes, dates, hasDays))
   node.any?.forEach(child => collectRuleBoundaries(child, minutes, dates, hasDays))
 }
@@ -287,7 +292,9 @@ export function nextCatalogMultiplierTransitionMs(
   return earliest
 }
 
-export interface ParsedCost { cost: ModelCost; multipliers?: PriceMultiplier[]; free: boolean }
+type ModelCost = Omit<GoModelPrice, 'tiers' | 'multipliers'> & { tiers?: GoModelPriceTier[] }
+
+interface ParsedCost { cost: ModelCost; multipliers?: PriceMultiplier[]; free: boolean }
 
 export function readModelCost(value: unknown): ParsedCost | undefined {
   try {
@@ -331,7 +338,79 @@ export function readModelCost(value: unknown): ParsedCost | undefined {
       else cost.tiers.push(tier)
     }
     const multipliers = raw.multipliers === undefined ? undefined : parsePricingMultipliers(raw.multipliers)
-    const zero = (rates: ModelCost): boolean => rates.input === 0 && rates.output === 0 && rates.cacheRead === 0 && rates.cacheWrite === 0
-    return { cost, ...(multipliers === undefined ? {} : { multipliers }), free: !hasNonZeroWrite && zero(cost) && (cost.tiers ?? []).every(zero) }
+    return { cost, ...(multipliers === undefined ? {} : { multipliers }), free: !hasNonZeroWrite && isFreePrice(cost) }
   } catch { return undefined }
+}
+
+export function parseGoMonthlyUsage(value: unknown): number | undefined {
+  return typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : undefined
+}
+
+export function formatQuotaMultiplier(value: number): string {
+  if (!Number.isFinite(value) || value <= 0) return ''
+  if (value < 0.01) return '<0.01×'
+  if (value < 9.995) return `${value.toFixed(2)}×`
+  if (value < 99.95) return `${value.toFixed(1)}×`
+  return `${Math.round(value)}×`
+}
+
+export function isFreePrice(price: GoModelPrice | undefined): boolean {
+  if (price === undefined) return false
+  return [price, ...price.tiers ?? []].every(rates =>
+    rates.input === 0 && rates.output === 0 && rates.cacheRead === 0 && rates.cacheWrite === 0)
+}
+
+// Fixed token weights keep model comparisons independent of the selected account.
+// One unit costs 1/50,000 of the monthly Go allowance at per-million token rates.
+const WEIGHTS = { input: 1_000, cacheRead: 44_000, output: 450 }
+const REFERENCE_SHARE = 1 / 50_000
+
+export function modelPriceMultiplier(model: GoModel, nowMs = Date.now()) {
+  const { price } = model
+  if (isFreePrice(price)) return { kind: 'free' } as const
+  const goMonthlyUsage = parseGoMonthlyUsage(model.goMonthlyUsage)
+  if (!price || goMonthlyUsage === undefined) return undefined
+
+  const context = WEIGHTS.input + WEIGHTS.cacheRead
+  let rates = price
+  for (const tier of price.tiers ?? []) {
+    if (context > tier.inputTokensAbove) rates = tier
+  }
+  const weighted = WEIGHTS.input * rates.input + WEIGHTS.cacheRead * (rates.cacheRead || rates.input)
+    + WEIGHTS.output * rates.output
+  if (!Number.isFinite(weighted) || weighted <= 0) return undefined
+
+  const { dated, recurring, maxRecurringPeak: peakFactor, upcomingDateChange } =
+    evaluateMultiplierBreakdown(model.pricingMultipliers, nowMs)
+  const unadjusted = weighted / (1_000_000 * goMonthlyUsage * REFERENCE_SHARE)
+  const base = unadjusted * dated
+  return {
+    kind: 'go' as const,
+    multiplier: base * recurring,
+    base,
+    unadjusted,
+    isPeak: recurring > 1,
+    peakFactor,
+    upcomingDateChange,
+  }
+}
+
+type CatalogBadgeTone = 'neutral' | 'info' | 'success' | 'warning'
+
+export interface CatalogBadge {
+  text: string | { readonly en: string; readonly [locale: string]: string }
+  tone: CatalogBadgeTone
+}
+
+export const FREE_BADGE_TEXT: { readonly en: string; readonly zh: string } = { en: 'Free', zh: '免费' }
+
+export function resolveModelCatalogBadge({ model, nowMs }: {
+  model: GoModel
+  nowMs?: number
+}): CatalogBadge | undefined {
+  const price = modelPriceMultiplier(model, nowMs)
+  if (!price) return undefined
+  if (price.kind === 'free') return { text: FREE_BADGE_TEXT, tone: 'success' }
+  const value = formatQuotaMultiplier(price.multiplier)
+  return value ? { text: value, tone: price.isPeak ? 'warning' : 'neutral' } : undefined
 }

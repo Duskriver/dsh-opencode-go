@@ -3,25 +3,28 @@ import { useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalSto
 import { createPortal } from 'react-dom'
 import type { SnapshotStore } from '@deepseek-ai/dsh-client-store'
 import {
-  accountsOf,
-  accountRefOf,
+  enabledAccounts,
+  previewRefOf,
   DEFAULT_OPENCODE_GO_THEME,
   DEFAULT_SHOW_COMPOSER_USAGE,
-  type AnalyticsReport,
   type GoSessionAccount,
   type SessionUsageReport,
 } from '../../shared/contracts.ts'
 import { GoRowIcon } from '../GoMark.tsx'
-import { formatDateTime, themeStyle, useGoThemeTokens } from '../presentation.ts'
-import { useAccountHistory, utcToday } from './use-account-history.ts'
-import { AnalyticsDialog, cacheHitRateOf, dayText, historyMoney, historyNumber, useAnalyticsReady } from './AnalyticsDialog.tsx'
+import { formatDateTime, dayText } from '../format.ts'
+import { themeStyle } from '../theme/tokens.ts'
+import { HostSchemeProvider, useGoThemeTokens } from '../theme/host-scheme.ts'
+import { type DailyReport, useAccountHistory, utcToday } from './use-account-history.ts'
+import { AnalyticsDialog } from './AnalyticsDialog.tsx'
+import { cacheHitRateOf, historyMoney, historyNumber } from '../../shared/formatters.ts'
+import { useAnalyticsReady } from './analytics-data.ts'
 import {
   ChartIcon,
   ChevronDown,
   ChevronRight,
   formatTranslated,
   RefreshIcon,
-  useCredentialRevision,
+  useUsageRevision,
   useSettingsSnapshot,
   useSidebarCredentials,
   type QuotaSurfaceSharedProps,
@@ -143,7 +146,7 @@ function SessionPanel({ report, t, locale }: { report: SessionUsageReport; t: Co
 }
 
 function TodayPanel({ report, loading, failure, onRetry, t, locale }: {
-  report: AnalyticsReport | null
+  report: DailyReport | null
   loading: boolean
   failure: unknown
   onRetry: () => void
@@ -214,12 +217,16 @@ function TodayPanel({ report, loading, failure, onRetry, t, locale }: {
   </>
 }
 
-export function ComposerUsage({
+export function ComposerUsage(props: ComposerUsageProps) {
+  return <HostSchemeProvider source={props.hostScheme}><ComposerUsageContent {...props} /></HostSchemeProvider>
+}
+
+function ComposerUsageContent({
   settings, sessionId, activeConversation, readSessionUsage, readAnalytics, analyticsReady, ...props
 }: ComposerUsageProps) {
   const config = useSettingsSnapshot(settings)
   const panelId = useId()
-  const credentialRevision = useCredentialRevision(props.credentialChanges)
+  const credentialRevision = useUsageRevision(props.usageStore)
   const active = useSyncExternalStore(activeConversation?.subscribe ?? noSubscription,
     activeConversation?.getSnapshot ?? noConversation, activeConversation?.getSnapshot ?? noConversation)
   const sessionAccount = active?.id === sessionId ? active.account : undefined
@@ -228,8 +235,8 @@ export function ComposerUsage({
   const locale = props.getLocale?.()
   const enabled = config.status === 'ready' && config.value?.enabled !== false
     && (config.value?.showComposerUsage ?? DEFAULT_SHOW_COMPOSER_USAGE)
-  const accounts = accountsOf(config.value ?? {})
-  const defaultRef = accountRefOf(config.value ?? {})
+  const accounts = enabledAccounts(config.value ?? {})
+  const defaultRef = previewRefOf(config.value ?? {})
   const desiredRef = sessionAccount && accounts.some(account => account.apiKeyEnv === sessionAccount.ref)
     ? sessionAccount.ref : defaultRef
   const [credentialRetry, setCredentialRetry] = useState(0)
@@ -491,8 +498,8 @@ export function ComposerUsage({
     </button>
     {panel}
     {details && readAnalytics ? <AnalyticsDialog open onClose={() => { setDetails(false); focusTrigger() }}
-      analyticsReady={analyticsReady} readAnalytics={readAnalytics} exportAnalytics={props.exportAnalytics}
-      readQuota={props.readAccountUsage} accounts={accounts} activeRef={callingRef} contextKey={identity}
+      analyticsReady={analyticsReady} readAnalytics={readAnalytics}
+      usageStore={props.usageStore} accounts={accounts} activeRef={callingRef} contextKey={identity}
       theme={appearanceTheme} t={props.t} getLocale={props.getLocale} /> : null}
   </span>
 }

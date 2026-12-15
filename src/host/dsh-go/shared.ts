@@ -1,21 +1,15 @@
-import type { GoPlan, GoUsage } from '../../shared/contracts.ts'
+import { clampPercent, historyMoney, historyNumber, resetInterval, windowTone, worstTone } from '../../shared/formatters.ts'
+import type { Context } from '@deepseek-ai/cordis'
+import { accountsOf, PROFILE_ENTRY_ID, USAGE_WINDOWS, type GoUsage, type OpencodeGoConfig } from '../../shared/contracts.ts'
 
 export type Locale = 'zh' | 'en'
 export type Scope = { sessionId?: string }
-export type Event = { value?: unknown; locale?: string; action?: string }
-export interface Caps {
-  protocol?: number
-  app?: string
-  locale?: string
-  surfaces?: readonly string[]
-  components?: readonly string[]
-}
-export type StripTone = 'good' | 'warn' | 'bad' | 'info' | 'muted'
-export interface StripData { text: string | null; icon?: string; tone?: StripTone }
+export type Event = { value?: unknown; locale?: string }
+export interface Caps { locale?: string }
+type StripTone = 'warn' | 'bad'
+export interface StripData { text: string | null; tone?: StripTone }
 
-export interface ProgressRow {
-  label: string
-  title: string
+interface ProgressRow {
   percent: number
   caption: string
   tone?: 'warn' | 'bad'
@@ -25,65 +19,28 @@ export type NoticeStyle = { size: 'caption'; color?: 'green' | 'amber' | 'red' }
 export function noticeStyle(color: 'green' | 'amber' | 'red' | 'gray'): NoticeStyle {
   return color === 'gray' ? { size: 'caption' } : { size: 'caption', color }
 }
-export interface LegacyRow { title: string; subtitle?: string; trailing?: string }
-export interface ActionRef { id: string; args: Record<string, unknown> }
-export interface ListRow { title: string; subtitle?: string; trailing?: string; action?: ActionRef }
 export interface SelectOption { label: string; value: string; description?: string }
 
-export type ModelSourceFilter = 'all' | 'go' | 'free'
-
-export interface AccountRow {
+interface AccountRow {
   id: string
   label: string
-  plan: string
-  rank: number
   active: boolean
-  isDefault: boolean
-  legacy: boolean
+  enabled: boolean
   state: 'configured' | 'unavailable' | 'unknown'
+}
+
+interface AccountDetails {
+  state: AccountRow['state']
   stateLabel: string
-  rankLabel: string
-  roleLabel: string
   poolLabel: string
-  activeLabel: string
-  statusLabel: string
-  stateTone: 'good' | 'warn' | 'bad' | 'info' | 'muted'
-  poolTone: 'good' | 'warn' | 'bad' | 'info' | 'muted'
+  stateTone: 'good' | 'bad' | 'muted'
+  poolTone: 'good' | 'warn' | 'bad' | 'muted'
   note: string
   removeHint: string
-  duplicate: boolean
-  participate: boolean
-  excludedDefault: boolean
-  cooling: boolean
 }
 
-export interface PoolRow {
-  id: string
-  label: string
-  state: 'configured' | 'unavailable' | 'unknown'
-  duplicate: boolean
-  participate: boolean
-  excludedDefault: boolean
-  cooling: boolean
-}
-
-export interface PoolView {
-  enabled: boolean
-  excludeDefault: boolean
-  ready: boolean
-  configuredCount: number
-  eligibleCount: number
-  cooling: boolean
-  paused: boolean
-  status: string
-  tone: 'good' | 'warn' | 'bad' | 'info'
-  options: SelectOption[]
-  selected: string[]
-  rows: PoolRow[]
-}
-
-export interface AccountFormState {
-  add: { name: string; key: string; plan: GoPlan; participate: boolean }
+interface AccountFormState {
+  add: { name: string; key: string }
   rename: string
   key: string
 }
@@ -93,49 +50,44 @@ export interface ConsoleData {
   scopeHint: string
   scopeLine: string
   accountLabel: string
-  accountSummary: string
-  planLabel: string
-  updated: string
   quotaNotice: string
   quotaNoticeColor: 'green' | 'amber' | 'red' | 'gray'
   quotaNoticeStyle: NoticeStyle
   accountsNotice: string
-  accountsNoticeColor: 'green' | 'amber' | 'red' | 'gray'
   accountsNoticeStyle: NoticeStyle
-  poolNotice: string
-  poolNoticeColor: 'green' | 'amber' | 'red' | 'gray'
-  poolNoticeStyle: NoticeStyle
-  accountCount: number
   quota: ProgressRow[]
-  quotaRows: LegacyRow[]
   previewAccountId: string
   previewAccountLabel: string
-  previewPlanLabel: string
-  previewIsActive: boolean
   previewOptions: SelectOption[]
   accountOptions: SelectOption[]
-  selectedAccount: string
   focusedAccountId: string
   accountsSummary: string
-  accounts: ListRow[]
   accountRows: AccountRow[]
-  focusedAccount: AccountRow | null
-  focusedPlan: GoPlan
-  currentPlan: GoPlan
-  autoSwitch: boolean
-  pool: PoolView
+  focusedAccount: AccountDetails | null
+  focusedEnabled: boolean
   modelOptions: SelectOption[]
-  modelSelected: string[]
   modelPageLabel: string
-  modelSource: ModelSourceFilter
-  modelSourceOptions: SelectOption[]
-  models: ListRow[]
   modelQuery: string
   modelsNote: string
   form: AccountFormState
 }
 
-export interface DshGoPanel<T> {
+// Only describe the v2 container and event fields used by these panels.
+// Layout, styles and data bindings are owned by the native renderer.
+export interface PanelNode<A extends string> {
+  type?: string
+  children?: PanelNode<A>[]
+  items?: PanelNode<A>[]
+  action?: A | PanelNode<A>
+  id?: A
+  onChange?: A
+  submit?: A
+  [field: string]: unknown
+}
+export type PanelView<A extends string> = PanelNode<A> & { v: 2; type: 'stack' | 'tabs' }
+export type PanelHandlers<A extends string> = Record<A, (scope: Scope, event: Event) => unknown>
+
+interface DshGoPanel<T> {
   view(scope: unknown, caps?: Caps): object
   data(scope: unknown, emit: (data: T) => void, caps?: Caps): () => void
   actions: Record<string, (scope: unknown, event: Event) => unknown>
@@ -143,32 +95,204 @@ export interface DshGoPanel<T> {
 
 export interface DshGoBridge {
   panel<T>(id: string, definition: DshGoPanel<T>): void
-  strip?(id: string, data: (scope: unknown, emit: (data: StripData) => void, caps?: Caps) => () => void): void
+  strip(id: string, data: (scope: unknown, emit: (data: StripData) => void, caps?: Caps) => () => void): void
 }
 
-export interface DshGoConsoleOptions {
-  current: () => import('../config.ts').OpencodeGoConfig
+export interface PanelOptions {
+  current: () => OpencodeGoConfig
   accountManager: import('../accounts/index.ts').GoAccountManager
   now?: () => number
 }
 
-export const PLAN_LABEL: Record<GoPlan, string> = {
-  go: 'Go ($10)',
-  'go-plus': 'Go Plus ($40)',
-  'go-teams': 'Go Teams ($20)',
+export interface PanelEntry<T, E> {
+  at: number
+  value?: T
+  error?: E
+  pending?: AbortController
+}
+
+// A failed read must never carry data across credentials or gateways.
+export function failedReading<T extends { source?: string }, E>(
+  previous: PanelEntry<T, E>, error: E,
+  details?: { retainPrevious?: boolean; source?: string; missingCredential?: boolean },
+): PanelEntry<T, E> {
+  return details?.retainPrevious && !details.missingCredential && details.source && details.source === previous.value?.source
+    ? { value: previous.value, at: previous.at, error }
+    : { at: 0, error }
+}
+
+export function panelCache<T, E>(ctx: Context, options: {
+  ttl: number
+  now: () => number
+  notify: () => void
+  notifyLoading?: boolean
+  failure: (error: unknown, previous: PanelEntry<T, E>) => PanelEntry<T, E>
+}) {
+  const entries = new Map<string, PanelEntry<T, E>>()
+  let disposed = false
+  const invalidate = (matches?: (key: string) => boolean) => {
+    for (const [key, entry] of entries) {
+      if (matches && !matches(key)) continue
+      entries.delete(key)
+      entry.pending?.abort()
+    }
+  }
+  ctx.effect(() => () => {
+    disposed = true
+    invalidate()
+  })
+
+  // Keep the same entry until invalidation, even if a read finishes during a key change.
+  const load = async (key: string, force: boolean, read: (signal: AbortSignal) => Promise<T>) => {
+    const entry = entries.get(key) ?? { at: 0 }
+    if (disposed || entry.pending || (!force && entry.value !== undefined && options.now() - entry.at < options.ttl)) return
+    const pending = new AbortController()
+    entry.pending = pending
+    entries.set(key, entry)
+    if (options.notifyLoading) {
+      entry.error = undefined
+      options.notify()
+      if (pending.signal.aborted) return
+    }
+    let next: PanelEntry<T, E>
+    try {
+      next = { value: await read(pending.signal), at: options.now() }
+    } catch (error) {
+      if (pending.signal.aborted) return
+      next = options.failure(error, entry)
+    }
+    // Quota and catalog services do not accept a signal. Ignore their late results too.
+    if (pending.signal.aborted) return
+    entry.pending = undefined
+    entry.value = next.value
+    entry.at = next.at
+    entry.error = next.error
+    options.notify()
+  }
+  return { get: (key: string) => entries.get(key), load, invalidate }
+}
+
+// Panels in one session share selection and drafts until their last listener closes.
+export function panelScopes<S, L extends { scope: Scope }>(
+  ctx: Context, fresh: () => S, emit: (listener: L) => void,
+) {
+  const states = new Map<string, S>()
+  const listeners = new Set<L>()
+  ctx.effect(() => () => {
+    listeners.clear()
+    states.clear()
+  })
+  const stateFor = (scope: Scope): S => {
+    const key = scopeKey(scope)
+    let state = states.get(key)
+    if (state === undefined) {
+      state = fresh()
+      states.set(key, state)
+    }
+    return state
+  }
+  const push = (listener: L) => {
+    try { emit(listener) } catch {}
+  }
+  const notify = (only?: Scope) => {
+    const key = only && scopeKey(only)
+    for (const listener of listeners) {
+      if (!key || scopeKey(listener.scope) === key) push(listener)
+    }
+  }
+  const subscribe = (listener: L) => {
+    const key = scopeKey(listener.scope)
+    const hasListeners = () => [...listeners].some(entry => scopeKey(entry.scope) === key)
+    if (!hasListeners()) states.set(key, fresh())
+    listeners.add(listener)
+    push(listener)
+    return () => {
+      if (listeners.delete(listener) && !hasListeners()) states.delete(key)
+    }
+  }
+  return { listeners, stateFor, notify, subscribe }
+}
+
+// The composer strip and panels may share a session. Attach once, and
+// release on the last close or when the native bridge itself is unloaded.
+export function sessionSubscriptions(
+  ctx: Context,
+  manager: PanelOptions['accountManager'],
+  changed: (scope: Scope) => void,
+) {
+  const active = new Map<string, { count: number; close: () => void }>()
+  ctx.effect(() => () => {
+    for (const entry of active.values()) entry.close()
+    active.clear()
+  })
+  return ({ sessionId }: Scope) => {
+    if (typeof sessionId !== 'string' || !sessionId) return () => {}
+    let entry = active.get(sessionId)
+    if (!entry) {
+      entry = { count: 0, close: manager.watchSession(sessionId, () => changed({ sessionId })) }
+      active.set(sessionId, entry)
+    }
+    entry.count++
+    let closed = false
+    return () => {
+      if (closed || active.get(sessionId) !== entry) return
+      closed = true
+      if (--entry.count === 0) {
+        active.delete(sessionId)
+        entry.close()
+      }
+    }
+  }
+}
+
+export function watchPanelInputs(
+  ctx: Context,
+  current: PanelOptions['current'],
+  refresh: (networkChanged: boolean, changedRefs: ReadonlySet<string>) => void,
+): void {
+  const identity = () => {
+    const config = current()
+    return {
+      network: JSON.stringify([config.baseURL, config.proxyURL]),
+      accounts: new Map(accountsOf(config).map(account => [account.apiKeyEnv, account.id])),
+    }
+  }
+  let before = identity()
+  const sync = () => {
+    const after = identity()
+    const changed = new Set([...before.accounts.keys(), ...after.accounts.keys()])
+    for (const ref of changed) if (before.accounts.get(ref) === after.accounts.get(ref)) changed.delete(ref)
+    const networkChanged = before.network !== after.network
+    before = after
+    refresh(networkChanged, changed)
+  }
+  ctx.on('loader/volatile-update', sync)
+  ctx.on('settings/document-updated', ns => { if (ns === PROFILE_ENTRY_ID) sync() })
+  let provider = ctx.get('credentials')
+  ctx.on('internal/service', name => {
+    if (name !== 'credentials' || ctx.get('credentials') === provider) return
+    provider = ctx.get('credentials')
+    refresh(false, new Set(before.accounts.keys()))
+  })
+  ctx.on('credentials/reference-updated', ref => {
+    if (before.accounts.has(ref)) refresh(false, new Set([ref]))
+  })
 }
 
 export const COPY = {
   zh: {
+    accountsTab: '账号池', poolToggle: '启用此账号', poolDisabled: '已停用',
+    routeHint: '新会话和智能体按负载分配，已有会话尽量沿用原账号。',
+    loadHint: (count: number, sessions: number) => `${count} 个请求进行中 · ${sessions} 个活跃会话`,
+    poolSummary: (ready: number, total: number) => `${ready}/${total} 个账号可用`,
     fiveHour: '5 小时', weekly: '本周', monthly: '本月',
-    used: '已用', current: '当前', currentPlan: '当前账号套餐',
-    autoSwitch: '当前账号不可用时自动切换备用账号',
-    accounts: '账号', addAccount: '添加账号', add: '添加', name: '账号名称',
-    key: 'API Key', keyPlaceholder: '粘贴 API Key（提交后不在页面回显）',
-    plan: '订阅套餐', removeCurrent: '删除当前账号', cancel: '取消',
-    models: '模型开关', searchModels: '搜索模型', searchPlaceholder: '输入模型名称或 ID',
-    enableAll: '全部开启', disableAll: '全部关闭', enableFiltered: '开启筛选', disableFiltered: '关闭筛选', refreshModels: '刷新目录',
-    refreshQuota: '刷新额度', quota: '额度', updated: '更新',
+    used: '已用',
+    addAccount: '添加账号',
+    keyPlaceholder: '粘贴 API Key（提交后不在页面回显）',
+    cancel: '取消',
+    searchModels: '搜索模型', searchPlaceholder: '输入模型名称或 ID',
+    enableFiltered: '开启筛选', disableFiltered: '关闭筛选', refreshModels: '刷新目录',
+    refreshQuota: '刷新额度',
     fiveHourShort: '5h', weekShort: '周', monthShort: '月',
     stripLoading: '读取额度…', stripNoKey: '未配置 Key', stripUnavailable: '额度不可用',
     justNow: '刚刚更新', minutesAgo: (n: number) => `${n} 分钟前更新`,
@@ -180,99 +304,56 @@ export const COPY = {
     missingCredential: '还没有可用的 API Key，请在下方添加账号',
     loading: '正在读取额度…', never: '尚未读取',
     defaultAccount: '默认账号', noAccounts: '还没有账号，先添加一个',
-    noModels: '目录里还没有可用模型', today: '仅查询默认/会话账号的共享额度',
+    noModels: '目录里还没有可用模型',
     quotaEmptyTitle: '还没有 OpenCode Go 账号',
-    quotaEmptyMessage: '切到「账号」页添加 API Key 后，即可查看 5 小时、本周与本月额度。',
+    quotaEmptyMessage: '切到「账号池」页添加 API Key 后，即可查看 5 小时、本周与本月额度。',
     refreshView: '刷新界面',
     addedRefresh: '账号已添加，点「刷新界面」查看详情',
     addedRefreshMulti: '账号已添加，可在下拉中选择；点「刷新额度」或重开以显示多账号控件',
-    accountsEmptyHint: '添加首个账号后即可切换、改套餐、替换 Key 或加入分配池。',
+    accountsEmptyHint: '添加首个账号后即可查看额度或替换 Key。',
     keyWarning: 'API Key 只写入主机凭据服务，不会在页面回显；输入框本身是明文，请确保周围无人。',
     added: '账号已添加', addedSelect: '账号已添加，可在下拉中选择切换',
     addFailed: '添加账号失败，请检查名称与 Key 后重试',
     switched: '已切换账号', switchFailed: '切换失败，请重试',
-    planChanged: '套餐已更新', planFailed: '套餐更新失败',
-    autoChanged: '自动切换已更新', autoFailed: '自动切换更新失败',
-    removed: '当前账号已删除', removeFailed: '删除失败（可能是最后一个/环境变量账号）',
+    switchDisabled: '该账号已停用，请先启用后再用于本会话',
+    removed: '当前账号已删除', removeFailed: '删除账号失败，请刷新后重试',
     toggled: '模型开关已更新', toggleFailed: '模型更新失败',
     allUpdated: '已更新当前筛选的模型', refreshStarted: '正在刷新…',
-    accountPlan: (plan: string) => plan,
-    showing: (shown: number, total: number) => `显示 ${shown}/${total} 个模型；搜索可缩小范围`,
-    quotaTab: '额度', accountsTab: '账号', modelsTab: '模型', poolTab: '分配',
-    quotaTitle: '额度', accountsTitle: '账号', modelsTitle: '模型', poolTitle: '子智能体分配',
-    scope: '作用域', rank: '顺位', state: '状态', role: '角色',
-    currentAccount: '当前账号', dangerZone: '删除当前账号',
-    removeHint: '删除当前账号会同时删除它在主机凭据服务中的 Key，且不可撤销。',
+    quotaTab: '额度', modelsTab: '模型',
     prevPage: '上一页', nextPage: '下一页',
     pageLabel: (page: number, total: number) => `第 ${page}/${total} 页`,
     modelCount: (total: number) => `共 ${total} 个模型，每页 8 个`,
-    accountOption: (name: string, plan: string) => `${name} · ${plan}`,
-    sessionAccount: '本会话账号', defaultScope: '默认账号',
-    scopeDefault: '默认账号', scopeSession: '本会话账号',
-    scopeHintDefault: '切换会改变新会话的默认账号',
-    scopeHintSession: '切换只影响当前会话，不改默认账号',
-    previewLabel: '预览账号', previewHint: '只查看额度，不切换账号', previewPlan: '预览套餐',
-    previewActive: '当前账号', previewOther: '备用账号',
-    switchToAccount: '切换到此账号', switchToDefault: '设为默认账号', switchToSession: '本会话使用',
+    scopeSession: '本会话账号',
+    previewLabel: '预览账号',
     alreadyCurrent: '已经是当前账号',
-    moveTop: '已经在列表顶部', moveBottom: '已经在列表底部',
     editAccount: '选择要编辑的账号',
-    accountsHint: '选择账号后可切换、改套餐、替换 Key 或调整顺序。',
-    accountsSummary: (count: number, name: string) => `${count} 个账号 · 当前 ${name}`,
     accountConfigured: 'Key 已配置', accountMissing: '未配置 Key', accountUnknown: '状态未知',
-    accountLegacy: '环境变量账号', accountLegacyHint: '由环境变量提供，不能在插件内删除或改名',
     accountHint: '重命名、替换 Key 和删除在下方展开。',
-    accountRank: (n: number) => `第 ${n} 位`, accountPool: '子智能体分配',
-    accountPoolIncluded: '已参与', accountPoolExcluded: '未参与',
-    accountPoolDuplicate: '同一 Key', accountPoolDefaultExcluded: '默认排除',
-    accountDetails: '账号详情', accountSetDefault: '设为默认', accountSetSession: '本会话使用',
-    accountRename: '重命名', accountReplaceKey: '替换 Key', accountMoveUp: '上移', accountMoveDown: '下移',
-    accountRemove: '删除账号', accountRemoveConfirm: '确认删除', accountRemoveTitle: '删除账号',
+    accountPoolIncluded: '已启用',
+    accountPoolDuplicate: '同一 Key',
+    accountPoolLimited: '已限流',
+    accountPoolQuota: '额度耗尽',
+    accountPoolCredential: '凭据异常',
+    accountDetails: '账号详情', accountSetSession: '本会话使用',
+    accountRename: '重命名', accountReplaceKey: '替换 Key',
+    accountRemoveConfirm: '确认删除', accountRemoveTitle: '删除账号',
+    externalRemoveHint: (name: string) => `移除「${name}」后，主机会保留它引用的外部凭据。`,
     accountRemoveHint: (name: string) => `删除「${name}」会同时删除它在主机凭据服务中的 Key，且不可撤销。`,
     accountRenamed: '名称已更新', accountRenameFailed: '重命名失败',
     accountKeyReplaced: 'Key 已更新', accountKeyReplaceFailed: '替换 Key 失败',
-    accountMoved: '顺序已更新', accountMoveFailed: '调整顺序失败',
-    accountNoKey: '该账号还没有可用的 Key，只能查看列表',
-    accountAddParticipate: '加入子智能体分配池',
-    accountFormName: '账号名称', accountFormKey: 'API Key', accountFormPlan: '订阅套餐',
-    accountFormSubmit: '添加账号', accountFormCancel: '取消',
-    poolEnabled: '自动为子智能体分配账号',
-    poolEnabledHint: '启动本地子智能体时，按列表顺序轮流使用已勾选的账号。',
-    poolExcludeDefault: '默认号不参与子智能体分配',
-    poolEligible: (n: number) => `${n} 个账号参与轮换`,
-    poolNone: '还没有账号参与轮换',
-    poolNeedsAccounts: '需要至少两个使用不同 API Key 的账号',
-    poolNeedsSelection: '请至少勾选一个参与账号',
-    poolPending: '正在等待宿主确认账号凭据',
-    poolCooling: '参与账号都在冷却，重试时机由宿主管理',
-    poolPaused: '已暂停',
-    poolSelectAll: '一键勾选可用账号', poolClear: '全部取消',
-    poolParticipate: '参与分配', poolDuplicate: '同一 Key', poolMissing: '未配置',
-    poolDefaultExcluded: '默认排除',
-    poolChanged: '分配池已更新', poolChangeFailed: '分配池更新失败',
-    poolStatusOff: '未开启 · 新子智能体使用默认账号',
-    poolStatusOn: (n: number) => `已开启 · ${n} 个账号参与轮换`,
-    poolStatusCooling: '已开启 · 参与账号都在冷却',
-    poolStatusPaused: '已开启 · 分配池尚未就绪',
-    poolStatusNeedsAccounts: '需要至少两个使用不同 API Key 的账号',
-    poolStatusNeedsSelection: '请至少勾选一个参与账号',
-    poolStatusPending: '正在等待宿主确认账号凭据',
+    accountFormName: '账号名称', accountFormKey: 'API Key',
+    accountFormSubmit: '添加账号',
+    poolChangeFailed: '账号池更新失败',
     fallbackNotice: (from: string, to: string) => `已从「${from}」自动回退到「${to}」`,
-    modelSource: '渠道', modelSourceAll: '全部', modelSourceGo: 'Go', modelSourceFree: 'Free',
-    modelFree: 'Free', modelDeprecated: '已弃用', modelMultiplier: (value: string) => `×${value}`,
-    modelEstimate: (calls: number) => `约 ${calls} 次/月`,
-    modelNoKey: '未配置 Key',
-    usageTab: '用量', usageTitle: '用量历史', usageRange: '时间范围',
+    modelDeprecated: '已弃用',
+    usageRange: '时间范围',
     usageRangeToday: '今日', usageRange7d: '7 天', usageRange30d: '30 天', usageRange90d: '90 天',
     usageRequests: '请求', usageTokens: 'Tokens', usageCacheHit: '缓存命中', usageSpend: '花费',
-    usageByDay: '每日趋势', usageByModel: '模型排行', usageMetric: '指标',
-    usageMetricTokens: 'Tokens', usageMetricRequests: '请求', usageMetricCost: '花费',
+    usageByModel: '模型排行',
     usageLoading: '正在读取用量历史…', usageEmpty: '所选范围内没有用量记录',
-    usageMissingCredential: '当前账号还没有可用的 API Key',
-    usageUnavailable: '暂时无法读取用量历史', usageRetry: '重试', usageRefresh: '刷新',
+    usageRefresh: '刷新',
     usageUpdated: (time: string) => `更新于 ${time}`, usageGenerated: '按 UTC 统计',
-    usageModel: '模型', usageAccount: '统计账号', usageNoData: '暂无数据',
-    usageExport: '复制 CSV', usageExported: 'CSV 已复制', usageTooLarge: '数据过大，请在网页版导出',
+    usageModel: '模型', usageAccount: '统计账号',
     usageErrorMissing: '当前账号没有可用的 API Key',
     usageErrorCredential: '无法读取账号凭据，请在网页版重新填写 Key',
     usageErrorProxy: '代理配置不可用，请检查高级设置',
@@ -282,24 +363,23 @@ export const COPY = {
     usageErrorTimeout: '读取超时，请稍后重试',
     usageErrorInvalid: '官方返回的数据无法解析',
     usageErrorUnknown: '读取失败，请稍后重试',
-    usageDays: (n: number) => `${n} 天`,
-    usageAverage: (value: string) => `日均 ${value}`,
-    usageEmptyTitle: '还没有用量记录',
-    usageEmptyMessage: '所选范围内没有记录，换一个时间范围试试。',
     usageNoAccountsTitle: '还没有 OpenCode Go 账号',
-    usageNoAccountsMessage: '先到「账号」页添加 API Key，再回来查看用量。',
+    usageNoAccountsMessage: '先到「账号池」页添加 API Key，再回来查看用量。',
     usageGoAccounts: '去添加账号',
   },
   en: {
+    accountsTab: 'Account pool', poolToggle: 'Enable this account', poolDisabled: 'Disabled',
+    routeHint: 'New sessions and agents share the load. Existing sessions keep their account when possible.',
+    loadHint: (count: number, sessions: number) => `${count} in flight · ${sessions} active sessions`,
+    poolSummary: (ready: number, total: number) => `${ready}/${total} accounts available`,
     fiveHour: '5 hours', weekly: 'Weekly', monthly: 'Monthly',
-    used: 'used', current: 'Current', currentPlan: 'Current plan',
-    autoSwitch: 'Fail over to another account when the current one is unavailable',
-    accounts: 'Accounts', addAccount: 'Add account', add: 'Add', name: 'Account name',
-    key: 'API Key', keyPlaceholder: 'Paste an API key (never echoed back)',
-    plan: 'Plan', removeCurrent: 'Remove current account', cancel: 'Cancel',
-    models: 'Models', searchModels: 'Search models', searchPlaceholder: 'Name or model ID',
-    enableAll: 'Enable all', disableAll: 'Disable all', enableFiltered: 'Enable filtered', disableFiltered: 'Disable filtered', refreshModels: 'Refresh catalog',
-    refreshQuota: 'Refresh quota', quota: 'Quota', updated: 'Updated',
+    used: 'used',
+    addAccount: 'Add account',
+    keyPlaceholder: 'Paste an API key (never echoed back)',
+    cancel: 'Cancel',
+    searchModels: 'Search models', searchPlaceholder: 'Name or model ID',
+    enableFiltered: 'Enable filtered', disableFiltered: 'Disable filtered', refreshModels: 'Refresh catalog',
+    refreshQuota: 'Refresh quota',
     fiveHourShort: '5h', weekShort: 'W', monthShort: 'M',
     stripLoading: 'Reading quota…', stripNoKey: 'No API key', stripUnavailable: 'Quota unavailable',
     justNow: 'updated just now', minutesAgo: (n: number) => `updated ${n} min ago`,
@@ -311,99 +391,56 @@ export const COPY = {
     missingCredential: 'No API key yet; add an account below',
     loading: 'Reading quota…', never: 'Not read yet',
     defaultAccount: 'Default account', noAccounts: 'No account yet; add one below',
-    noModels: 'No usable models in the catalog', today: 'Only the shared quota of the default/session account is read',
+    noModels: 'No usable models in the catalog',
     quotaEmptyTitle: 'No OpenCode Go account yet',
-    quotaEmptyMessage: 'Add an API key on the Accounts tab to see the 5-hour, weekly and monthly quota.',
+    quotaEmptyMessage: 'Add an API key on the Account pool tab to see the 5-hour, weekly and monthly quota.',
     refreshView: 'Refresh view',
     addedRefresh: 'Account added; tap “Refresh view” for details',
     addedRefreshMulti: 'Account added; pick it in the dropdown, or refresh quota for multi-account controls',
-    accountsEmptyHint: 'Add the first account to switch, change plans, replace keys or join the pool.',
+    accountsEmptyHint: 'Add an account to view quota or replace keys.',
     keyWarning: 'The API key is written to the host credential service and is never echoed; the input itself is plain text.',
     added: 'Account added', addedSelect: 'Account added; choose it in the dropdown to switch',
     addFailed: 'Could not add the account; check the name and key',
     switched: 'Account switched', switchFailed: 'Switch failed; try again',
-    planChanged: 'Plan updated', planFailed: 'Could not update the plan',
-    autoChanged: 'Auto-switch updated', autoFailed: 'Could not update auto-switch',
-    removed: 'Current account removed', removeFailed: 'Could not remove (last account or environment account)',
+    switchDisabled: 'This account is disabled; enable it before using it in this session',
+    removed: 'Current account removed', removeFailed: 'Could not remove the account. Refresh and try again.',
     toggled: 'Model updated', toggleFailed: 'Could not update the model',
     allUpdated: 'Updated the currently filtered models', refreshStarted: 'Refreshing…',
-    accountPlan: (plan: string) => plan,
-    showing: (shown: number, total: number) => `Showing ${shown}/${total} models; search to narrow`,
-    quotaTab: 'Quota', accountsTab: 'Accounts', modelsTab: 'Models', poolTab: 'Pool',
-    quotaTitle: 'Quota', accountsTitle: 'Accounts', modelsTitle: 'Models', poolTitle: 'Subagent pool',
-    scope: 'Scope', rank: 'Rank', state: 'Status', role: 'Role',
-    currentAccount: 'Current account', dangerZone: 'Remove current account',
-    removeHint: 'Removing the current account also removes its key from the host credential service; this cannot be undone.',
+    quotaTab: 'Quota', modelsTab: 'Models',
     prevPage: 'Previous', nextPage: 'Next',
     pageLabel: (page: number, total: number) => `Page ${page}/${total}`,
     modelCount: (total: number) => `${total} models, 8 per page`,
-    accountOption: (name: string, plan: string) => `${name} · ${plan}`,
-    sessionAccount: 'Session account', defaultScope: 'Default account',
-    scopeDefault: 'Default account', scopeSession: 'Session account',
-    scopeHintDefault: 'Switching changes the default for new sessions',
-    scopeHintSession: 'Switching affects this session only',
-    previewLabel: 'Preview account', previewHint: 'Inspect quota without switching', previewPlan: 'Preview plan',
-    previewActive: 'Current', previewOther: 'Backup',
-    switchToAccount: 'Switch to this account', switchToDefault: 'Set as default', switchToSession: 'Use in this session',
+    scopeSession: 'Session account',
+    previewLabel: 'Preview account',
     alreadyCurrent: 'Already the current account',
-    moveTop: 'Already at the top', moveBottom: 'Already at the bottom',
     editAccount: 'Account to edit',
-    accountsHint: 'Choose an account to switch, change its plan, replace its key or reorder.',
-    accountsSummary: (count: number, name: string) => `${count} accounts · current ${name}`,
     accountConfigured: 'Key configured', accountMissing: 'No key', accountUnknown: 'State unknown',
-    accountLegacy: 'Environment account', accountLegacyHint: 'Provided by an environment variable; cannot be renamed or removed here',
     accountHint: 'Rename, replace key and remove are below.',
-    accountRank: (n: number) => `#${n}`, accountPool: 'Subagent assignment',
-    accountPoolIncluded: 'Included', accountPoolExcluded: 'Not included',
-    accountPoolDuplicate: 'Same key', accountPoolDefaultExcluded: 'Default excluded',
-    accountDetails: 'Account details', accountSetDefault: 'Set as default', accountSetSession: 'Use in this session',
-    accountRename: 'Rename', accountReplaceKey: 'Replace key', accountMoveUp: 'Move up', accountMoveDown: 'Move down',
-    accountRemove: 'Remove account', accountRemoveConfirm: 'Remove', accountRemoveTitle: 'Remove account',
-    accountRemoveHint: (name: string) => `Removing “${name}” also removes its key from the host credential service; this cannot be undone.`,
+    accountPoolIncluded: 'Enabled',
+    accountPoolDuplicate: 'Same key',
+    accountPoolLimited: 'Rate limited',
+    accountPoolQuota: 'Quota exhausted',
+    accountPoolCredential: 'Credential rejected',
+    accountDetails: 'Account details', accountSetSession: 'Use in this session',
+    accountRename: 'Rename', accountReplaceKey: 'Replace key',
+    accountRemoveConfirm: 'Remove', accountRemoveTitle: 'Remove account',
+    externalRemoveHint: (name: string) => `Removing “${name}” keeps the external credential on the host.`,
+    accountRemoveHint: (name: string) => `Removing “${name}” also deletes its key from the host. This cannot be undone.`,
     accountRenamed: 'Name updated', accountRenameFailed: 'Could not rename the account',
     accountKeyReplaced: 'Key updated', accountKeyReplaceFailed: 'Could not replace the key',
-    accountMoved: 'Order updated', accountMoveFailed: 'Could not move the account',
-    accountNoKey: 'This account has no usable key and is read-only',
-    accountAddParticipate: 'Add to the subagent pool',
-    accountFormName: 'Account name', accountFormKey: 'API Key', accountFormPlan: 'Plan',
-    accountFormSubmit: 'Add account', accountFormCancel: 'Cancel',
-    poolEnabled: 'Assign accounts to subagents',
-    poolEnabledHint: 'New local subagents use checked accounts in list order.',
-    poolExcludeDefault: 'Exclude the default account from subagent assignment',
-    poolEligible: (n: number) => `${n} accounts in rotation`,
-    poolNone: 'No account is in rotation yet',
-    poolNeedsAccounts: 'Configure at least two accounts with different API keys',
-    poolNeedsSelection: 'Select at least one participating account',
-    poolPending: 'Waiting for the host to verify account credentials',
-    poolCooling: 'All participating accounts are cooling down; the host controls retry timing',
-    poolPaused: 'Paused',
-    poolSelectAll: 'Select all eligible', poolClear: 'Clear all',
-    poolParticipate: 'Participate', poolDuplicate: 'Same key', poolMissing: 'No key',
-    poolDefaultExcluded: 'Default excluded',
-    poolChanged: 'Pool updated', poolChangeFailed: 'Could not update the pool',
-    poolStatusOff: 'Off · new subagents use the default account',
-    poolStatusOn: (n: number) => `On · ${n} accounts in rotation`,
-    poolStatusCooling: 'On · every participating account is cooling down',
-    poolStatusPaused: 'On · the pool is not ready yet',
-    poolStatusNeedsAccounts: 'Configure at least two accounts with different API keys',
-    poolStatusNeedsSelection: 'Select at least one participating account',
-    poolStatusPending: 'Waiting for the host to verify account credentials',
+    accountFormName: 'Account name', accountFormKey: 'API Key',
+    accountFormSubmit: 'Add account',
+    poolChangeFailed: 'Could not update the pool',
     fallbackNotice: (from: string, to: string) => `Automatically fell back from “${from}” to “${to}”`,
-    modelSource: 'Source', modelSourceAll: 'All', modelSourceGo: 'Go', modelSourceFree: 'Free',
-    modelFree: 'Free', modelDeprecated: 'deprecated', modelMultiplier: (value: string) => `×${value}`,
-    modelEstimate: (calls: number) => `~${calls} calls/mo`,
-    modelNoKey: 'No key',
-    usageTab: 'Usage', usageTitle: 'Usage history', usageRange: 'Range',
+    modelDeprecated: 'deprecated',
+    usageRange: 'Range',
     usageRangeToday: 'Today', usageRange7d: '7 days', usageRange30d: '30 days', usageRange90d: '90 days',
     usageRequests: 'Requests', usageTokens: 'Tokens', usageCacheHit: 'Cache hit', usageSpend: 'Spend',
-    usageByDay: 'Daily trend', usageByModel: 'Model ranking', usageMetric: 'Metric',
-    usageMetricTokens: 'Tokens', usageMetricRequests: 'Requests', usageMetricCost: 'Spend',
+    usageByModel: 'Model ranking',
     usageLoading: 'Reading usage history…', usageEmpty: 'No usage in the selected range',
-    usageMissingCredential: 'The current account has no usable API key',
-    usageUnavailable: 'Usage history is unavailable right now', usageRetry: 'Retry', usageRefresh: 'Refresh',
+    usageRefresh: 'Refresh',
     usageUpdated: (time: string) => `Updated ${time}`, usageGenerated: 'Figures are UTC',
-    usageModel: 'Model', usageAccount: 'Account', usageNoData: 'No data',
-    usageExport: 'Copy CSV', usageExported: 'CSV copied', usageTooLarge: 'Too large; export from the Web page',
+    usageModel: 'Model', usageAccount: 'Account',
     usageErrorMissing: 'The current account has no usable API key',
     usageErrorCredential: 'Could not read the account credential; re-enter the key in the Web page',
     usageErrorProxy: 'The proxy is unavailable; check Advanced settings',
@@ -413,12 +450,8 @@ export const COPY = {
     usageErrorTimeout: 'The request timed out; try again later',
     usageErrorInvalid: 'The official response could not be parsed',
     usageErrorUnknown: 'Could not read usage history; try again later',
-    usageDays: (n: number) => `${n} days`,
-    usageAverage: (value: string) => `avg ${value}`,
-    usageEmptyTitle: 'No usage yet',
-    usageEmptyMessage: 'No records in this range; try another range.',
     usageNoAccountsTitle: 'No OpenCode Go account yet',
-    usageNoAccountsMessage: 'Add an API key on the Accounts tab, then come back for usage.',
+    usageNoAccountsMessage: 'Add an API key on the Account pool tab, then come back for usage.',
     usageGoAccounts: 'Add account',
   },
 } as const
@@ -426,9 +459,8 @@ export const COPY = {
 export type Copy = (typeof COPY)[Locale]
 
 export const language = (locale?: string): Locale => /^zh(?:[-_]|$)/i.test(locale ?? '') ? 'zh' : 'en'
-export const accountIdOf = (account: { id: string }): string => account.id.startsWith('legacy:') ? 'legacy' : account.id
 
-export function panelActions(handlers: Record<string, (scope: Scope, event: Event) => unknown>): DshGoPanel<unknown>['actions'] {
+export function panelActions(handlers: PanelHandlers<string>): DshGoPanel<unknown>['actions'] {
   return Object.fromEntries(Object.entries(handlers).map(([name, handle]) => [
     name, (scope: unknown, event: Event) => handle(isScope(scope) ? scope : {}, event),
   ]))
@@ -440,20 +472,16 @@ export function scopeKey(scope: Scope): string {
   return typeof scope.sessionId === 'string' && scope.sessionId.length > 0 ? 's:' + scope.sessionId : 'global'
 }
 
-export function planLabel(plan: GoPlan): string {
-  return PLAN_LABEL[plan] ?? plan
-}
-
-export function resetText(resetsAt: string, locale: Locale, now: number): string {
+function resetText(resetsAt: string, locale: Locale, now: number): string {
   const t = COPY[locale]
-  const remaining = Date.parse(resetsAt) - now
-  if (!Number.isFinite(remaining)) return t.resetUnknown
-  if (remaining <= 0) return t.resetDue
-  const minutes = Math.max(1, Math.round(remaining / 60_000))
-  if (minutes < 60) return t.resetMinutes(minutes)
-  const hours = Math.round(minutes / 60)
-  if (hours < 24) return t.resetHours(hours)
-  return t.resetDays(Math.round(hours / 24))
+  const { unit, value } = resetInterval(resetsAt, now)
+  switch (unit) {
+    case 'unknown': return t.resetUnknown
+    case 'due': return t.resetDue
+    case 'minutes': return t.resetMinutes(value)
+    case 'hours': return t.resetHours(value)
+    case 'days': return t.resetDays(value)
+  }
 }
 
 export function updatedText(at: number, locale: Locale, now: number): string {
@@ -467,18 +495,38 @@ export function cleanAccountName(value: string): string {
   return value.replace(/[\u0000-\u001f\u007f]+/g, ' ').replace(/\s+/g, ' ').trim()
 }
 
-export function truncateText(value: string, max: number): string {
+function truncateText(value: string, max: number): string {
   const points = [...value]
   if (points.length <= max) return value
   if (max <= 1) return '…'
   return points.slice(0, max - 1).join('') + '…'
 }
 
+export type QuotaFailure = 'missing' | 'unavailable'
+
+export function stripPayload(
+  cfg: OpencodeGoConfig, ref: string, cached: PanelEntry<GoUsage, QuotaFailure> | undefined, locale: Locale,
+): StripData {
+  const t = COPY[locale]
+  if (!cfg.showComposerQuota) return { text: null }
+  const accounts = accountsOf(cfg)
+  if (accounts.length === 0) return { text: t.stripNoKey, tone: 'warn' }
+  if (accounts.every(row => row.enabled === false)) return { text: t.poolDisabled, tone: 'warn' }
+  const account = accounts.find(entry => entry.apiKeyEnv === ref)?.name?.trim() || t.defaultAccount
+  if (cached?.value) {
+    const tone = cached.error ? 'warn' : quotaTone(cached.value)
+    return { text: stripText(cached.value, locale, account), ...(tone ? { tone } : {}) }
+  }
+  if (cached?.error === 'missing') return { text: stripStatus(account, t.stripNoKey), tone: 'warn' }
+  if (cached?.error === 'unavailable') return { text: stripStatus(account, t.stripUnavailable), tone: 'warn' }
+  return { text: stripStatus(account, t.stripLoading) }
+}
+
 const STRIP_TEXT_MAX = 24
 
-export function stripText(usage: GoUsage, locale: Locale, accountName: string): string {
+function stripText(usage: GoUsage, locale: Locale, accountName: string): string {
   const t = COPY[locale]
-  const percent = (value: number): number => Math.max(0, Math.min(100, Math.round(value)))
+  const percent = (value: number): number => Math.round(clampPercent(value))
   const account = cleanAccountName(accountName) || t.defaultAccount
   const rolling = percent(usage.rolling.percent)
   const weekly = percent(usage.weekly.percent)
@@ -496,22 +544,17 @@ export function stripText(usage: GoUsage, locale: Locale, accountName: string): 
   return truncateText(account, budget) + ' ' + suffix
 }
 
-export function stripStatus(accountName: string, text: string): string {
+function stripStatus(accountName: string, text: string): string {
   const account = cleanAccountName(accountName)
   const budget = STRIP_TEXT_MAX - [...text].length - 1
   return account && budget >= 1 ? truncateText(account, budget) + ' ' + text : text
 }
 
-export function quotaRows(usage: GoUsage | undefined, locale: Locale, now: number, error: string | undefined): ProgressRow[] {
+export function quotaProgress(usage: GoUsage | undefined, locale: Locale, now: number, error: string | undefined): ProgressRow[] {
   const t = COPY[locale]
-  const keys = [
-    ['rolling', t.fiveHour],
-    ['weekly', t.weekly],
-    ['monthly', t.monthly],
-  ] as const
-  return keys.map(([key, label]) => {
+  return USAGE_WINDOWS.map(key => {
     const window = usage?.[key]
-    const percent = window ? Math.max(0, Math.min(100, Math.round(window.percent))) : 0
+    const percent = window ? Math.round(clampPercent(window.percent)) : 0
     const limited = window?.status === 'rate-limited'
     const exhausted = window ? window.percent >= 100 : false
     const status = limited ? t.limited : exhausted ? t.exhausted : ''
@@ -519,47 +562,25 @@ export function quotaRows(usage: GoUsage | undefined, locale: Locale, now: numbe
     const caption = !window
       ? (error ?? t.loading)
       : `${percent}% ${t.used}${status ? ` · ${status}` : ''}${reset ? ` · ${reset}` : ''}`
-    const tone = limited || exhausted ? 'bad' : percent >= 80 ? 'warn' : undefined
-    return { label, title: label, percent, caption, ...(tone ? { tone } : {}) }
+    const tone = window && progressTone(windowTone(window))
+    return { percent, caption, ...(tone ? { tone } : {}) }
   })
 }
 
+function progressTone(tone: ReturnType<typeof windowTone>): 'warn' | 'bad' | undefined {
+  return tone === 'limited' ? 'bad' : tone === 'high' ? 'warn' : undefined
+}
+
 export function quotaTone(usage: GoUsage): StripTone | undefined {
-  const windows = [usage.rolling, usage.weekly, usage.monthly]
-  if (windows.some(window => window.status === 'rate-limited' || window.percent >= 100)) return 'bad'
-  return windows.some(window => window.percent >= 80) ? 'warn' : undefined
+  return progressTone(worstTone(usage.rolling, usage.weekly, usage.monthly))
 }
 
-export function formatNumber(value: string | number, locale: Locale, compact = false): string {
-  const number = typeof value === 'string' ? Number(value) : value
-  if (!Number.isFinite(number)) return '—'
-  return new Intl.NumberFormat(locale === 'zh' ? 'zh-CN' : 'en-US', compact
-    ? { notation: 'compact', maximumFractionDigits: 1 }
-    : {}).format(number)
+export function formatNumber(value: string, locale: Locale, compact = false): string {
+  return historyNumber(value, locale === 'zh' ? 'zh-CN' : 'en-US', compact)
 }
 
-export function formatMoney(microCents: string | number, locale: Locale): string {
-  const number = typeof microCents === 'string' ? Number(microCents) : microCents
-  if (!Number.isFinite(number)) return '—'
-  const usd = number / 100_000_000
-  const digits = usd !== 0 && Math.abs(usd) < 0.01 ? 4 : 2
-  return new Intl.NumberFormat(locale === 'zh' ? 'zh-CN' : 'en-US', {
-    style: 'currency', currency: 'USD', minimumFractionDigits: digits, maximumFractionDigits: digits,
-  }).format(usd)
-}
-
-export function cacheHitRate(totals: { inputTokens: string; cacheReadTokens: string; cacheWriteTokens: string }): number {
-  const input = BigInt(totals.inputTokens) + BigInt(totals.cacheReadTokens) + BigInt(totals.cacheWriteTokens)
-  return input === 0n ? 0 : Number(BigInt(totals.cacheReadTokens) * 100_000n / input) / 1000
-}
-
-export function dayLabel(day: string): string {
-  return day.length >= 10 ? day.slice(5) : day
-}
-
-export function trendPoints(values: readonly number[]): number[] | undefined {
-  const points = values.slice(-30)
-  return points.length >= 2 && points.filter(Number.isFinite).length >= 2 ? points : undefined
+export function formatMoney(microCents: string, locale: Locale): string {
+  return historyMoney(microCents, locale === 'zh' ? 'zh-CN' : 'en-US')
 }
 
 export function clockLabel(at: number, locale: Locale): string {
@@ -569,20 +590,9 @@ export function clockLabel(at: number, locale: Locale): string {
   }).format(new Date(at))
 }
 
-export function hasComponents(caps: Caps | undefined, names: readonly string[]): boolean {
-  if (!caps?.components) return false
-  return names.every(name => caps.components!.includes(name))
-}
-
-export function eventString(event: Event, key: 'value' | 'bind' | 'id' | 'index'): string {
-  const value = event.value
-  if (!value || typeof value !== 'object') return ''
-  const record = value as Record<string, unknown>
-  if (key === 'value') return typeof record.value === 'string' ? record.value : ''
-  if (key === 'bind') return typeof record.bind === 'string' ? record.bind : ''
-  if (key === 'index') return Number.isInteger(record.index) ? String(record.index) : ''
-  if (key === 'id') return typeof record.id === 'string' ? record.id : ''
-  return ''
+export function eventString(event: Event, key: 'value' | 'id'): string {
+  const value = (event.value as Record<string, unknown> | undefined)?.[key]
+  return typeof value === 'string' ? value : ''
 }
 
 export function eventBoolean(event: Event): boolean | undefined {
@@ -592,18 +602,18 @@ export function eventBoolean(event: Event): boolean | undefined {
   return typeof record.value === 'boolean' ? record.value : undefined
 }
 
-export function eventStrings(event: Event): string[] {
-  const value = event.value
-  if (!value || typeof value !== 'object') return []
-  const record = value as Record<string, unknown>
-  const raw = Array.isArray(record.values) ? record.values
-    : Array.isArray(record.value) ? record.value
-      : typeof record.value === 'string' ? [record.value]
-        : []
-  return raw.filter((entry): entry is string => typeof entry === 'string')
+export function eventStrings(event: Event): string[] | undefined {
+  const payload = event.value
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return
+  const record = payload as Record<string, unknown>
+  const raw = Object.hasOwn(record, 'values') ? record.values : record.value
+  if (!Array.isArray(raw) || new Set(raw).size !== raw.length
+    || !Array.from(raw).every(id => typeof id === 'string' && id.length > 0)) return
+  return raw
 }
 
-export function formValue(values: unknown, path: string): unknown {
+export function formValue(event: Event, path: 'rename' | 'key' | 'add.name' | 'add.key'): unknown {
+  const values = (event.value as { values?: unknown } | undefined)?.values
   if (!values || typeof values !== 'object') return undefined
   return (values as Record<string, unknown>)[`data.form.${path}`]
 }

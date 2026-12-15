@@ -2,6 +2,8 @@ import { useEffect, useRef, useState } from 'react'
 import type { AnalyticsRange, AnalyticsReport } from '../../shared/contracts.ts'
 import type { QuotaSurfaceSharedProps } from './usage-shared.tsx'
 
+export type DailyReport = AnalyticsReport & Required<Pick<AnalyticsReport, 'byDay'>>
+
 const DAY_MS = 86_400_000
 
 export function utcToday(): string {
@@ -18,7 +20,7 @@ export function useAccountHistory(
 ) {
   const reader = useRef(read)
   reader.current = read
-  const [snapshot, setSnapshot] = useState<{ key: string; report?: AnalyticsReport; failure?: unknown; loading: boolean }>()
+  const [snapshot, setSnapshot] = useState<{ key: string; report?: DailyReport; failure?: unknown; loading: boolean }>()
   const reload = useRef<() => void>(() => {})
   const key = JSON.stringify([identity, accountRef, range])
   const enabled = active && !!read && !!accountRef
@@ -35,11 +37,12 @@ export function useAccountHistory(
       const day = utcToday()
       const requestKey = key + day
       setSnapshot(old => ({ key: requestKey, loading: true, report: old?.key === requestKey ? old.report : undefined }))
-      const query = { accountRef, range, ...(force ? { refresh: true } : {}) }
+      const query = { accountRef, range, includeDays: true, ...(force ? { refresh: true } : {}) }
       void reader.current(query, controller.signal).then(report => {
         if (controller.signal.aborted || day !== utcToday()) return
         if (report.accountRef !== accountRef || report.period !== range) throw new Error('History identity mismatch')
-        setSnapshot({ key: requestKey, report, loading: false })
+        if (!report.byDay?.length) throw new Error('Missing daily usage history')
+        setSnapshot({ key: requestKey, report: { ...report, byDay: report.byDay }, loading: false })
       }).catch((failure: unknown) => {
         if (!controller.signal.aborted) setSnapshot({ key: requestKey, failure, loading: false })
       })

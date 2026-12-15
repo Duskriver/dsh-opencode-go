@@ -11,7 +11,7 @@ import {
   type SessionUsageTurnRow,
 } from '../shared/contracts.ts'
 import {
-  evaluatePriceMultiplier,
+  evaluateMultiplierBreakdown,
   type PriceMultiplier,
 } from '../shared/pricing.ts'
 
@@ -185,7 +185,7 @@ function modelQuote(model: MutableModel, rate: SessionModelPrice): number {
   const quote = model.quote?.priceKey === priceKey ? model.quote : { priceKey, count: 0, microCents: 0 }
   for (; quote.count < model.calls.length; quote.count++) {
     const { time, usage } = model.calls[quote.count]!
-    quote.microCents += priced(usage, rate.price) * evaluatePriceMultiplier(rate.multipliers, time)
+    quote.microCents += priced(usage, rate.price) * evaluateMultiplierBreakdown(rate.multipliers, time).total
   }
   model.quote = quote
   return Math.round(quote.microCents)

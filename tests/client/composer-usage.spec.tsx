@@ -1,9 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
-import { createSnapshotStore } from '@deepseek-ai/dsh-client-store'
 import { ComposerUsage } from '../../src/client/usage/ComposerUsage.tsx'
-import { en } from '../../src/client/presentation.ts'
-import { createAnalyticsReport, createConfigForm, defaultClientSettings } from '../support/client.ts'
+import { en } from '../../src/client/i18n/index.ts'
+import { readersOf, testUsageStore, createAnalyticsReport, createConfigForm, defaultClientSettings } from '../support/client.ts'
 import type { OpencodeGoSettings } from '../../src/client/settings/controller.ts'
 import type { SessionUsageReport } from '../../src/shared/contracts.ts'
 
@@ -48,7 +47,7 @@ describe('composer usage', () => {
     const readSessionUsage = vi.fn(async () => report())
     const readAnalytics = vi.fn(async query => createAnalyticsReport({ ...query, range: '7d' }))
     render(<ComposerUsage settings={host.form} sessionId="session-1" readSessionUsage={readSessionUsage}
-      readAnalytics={readAnalytics} readUsage={vi.fn()} t={t} getLocale={() => 'en'}
+      readAnalytics={readAnalytics} usageStore={testUsageStore(vi.fn())} t={t} getLocale={() => 'en'}
       describeCredentials={vi.fn(async () => ({ ACCOUNT_A: { configured: true } }))} />)
     await act(async () => { await vi.advanceTimersByTimeAsync(0) })
     const trigger = screen.getByRole('button', { name: new RegExp(en.composerUsageTitle) })
@@ -62,7 +61,7 @@ describe('composer usage', () => {
       fireEvent.click(within(dialog).getByRole('tab', { name: new RegExp(en.composerUsageTodayTab) }))
       await vi.advanceTimersByTimeAsync(0)
     })
-    expect(readAnalytics).toHaveBeenCalledWith({ accountRef: 'ACCOUNT_A', range: '7d' }, expect.any(AbortSignal))
+    expect(readAnalytics).toHaveBeenCalledWith({ accountRef: 'ACCOUNT_A', range: '7d', includeDays: true }, expect.any(AbortSignal))
     expect(within(dialog).getAllByText(en.composerUsageLast7).length).toBeGreaterThan(0)
     fireEvent.keyDown(document, { key: 'Escape' })
     expect(screen.queryByRole('dialog', { name: en.composerUsageTitle })).toBeNull()
@@ -72,7 +71,7 @@ describe('composer usage', () => {
     const off = settings({ accounts, showComposerUsage: false, usageDisplay: 'off' })
     const read = vi.fn(async () => report())
     const { unmount } = render(<ComposerUsage settings={off.form} sessionId="session-1" readSessionUsage={read}
-      readUsage={vi.fn()} t={t} />)
+      usageStore={testUsageStore(vi.fn())} t={t} />)
     expect(screen.queryByRole('button', { name: new RegExp(en.composerUsageLabel) })).toBeNull()
     expect(read).not.toHaveBeenCalled()
     unmount()
@@ -80,7 +79,7 @@ describe('composer usage', () => {
     const unconfigured = settings({ accounts, showComposerUsage: true, usageDisplay: 'off' })
     const openSettings = vi.fn(async () => true)
     render(<ComposerUsage settings={unconfigured.form} sessionId="session-1" readSessionUsage={read}
-      readUsage={vi.fn()} t={t} getLocale={() => 'en'} openSettings={openSettings}
+      usageStore={testUsageStore(vi.fn())} t={t} getLocale={() => 'en'} openSettings={openSettings}
       describeCredentials={vi.fn(async () => ({ ACCOUNT_A: { configured: false } }))} />)
     await act(async () => { await vi.advanceTimersByTimeAsync(0) })
     const setup = screen.getByRole('button', { name: en.composerUsageUnconfigured })
@@ -90,11 +89,11 @@ describe('composer usage', () => {
 
   async function showToday(readAnalytics: NonNullable<React.ComponentProps<typeof ComposerUsage>['readAnalytics']>) {
     const host = settings({ accounts, apiKeyEnv: 'ACCOUNT_A', usageDisplay: 'off' })
-    const revision = createSnapshotStore(0, { flush: 'sync' })
+    const revision = readersOf().usageStore
     const openUsagePage = vi.fn(() => false)
     render(<ComposerUsage settings={host.form} sessionId="session-1" readSessionUsage={async () => report()}
-      readAnalytics={readAnalytics} readUsage={vi.fn()} t={t} getLocale={() => 'en'}
-      credentialChanges={revision} openUsagePage={openUsagePage}
+      readAnalytics={readAnalytics} usageStore={revision} t={t} getLocale={() => 'en'}
+      openUsagePage={openUsagePage}
       describeCredentials={async () => ({ ACCOUNT_A: { configured: true } })} />)
     await act(async () => { await vi.advanceTimersByTimeAsync(0) })
     const trigger = screen.getByRole('button', { name: new RegExp(en.composerUsageTitle) })
@@ -112,11 +111,11 @@ describe('composer usage', () => {
     expect(screen.getByText(en.composerUsageOfficialCost)).toBeTruthy()
     expect(screen.queryByText(en.composerUsageEstimateHint)).toBeNull()
     read.mockImplementationOnce(() => new Promise(done => { resolve = done }))
-    await act(async () => { revision.set(1) })
+    await act(async () => { revision.invalidate() })
     expect(screen.queryByText(en.composerUsageLast7)).toBeNull()
     await act(async () => { resolve(createAnalyticsReport({ accountRef: 'ACCOUNT_A', range: '7d' })) })
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: en.composerUsageRefresh })) })
-    expect(read).toHaveBeenLastCalledWith({ accountRef: 'ACCOUNT_A', range: '7d', refresh: true }, expect.any(AbortSignal))
+    expect(read).toHaveBeenLastCalledWith({ accountRef: 'ACCOUNT_A', range: '7d', includeDays: true, refresh: true }, expect.any(AbortSignal))
   })
 
   it('changes day at midnight UTC and never substitutes the previous day', async () => {
@@ -141,7 +140,7 @@ describe('composer usage', () => {
   it('previews on hover without taking focus and pins on click', async () => {
     const host = settings({ accounts, apiKeyEnv: 'ACCOUNT_A' })
     render(<ComposerUsage settings={host.form} sessionId="session-1" readSessionUsage={async () => report()}
-      readUsage={vi.fn()} t={t} />)
+      usageStore={testUsageStore(vi.fn())} t={t} />)
     await act(async () => { await vi.advanceTimersByTimeAsync(0) })
     const trigger = screen.getByRole('button', { name: new RegExp(en.composerUsageTitle) })
     fireEvent.pointerOver(trigger, { pointerType: 'mouse' })

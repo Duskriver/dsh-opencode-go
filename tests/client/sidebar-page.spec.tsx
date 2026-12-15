@@ -6,10 +6,11 @@ import { UsagePage } from '../../src/client/pages/UsagePage.tsx'
 import { GoPage, SettingsPage } from '../../src/client/pages/Page.tsx'
 import { OverviewPage } from '../../src/client/pages/OverviewPage.tsx'
 import { AboutPage } from '../../src/client/pages/AboutPage.tsx'
-import { pageTabStore, resetPageTab, setPageTab } from '../../src/client/pages/nav.ts'
+import { pageTabStore, setPageTab } from '../../src/client/pages/nav.ts'
 import { PAGE_TABS, TAB_COPY } from '../../src/client/pages/types.ts'
 import { CLIENT_BUILD_INFO } from '../../src/client/build-info.ts'
-import { en, GO_THEME_TOKENS } from '../../src/client/presentation.ts'
+import { en } from '../../src/client/i18n/index.ts'
+import { GO_THEME_TOKENS } from '../../src/client/theme/tokens.ts'
 import {
   createAnalyticsReport,
   accountsStateOf,
@@ -18,7 +19,7 @@ import {
   pagePropsOf,
   pageShellOf,
   pageStateOf,
-  readersOf,
+  readersOf, testUsageStore,
 } from '../support/client.ts'
 
 const ACCOUNT = { id: 'primary', name: 'Primary', apiKeyEnv: 'OPENCODE_API_KEY' } as const
@@ -29,7 +30,7 @@ beforeEach(() => {
   Object.defineProperty(Element.prototype, 'scrollTo', { configurable: true, writable: true, value: vi.fn() })
 })
 
-afterEach(() => { cleanup(); vi.restoreAllMocks(); resetPageTab() })
+afterEach(() => { cleanup(); vi.restoreAllMocks(); setPageTab('overview') })
 
 describe('console page foundation', () => {
   it('keeps the client build facts in sync with package.json', () => {
@@ -38,7 +39,7 @@ describe('console page foundation', () => {
     }
     expect(CLIENT_BUILD_INFO.packageName).toBe(manifest.name)
     expect(CLIENT_BUILD_INFO.version).toBe(manifest.version)
-    expect(manifest.engines.dsh).toContain(CLIENT_BUILD_INFO.minHost)
+    expect(CLIENT_BUILD_INFO.supportedHosts).toBe(manifest.engines.dsh.replaceAll(' || ', ' / '))
   })
 
   it('stores the selected tab outside the mounted page', () => {
@@ -49,7 +50,7 @@ describe('console page foundation', () => {
     expect(pageTabStore.getSnapshot()).toBe('accounts')
     setPageTab('nope' as never)
     expect(pageTabStore.getSnapshot()).toBe('accounts')
-    resetPageTab()
+    setPageTab('overview')
     expect(pageTabStore.getSnapshot()).toBe('overview')
   })
 
@@ -90,6 +91,22 @@ describe('console page foundation', () => {
       expect.any(AbortSignal),
     )
   })
+
+  it('forwards disabled account flags to UsagePage and falls back to the active enabled account', () => {
+    const state = pageStateOf({
+      accounts: accountsStateOf([
+        { ...ACCOUNT, enabled: false },
+        { ...RESEARCH, enabled: true },
+      ], { activeRef: RESEARCH.apiKeyEnv }),
+    })
+    render(<UsagePage {...pagePropsOf({ state })} />)
+    const select = screen.getByRole<HTMLSelectElement>('combobox', { name: en.analyticsAccount })
+    expect(select.value).toBe(RESEARCH.apiKeyEnv)
+    expect(Array.from(select.options).map(option => option.text)).toEqual([
+      `${ACCOUNT.name} (${en.poolOff})`,
+      RESEARCH.name,
+    ])
+  })
 })
 
 describe('console page shell', () => {
@@ -121,7 +138,7 @@ describe('console page shell', () => {
     const panel = screen.getByRole('tabpanel')
     expect(panel.id).toBe(tabs[0].getAttribute('aria-controls'))
     expect(panel.getAttribute('aria-labelledby')).toBe(tabs[0].id)
-    expect(screen.getByRole('heading', { level: 2, name: en.overviewCurrentAccount })).toBeTruthy()
+    expect(screen.getByRole('heading', { level: 2, name: en.poolPreview })).toBeTruthy()
   })
 
   it('switches the mounted page when a tab is clicked', () => {
@@ -157,28 +174,24 @@ describe('console page shell', () => {
     expect(screen.getByRole('heading', { level: 2, name: en.analyticsTitle })).toBeTruthy()
 
     fireEvent.click(screen.getByRole('tab', { name: en.tabOverview }))
-    expect(screen.getByRole('heading', { level: 2, name: en.overviewCurrentAccount })).toBeTruthy()
+    expect(screen.getByRole('heading', { level: 2, name: en.poolPreview })).toBeTruthy()
     expect(screen.getByRole('tabpanel').getAttribute('aria-labelledby')).toBe(
       screen.getByRole('tab', { name: en.tabOverview }).id,
     )
   })
 
-  it('uses the same assignment setting in the sidebar overview and links to participation controls', () => {
-    const assign = vi.fn(async () => true)
-    const fallback = vi.fn(async () => true)
-    renderShell({ actions: { setAutoAssignSubagents: assign, setAutoSwitch: fallback,
-      setSubagentPoolParticipation: vi.fn(async () => true), setExcludeDefaultFromSubagentPool: vi.fn(async () => true) },
-    state: { accounts: accountsStateOf([ACCOUNT, { ...RESEARCH, participateInSubagentPool: true }], {
-      autoAssignSubagents: true,
-      subagentPool: { accounts: [ACCOUNT, RESEARCH].map(account => ({ ref: account.apiKeyEnv, state: 'configured' })),
-        configuredCount: 2, eligibleRefs: [RESEARCH.apiKeyEnv], ready: true },
-    }) } })
-    fireEvent.click(screen.getByRole('switch', { name: en.subagentAutoAssign }))
-    expect(assign).toHaveBeenCalledExactlyOnceWith(false)
-    expect(fallback).not.toHaveBeenCalled()
+  it('links the pool summary to per-account switches without changing account order', () => {
+    const toggle = vi.fn(async () => true)
+    renderShell({ actions: { setAccountEnabled: toggle },
+      state: { accounts: accountsStateOf([ACCOUNT, RESEARCH], {
+        pool: { accounts: [ACCOUNT, RESEARCH].map(account => ({ ref: account.apiKeyEnv, state: 'configured' })),
+          configuredCount: 2, eligibleRefs: [ACCOUNT.apiKeyEnv, RESEARCH.apiKeyEnv], ready: true },
+      }) } })
+    expect(screen.getByText(en.poolHint)).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: en.overviewManageAccounts }))
     expect(pageTabStore.getSnapshot()).toBe('accounts')
-    expect(screen.getByRole('checkbox', { name: en.subagentPoolExcludeDefault })).toBeTruthy()
+    fireEvent.click(screen.getByRole('switch', { name: /Enable account Research/ }))
+    expect(toggle).toHaveBeenCalledExactlyOnceWith(RESEARCH.apiKeyEnv, false)
   })
 
   it('moves the selection with the arrow/Home/End keys and focuses the new tab', () => {
@@ -275,7 +288,6 @@ describe('console page shell', () => {
       shell.store.set(pageStateOf({
         usageDisplay: field('off'),
         appearanceTheme: field('classic'),
-        freeEnabled: field('true'),
         modelVisibility: { [GO_MODEL.id]: false },
       }))
     })
@@ -302,27 +314,22 @@ describe('console page shell', () => {
     expect(screen.getByText(en.aboutEntryHidden)).toBeTruthy()
   })
 
-  it('names the refused immediate write on the overview, appearance and models surfaces', () => {
+  it('keeps appearance write errors out of the models page', () => {
     const shell = pageShellOf({ state: { models: modelsOf([GO_MODEL]), accounts: accountsStateOf([ACCOUNT]) } })
     render(<GoPage {...shell} />)
-    act(() => {
-      shell.store.set(pageStateOf({ accounts: accountsStateOf([ACCOUNT]), writeFailed: 'freeEnabled' }))
-    })
-    expect(screen.getByRole('alert').textContent).toBe(en.immediateWriteFailed)
     fireEvent.click(screen.getByRole('tab', { name: en.tabAppearance }))
     act(() => { shell.store.set(pageStateOf({ writeFailed: 'appearanceTheme' })) })
     expect(screen.getByRole('alert').textContent).toBe(en.immediateWriteFailed)
     fireEvent.click(screen.getByRole('tab', { name: en.tabModels }))
-    act(() => { shell.store.set(pageStateOf({ models: modelsOf([GO_MODEL]), writeFailed: 'modelLimits' })) })
-    expect(screen.getByRole('alert').textContent).toBe(en.immediateWriteFailed)
+    expect(screen.queryByText(en.immediateWriteFailed)).toBeNull()
   })
 
   it('renders nothing when one required inject seat is missing', () => {
     const required = [
-      'useOpencodeGo', 't', 'edit', 'editModelLimits', 'resetField', 'save', 'discard',
+      'useOpencodeGo', 't', 'edit', 'resetField', 'save', 'discard',
       'loadModels', 'setEnabled', 'setSidebarEntry', 'setModelEnabled', 'loadAccounts', 'addAccount',
-      'renameAccount', 'removeAccount', 'selectAccount', 'setAutoSwitch',
-      'replaceAccountKey', 'moveAccount',
+      'renameAccount', 'removeAccount', 'setAccountEnabled', 'refreshPool',
+      'replaceAccountKey',
     ]
     const shell = pageShellOf()
     for (const seat of required) {
@@ -343,54 +350,41 @@ describe('console page shell', () => {
   })
 
   it('contains a crashing tab and returns to Overview on retry', () => {
-    const shell = pageShellOf({ state: { accounts: undefined as never } })
-    render(<GoPage {...shell} />)
+    const shell = pageShellOf({ state: { accounts: undefined as never }, actions: { loadAccounts: vi.fn() } })
+    const expected = (event: ErrorEvent) => {
+      if (event.error instanceof TypeError && event.error.message.includes('activeRef')) event.preventDefault()
+    }
+    const original = console.error
+    const errors = vi.spyOn(console, 'error').mockImplementation((...args) => {
+      if (!String(args[0]).includes('The above error occurred in the <OverviewPage>')) original(...args)
+    })
+    window.addEventListener('error', expected)
+    try { render(<GoPage {...shell} />) } finally {
+      window.removeEventListener('error', expected)
+      errors.mockRestore()
+    }
     expect(screen.getByRole('alert').textContent).toContain(en.pageCrashTitle)
     act(() => { shell.store.set(pageStateOf()) })
     fireEvent.click(screen.getByRole('button', { name: en.pageRetry }))
     expect(pageTabStore.getSnapshot()).toBe('overview')
     expect(screen.queryByText(en.pageCrashTitle)).toBeNull()
-    expect(screen.getByRole('heading', { level: 2, name: en.overviewCurrentAccount })).toBeTruthy()
+    expect(screen.getByRole('heading', { level: 2, name: en.poolPreview })).toBeTruthy()
   })
 })
 
 describe('console sub-pages', () => {
-  it('shows today UTC KPIs instead of 7-day totals and the three quota windows from the readers', async () => {
-    const zeroDay = {
-      requests: '0', inputTokens: '0', outputTokens: '0', cacheReadTokens: '0',
-      cacheWrite5mTokens: '0', cacheWrite1hTokens: '0', cacheWriteTokens: '0',
-      tokens: '0', costMicroCents: '0',
-    }
+  it('shows today UTC KPIs and the three quota windows from the readers', async () => {
     const todayCounts = {
       requests: '22', inputTokens: '1000', outputTokens: '500', cacheReadTokens: '3000',
       cacheWrite5mTokens: '0', cacheWrite1hTokens: '0', cacheWriteTokens: '0',
       tokens: '4500', costMicroCents: '3845705',
-    }
-    const priorCounts = {
-      requests: '2527', inputTokens: '99000', outputTokens: '19500', cacheReadTokens: '297000',
-      cacheWrite5mTokens: '0', cacheWrite1hTokens: '0', cacheWriteTokens: '0',
-      tokens: '415500', costMicroCents: '913749114',
-    }
-    const sevenDayTotals = {
-      requests: '2549', inputTokens: '100000', outputTokens: '20000', cacheReadTokens: '300000',
-      cacheWrite5mTokens: '0', cacheWrite1hTokens: '0', cacheWriteTokens: '0',
-      tokens: '420000', costMicroCents: '917594819',
     }
     const props = pagePropsOf({
       state: { accounts: accountsStateOf([ACCOUNT]) },
       readers: {
         readAnalytics: vi.fn(async query => createAnalyticsReport(query, {
           generatedAt: Date.UTC(2026, 10, 18, 2, 0),
-          totals: sevenDayTotals,
-          byDay: [
-            { day: '2026-11-12', ...priorCounts },
-            { day: '2026-11-13', ...zeroDay },
-            { day: '2026-11-14', ...zeroDay },
-            { day: '2026-11-15', ...zeroDay },
-            { day: '2026-11-16', ...zeroDay },
-            { day: '2026-11-17', ...zeroDay },
-            { day: '2026-11-18', ...todayCounts },
-          ],
+          totals: todayCounts,
         })),
       },
     })
@@ -400,14 +394,11 @@ describe('console sub-pages', () => {
     expect(screen.getByTitle('4,500').textContent).toBe('4.5K')
     expect(screen.getByText('75.0')).toBeTruthy()
     expect(screen.getByText('$0.0385')).toBeTruthy()
-    expect(screen.getByText('Nov 18 · 7d avg 364')).toBeTruthy()
+    expect(screen.getByText('Nov 18 UTC')).toBeTruthy()
     expect(screen.getByText('Input 1K · Output 500')).toBeTruthy()
     expect(screen.getByText('3K cached tokens')).toBeTruthy()
-    expect(screen.queryByTitle('2,549')).toBeNull()
-    expect(screen.queryByTitle('420,000')).toBeNull()
-    expect(screen.queryByText('$9.18')).toBeNull()
     expect(props.actions.readers!.readAnalytics).toHaveBeenCalledWith(
-      { accountRef: 'OPENCODE_API_KEY', range: '7d' },
+      { accountRef: 'OPENCODE_API_KEY', range: 'today' },
       expect.any(AbortSignal),
     )
     await waitFor(() => {
@@ -419,13 +410,23 @@ describe('console sub-pages', () => {
     expect(screen.queryByText(en.pageStatusOn)).toBeNull()
   })
 
-  it('shows zero KPIs when UTC today has no usage yet even when earlier days in the 7d window do', async () => {
-    const props = pagePropsOf({ state: { accounts: accountsStateOf([ACCOUNT]) } })
+  it('shows zero KPIs when UTC today has no usage yet', async () => {
+    const props = pagePropsOf({
+      state: { accounts: accountsStateOf([ACCOUNT]) },
+      readers: { readAnalytics: async query => createAnalyticsReport(query, {
+        totals: {
+          requests: '0', inputTokens: '0', outputTokens: '0', cacheReadTokens: '0',
+          cacheWrite5mTokens: '0', cacheWrite1hTokens: '0', cacheWriteTokens: '0',
+          tokens: '0', costMicroCents: '0',
+        },
+        byModel: [],
+      }) },
+    })
     render(<OverviewPage {...props} />)
     await waitFor(() => { expect(screen.getAllByTitle('0')).toHaveLength(2) })
     expect(screen.getByText('0.0')).toBeTruthy()
     expect(screen.getByText('$0.0000')).toBeTruthy()
-    expect(screen.getByText('Nov 6 · 7d avg 6')).toBeTruthy()
+    expect(screen.getByText('Nov 6 UTC')).toBeTruthy()
     expect(screen.getByText('Input 0 · Output 0')).toBeTruthy()
     expect(screen.queryByTitle('12')).toBeNull()
     expect(screen.queryByText('$1.23')).toBeNull()
@@ -434,36 +435,29 @@ describe('console sub-pages', () => {
   it('routes the overview actions into the sibling tabs without redundant quick-link cards', () => {
     const go = vi.fn()
     render(<OverviewPage {...pagePropsOf({ state: { accounts: accountsStateOf([ACCOUNT]) }, go })} />)
-    expect(screen.queryByRole('region', { name: en.overviewQuickLinks })).toBeNull()
+    expect(screen.queryByRole('region', { name: 'Quick links' })).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: en.overviewManageAccounts }))
     fireEvent.click(screen.getByRole('button', { name: en.overviewOpenUsage }))
     fireEvent.click(screen.getByRole('button', { name: en.overviewOpenModels }))
     fireEvent.click(screen.getByRole('button', { name: en.overviewOpenAppearance }))
-    fireEvent.click(screen.getByRole('button', { name: en.overviewDetails }))
-    expect(go.mock.calls.map(call => call[0])).toEqual(['accounts', 'usage', 'models', 'appearance', 'usage'])
+    expect(go.mock.calls.map(call => call[0])).toEqual(['accounts', 'usage', 'models', 'appearance'])
   })
 
-  it('supports inline account switching, fallback chain display, 0-account onboarding and interactive 7-day bars', async () => {
+  it('supports local account previews and 0-account onboarding', async () => {
     const go = vi.fn()
     const multiProps = pagePropsOf({
       state: { accounts: accountsStateOf([ACCOUNT, RESEARCH]) },
       go,
     })
     const { unmount } = render(<OverviewPage {...multiProps} />)
-    const switcher = screen.getByLabelText<HTMLSelectElement>(en.overviewSwitchAccount)
+    const switcher = screen.getByLabelText<HTMLSelectElement>(en.poolPreview)
     fireEvent.change(switcher, { target: { value: RESEARCH.apiKeyEnv } })
-    expect(multiProps.actions.selectAccount).toHaveBeenCalledWith(RESEARCH.apiKeyEnv)
-    expect(screen.getByText('Primary → Research')).toBeTruthy()
+    expect(switcher.value).toBe(RESEARCH.apiKeyEnv)
+    expect(multiProps.actions.setAccountEnabled).not.toHaveBeenCalled()
+    await waitFor(() => expect(multiProps.actions.readers!.readAnalytics).toHaveBeenLastCalledWith(
+      { accountRef: RESEARCH.apiKeyEnv, range: 'today' }, expect.any(AbortSignal),
+    ))
 
-    await waitFor(() => {
-      expect(screen.getByRole('group', { name: en.overviewRecent + ' · ' + en.overviewRecentSub })).toBeTruthy()
-    })
-    const chart = screen.getByRole('group', { name: en.overviewRecent + ' · ' + en.overviewRecentSub })
-    const bars = within(chart).getAllByRole('button')
-    expect(bars.length).toBeGreaterThan(0)
-    fireEvent.click(bars[0]!)
-    expect(bars[0]!.getAttribute('aria-pressed')).toBe('true')
-    expect(bars.some(bar => bar.getAttribute('data-empty') === 'true')).toBe(true)
     unmount()
 
     render(<OverviewPage {...pagePropsOf({ state: { accounts: accountsStateOf([]) }, go })} />)
@@ -485,18 +479,12 @@ describe('console sub-pages', () => {
     expect(container.querySelector('[data-inactive="true"]')).not.toBeNull()
   })
 
-  it('wires the provider, free-channel and fallback switches', () => {
+  it('wires the provider switch', () => {
     const props = pagePropsOf({ state: { accounts: accountsStateOf([ACCOUNT]) } })
     render(<OverviewPage {...props} />)
     expect(props.actions.loadAccounts).toHaveBeenCalledTimes(1)
     fireEvent.click(screen.getByRole('switch', { name: en.enabledLabel }))
     expect(props.actions.setEnabled).toHaveBeenCalledWith(false)
-    fireEvent.click(screen.getByRole('switch', { name: en.freeEnabledLabel }))
-    expect(props.actions.edit).toHaveBeenCalledWith('freeEnabled', 'true')
-    expect(screen.getByText(en.freeEnabledSummary)).toBeTruthy()
-    expect(screen.getByRole('button', { name: en.freeEnabledHint })).toBeTruthy()
-    fireEvent.click(screen.getByRole('switch', { name: en.accountAutoSwitch }))
-    expect(props.actions.setAutoSwitch).toHaveBeenCalledWith(true)
   })
 
   it('degrades the overview when the host has no history readers', () => {
@@ -511,8 +499,8 @@ describe('console sub-pages', () => {
       state: { accounts: accountsStateOf([{ ...ACCOUNT, configured: true }, { ...RESEARCH, configured: false }]) },
     })
     render(<SettingsPage tab="accounts" {...props} />)
-    expect(screen.getByText(en.accountsTitle)).toBeTruthy()
-    expect(screen.queryByRole('button', { name: new RegExp('^' + en.accountsTitle) })).toBeNull()
+    expect(screen.getByText(en.poolTitle)).toBeTruthy()
+    expect(screen.queryByRole('button', { name: new RegExp('^' + en.poolTitle) })).toBeNull()
     expect(screen.getByText('Primary')).toBeTruthy()
     expect(screen.getByText('Research')).toBeTruthy()
     expect(screen.getByText(en.accountsPageHint)).toBeTruthy()
@@ -536,10 +524,9 @@ describe('console sub-pages', () => {
   it('renders the models card and its visibility switch without a trailing catalog note', () => {
     const props = pagePropsOf({ state: { models: modelsOf([GO_MODEL]) } })
     render(<SettingsPage tab="models" {...props} />)
-    expect(screen.getByRole('tablist', { name: en.modelSourcesLabel })).toBeTruthy()
     expect(screen.getAllByText(GO_MODEL.name)).toHaveLength(2)
-    expect(screen.getByText('0 customized')).toBeTruthy()
-    expect(screen.queryByText(en.modelsPageHint)).toBeNull()
+    expect(screen.queryByRole('spinbutton')).toBeNull()
+    expect(screen.queryByText('The gateway supplies model details and limits. Visibility is saved in your settings.')).toBeNull()
     expect(screen.getByText(en.visibilityHint)).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: en.modelsRefresh }))
     expect(props.actions.loadModels).toHaveBeenCalledTimes(1)
@@ -628,7 +615,8 @@ describe('console sub-pages', () => {
     expect(screen.getByText(en.advancedSaveHint)).toBeTruthy()
     expect(screen.getByText(en.groupConnection)).toBeTruthy()
     expect(screen.getByText(en.groupCacheTimeouts)).toBeTruthy()
-    expect(screen.getByText(en.groupImages)).toBeTruthy()
+    expect(screen.getByText(en.groupRetryPolicy)).toBeTruthy()
+    expect(screen.queryByText('Image handling')).toBeNull()
     expect(screen.queryByText(en.appearanceThemeLabel)).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: en.advancedResetAll }))
     expect(props.actions.resetField).toHaveBeenCalledWith('baseURL')
@@ -651,13 +639,13 @@ describe('console sub-pages', () => {
 
   it('renders the build facts, project links and diagnostics', () => {
     const props = pagePropsOf({
-      state: { accounts: accountsStateOf([ACCOUNT, RESEARCH]), freeEnabled: field('true'), sidebarEntry: true },
+      state: { accounts: accountsStateOf([ACCOUNT, RESEARCH]), sidebarEntry: true },
     })
     render(<AboutPage {...props} />)
     expect(screen.getByRole('heading', { level: 2, name: en.aboutTitle })).toBeTruthy()
     expect(screen.getAllByText('v' + CLIENT_BUILD_INFO.version)).toHaveLength(1)
     expect(screen.getByText(CLIENT_BUILD_INFO.packageName)).toBeTruthy()
-    expect(screen.getByText(CLIENT_BUILD_INFO.minHost)).toBeTruthy()
+    expect(screen.getByText(CLIENT_BUILD_INFO.supportedHosts)).toBeTruthy()
     expect(screen.getByText(en.aboutEntryValue)).toBeTruthy()
     expect(screen.getByText(CLIENT_BUILD_INFO.build)).toBeTruthy()
     expect(screen.getByRole('link', { name: en.aboutRepo }).getAttribute('href'))
@@ -667,7 +655,7 @@ describe('console sub-pages', () => {
     expect(screen.getByRole('link', { name: en.aboutReleases }).getAttribute('href'))
       .toBe('https://github.com/Duskriver/dsh-opencode-go/releases')
     expect(screen.getByText(en.pageStatusOn)).toBeTruthy()
-    expect(screen.getAllByText(en.aboutOk)).toHaveLength(2)
+    expect(screen.getAllByText(en.aboutOk)).toHaveLength(1)
     expect(screen.getByText(en.aboutNa)).toBeTruthy()
     const countRow = screen.getByText(en.accountsTitle).closest('div') as HTMLElement
     expect(within(countRow).getByText('2')).toBeTruthy()
@@ -683,7 +671,7 @@ describe('console sub-pages', () => {
     render(<AboutPage {...pagePropsOf({ state: { enabled: false }, readers: null })} />)
     expect(screen.getByText(en.aboutEntryHidden)).toBeTruthy()
     expect(screen.getByText(en.pageStatusOff)).toBeTruthy()
-    expect(screen.getAllByText(en.aboutOff)).toHaveLength(2)
+    expect(screen.getAllByText(en.aboutOff)).toHaveLength(1)
     expect(screen.getByText(en.aboutNa)).toBeTruthy()
     expect(screen.queryByText(en.pageStatusOn)).toBeNull()
   })
@@ -708,7 +696,7 @@ describe('console sub-pages', () => {
       })
     const props = pagePropsOf({
       state: { accounts: accountsStateOf([ACCOUNT]) },
-      readers: { readUsage },
+      readers: { usageStore: testUsageStore(vi.fn(), readUsage) },
     })
     render(<OverviewPage {...props} />)
     await waitFor(() => {
@@ -719,7 +707,8 @@ describe('console sub-pages', () => {
     await waitFor(() => {
       expect(screen.getByRole('progressbar', { name: en.usage_rolling + ' 45%' })).toBeTruthy()
     })
-    expect(readUsage).toHaveBeenLastCalledWith(true)
+    expect(readUsage).toHaveBeenLastCalledWith(ACCOUNT.apiKeyEnv)
+    expect(readUsage).toHaveBeenCalledTimes(2)
   })
 
   it('copies a credential-free Markdown diagnostics summary from AboutPage and preserves base rowValue styles on mono cells', async () => {

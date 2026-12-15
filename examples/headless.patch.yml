@@ -1,3 +1,9 @@
+- id: opencode-go
+  config:
+    accounts:
+      - id: primary
+        name: Primary
+        apiKeyEnv: OPENCODE_API_KEY
 - id: agent-default-model
   config:
     provider: dsh-opencode-go

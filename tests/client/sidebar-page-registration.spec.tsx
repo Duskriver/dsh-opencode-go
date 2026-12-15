@@ -1,17 +1,17 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { apply, inject as clientInject, PAGE_PANEL_ID, PAGE_SIDEBAR_ORDER } from '../../src/client/index.ts'
-import { pageTabStore, resetPageTab } from '../../src/client/pages/nav.ts'
+import { pageTabStore, setPageTab } from '../../src/client/pages/nav.ts'
 import { GoPage } from '../../src/client/pages/Page.tsx'
 import { GoRowIcon } from '../../src/client/GoMark.tsx'
-import { createAnalyticsReport, createConfigForm, defaultClientSettings } from '../support/client.ts'
+import { testHostTheme, createAnalyticsReport, createConfigForm, defaultClientSettings } from '../support/client.ts'
 import { createSnapshotStore } from '@deepseek-ai/dsh-client-store'
 import type { ModelDirectoryState } from '@deepseek-ai/dsh-client-ui-model-selection/client'
 import type { AnalyticsQuery } from '../../src/shared/contracts.ts'
 import type { OpencodeGoSettings } from '../../src/client/settings/controller.ts'
 import type { UsagePillProps } from '../../src/client/usage/UsagePill.tsx'
-import { en } from '../../src/client/presentation.ts'
+import { en } from '../../src/client/i18n/index.ts'
 
-afterEach(() => { resetPageTab() })
+afterEach(() => { setPageTab('overview') })
 
 type AnyContext = Record<string, unknown>
 
@@ -64,10 +64,12 @@ function harness(options: { installSidebar?: boolean; sidebarEntry?: boolean; us
   const slotsInject = vi.fn((slot: string, install: () => unknown) => {
     if (slot === 'settings.section.icon' || slot === 'conversation.input.model.label') return () => {}
     if (slot === 'sidebar.panellist' && !installSidebar) return () => {}
-    return install()
+    const stop = install()
+    // The current slot registry attaches each injection to the caller's fiber.
+    effects.push(stop)
+    return stop
   })
   const analyticsRead = vi.fn(async (query: AnalyticsQuery) => ({ ok: true, value: createAnalyticsReport(query) }))
-  const analyticsExport = vi.fn(async () => ({ ok: true, value: { filename: 'usage.csv', csv: 'date,requests\n2026-11-05,12\n' } }))
   const directory = createSnapshotStore<ModelDirectoryState>({
     current: { provider: 'dsh-opencode-go', model: 'alpha' }, routable: true,
     groups: [], failures: [], status: 'ready', error: null,
@@ -75,6 +77,7 @@ function harness(options: { installSidebar?: boolean; sidebarEntry?: boolean; us
   const window = { status: 'ok' as const, percent: 0, resetsAt: '2026-11-13T08:00:00Z' }
   const usage = { rolling: window, weekly: window, monthly: window }
   const ctx: AnyContext = {
+    ...testHostTheme(),
     layout,
     configForms: { get: vi.fn(() => settings.form) },
     inject: (services: string[], install: (ready: unknown) => void) => {
@@ -89,7 +92,7 @@ function harness(options: { installSidebar?: boolean; sidebarEntry?: boolean; us
       $on: vi.fn((_event: string, listener: (ref: string) => void) => { listeners.add(listener); return () => listeners.delete(listener) }),
       opencodeGoModels: { read: vi.fn(async () => ({ ok: true, value: { models: [], stale: false } })) },
       opencodeGoAccounts: { execute: vi.fn(async () => ({ ok: true, value: 'applied' })) },
-      opencodeGoAnalytics: { read: analyticsRead, exportCsv: analyticsExport },
+      opencodeGoAnalytics: { read: analyticsRead },
       credentials: { describe: vi.fn(async () => ({ ok: true, value: {} })) },
       llm: { discoverModels: vi.fn(async () => ({ ok: true, value: [] })) },
       ...options.usage === false ? {} : {
@@ -159,7 +162,7 @@ describe('console page slot contract', () => {
   })
 
   it('keeps the top-level client inject list unchanged', () => {
-    expect(clientInject).toEqual(['slots', 'locale', 'remote', 'remote.credentials'])
+    expect(clientInject).toEqual(['slots', 'locale', 'remote', 'remote.credentials', 'theme'])
   })
 
   it('registers the sidebar row and the main panel as one pair under the same id', async () => {
@@ -167,6 +170,7 @@ describe('console page slot contract', () => {
     try {
       apply(host.ctx as never)
       expect(host.slotsInject).toHaveBeenCalledWith('sidebar.panellist', expect.any(Function))
+      expect(host.slotsInject).not.toHaveBeenCalledWith('conversation.input.model.label', expect.any(Function))
       const main = host.registration('main')
       const row = host.registration('sidebar.panellist')
       expect(main?.options.key).toBe(PAGE_PANEL_ID)
@@ -304,7 +308,7 @@ describe('console page slot contract', () => {
       expect(host.selectPanel).toHaveBeenCalledWith(PAGE_PANEL_ID)
 
       host.selectPanel.mockClear()
-      resetPageTab()
+      setPageTab('overview')
       sectionFace(host).openPage!()
       expect(host.selectPanel).toHaveBeenCalledWith(PAGE_PANEL_ID)
       expect(pageTabStore.getSnapshot()).toBe('overview')
@@ -318,7 +322,9 @@ describe('console page slot contract', () => {
     host.events.splice(0)
     await host.dispose()
     expect(host.selectPanel).toHaveBeenCalledWith(null)
-    expect(host.events).toEqual(['dispose:settings.models.provider-card', 'select:null', 'dispose:sidebar.panellist', 'dispose:main'])
+    expect(host.events).toContain('dispose:settings.models.provider-card')
+    expect(host.events.filter(event => /^(select:|dispose:sidebar\.panellist|dispose:main)/.test(event)))
+      .toEqual(['select:null', 'dispose:sidebar.panellist', 'dispose:main'])
   })
 
   it('withdraws the models card together with the settings section when the island arrives late', async () => {
@@ -335,6 +341,10 @@ describe('console page slot contract', () => {
       await vi.advanceTimersByTimeAsync(100)
       expect(host.registration('settings.section')?.disposed).toBe(true)
       expect(host.registration('settings.models.provider-card')?.disposed).toBe(true)
+      expect(host.liveRegistrationNames()).toEqual([])
+      host.setSidebarEntry(false)
+      host.setSidebarEntry(true)
+      expect(host.liveRegistrationNames()).toEqual([])
     } finally {
       delete (globalThis as Record<string, unknown>).__dshGoIsland
       vi.useRealTimers()
