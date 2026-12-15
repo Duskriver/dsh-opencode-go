@@ -1,10 +1,12 @@
 .sidebarRoot { display: flex; width: 100%; min-width: 0; }
 .sidebarRoot[data-wide='false'] { width: 36px; min-width: 36px; flex: none; }
 .sidebarCard, .sidebarIcon { box-sizing: border-box; border: 1px solid var(--go-border); background: var(--go-surface); color: var(--go-text); font: inherit; }
-.sidebarCard { position: relative; display: flex; flex-direction: column; align-items: stretch; gap: 11px; width: 100%; min-width: 0; padding: 14px 12px 6px; border-radius: var(--go-radius-card); text-align: left; }
-.sidebarHead { display: flex; align-items: center; gap: 6px; min-width: 0; margin-bottom: 1px; }
-.sidebarHead > strong { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; font-family: var(--go-display-font); font-size: var(--go-fs-md); font-weight: var(--go-display-weight); white-space: nowrap; letter-spacing: var(--go-display-tracking); }
-.sidebarTitle { flex: none; }
+.sidebarCard { position: relative; display: flex; flex-direction: column; align-items: stretch; gap: 11px; width: 100%; min-width: 0; padding: 12px 14px 8px; border-radius: var(--go-radius-card); box-shadow: var(--go-card-shadow); text-align: left; container-type: inline-size; }
+.sidebarHead { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.sidebarBrand { display: inline-flex; align-items: center; gap: 5px; flex: 0 1 auto; min-width: 0; }
+.sidebarLogo { flex: none; color: var(--go-accent); }
+.sidebarHead > strong, .sidebarTitle { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; font-family: var(--go-display-font); font-size: var(--go-fs-sm); font-weight: var(--go-display-weight); white-space: nowrap; letter-spacing: var(--go-display-tracking); color: var(--go-text); }
+.sidebarCard[data-quota-style='compact'] .sidebarTitle { max-width: 74px; font-size: var(--go-fs-xs); }
 .sidebarHead[data-draggable] { cursor: grab; touch-action: none; -webkit-user-select: none; user-select: none; }
 .sidebarHead[data-dragging] { cursor: grabbing; }
 .sidebarHead[data-draggable]:focus-visible { outline: var(--go-focus-width) solid var(--go-accent); outline-offset: 2px; border-radius: var(--go-radius-small); }
@@ -43,7 +45,7 @@
 .sidebarSetupAction:focus-visible { outline: var(--go-focus-width) solid var(--go-accent); outline-offset: 2px; }
 .sidebarSetupStatus { margin: 0; color: var(--go-warning); font-size: var(--go-fs-2xs); line-height: 16px; }
 .sidebarCardBody { display: flex; flex-direction: column; align-items: stretch; gap: 11px; min-height: 0; }
-.sidebarCard[data-floating] { border-color: var(--go-border-strong); box-shadow: var(--go-shadow);
+.sidebarCard[data-floating] { border-color: var(--go-border-elevated); box-shadow: var(--go-shadow);
   max-height: var(--sidebar-quota-max-height, calc(100vh - 24px)); }
 .sidebarCard[data-floating] .sidebarHead { flex: none; }
 .sidebarCard[data-floating] .sidebarCardBody { flex: 1 1 auto; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; }
@@ -108,18 +110,9 @@
   border-color: var(--go-border-strong);
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--go-muted) 18%, transparent);
 }
-.sidebarWindow { display: grid; grid-template-columns: 44px minmax(0, 1fr) 36px; align-items: center; gap: 7px; font-size: var(--go-fs-2xs); line-height: 1.5; }
-.sidebarWindow > span { color: var(--go-muted); white-space: nowrap; }
-.sidebarWindow > strong { text-align: right; font-family: var(--go-number-font); font-size: var(--go-fs-2xs); font-weight: 400; font-variant-numeric: tabular-nums; }
-.sidebarWindow progress { display: block; flex: 1; min-width: 0; width: 100%; height: 5px; appearance: none; border: 0; border-radius: 99px; background: var(--go-track); }
-.sidebarWindow progress::-webkit-progress-bar { background: transparent; border-radius: 99px; }
-.sidebarWindow progress::-webkit-progress-value { background: var(--go-progress, var(--go-accent)); border-radius: 99px; }
-.sidebarWindow progress::-moz-progress-bar { background: var(--go-progress, var(--go-accent)); border-radius: 99px; }
-.sidebarWindow progress[data-level='high'] { --go-progress: var(--go-warning); }
-.sidebarWindow progress[data-level='limited'] { --go-progress: var(--go-danger); }
 .sidebarStatus { color: var(--go-warning); font-size: var(--go-fs-2xs); }
-.sidebarHistory { display: flex; align-items: center; gap: 7px; width: 100%; min-height: 33px; margin-top: 2px; padding: 0;
-  border: 0; border-top: 1px solid var(--go-border); background: transparent; color: var(--go-muted); font: inherit; font-size: var(--go-fs-xs); text-align: left; cursor: pointer; }
+.sidebarHistory { display: flex; align-items: center; gap: 7px; width: 100%; min-height: 31px; margin-top: 2px; padding: 3px 0 0;
+  border: 0; border-top: 1px solid var(--go-border-subtle); background: transparent; color: var(--go-muted); font: inherit; font-size: var(--go-fs-xs); text-align: left; cursor: pointer; }
 .sidebarHistory span { flex: 1; }
 .sidebarHistory > svg:first-child { color: var(--go-accent); }
 .sidebarHistory:hover { color: var(--go-text); }
@@ -131,7 +124,8 @@ button.sidebarIcon:focus-visible { outline: var(--go-focus-width) solid var(--go
 .sidebarIcon svg { width: 17px; height: 17px; }
 
 @media (prefers-reduced-motion: reduce) {
-  .sidebarResizeHandle::after { transition: none; }
+  .sidebarResizeHandle::after, .sidebarGaugeArc, .sidebarTabs button, .sidebarBottomNav button,
+  .sidebarQuickTabs button, .sidebarTrendMetrics button, .sidebarTrendBar i, .sidebarTrendZero { transition: none; }
 }
 
 .poolRemaining {
@@ -145,3 +139,187 @@ button.sidebarIcon:focus-visible { outline: var(--go-focus-width) solid var(--go
   font-variant-numeric: tabular-nums;
 }
 .poolRemaining strong { font-weight: 500; color: var(--go-text); }
+
+
+.srOnly { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden;
+  clip-path: inset(50%); white-space: nowrap; border: 0; }
+.sidebarTabs { display: flex; align-items: center; gap: 2px; padding: 3px; border: 1px solid var(--go-border);
+  border-radius: var(--go-radius-control); background: var(--go-surface-sunken); }
+.sidebarBottomNav { display: flex; align-items: center; gap: 6px; margin-top: 2px; padding: 8px 0 0;
+  border-top: 1px solid var(--go-border-subtle); background: transparent; }
+.sidebarTabs button { flex: 1; display: inline-flex; align-items: center; justify-content: center; gap: 5px;
+  min-width: 0; min-height: 27px; padding: 0 8px; border: 1px solid transparent;
+  border-radius: calc(var(--go-radius-control) - 3px); background: transparent; color: var(--go-muted);
+  font: inherit; font-size: var(--go-fs-xs); line-height: 1.35; cursor: pointer;
+  transition: background 120ms ease, color 120ms ease, border-color 120ms ease; }
+.sidebarTabs button:hover:not([aria-selected='true']) { color: var(--go-text); }
+.sidebarTabs button[aria-selected='true'] { color: var(--go-text); background: var(--go-surface-3);
+  border-color: var(--go-border-elevated); box-shadow: var(--go-tile-shadow); font-weight: 600; }
+.sidebarBottomNav button { flex: 1; display: inline-flex; align-items: center; justify-content: center; gap: 5px;
+  min-width: 0; min-height: 29px; padding: 0 8px; border: 1px solid transparent; border-radius: var(--go-radius-option);
+  background: transparent; color: var(--go-muted); font: inherit; font-size: var(--go-fs-xs); line-height: 1.35; cursor: pointer;
+  transition: background 120ms ease, color 120ms ease, border-color 120ms ease; }
+.sidebarBottomNav button:hover:not([aria-selected='true']) { color: var(--go-text); background: var(--go-surface-2); }
+.sidebarBottomNav button[aria-selected='true'] { color: var(--go-accent); background: var(--go-accent-soft);
+  border-color: color-mix(in srgb, var(--go-accent) 26%, transparent); font-weight: 600; }
+.sidebarTabs .icon, .sidebarBottomNav .icon { width: 13px; height: 13px; }
+.sidebarTabs button[aria-selected='true'] .icon, .sidebarBottomNav button[aria-selected='true'] .icon { color: var(--go-accent); }
+.sidebarTabs button:focus-visible, .sidebarBottomNav button:focus-visible,
+.sidebarQuickTabs button:focus-visible { outline: var(--go-focus-width) solid var(--go-accent); outline-offset: 1px; }
+
+.sidebarQuotaPage, .sidebarTrendPage { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.sidebarQuotaLine { display: flex; flex-direction: column; gap: 5px; min-width: 0; }
+.sidebarQuotaLineHead { display: flex; align-items: baseline; gap: 6px; min-width: 0; line-height: 1.4; }
+.sidebarWindowLabel { flex: none; color: var(--go-text); font-size: var(--go-fs-xs); font-weight: 500; }
+.sidebarResetText { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  text-align: right; color: var(--go-muted-soft); font-size: var(--go-fs-2xs); }
+.sidebarQuotaPercent { flex: none; min-width: 36px; text-align: right; font-family: var(--go-number-font);
+  font-size: var(--go-fs-sm); font-weight: 600; font-variant-numeric: tabular-nums; color: var(--go-text); }
+.sidebarQuotaPercent[data-level='high'], .sidebarCompactRow b[data-level='high'] { color: var(--go-warning); }
+.sidebarQuotaPercent[data-level='limited'], .sidebarCompactRow b[data-level='limited'] { color: var(--go-danger); }
+.sidebarQuotaLine progress { display: block; width: 100%; min-width: 0; height: 6px; appearance: none;
+  border: 0; border-radius: 99px; overflow: clip; background: var(--go-track); }
+.sidebarCompactRow progress { display: block; width: 100%; min-width: 0; height: 5px; appearance: none;
+  border: 0; border-radius: 99px; overflow: clip; background: var(--go-track); }
+.sidebarQuotaLine progress::-webkit-progress-bar { background: transparent; border-radius: 99px; }
+.sidebarCompactRow progress::-webkit-progress-bar { background: transparent; border-radius: 99px; }
+.sidebarQuotaLine progress::-webkit-progress-value, .sidebarCompactRow progress::-webkit-progress-value {
+  background: var(--go-progress, var(--go-accent)); border-radius: 99px; }
+.sidebarQuotaLine progress::-moz-progress-bar, .sidebarCompactRow progress::-moz-progress-bar {
+  background: var(--go-progress, var(--go-accent)); border-radius: 99px; }
+.sidebarQuotaLine progress[data-level='high'], .sidebarCompactRow progress[data-level='high'] { --go-progress: var(--go-warning); }
+.sidebarQuotaLine progress[data-level='limited'], .sidebarCompactRow progress[data-level='limited'] { --go-progress: var(--go-danger); }
+
+.sidebarForecast { --forecast-tone: var(--go-success); display: flex; align-items: center; justify-content: space-between;
+  gap: 10px; min-width: 0; padding: 9px 11px;
+  border: 1px solid color-mix(in srgb, var(--forecast-tone) 28%, var(--go-border));
+  border-radius: var(--go-radius-control);
+  background: color-mix(in srgb, var(--forecast-tone) 9%, var(--go-surface-sunken)); }
+.sidebarForecast[data-state='risk'] { --forecast-tone: var(--go-warning); }
+.sidebarForecast[data-state='limited'] { --forecast-tone: var(--go-danger); }
+.sidebarForecast[data-state='pending'] { --forecast-tone: var(--go-muted); }
+.sidebarForecastCopy { display: flex; flex-direction: column; gap: 1px; min-width: 0; line-height: 1.35; }
+.sidebarForecastTop { display: flex; align-items: baseline; flex-wrap: wrap; gap: 6px; min-width: 0; }
+.sidebarForecastTitle { color: var(--go-muted); font-size: var(--go-fs-2xs); }
+.sidebarForecastCopy strong { color: var(--go-text); font-family: var(--go-number-font); font-size: var(--go-fs-md);
+  font-weight: 650; letter-spacing: -.02em; font-variant-numeric: tabular-nums; }
+.sidebarForecast[data-state='risk'] .sidebarForecastCopy strong { color: var(--go-warning); }
+.sidebarForecast[data-state='limited'] .sidebarForecastCopy strong { color: var(--go-danger); }
+.sidebarForecastCopy small { color: var(--go-muted); font-size: var(--go-fs-2xs); }
+.sidebarForecastSpark { flex: none; width: 64px; height: 28px; display: block; overflow: visible; }
+.sidebarForecastCap { stroke: var(--go-border); }
+.sidebarForecastActual { stroke: var(--forecast-tone); }
+.sidebarForecastProjected { stroke: var(--forecast-tone); opacity: .75; }
+.sidebarForecastDot { fill: var(--forecast-tone); }
+.sidebarForecastSparkRisk .sidebarForecastCap { stroke: var(--go-warning); opacity: .6; }
+.sidebarForecastSparkLimited .sidebarForecastCap { stroke: var(--go-danger); opacity: .6; }
+.sidebarForecastSparkPending .sidebarForecastProjected { opacity: .48; }
+.sidebarForecastCompact { padding: 7px 9px; margin-top: 1px; }
+.sidebarForecastCompact .sidebarForecastCopy strong { font-size: var(--go-fs-sm); }
+.sidebarForecastCompact .sidebarForecastSpark { width: 52px; height: 24px; }
+
+.sidebarGaugeArea { display: grid; grid-template-columns: minmax(84px, 42%) minmax(0, 1fr); align-items: center; gap: 13px; padding: 2px 0; }
+.sidebarGaugeRing { position: relative; display: grid; place-items: center; aspect-ratio: 1; width: 100%; max-width: 104px;
+  margin: 0 auto; }
+.sidebarGaugeSvg { display: block; width: 100%; height: 100%; transform: rotate(-90deg); }
+.sidebarGaugeTrack { fill: none; stroke: var(--go-track); stroke-width: 8; }
+.sidebarGaugeArc { fill: none; stroke: var(--go-quota-monthly, var(--go-accent-2)); stroke-width: 8; stroke-linecap: round;
+  transition: stroke-dashoffset .25s ease, stroke .18s ease; }
+.sidebarGaugeArc[data-level='high'] { stroke: var(--go-warning); }
+.sidebarGaugeArc[data-level='limited'] { stroke: var(--go-danger); }
+.sidebarGaugeCenter { position: absolute; display: flex; flex-direction: column; align-items: center; line-height: 1.15; }
+.sidebarGaugeCenter small { color: var(--go-muted); font-size: var(--go-fs-2xs); }
+.sidebarGaugeCenter strong { font-family: var(--go-number-font); font-size: 21px; font-weight: 650;
+  letter-spacing: -.04em; font-variant-numeric: tabular-nums; color: var(--go-text); }
+.sidebarGaugeCenter strong[data-level='high'] { color: var(--go-warning); }
+.sidebarGaugeCenter strong[data-level='limited'] { color: var(--go-danger); }
+.sidebarGaugeRows { display: flex; flex-direction: column; gap: 9px; min-width: 0; }
+.sidebarCycleText { color: var(--go-muted-soft); font-size: var(--go-fs-2xs); }
+.sidebarGaugeArea .sidebarQuotaLine progress { height: 5px; }
+
+.sidebarCompactRows { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.sidebarCompactRow { display: grid; grid-template-columns: 40px minmax(0, 1fr) 34px 48px; align-items: center; gap: 7px;
+  min-width: 0; font-size: var(--go-fs-2xs); }
+.sidebarCompactRow .sidebarWindowLabel { color: var(--go-muted); font-size: var(--go-fs-2xs); font-weight: 400; }
+.sidebarCompactRow b { text-align: right; font-family: var(--go-number-font); font-size: var(--go-fs-2xs); font-weight: 600;
+  font-variant-numeric: tabular-nums; color: var(--go-text); }
+.sidebarCompactRow small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: right; color: var(--go-muted-soft); }
+.sidebarQuickTabs { display: inline-flex; align-items: center; gap: 1px; padding: 2px; border: 1px solid var(--go-border);
+  border-radius: var(--go-radius-small); background: var(--go-surface-sunken); }
+.sidebarQuickTabs button { display: grid; place-items: center; width: 22px; height: 20px; padding: 0; border: 1px solid transparent;
+  border-radius: 3px; background: transparent; color: var(--go-muted); cursor: pointer;
+  transition: background 120ms ease, color 120ms ease, border-color 120ms ease; }
+.sidebarQuickTabs button:hover:not([aria-selected='true']) { color: var(--go-text); }
+.sidebarQuickTabs button[aria-selected='true'] { color: var(--go-accent); background: var(--go-surface-3);
+  border-color: var(--go-border-elevated); box-shadow: var(--go-tile-shadow); }
+.sidebarQuickTabs .icon { width: 12px; height: 12px; }
+
+.sidebarTrend { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.sidebarTrendHead { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-width: 0; }
+.sidebarTrendHead > strong { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  font-size: var(--go-fs-xs); font-weight: 600; }
+.sidebarTrendHead small { color: var(--go-muted); font-size: var(--go-fs-2xs); font-weight: 400; }
+.sidebarTrendRanges { display: inline-flex; flex: none; gap: 1px; padding: 2px; border: 1px solid var(--go-border);
+  border-radius: var(--go-radius-small); background: var(--go-surface-sunken); }
+.sidebarTrendRanges button { min-height: 22px; padding: 0 7px; border: 1px solid transparent; border-radius: 3px;
+  background: transparent; color: var(--go-muted); font: inherit; font-size: var(--go-fs-2xs); cursor: pointer; }
+.sidebarTrendRanges button:hover:not([aria-pressed='true']) { color: var(--go-text); }
+.sidebarTrendRanges button[aria-pressed='true'] { color: var(--go-text); background: var(--go-surface-3);
+  border-color: var(--go-border-elevated); box-shadow: var(--go-tile-shadow); font-weight: 600; }
+.sidebarTrendRanges button:focus-visible { outline: var(--go-focus-width) solid var(--go-accent); outline-offset: 1px; }
+.sidebarTrendMetrics { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 5px; }
+.sidebarTrendMetrics button { display: flex; flex-direction: column; align-items: flex-start; gap: 1px; min-width: 0;
+  padding: 6px 7px; border: 1px solid var(--go-border-subtle); border-radius: var(--go-radius-option);
+  background: var(--go-surface-sunken); color: var(--go-muted); font: inherit; text-align: left; cursor: pointer;
+  transition: border-color 120ms ease, background 120ms ease; }
+.sidebarTrendMetrics button:hover:not([aria-pressed='true']) { border-color: var(--go-border-elevated); }
+.sidebarTrendMetrics button[aria-pressed='true'] { color: var(--go-accent); background: var(--go-accent-soft);
+  border-color: color-mix(in srgb, var(--go-accent) 44%, var(--go-border)); }
+.sidebarTrendMetrics button:focus-visible { outline: var(--go-focus-width) solid var(--go-accent); outline-offset: 1px; }
+.sidebarTrendMetrics span { font-size: var(--go-fs-2xs); }
+.sidebarTrendMetrics strong { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  color: var(--go-text); font-family: var(--go-number-font); font-size: var(--go-fs-xs); font-weight: 600;
+  font-variant-numeric: tabular-nums; letter-spacing: -.02em; }
+.sidebarTrendBars { display: flex; align-items: flex-end; gap: 3px; height: 60px; padding: 4px 1px 0;
+  border-bottom: 1px solid var(--go-border-subtle); }
+.sidebarTrendBar { flex: 1; display: flex; align-items: flex-end; justify-content: center; min-width: 0; height: 100%;
+  padding: 0 0 2px; border: 0; border-radius: 3px; background: transparent; cursor: pointer; }
+.sidebarTrendBar:focus-visible { outline: var(--go-focus-width) solid var(--go-accent); outline-offset: -1px; }
+.sidebarTrendBar i { display: block; width: 100%; min-height: 0; border-radius: 2px 2px 0 0; background: var(--go-accent);
+  opacity: var(--go-chart-bar-opacity, .88); transition: opacity 120ms ease; }
+.sidebarTrendBar:not([data-latest]):not([data-active]) i { opacity: calc(var(--go-chart-bar-opacity, .88) * .82); }
+.sidebarTrendBar:hover i, .sidebarTrendBar[data-active] i { opacity: 1; }
+.sidebarTrendZero { display: block; width: 4px; height: 4px; border-radius: 99px; background: var(--go-border-strong); opacity: .6;
+  transition: transform 120ms ease, background 120ms ease, opacity 120ms ease; }
+.sidebarTrendBar:hover .sidebarTrendZero, .sidebarTrendBar[data-active] .sidebarTrendZero {
+  background: var(--go-accent); opacity: 1; transform: scale(1.25); }
+.sidebarTrendPlot { position: relative; display: block; height: 60px; min-width: 0; border-bottom: 1px solid var(--go-border-subtle); }
+.sidebarTrendPlot svg { display: block; width: 100%; height: 100%; overflow: visible; }
+.sidebarTrendArea { stroke: none; }
+.sidebarTrendLine { fill: none; stroke: var(--go-accent); stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; vector-effect: non-scaling-stroke; }
+.sidebarTrendDot { position: absolute; width: 7px; height: 7px; border-radius: 50%; background: var(--go-accent);
+  border: 1.5px solid var(--go-surface); box-shadow: 0 0 0 2px color-mix(in srgb, var(--go-accent) 24%, transparent);
+  transform: translate(-50%, -50%); pointer-events: none; }
+.sidebarTrendHits { position: absolute; inset: 0; display: flex; }
+.sidebarTrendHits button { flex: 1; min-width: 0; height: 100%; padding: 0; border: 0; background: transparent; cursor: crosshair; }
+.sidebarTrendHits button:focus-visible { outline: var(--go-focus-width) solid var(--go-accent); outline-offset: -1px; }
+.sidebarTrendAxis { display: flex; justify-content: space-between; gap: 8px; color: var(--go-muted-soft);
+  font-size: var(--go-fs-2xs); font-variant-numeric: tabular-nums; }
+.sidebarTrendFoot { display: flex; justify-content: space-between; gap: 8px; color: var(--go-muted);
+  font-family: var(--go-number-font); font-size: var(--go-fs-2xs); font-variant-numeric: tabular-nums; }
+.sidebarTrendFoot strong { color: var(--go-text); font-weight: 600; }
+.sidebarTrendState { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 60px;
+  padding: 8px 0; color: var(--go-muted); font-size: var(--go-fs-xs); }
+.sidebarTrendState button { flex: none; padding: 3px 8px; border: 1px solid var(--go-border); border-radius: var(--go-radius-small);
+  background: transparent; color: var(--go-accent); font: inherit; font-size: var(--go-fs-2xs); cursor: pointer; }
+.sidebarTrendState button:hover { background: var(--go-surface-2); }
+
+@container (max-width: 290px) {
+  .sidebarTitle { font-size: var(--go-fs-xs); max-width: 66px; }
+  .sidebarGaugeArea { grid-template-columns: minmax(74px, 38%) minmax(0, 1fr); gap: 9px; }
+  .sidebarGaugeCenter strong { font-size: 18px; }
+  .sidebarCompactRow { grid-template-columns: 36px minmax(0, 1fr) 30px 40px; gap: 5px; }
+  .sidebarForecastCopy strong { font-size: var(--go-fs-sm); }
+  .sidebarForecastSpark { width: 46px; height: 22px; }
+  .sidebarTabs button, .sidebarBottomNav button { padding: 0 5px; }
+}

@@ -2,6 +2,7 @@ import type { TypertRemoteContribution } from '@deepseek-ai/dsh-typert-protocol'
 import { parseAccountCommand, parseRef, parseSessionAccount, parseSessionId, parseAccountPoolStatus, parseWriteResult } from './accounts.ts'
 import { parseAnalyticsQuery, parseAnalyticsReport } from './analytics.ts'
 import { parseConnectionProbeInput, parseGoModelCatalog, parseProbeEndpointResult } from './models.ts'
+import { parseSessionUsageId, parseSessionUsageReport } from './session-usage.ts'
 import { parseGoUsage } from './usage.ts'
 
 // Typert validates arguments with schema.parse and unary results with decode.
@@ -87,7 +88,21 @@ const analyticsRemote: TypertRemoteContribution = {
   }],
 }
 
+export const sessionUsageRemote: TypertRemoteContribution = {
+  package: 'dsh-opencode-go',
+  descriptors: [{
+    id: 'dsh-opencode-go#opencodeGoSessionUsage/read',
+    service: 'opencodeGoSessionUsage',
+    namespace: 'opencodeGoSessionUsage',
+    method: 'read',
+    invocation: { kind: 'direct' },
+    parameters: [{ ...sessionParameter, codec: strictCodec('SessionUsageId', parseSessionUsageId) }],
+    result: strictCodec('SessionUsageReport', parseSessionUsageReport),
+  }],
+}
+
 export const goRemote: TypertRemoteContribution = {
   package: 'dsh-opencode-go',
-  descriptors: [...usageRemote.descriptors, ...modelsRemote.descriptors, ...accountsRemote.descriptors, ...analyticsRemote.descriptors],
+  descriptors: [...usageRemote.descriptors, ...modelsRemote.descriptors, ...accountsRemote.descriptors, ...analyticsRemote.descriptors,
+    ...sessionUsageRemote.descriptors],
 }

@@ -12,6 +12,9 @@ import {
   DEFAULT_USAGE_PILL_BORDER,
   DEFAULT_SHOW_MODEL_MULTIPLIER,
   DEFAULT_SHOW_SIDEBAR_QUOTA,
+  DEFAULT_SHOW_COMPOSER_USAGE,
+  DEFAULT_SIDEBAR_QUOTA_STYLE,
+  SIDEBAR_QUOTA_STYLES,
   type UsagePillStyle,
   DEFAULT_OPENCODE_GO_THEME,
   OPENCODE_GO_THEMES,
@@ -28,7 +31,7 @@ import {
   assertProxyURL,
 } from '../../shared/contracts.ts'
 
-export const IMMEDIATE_TEXT_FIELDS = ['usageDisplay', 'usagePillStyle', 'usagePillBorder', 'appearanceTheme', 'showSidebarQuota', 'showModelMultiplier'] as const
+export const IMMEDIATE_TEXT_FIELDS = ['usageDisplay', 'usagePillStyle', 'usagePillBorder', 'appearanceTheme', 'showSidebarQuota', 'showComposerUsage', 'sidebarQuotaStyle', 'showModelMultiplier'] as const
 
 export type ImmediateTextField = typeof IMMEDIATE_TEXT_FIELDS[number]
 
@@ -72,6 +75,8 @@ function formatField(field: TextField, value: unknown): string {
   if (field === 'usagePillBorder') return String(typeof value === 'boolean' ? value : DEFAULT_USAGE_PILL_BORDER)
   if (field === 'showModelMultiplier') return String(typeof value === 'boolean' ? value : DEFAULT_SHOW_MODEL_MULTIPLIER)
   if (field === 'appearanceTheme') return typeof value === 'string' ? value : DEFAULT_OPENCODE_GO_THEME
+  if (field === 'showComposerUsage') return String(typeof value === 'boolean' ? value : DEFAULT_SHOW_COMPOSER_USAGE)
+  if (field === 'sidebarQuotaStyle') return SIDEBAR_QUOTA_STYLES.find(style => style === value) ?? DEFAULT_SIDEBAR_QUOTA_STYLE
   if (field === 'showSidebarQuota') return String(typeof value === 'boolean' ? value : DEFAULT_SHOW_SIDEBAR_QUOTA)
   if (field === 'transport') return value === 'http' || value === 'websocket' ? value : DEFAULT_TRANSPORT
   return typeof value === 'string' || typeof value === 'number' ? String(value) : ''
@@ -82,7 +87,11 @@ export function parseField(field: TextField, text: string, retryInitialDelayMs =
   if (field === 'usagePillStyle') return USAGE_PILL_STYLES.some(style => style === text) ? { kind: 'set', value: text as UsagePillStyle } : undefined
   if (field === 'usagePillBorder') return text === 'true' || text === 'false' ? { kind: 'set', value: text === 'true' } : undefined
   if (field === 'appearanceTheme') return OPENCODE_GO_THEMES.some(theme => theme === text) ? { kind: 'set', value: text as OpencodeGoTheme } : undefined
-  if (field === 'showSidebarQuota' || field === 'showModelMultiplier') return text === 'true' || text === 'false' ? { kind: 'set', value: text === 'true' } : undefined
+  if (field === 'sidebarQuotaStyle') {
+    const value = SIDEBAR_QUOTA_STYLES.find(style => style === text)
+    return value ? { kind: 'set', value } : undefined
+  }
+  if (field === 'showSidebarQuota' || field === 'showComposerUsage' || field === 'showModelMultiplier') return text === 'true' || text === 'false' ? { kind: 'set', value: text === 'true' } : undefined
   if (field === 'transport') return text === 'http' || text === 'websocket' ? { kind: 'set', value: text } : undefined
   if (field === 'retryMode') return RETRY_MODES.some(mode => mode === text) ? { kind: 'set', value: text as RetryMode } : undefined
   const trimmed = text.trim()

@@ -93,7 +93,12 @@ async function compile(output) {
             return item.name
           })].join(' '),
         ]))
-        return { loader: 'js', contents: `const id = ${JSON.stringify(pkg.name + '/' + args.path)}; if (!document.querySelector('style[data-plugin-css=' + JSON.stringify(id) + ']')) { const style = document.createElement('style'); style.dataset.plugin = ${JSON.stringify(pkg.name)}; style.dataset.pluginCss = id; style.textContent = ${JSON.stringify(result.code.toString())}; document.head.appendChild(style); } export default ${JSON.stringify(classes)};` }
+        const id = pkg.name + '/' + args.path
+        return {
+          loader: 'js',
+          resolveDir: resolve('src/client'),
+          contents: `import { registerPluginStyle } from './plugin-styles.ts'; registerPluginStyle(${JSON.stringify(id)}, ${JSON.stringify(result.code.toString())}); export default ${JSON.stringify(classes)};`,
+        }
       })
     },
   }

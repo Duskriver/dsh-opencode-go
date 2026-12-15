@@ -14,7 +14,7 @@ function composer(mounted = Promise.resolve()) {
   const host = sessionTransport()
   const remote = { $stream: host.$stream, opencodeGoAccounts: host.accounts }
   const settings = createConfigForm<OpencodeGoSettings>({
-    usageDisplay: 'off', showSidebarQuota: true,
+    usageDisplay: 'off', showSidebarQuota: true, showComposerUsage: false,
     accounts: [{ id: 'a', name: 'One', apiKeyEnv: 'ACCOUNT_A' }, { id: 'b', name: 'Two', apiKeyEnv: 'ACCOUNT_B' }],
   })
   const sessions = createSessionRemote({ remote } as never, mounted)
@@ -45,7 +45,7 @@ it('follows snapshots with only the sidebar enabled, including notice removal, w
   expect(readUsage).not.toHaveBeenCalled()
   await act(async () => settings.publish({ value: { ...settings.form.getSnapshot().value!, showSidebarQuota: false } }))
   expect(host.open.size).toBe(0)
-  await act(async () => settings.publish({ value: { ...settings.form.getSnapshot().value!, showSidebarQuota: true } }))
+  await act(async () => settings.publish({ value: { ...settings.form.getSnapshot().value!, showComposerUsage: true } }))
   expect(current()?.account).toEqual({ ref: 'ACCOUNT_B' })
   view.unmount()
   expect(current()).toBeUndefined()

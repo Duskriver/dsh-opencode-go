@@ -6,7 +6,7 @@ import {
   previewRefOf,
   DEFAULT_OPENCODE_GO_THEME,
   DEFAULT_SHOW_SIDEBAR_QUOTA,
-  type GoAccount,
+  resolveSidebarQuotaStyle,
   type GoSessionAccount,
 } from '../../shared/contracts.ts'
 import { AnalyticsDialog } from './AnalyticsDialog.tsx'
@@ -21,9 +21,9 @@ import {
 import { SidebarFloatingFrame, type SidebarPlacementChrome } from './SidebarFloatingFrame.tsx'
 import {
   useUsageRevision,
+  useSidebarCredentials,
   useSettingsSnapshot,
   type QuotaSurfaceSharedProps,
-  type SidebarCredentialReader,
 } from './usage-shared.tsx'
 import { SidebarSetup, SidebarQuotaCard, type SidebarVariant } from './SidebarQuotaCard.tsx'
 
@@ -38,65 +38,6 @@ type SidebarQuotaOverlayProps = Omit<SidebarQuotaProps, 'wide' | 'surface'>
 
 const noConversation = () => undefined
 const noSubscription = () => () => {}
-
-type SidebarCredentialState =
-  | { status: 'idle' | 'loading' | 'unconfigured' | 'failed' }
-  | { status: 'ready'; configured: readonly string[] }
-
-const credentialRefreshTimeoutMs = 15_000
-const credentialTimedOut = Symbol('sidebar-credential-timeout')
-
-function candidateRefsOf(accounts: readonly GoAccount[]): string[] {
-  return [...new Set(accounts.map(account => account.apiKeyEnv))]
-}
-
-function useSidebarCredentials(
-  active: boolean,
-  accounts: readonly GoAccount[],
-  credentialRevision: number,
-  describe: SidebarCredentialReader | undefined,
-  retryToken: number,
-): SidebarCredentialState {
-  const refsKey = candidateRefsOf(accounts).sort().join('\n')
-  const [state, setState] = useState<SidebarCredentialState>({ status: 'idle' })
-  const generation = useRef(0)
-  useEffect(() => {
-    const generationId = ++generation.current
-    const refs = refsKey.length === 0 ? [] : refsKey.split('\n')
-    if (!active) {
-      setState({ status: 'idle' })
-      return
-    }
-    if (refs.length === 0) {
-      setState({ status: 'unconfigured' })
-      return
-    }
-    if (describe === undefined) {
-      setState({ status: 'ready', configured: refs })
-      return
-    }
-    setState({ status: 'loading' })
-    let timer: ReturnType<typeof setTimeout> | undefined
-    const timeout = new Promise<never>((_, reject) => {
-      timer = setTimeout(() => { reject(credentialTimedOut) }, credentialRefreshTimeoutMs)
-    })
-    Promise.race([describe(refs), timeout]).then(
-      value => {
-        if (generation.current !== generationId) return
-        const configured = refs.filter(ref => value[ref]?.configured === true)
-        setState(configured.length > 0 ? { status: 'ready', configured } : { status: 'unconfigured' })
-      },
-      () => {
-        if (generation.current === generationId) setState({ status: 'failed' })
-      },
-    ).finally(() => { if (timer !== undefined) clearTimeout(timer) })
-    return () => {
-      if (generation.current === generationId) generation.current++
-      if (timer !== undefined) clearTimeout(timer)
-    }
-  }, [active, refsKey, credentialRevision, describe, retryToken])
-  return state
-}
 
 function usePlacementFocusHandoff(
   focusToken: number,
@@ -246,6 +187,8 @@ function SidebarQuotaBoard({
       key={JSON.stringify([sessionId, config.value?.baseURL, config.value?.proxyURL, credentialRevision, displayAccounts.map(a => [a.id, a.apiKeyEnv])])}
       usageStore={usageStore}
       readAnalytics={props.readAnalytics}
+      analyticsReady={props.analyticsReady}
+      quotaStyle={resolveSidebarQuotaStyle(config.value?.sidebarQuotaStyle)}
       t={props.t}
       getLocale={props.getLocale}
       readPool={props.readPool}

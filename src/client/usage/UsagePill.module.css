@@ -85,7 +85,9 @@ button.accChip:disabled { opacity: .5; cursor: default; }
 .win progress::-moz-progress-bar { background: var(--go-progress, var(--go-accent)); border-radius: 99px; }
 .win progress.high { --go-progress: var(--go-warning); }
 .win progress.limited { --go-progress: var(--go-danger); }
-.progressRolling, .progressWeekly, .progressMonthly { --go-progress: var(--go-accent); }
+.progressRolling { --go-progress: var(--go-accent); }
+.progressWeekly { --go-progress: var(--go-success); }
+.progressMonthly { --go-progress: var(--go-quota-monthly); }
 .limitedText { font-size: var(--go-fs-2xs); line-height: 14px; color: var(--go-danger); }
 
 

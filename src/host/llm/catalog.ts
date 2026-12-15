@@ -98,6 +98,10 @@ export class OpencodeGoCatalog {
     this.cachePath = catalogCachePath()
   }
 
+  peek(): CatalogSnapshot | undefined {
+    return this.served
+  }
+
   async snapshot(force = false, signal?: AbortSignal): Promise<CatalogSnapshot> {
     await waitWithSignal(() => this.initialized ??= this.restore(), signal, catalogAborted)
     if (!force && this.served && Date.now() < this.refreshAtMs) return this.served

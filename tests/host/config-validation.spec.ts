@@ -4,6 +4,9 @@ import { removeRetiredSettings } from '../../src/host/migrations.ts'
 import { SETTING_LIMITS, type NumericFieldLimit, type NumericSetting } from '../../src/shared/setting-limits.ts'
 import { DEFAULT_CONFIG, PlainConfig, assertBaseURL, validateGoConfig } from '../../src/host/config.ts'
 import {
+  DEFAULT_SIDEBAR_QUOTA_STYLE,
+  DEFAULT_SHOW_COMPOSER_USAGE,
+  SIDEBAR_QUOTA_STYLES,
   DEFAULT_OPENCODE_GO_THEME,
   OPENCODE_GO_THEMES,
   PROFILE_ENTRY_ID,
@@ -13,6 +16,20 @@ import {
   assertProxyURL,
   type OpencodeGoConfig,
 } from '../../src/shared/contracts.ts'
+
+describe('quota and composer appearance configuration', () => {
+  it('defaults the new optional surfaces without changing existing toggles', () => {
+    expect(SIDEBAR_QUOTA_STYLES).toEqual(['segmented', 'gauge', 'compact'])
+    expect(DEFAULT_SIDEBAR_QUOTA_STYLE).toBe('segmented')
+    expect(DEFAULT_SHOW_COMPOSER_USAGE).toBe(true)
+    expect(PlainConfig({})).toMatchObject({ sidebarQuotaStyle: 'segmented', showComposerUsage: true, showSidebarQuota: false })
+    for (const sidebarQuotaStyle of SIDEBAR_QUOTA_STYLES) {
+      expect(PlainConfig({ sidebarQuotaStyle }).sidebarQuotaStyle).toBe(sidebarQuotaStyle)
+    }
+    expect(() => PlainConfig({ sidebarQuotaStyle: 'fancy' as never })).toThrow()
+    expect(() => PlainConfig({ showComposerUsage: 'true' as never })).toThrow()
+  })
+})
 
 function config(patch: Partial<OpencodeGoConfig> = {}): OpencodeGoConfig {
   return { ...DEFAULT_CONFIG, ...patch }

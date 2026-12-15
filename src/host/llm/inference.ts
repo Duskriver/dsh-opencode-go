@@ -19,6 +19,10 @@ import type { InferenceContext } from './conversion.ts'
 const IDLE_MS = 10 * 60_000
 const ROTATE_MS = 45 * 60_000
 
+export function availableOutputTokens(model: DirectoryModel, contextTokens: number): number {
+  return Math.max(1, model.contextWindow - 4096 - contextTokens)
+}
+
 export interface SocketSettings {
   connect?: WebSocket.Connector['connect']
   rotateAfter?: number
@@ -30,6 +34,7 @@ interface Request {
   config: OpencodeGoConfig
   context: InferenceContext
   effort?: string
+  thinkingBudget?: number
   sessionId: string
   stableSession: boolean
   apiKey: string
@@ -122,7 +127,9 @@ function route(api: Api, req: Request) {
     }
     case 'compatible-responses': return compatibleResponses(id, settings)
     case 'chat-completions': {
-      const model = chat(id, settings)
+      const body = req.model.disableThinking && req.effort === 'off' ? { thinking: { type: 'disabled' } }
+        : req.thinkingBudget !== undefined ? { thinking_token_budget: req.thinkingBudget } : undefined
+      const model = chat(id, { ...settings, body })
       const { reasoningField } = req.model
       // The generic SDK otherwise guesses the output field from the host name.
       return { ...model, compatibility: { ...model.compatibility, maxTokensField: 'max_tokens' as const, reasoningField } }
@@ -133,7 +140,12 @@ function route(api: Api, req: Request) {
   }
 }
 
-function nativeOptions(api: Api, effort?: string) {
+function nativeOptions(api: Api, { effort, thinkingBudget, model }: Request) {
+  if (thinkingBudget !== undefined) {
+    if (api === 'messages') return { thinking: { type: 'enabled', budgetTokens: thinkingBudget } }
+    if (api === 'generate-content') return { thinkingConfig: { thinkingBudget } }
+  }
+  if (model.disableThinking && effort === 'off') return api === 'chat-completions' ? {} : { reasoningEffort: 'none' }
   if (effort === undefined) return {}
   switch (api) {
     case 'messages': return { thinking: { type: 'adaptive' }, effort }
@@ -293,9 +305,9 @@ export class Inference {
 
   private run(req: Request, key?: string) {
     const api = key ? 'responses' : req.model.api
-    const room = Math.max(1, req.model.contextWindow - 4096 - req.contextTokens)
+    const room = availableOutputTokens(req.model, req.contextTokens)
     const maxTokens = Math.min(req.maxTokens, room)
-    const native = nativeOptions(api, req.effort)
+    const native = nativeOptions(api, req)
     return this.client.stream({
       ...req.context, model: route(api, req), native, maxTokens, includeRaw: api === 'generate-content',
       temperature: req.model.temperature === false ? undefined : req.temperature,

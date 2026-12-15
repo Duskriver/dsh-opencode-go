@@ -5,10 +5,17 @@ import type { DirectoryModel } from './directory.ts'
 import { waitWithSignal, type ProxyTransport } from '../transport.ts'
 import { toContext, toStreamChunks } from './conversion.ts'
 import { imageContextForRequest, type ImageRequestContext, type OpencodeGoImageAccess } from './images.ts'
-import { ambiguousDelivery, Inference, type SocketSettings } from './inference.ts'
+import { availableOutputTokens, ambiguousDelivery, Inference, type SocketSettings } from './inference.ts'
 import { contextBudget } from './replay.ts'
 
 const DEFAULT_MAX_TOKENS = 65_536
+const TITLE_OUTPUT_RESERVE = 1024
+
+function titleEffort(model: DirectoryModel): string | undefined {
+  if (model.disableThinking) return 'off'
+  const levels = ['off', 'none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max']
+  return levels.find(level => model.efforts.includes(level)) ?? model.efforts[0]
+}
 
 export function observe(observer: (() => void) | undefined): void {
   if (observer === undefined) return
@@ -52,12 +59,25 @@ export class OpencodeGoRequestExecutor {
 
   async *stream(options: GenerateOptions, snapshot: OpencodeGoRequestSnapshot): AsyncIterable<StreamChunk> {
     const { config, model, sessionId } = snapshot
-    const maxTokens = requestMaxTokens(model, options.maxTokens)
-    const effort = options.reasoningEffort
-    if (effort !== undefined && !model.efforts.includes(effort)) {
+    const title = options.purpose === 'session-title'
+    const thinkingBudget = title ? model.titleThinkingBudget : undefined
+    const requested = options.maxTokens ?? (title ? TITLE_OUTPUT_RESERVE + (thinkingBudget ?? 0) : undefined)
+    const maxTokens = requestMaxTokens(model, requested)
+    const effort = options.reasoningEffort ?? (title ? titleEffort(model) : undefined)
+    if (options.reasoningEffort !== undefined && !model.efforts.includes(options.reasoningEffort)) {
       throw new LlmError(`opencode-go model "${model.id}" does not support reasoning effort "${effort}"`, 'UNSUPPORTED_REASONING_EFFORT')
     }
 
+    const budget = contextBudget(options)
+    if (title) {
+      const cap = Math.min(maxTokens ?? model.maxTokens, availableOutputTokens(model, budget.tokens))
+      if ((model.api === 'responses' || model.api === 'compatible-responses') && cap < 16) {
+        throw new LlmError('OpenAI Responses needs a title output budget of at least 16 tokens', 'INVALID_REQUEST')
+      }
+      if (thinkingBudget !== undefined && cap < thinkingBudget + TITLE_OUTPUT_RESERVE) {
+        throw new LlmError('Insufficient title output budget for mandatory thinking', 'INVALID_REQUEST')
+      }
+    }
     const consumer = new AbortController()
     const upstream = options.signal === undefined
       ? consumer.signal
@@ -80,7 +100,6 @@ export class OpencodeGoRequestExecutor {
         model.api, imageRequest, onReplayDegrade), preparation.signal)
       preparation[Symbol.dispose]()
       watchdog.signal.throwIfAborted()
-      const budget = contextBudget(options)
       const diagnostics = {
         provider: String(options.provider), model: model.id, apiKey, proxyURL: config.proxyURL,
         contextWindow: model.contextWindow, maxTokens: maxTokens ?? model.maxTokens,
@@ -95,7 +114,7 @@ export class OpencodeGoRequestExecutor {
       }
       const events = this.inference.stream({
         config, model, apiKey, credentialVersion: snapshot.credentialVersion,
-        context, delivery, effort, signal: watchdog.signal, beforeSend,
+        context, delivery, effort, thinkingBudget, signal: watchdog.signal, beforeSend,
         maxTokens: maxTokens ?? model.maxTokens, contextTokens: budget.tokens,
         sessionId, stableSession: Boolean(options.sessionId?.trim() && !options.purpose),
         headers: { ...attributionHeaders(), 'x-opencode-session': sessionId },

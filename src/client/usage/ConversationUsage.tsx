@@ -21,7 +21,7 @@ export function createConversationUsage(sessions: ReturnType<typeof createSessio
     const [snapshot, setSnapshot] = useState<Conversation>()
     const config = useSettingsSnapshot(settings)
     const follow = config.status === 'ready' && config.value?.enabled !== false
-      && (config.value?.usageDisplay !== 'off' || config.value.showSidebarQuota !== false)
+      && (config.value?.usageDisplay !== 'off' || config.value.showSidebarQuota === true || config.value.showComposerUsage !== false)
     useLayoutEffect(() => {
       const token = {}
       const update = (account?: GoSessionAccount) => {

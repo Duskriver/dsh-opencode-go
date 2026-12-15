@@ -34,7 +34,10 @@ for (const [theme, fallbacks] of [['native', NATIVE_THEME_FALLBACKS], ['classic'
   describe(`${theme} local fallbacks`, () => {
     it.each(SCHEMES)('keeps the accent legible on every surface in %s', scheme => {
       const tokens = fallbacks[scheme]
-      for (const surface of SURFACES) expectContrastAtLeast3(tokens.accent, tokens[surface], scheme + ' accent/' + surface)
+      for (const surface of SURFACES) {
+        expectContrastAtLeast3(tokens.accent, tokens[surface], scheme + ' accent/' + surface)
+        expectContrastAtLeast3(tokens.quotaMonthly, tokens[surface], scheme + ' monthly/' + surface)
+      }
     })
 
     it.each(SCHEMES)('keeps the strong control border at WCAG 1.4.11 >= 3:1 in %s', scheme => {
@@ -155,7 +158,7 @@ describe('themeStyle', () => {
     const style = themeStyle(GO_THEME_TOKENS.native.light) as Record<string, string>
     const expected = [
       '--go-bg', '--go-surface', '--go-surface-2', '--go-border', '--go-border-strong',
-      '--go-text', '--go-muted', '--go-accent', '--go-accent-soft', '--go-on-accent',
+      '--go-text', '--go-muted', '--go-accent', '--go-accent-soft', '--go-quota-monthly', '--go-on-accent',
       '--go-shadow', '--go-success', '--go-warning', '--go-danger',
       '--go-font', '--go-display-font', '--go-number-font', '--go-radius-small', '--go-radius-control',
       '--go-radius-pill', '--go-radius-option', '--go-radius-card', '--go-radius-popover', '--go-radius-modal', '--go-focus-width',
@@ -176,13 +179,13 @@ describe('quota bar tracks', () => {
     ['settings/Accounts.module.css', ['.accountBar', '.accountUsage progress']],
     ['usage/AnalyticsDialog.module.css', ['.quotaWindow progress']],
     ['usage/UsagePill.module.css', ['.win progress', '.miniProgress']],
-    ['usage/SidebarQuota.module.css', ['.sidebarWindow progress']],
+    ['usage/SidebarQuota.module.css', ['.sidebarQuotaLine progress', '.sidebarCompactRow progress']],
   ]
   const clearedPseudoBars: ReadonlyArray<readonly [string, readonly string[]]> = [
     ['settings/Accounts.module.css', ['.accountUsage progress::-webkit-progress-bar']],
     ['usage/AnalyticsDialog.module.css', ['.quotaWindow progress::-webkit-progress-bar']],
     ['usage/UsagePill.module.css', ['.win progress::-webkit-progress-bar', '.miniProgress::-webkit-progress-bar']],
-    ['usage/SidebarQuota.module.css', ['.sidebarWindow progress::-webkit-progress-bar']],
+    ['usage/SidebarQuota.module.css', ['.sidebarQuotaLine progress::-webkit-progress-bar', '.sidebarCompactRow progress::-webkit-progress-bar']],
   ]
 
   function ruleBody(css: string, selector: string): string | null {
@@ -290,6 +293,16 @@ describe('model split-pane scroll contract', () => {
     expect(analyticsCss).toContain('--go-border-strong')
     expect(analyticsCss).toContain('@supports not (scrollbar-color: auto)')
     expect(allRuleBodies(pillCss, '.body')).toContain('--go-border-strong')
+  })
+
+  it('keeps the sidebar width responsive and the composer portal themed', () => {
+    const sidebar = readFileSync(new URL('../../src/client/usage/SidebarQuota.module.css', import.meta.url), 'utf8')
+    const composer = readFileSync(new URL('../../src/client/usage/ComposerUsage.module.css', import.meta.url), 'utf8')
+    expect(allRuleBodies(sidebar, '.sidebarCard')).toMatch(/container-type:\s*inline-size/)
+    expect(allRuleBodies(sidebar, '.sidebarCard')).not.toContain('container-type: size')
+    expect(allRuleBodies(composer, '.panel')).toMatch(/font-family:\s*var\(--go-font\)/)
+    expect(allRuleBodies(composer, '.barButton i')).toContain('var(--go-chart-bar-opacity, .88)')
+    expect(allRuleBodies(sidebar, '.sidebarTrendBar i')).toContain('var(--go-chart-bar-opacity, .88)')
   })
 
   it('enables inline container queries on console settings pages without constraining height', () => {

@@ -1,4 +1,5 @@
 import type { RemoteResult } from '@deepseek-ai/dsh-typert-protocol'
+import { validReleaseDate } from './pricing.ts'
 import { parseRef } from './accounts.ts'
 
 export const ANALYTICS_RANGES = ['today', '7d', '30d', '90d'] as const
@@ -8,6 +9,7 @@ export interface AnalyticsQuery {
   accountRef: string
   range: AnalyticsRange
   refresh?: boolean
+  includeDays?: boolean
 }
 
 export const ANALYTICS_TOTAL_FIELDS = ['requests', 'inputTokens', 'outputTokens', 'cacheReadTokens',
@@ -26,6 +28,7 @@ export interface AnalyticsReport {
   timeZone: 'UTC'
   totals: AnalyticsTotals
   byModel: AnalyticsModelRow[]
+  byDay?: (AnalyticsTotals & { day: string })[]
 }
 
 export type AnalyticsFailureReason = 'invalid-query' | 'unknown-account' | 'missing-credential'
@@ -56,7 +59,10 @@ export function parseAnalyticsQuery(value: unknown): AnalyticsQuery {
   const accountRef = parseRef(row.accountRef)
   if (!ANALYTICS_RANGES.includes(row.range as AnalyticsRange)) throw new Error('Invalid analytics range')
   if (row.refresh !== undefined && typeof row.refresh !== 'boolean') throw new Error('Invalid analytics refresh')
-  return { accountRef, range: row.range as AnalyticsRange, ...(row.refresh === undefined ? {} : { refresh: row.refresh }) }
+  if (row.includeDays !== undefined && typeof row.includeDays !== 'boolean') throw new Error('Invalid analytics includeDays')
+  return { accountRef, range: row.range as AnalyticsRange,
+    ...(row.refresh === undefined ? {} : { refresh: row.refresh }),
+    ...(row.includeDays ? { includeDays: true } : {}) }
 }
 
 function analyticsTotals(value: unknown): AnalyticsTotals {
@@ -79,7 +85,14 @@ export function parseAnalyticsReport(value: unknown): AnalyticsReport {
     || !Array.isArray(row.byModel)) {
     throw new Error('Invalid analytics report')
   }
+  if (row.byDay !== undefined && (!Array.isArray(row.byDay) || row.byDay.length > 90)) throw new Error('Invalid analytics days')
+  const byDay = row.byDay?.map(value => {
+    const day = object(value, 'day')
+    if (!validReleaseDate(day.day)) throw new Error('Invalid analytics day')
+    return { day: day.day, ...analyticsTotals(day) }
+  })
   return {
+    ...(byDay ? { byDay } : {}),
     accountRef: parseRef(row.accountRef), source: text(row.source, 'source'),
     generatedAt: integer(row.generatedAt, 'generatedAt'), period: row.period as AnalyticsRange,
     range: { from, to }, timeZone: 'UTC', totals: analyticsTotals(row.totals),

@@ -116,9 +116,9 @@ describe("settings page and catalog capacities", () => {
       fireEvent.click(within(theme).getByRole('radio', { name: en.appearanceTheme_classic }))
       expect(reading.edit).toHaveBeenCalledWith('appearanceTheme', 'classic')
       const toggle = screen.getByRole('switch', { name: en.showSidebarQuotaLabel })
-      expect(toggle.getAttribute('aria-checked')).toBe('true')
+      expect(toggle.getAttribute('aria-checked')).toBe('false')
       fireEvent.click(toggle)
-      expect(reading.edit).toHaveBeenCalledWith('showSidebarQuota', 'false')
+      expect(reading.edit).toHaveBeenCalledWith('showSidebarQuota', 'true')
       const group = screen.getByRole('radiogroup', { name: en.usagePillStyleLabel })
       expect(within(group).getAllByRole('radio')).toHaveLength(5)
       expect(within(group).getByRole<HTMLInputElement>('radio', { name: en.usagePillStyle_badge }).checked).toBe(true)
@@ -1236,6 +1236,8 @@ describe('typed ConfigForm immediate writes and advanced drafts', () => {
     ['usagePillBorder', 'false', false],
     ['appearanceTheme', 'classic', 'classic'],
     ['showSidebarQuota', 'true', true],
+    ['showComposerUsage', 'false', false],
+    ['sidebarQuotaStyle', 'gauge', 'gauge'],
     ['showModelMultiplier', 'false', false],
   ]
 
@@ -1749,6 +1751,7 @@ describe('client registration and remote lifecycle', () => {
         'layout',
         'modelDirectories',
         'remote.opencodeGoAnalytics',
+        'remote.opencodeGoSessionUsage',
       ].sort())
       const declared = new Set<string>([...clientInject, ...harness.serviceRequests.flat()])
       const sources = ['index.ts', 'remotes.ts', 'usage/ConversationUsage.tsx', 'settings/controller.ts', 'settings/Section.tsx', 'usage/UsagePill.tsx', 'usage/AnalyticsDialog.tsx', 'theme/host-scheme.ts']

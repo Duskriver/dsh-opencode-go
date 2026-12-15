@@ -21,6 +21,8 @@ export interface DirectoryModel {
   input: ('text' | 'image')[]
   price?: GoModelPrice
   efforts: readonly string[]
+  disableThinking?: boolean
+  titleThinkingBudget?: number
   temperature?: boolean
   reasoningField?: string
 }
@@ -55,7 +57,7 @@ export function modelBaseURL(api: Api, baseURL: string, declared?: unknown): str
   return new URL(path, base).href
 }
 
-function readEndpoint(data: Record<string, unknown>) {
+function readEndpoint(data: Record<string, unknown>, baseURL: string) {
   const entries = record(data.api)
   const supported = (name: unknown): name is Api =>
     typeof name === 'string' && PROTOCOLS.some(protocol => protocol === name) && object(entries[name]) !== undefined
@@ -71,9 +73,21 @@ function readEndpoint(data: Record<string, unknown>) {
   const efforts = reasoning.supported === true && Array.isArray(reasoning.effort)
     ? [...new Set(reasoning.effort.filter((id): id is string => typeof id === 'string' && id.trim().length > 0))]
     : []
+  // The official Flash route supports disabled thinking even when the listing omits its toggle.
+  const flash = baseURL === DEFAULT_BASE_URL && data.id === 'deepseek-v4.1-flash'
+  const disableThinking = api === 'chat-completions' && reasoning.supported === true
+    && (flash || data.family === 'deepseek' && reasoning.toggle === true)
+  if (flash && disableThinking && !efforts.includes('off')) efforts.unshift('off')
+  const { min, max } = record(reasoning.budget)
+  const mandatoryBudget = reasoning.supported === true && reasoning.toggle !== true && !efforts.length
+    && (api === 'messages' || api === 'generate-content' || api === 'chat-completions' && data.family === 'qwen')
+    && typeof min === 'number' && Number.isSafeInteger(min) && min > 0
+    && typeof max === 'number' && Number.isSafeInteger(max) && max >= min
   const temperature = apiCaps.temperature ?? modelCaps.temperature
   const field = record(endpoint.compatibility).reasoning_field ?? record(data.compatibility).reasoning_field
   return { api, endpoint, efforts,
+    ...disableThinking ? { disableThinking } : {},
+    ...mandatoryBudget ? { titleThinkingBudget: min } : {},
     ...typeof temperature === 'boolean' ? { temperature } : {},
     ...api === 'chat-completions' && typeof field === 'string' && field ? { reasoningField: field } : {},
   }
@@ -109,7 +123,7 @@ export function readModelDirectory(body: unknown, baseURL: string): ModelDirecto
       ...pricing?.multipliers?.length ? { pricingMultipliers: pricing.multipliers } : {},
     })
     try {
-      const { endpoint, ...route } = readEndpoint(data)
+      const { endpoint, ...route } = readEndpoint(data, baseURL)
       if (!input?.includes('text')) throw new Error('missing text input modality')
       models.set(id, {
         id, name: typeof data.name === 'string' && data.name.length > 0 ? data.name : id,

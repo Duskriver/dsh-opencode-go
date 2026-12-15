@@ -161,7 +161,9 @@ export function sectionStateOf(overrides: Partial<OpencodeGoSectionState> = {}):
     usagePillStyle: field('badge'),
     usagePillBorder: field('true'),
     appearanceTheme: field('native'),
-    showSidebarQuota: field('true'),
+    showSidebarQuota: field('false'),
+    showComposerUsage: field('true'),
+    sidebarQuotaStyle: field('segmented'),
     showModelMultiplier: field('true'),
     transport: field('websocket'),
     baseURL: field('https://opencode.ai/zen/go/v1'),
@@ -253,6 +255,7 @@ export function createAnalyticsReport(query: Partial<AnalyticsQuery> = {}, overr
     generatedAt: Date.UTC(2026, 10, 6, 12), period: query.range ?? '30d',
     range: { from: Date.UTC(2026, 10, 5), to: Date.UTC(2026, 10, 6, 12) }, timeZone: 'UTC',
     totals: { ...analyticsCounts },
+    byDay: [{ day: '2026-11-05', ...analyticsCounts }, { day: '2026-11-06', ...analyticsCounts }],
     byModel: [{ provider: 'opencode-go', model: 'deepseek-v4.1-flash', ...analyticsCounts }],
     ...overrides,
   }

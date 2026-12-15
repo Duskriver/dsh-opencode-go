@@ -136,10 +136,15 @@ function aggregate(data: Dataset, query: AnalyticsQuery): AnalyticsReport {
   const totals = zero()
   const models = new Map<string, { provider: string; model: string; totals: BigTotals }>()
   const range = rangeOf(query.range, data.generatedAt)
+  const days = new Map<string, BigTotals>()
+  if (query.includeDays) {
+    for (let time = range.from; time <= range.to; time += DAY_MS) days.set(utcDay(time), zero())
+  }
   const from = utcDay(range.from)
   for (const row of data.rows) {
     if (row.day < from || row.day > data.day) continue
     add(totals, row.totals)
+    if (query.includeDays) add(days.get(row.day)!, row.totals)
     const id = JSON.stringify([row.provider, row.model])
     let model = models.get(id)
     if (!model) { model = { provider: row.provider, model: row.model, totals: zero() }; models.set(id, model) }
@@ -148,6 +153,7 @@ function aggregate(data: Dataset, query: AnalyticsQuery): AnalyticsReport {
   return {
     accountRef: query.accountRef, source: data.source, generatedAt: data.generatedAt,
     period: query.range, range, timeZone: 'UTC', totals: strings(totals),
+    ...(query.includeDays ? { byDay: [...days].map(([day, value]) => ({ day, ...strings(value) })) } : {}),
     byModel: [...models.values()].sort((a, b) => a.totals.costMicroCents > b.totals.costMicroCents ? -1
       : a.totals.costMicroCents < b.totals.costMicroCents ? 1 : a.provider.localeCompare(b.provider) || a.model.localeCompare(b.model))
       .map(row => ({ provider: row.provider, model: row.model, ...strings(row.totals) })),

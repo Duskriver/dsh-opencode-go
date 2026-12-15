@@ -10,6 +10,7 @@ export interface GoThemeTokens {
   readonly text: string
   readonly muted: string
   readonly accent: string
+  readonly quotaMonthly: string
   readonly accentSoft: string
   readonly onAccent: string
   readonly shadow: string
@@ -45,7 +46,7 @@ export const GO_THEME_FALLBACKS: Record<GoThemeScheme, GoThemeTokens> = {
   dark: {
     bg: '#242422', surface: '#2d2c29', surface2: '#353430', border: '#49473f', borderStrong: '#8a877d',
     text: '#eceae3', muted: '#b7b4a8', accent: '#e7a18a',
-    accentSoft: '#49342b', onAccent: '#382017',
+    accentSoft: '#49342b', quotaMonthly: '#b09a87', onAccent: '#382017',
     shadow: '0 18px 48px #00000040', success: '#9bc6a7', warning: '#d6b274', danger: '#e6a09c',
     font: CLASSIC_FONT, displayFont: CLASSIC_DISPLAY_FONT, numberFont: CLASSIC_NUMBER_FONT,
     radiusSmall: '4px', radiusControl: '8px', radiusPill: '99px', radiusOption: '6px', radiusCard: '10px', radiusPopover: '12px', radiusModal: '14px',
@@ -54,7 +55,7 @@ export const GO_THEME_FALLBACKS: Record<GoThemeScheme, GoThemeTokens> = {
   light: {
     bg: '#faf9f5', surface: '#fffefb', surface2: '#f0eee7', border: '#dedbd2', borderStrong: '#736f66',
     text: '#30312e', muted: '#6b6a61', accent: '#a94e35',
-    accentSoft: '#f5e7df', onAccent: '#ffffff',
+    accentSoft: '#f5e7df', quotaMonthly: '#8a735f', onAccent: '#ffffff',
     shadow: '0 18px 48px #28261b18', success: '#38654c', warning: '#8c6526', danger: '#a83e42',
     font: CLASSIC_FONT, displayFont: CLASSIC_DISPLAY_FONT, numberFont: CLASSIC_NUMBER_FONT,
     radiusSmall: '4px', radiusControl: '8px', radiusPill: '99px', radiusOption: '6px', radiusCard: '10px', radiusPopover: '12px', radiusModal: '14px',
@@ -66,7 +67,7 @@ export const NATIVE_THEME_FALLBACKS: Record<GoThemeScheme, GoThemeTokens> = {
   dark: {
     bg: '#0f0f0f', surface: '#212123', surface2: '#292929', border: '#3c3c3d', borderStrong: '#808288',
     text: '#f5f5f5', muted: '#a2a4a6', accent: '#7aaaff',
-    accentSoft: '#1c2b45', onAccent: '#0f0f0f',
+    accentSoft: '#1c2b45', quotaMonthly: '#a78bfa', onAccent: '#0f0f0f',
     shadow: '0 18px 48px #00000066', success: '#4ed17e', warning: '#f7ad31', danger: '#f87171',
     font: NATIVE_FONT, displayFont: NATIVE_FONT, numberFont: NATIVE_NUMBER_FONT,
     radiusSmall: '4px', radiusControl: '8px', radiusPill: '8px', radiusOption: '8px', radiusCard: '12px', radiusPopover: '12px', radiusModal: '16px',
@@ -75,7 +76,7 @@ export const NATIVE_THEME_FALLBACKS: Record<GoThemeScheme, GoThemeTokens> = {
   light: {
     bg: '#fafafa', surface: '#ffffff', surface2: '#f5f5f5', border: '#e5e5e5', borderStrong: '#7f8287',
     text: '#292929', muted: '#65676b', accent: '#4176e6',
-    accentSoft: '#edf3fe', onAccent: '#ffffff',
+    accentSoft: '#edf3fe', quotaMonthly: '#7c5ce6', onAccent: '#ffffff',
     shadow: '0 18px 48px #00000026', success: '#2f7d4f', warning: '#9a5b07', danger: '#b4232d',
     font: NATIVE_FONT, displayFont: NATIVE_FONT, numberFont: NATIVE_NUMBER_FONT,
     radiusSmall: '4px', radiusControl: '8px', radiusPill: '8px', radiusOption: '8px', radiusCard: '12px', radiusPopover: '12px', radiusModal: '16px',
@@ -94,6 +95,7 @@ function nativeTheme(scheme: GoThemeScheme): GoThemeTokens {
     text: `var(--dsw-alias-label-primary, ${fallback.text})`,
     muted: `var(--dsw-alias-label-secondary, ${fallback.muted})`,
     accent: `var(--dsw-alias-brand-primary, ${fallback.accent})`,
+    quotaMonthly: fallback.quotaMonthly,
     accentSoft: `color-mix(in srgb, var(--dsw-alias-brand-primary, ${fallback.accent}) 16%, var(--dsw-alias-bg-base, ${fallback.bg}))`,
     onAccent: `var(--dsw-alias-bg-base, ${fallback.onAccent})`,
     shadow: `var(--dsw-elevation-prominent, ${fallback.shadow})`,
@@ -174,6 +176,7 @@ export function themeStyle(tokens: GoThemeTokens): CSSProperties {
     '--go-muted': tokens.muted,
     '--go-muted-soft': `color-mix(in srgb, ${tokens.muted} 86%, ${tokens.surface})`,
     '--go-accent': tokens.accent,
+    '--go-quota-monthly': tokens.quotaMonthly,
     '--go-accent-soft': tokens.accentSoft,
     '--go-on-accent': tokens.onAccent,
     '--go-shadow': tokens.shadow,

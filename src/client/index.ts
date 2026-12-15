@@ -4,6 +4,9 @@ import type {} from '@deepseek-ai/dsh-client-ui-model-selection/client'
 import type {} from '@deepseek-ai/dsh-client-ui-conversation/client'
 import type { Context } from '@deepseek-ai/cordis'
 import type { ConfigForm } from '@deepseek-ai/dsh-client-ui-settings/client'
+import { mountPluginStyles } from './plugin-styles.ts'
+import { ComposerUsage } from './usage/ComposerUsage.tsx'
+import { forgetQuotaPeriod } from './usage/SidebarQuotaCard.tsx'
 import { createConversationUsage } from './usage/ConversationUsage.tsx'
 import { hostSchemeOf } from './theme/host-scheme.ts'
 import { createGoRemotes } from './remotes.ts'
@@ -53,6 +56,7 @@ export { setPageTab } from './pages/nav.ts'
 export const inject = ['slots', 'locale', 'remote', 'remote.credentials', 'theme']
 
 export function apply(ctx: Context): void {
+  ctx.effect(() => mountPluginStyles(), 'llm-opencode-go: plugin styles')
   ctx.effect(() => ctx.locale.register(NS, { zh, en }), 'llm-opencode-go: copy dictionaries')
   const mounted = ctx.remote.$mount(goRemote)
   ctx.effect(async () => await mounted)
@@ -67,7 +71,10 @@ function mountWeb(ctx: Context, settings: ConfigForm<OpencodeGoSettings>, mounte
   const controller = new OpencodeGoSectionController(settings, remote)
   ctx.effect(() => () => controller.dispose())
 
-  ctx.effect(() => ctx.remote.$on('credentials/reference-updated', ref => controller.accounts.refreshCredential(ref)))
+  ctx.effect(() => ctx.remote.$on('credentials/reference-updated', ref => {
+    forgetQuotaPeriod(ref)
+    controller.accounts.refreshCredential(ref)
+  }))
 
   let layout: Context['layout'] | undefined
   ctx.inject(['layout'], child => {
@@ -132,6 +139,20 @@ function mountWeb(ctx: Context, settings: ConfigForm<OpencodeGoSettings>, mounte
       return () => { placement.setOverlayReady(false); dispose() }
     }),
   ])
+  ctx.inject(['remote.opencodeGoSessionUsage'], child => {
+    if (isDshGoIslandContext()) return
+    const readSessionUsage = async (sessionId: string) => {
+      const result = await child.remote.opencodeGoSessionUsage.read(sessionId)
+      if (!result.ok) throw result.error
+      return result.value
+    }
+    const dispose = child.slots.inject('conversation.composer.dock', () => child.slots.register({
+      name: 'conversation.composer.dock', id: 'opencode-go-composer-usage', order: 1000,
+      inject: sessionId => ({ ...sidebarProps, sessionId: String(sessionId), readSessionUsage }),
+    }, ComposerUsage))
+    slots.add(dispose)
+    child.effect(() => () => { slots.delete(dispose) })
+  })
   ctx.inject(['modelDirectories'], child => {
     if (isDshGoIslandContext()) return
     const dispose = child.slots.inject('conversation.input.right', () => child.slots.register({

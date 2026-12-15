@@ -8,7 +8,7 @@ export const GO_ROW_GEOMETRY = {
   outline: { cx: 17.85, cy: 12.05, r: 3.73, strokeWidth: 1.95 },
 } as const
 
-export function GoRowIcon(owner: { size?: number; active?: boolean }): ReactElement {
+export function GoRowIcon(owner: { size?: number; active?: boolean; className?: string }): ReactElement {
   const size = owner.size ?? 16
   const glyph = GO_ROW_GEOMETRY
   return (
@@ -16,6 +16,7 @@ export function GoRowIcon(owner: { size?: number; active?: boolean }): ReactElem
       viewBox={'0 0 ' + glyph.viewBox + ' ' + glyph.viewBox}
       width={size}
       height={size}
+      className={owner.className}
       fill="none"
       aria-hidden="true"
       style={{ display: 'block' }}

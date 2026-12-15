@@ -5,6 +5,7 @@ export { validReleaseDate, type PriceMultiplier } from './pricing.ts'
 export * from './accounts.ts'
 export * from './models.ts'
 export * from './usage.ts'
+export * from './session-usage.ts'
 export * from './analytics.ts'
 export * from './rpc.ts'
 
@@ -57,7 +58,20 @@ export const DEFAULT_USAGE_PILL_BORDER = true
 
 export const DEFAULT_SHOW_MODEL_MULTIPLIER = true
 
-export const DEFAULT_SHOW_SIDEBAR_QUOTA = true
+export const DEFAULT_SHOW_SIDEBAR_QUOTA = false
+
+export const DEFAULT_SHOW_COMPOSER_USAGE = true
+
+export const SIDEBAR_QUOTA_STYLES = ['segmented', 'gauge', 'compact'] as const
+
+export type SidebarQuotaStyle = typeof SIDEBAR_QUOTA_STYLES[number]
+
+export const DEFAULT_SIDEBAR_QUOTA_STYLE: SidebarQuotaStyle = 'segmented'
+
+export function resolveSidebarQuotaStyle(value: unknown): SidebarQuotaStyle {
+  return (SIDEBAR_QUOTA_STYLES as readonly string[]).includes(String(value))
+    ? value as SidebarQuotaStyle : DEFAULT_SIDEBAR_QUOTA_STYLE
+}
 
 export const OPENCODE_GO_THEMES = ['native', 'classic'] as const
 
@@ -152,6 +166,8 @@ export interface OpencodeGoConfig {
   usageDisplay: UsageDisplayMode
   showSidebarQuota: boolean
   showComposerQuota: boolean
+  showComposerUsage: boolean
+  sidebarQuotaStyle: SidebarQuotaStyle
   showModelMultiplier: boolean
   usagePillStyle: UsagePillStyle
   usagePillBorder: boolean

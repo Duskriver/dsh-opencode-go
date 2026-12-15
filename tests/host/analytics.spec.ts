@@ -70,11 +70,18 @@ describe('official usage history aggregates', () => {
       tokens: '9007199254757656', costMicroCents: '9007199254840993140',
     })
     expect(report).not.toHaveProperty('byDay')
+    const daily = parseAnalyticsReport(await h.service.read({ ...QUERY, includeDays: true }))
+    expect(daily.byDay).toHaveLength(30)
+    expect(daily.byDay?.slice(-3).map(row => [row.day, row.requests])).toEqual([
+      ['2026-11-04', '1'], ['2026-11-05', '0'], ['2026-11-06', '5'],
+    ])
+    expect(h.fetcher).toHaveBeenCalledTimes(1)
     expect(report.byModel).toHaveLength(2)
     expect(report.byModel.map(row => [row.provider, row.model])).toEqual([
       ['opencode-go', 'model-one'], ['another-provider', 'model-one'],
     ])
     for (const field of Object.keys(report.totals) as (keyof AnalyticsTotals)[]) {
+      expect(daily.byDay?.reduce((sum, row) => sum + BigInt(row[field]), 0n).toString()).toBe(report.totals[field])
       expect(report.byModel.reduce((sum, row) => sum + BigInt(row[field]), 0n).toString()).toBe(report.totals[field])
     }
     expect(report.range).toEqual({ from: Date.parse('2026-10-08T00:00:00Z'), to: NOW })
