@@ -11,6 +11,7 @@ import {
   type SessionUsageReport,
 } from '../../shared/contracts.ts'
 import { GoRowIcon } from '../GoMark.tsx'
+import type { WatchSessionUsage } from '../remotes.ts'
 import { formatDateTime, dayText } from '../format.ts'
 import { themeStyle } from '../theme/tokens.ts'
 import { HostSchemeProvider, useGoThemeTokens } from '../theme/host-scheme.ts'
@@ -35,6 +36,7 @@ export interface ComposerUsageProps extends QuotaSurfaceSharedProps {
   activeConversation?: SnapshotStore<{ id: string; account?: GoSessionAccount } | undefined>
   sessionId: string
   readSessionUsage: (sessionId: string) => Promise<SessionUsageReport>
+  watchSessionUsage?: WatchSessionUsage
   describeCredentials?: SidebarCredentialReader
   openSettings?: () => boolean | Promise<boolean>
 }
@@ -222,7 +224,7 @@ export function ComposerUsage(props: ComposerUsageProps) {
 }
 
 function ComposerUsageContent({
-  settings, sessionId, activeConversation, readSessionUsage, readAnalytics, analyticsReady, ...props
+  settings, sessionId, activeConversation, readSessionUsage, watchSessionUsage, readAnalytics, analyticsReady, ...props
 }: ComposerUsageProps) {
   const config = useSettingsSnapshot(settings)
   const panelId = useId()
@@ -282,7 +284,7 @@ function ComposerUsageContent({
   const [report, setReport] = useState<{ id: string; value: SessionUsageReport } | null>(null)
   const [sessionFailure, setSessionFailure] = useState<{ id: string; error: unknown } | null>(null)
   const [sessionLoading, setSessionLoading] = useState(false)
-  const [sessionRevision, setSessionRevision] = useState(0)
+  const refreshSession = useRef<() => void>(() => {})
   const [position, setPosition] = useState<{ left: number; top?: number; bottom?: number; width: number; maxHeight: number }>(
     { left: 12, bottom: 0, width: 340, maxHeight: 420 },
   )
@@ -298,8 +300,20 @@ function ComposerUsageContent({
     if (!enabled || !configured) return
     let alive = true
     let busy = false
-    const load = (manual = false) => {
-      if (busy || (!manual && document.visibilityState === 'hidden')) return
+    let pending = false
+    let connected = false
+    let timer: ReturnType<typeof setTimeout> | undefined
+    let stop: (() => void) | undefined
+    const schedule = (delay: number) => {
+      clearTimeout(timer)
+      timer = setTimeout(load, delay)
+    }
+    const load = () => {
+      clearTimeout(timer)
+      timer = undefined
+      if (!alive || document.visibilityState === 'hidden') return
+      if (busy) { pending = true; return }
+      pending = false
       busy = true
       setSessionLoading(true)
       void reader.current(sessionId).then(value => {
@@ -310,21 +324,49 @@ function ComposerUsageContent({
       }).catch((error: unknown) => {
         if (!alive) return
         setSessionFailure({ id: sessionId, error })
+        if (document.visibilityState !== 'hidden') schedule(60_000)
       }).finally(() => {
         busy = false
-        if (alive) setSessionLoading(false)
+        if (!alive) return
+        setSessionLoading(false)
+        if (document.visibilityState === 'hidden') return
+        if (pending) schedule(250)
+        else if (!connected) schedule(60_000)
       })
     }
-    load()
-    const timer = setInterval(() => { load() }, 6000)
-    const visible = () => { load() }
+    refreshSession.current = load
+    const visible = () => {
+      stop?.()
+      stop = undefined
+      clearTimeout(timer)
+      connected = pending = false
+      if (document.visibilityState === 'hidden') return
+      if (!watchSessionUsage) { load(); return }
+      // The initial frame doubles as a subscription barrier. Fall back if it never arrives.
+      schedule(3000)
+      stop = watchSessionUsage(sessionId, () => {
+        if (!connected) {
+          connected = true
+          load()
+        } else if (!pending) {
+          pending = true
+          if (!busy) schedule(250)
+        }
+      }, () => {
+        if (connected && !pending && !busy) schedule(60_000)
+        connected = false
+      })
+    }
+    visible()
     document.addEventListener('visibilitychange', visible)
     return () => {
       alive = false
-      clearInterval(timer)
+      stop?.()
+      refreshSession.current = () => {}
+      clearTimeout(timer)
       document.removeEventListener('visibilitychange', visible)
     }
-  }, [configured, enabled, sessionId, sessionRevision])
+  }, [configured, enabled, sessionId, watchSessionUsage, config.value?.baseURL, config.value?.proxyURL])
 
   const close = (restoreFocus = false): void => {
     cancelHover()
@@ -416,7 +458,7 @@ function ComposerUsageContent({
             aria-label={props.t(refreshing ? 'usageRefreshing' : 'composerUsageRefresh')}
             title={props.t(refreshing ? 'usageRefreshing' : 'composerUsageRefresh')}
             disabled={refreshing}
-            onClick={() => { if (tab === 'today') refreshToday(); else setSessionRevision(value => value + 1) }}>
+            onClick={() => { if (tab === 'today') refreshToday(); else refreshSession.current() }}>
             <RefreshIcon className={css.refreshIcon} />
           </button>
         </span>
@@ -445,7 +487,7 @@ function ComposerUsageContent({
             ? <div className={css.error} role="alert">
               <span>{props.t('composerUsageUnavailable')}</span>
               <button type="button" onClick={() => {
-                setReport(null); setSessionFailure(null); setSessionRevision(value => value + 1)
+                setReport(null); setSessionFailure(null); refreshSession.current()
               }}>{props.t('composerUsageRetry')}</button>
             </div>
             : currentReport === null

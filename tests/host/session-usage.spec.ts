@@ -1,3 +1,5 @@
+import { createSession, mountSessions } from '../support/sessions.ts'
+import type { PeerScope } from '@deepseek-ai/dsh-typert-protocol'
 import { describe, expect, it, vi } from 'vitest'
 import { GoSessionUsageService, summarizeSessionUsage, type SessionUsageEvent } from '../../src/host/session-usage.ts'
 import { context, invokeRemote, mountRemotes } from '../support/host.ts'
@@ -15,6 +17,42 @@ const base = (seq: number, overrides: Record<string, unknown> = {}): SessionUsag
 })
 
 describe('session usage summary', () => {
+  it('invalidates only matching Go replies and price updates without reading history for the stream', async () => {
+    const ctx = context()
+    await mountSessions(ctx)
+    await mountRemotes(ctx)
+    const service = await ctx.plugin(GoSessionUsageService, { sessions: () => ctx.sessions })
+    const session = await createSession(ctx, 'one' as never)
+    const other = await createSession(ctx, 'two' as never)
+    const reads = vi.spyOn(session, 'readEvents')
+    const peer: PeerScope = {
+      id: 'usage-owner' as PeerScope['id'], ctx, principal: { kind: 'owner' },
+      signal: new AbortController().signal, interactions: 'none', dispose: () => ctx.fiber.dispose(),
+    }
+    const request = { namespace: 'opencodeGoSessionUsage', args: { sessionId: session.id } }
+    const stream = (await ctx.typertGateway.stream({ ...request, method: 'changes', peer }))[Symbol.asyncIterator]()
+    expect(await stream.next()).toEqual({ done: false, value: session.id })
+    const received = vi.fn()
+    const next = stream.next().then(received)
+    other.append('assistant/message', base(0).data as never, { surfaceOp: 'append' })
+    session.append('assistant/message', base(0, { message: { source: { kind: 'model', provider: 'other' } } }).data as never, { surfaceOp: 'append' })
+    await new Promise(resolve => setImmediate(resolve))
+    expect(received).not.toHaveBeenCalled()
+    session.append('assistant/message', base(1).data as never, { surfaceOp: 'append' })
+    await next
+    expect(received).toHaveBeenCalledWith({ done: false, value: session.id })
+    expect(reads).not.toHaveBeenCalled()
+    const read = () => invokeRemote(ctx, { ...request, method: 'read' })
+    expect(await read()).toMatchObject({ requests: 1 })
+    ctx.emit('opencode-go/prices-ready')
+    expect(await stream.next()).toEqual({ done: false, value: session.id })
+    expect(await read()).toMatchObject({ requests: 1 })
+    expect(reads).toHaveBeenCalledOnce()
+    const closed = stream.next()
+    await service.dispose()
+    expect((await closed).done).toBe(true)
+  })
+
   it('sums only Go assistant replies, keeps turns and prices known models', () => {
     const events: SessionUsageEvent[] = [
       base(0),

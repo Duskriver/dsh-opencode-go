@@ -9,7 +9,7 @@ import { ComposerUsage } from './usage/ComposerUsage.tsx'
 import { forgetQuotaPeriod } from './usage/SidebarQuotaCard.tsx'
 import { createConversationUsage } from './usage/ConversationUsage.tsx'
 import { hostSchemeOf } from './theme/host-scheme.ts'
-import { createGoRemotes } from './remotes.ts'
+import { createGoRemotes, createUsageWatcher } from './remotes.ts'
 import { PROFILE_ENTRY_ID, goRemote } from '../shared/contracts.ts'
 import type { SessionId } from '@deepseek-ai/dsh-api-remotes/client'
 import { OpencodeGoSection, type OpencodeGoSectionInjected } from './settings/Section.tsx'
@@ -141,6 +141,7 @@ function mountWeb(ctx: Context, settings: ConfigForm<OpencodeGoSettings>, mounte
   ])
   ctx.inject(['remote.opencodeGoSessionUsage'], child => {
     if (isDshGoIslandContext()) return
+    const watchSessionUsage = createUsageWatcher(child, mounted)
     const readSessionUsage = async (sessionId: string) => {
       const result = await child.remote.opencodeGoSessionUsage.read(sessionId)
       if (!result.ok) throw result.error
@@ -148,7 +149,7 @@ function mountWeb(ctx: Context, settings: ConfigForm<OpencodeGoSettings>, mounte
     }
     const dispose = child.slots.inject('conversation.composer.dock', () => child.slots.register({
       name: 'conversation.composer.dock', id: 'opencode-go-composer-usage', order: 1000,
-      inject: sessionId => ({ ...sidebarProps, sessionId: String(sessionId), readSessionUsage }),
+      inject: sessionId => ({ ...sidebarProps, sessionId: String(sessionId), readSessionUsage, watchSessionUsage }),
     }, ComposerUsage))
     slots.add(dispose)
     child.effect(() => () => { slots.delete(dispose) })
