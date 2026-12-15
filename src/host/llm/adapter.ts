@@ -318,13 +318,14 @@ export class OpencodeGoAdapter extends LlmAdapter {
       let sent = false
       let version: number | undefined
       let retry = false
-      const reject = (failure: LlmError['failure']): boolean => {
+      // Use the same instant for the cooldown and the gateway failure's retry deadline.
+      const reject = (failure: LlmError['failure'], now: number): boolean => {
         const reason = accountFallback({ failure, emitted, billed, aborted: options.signal?.aborted === true })
         if (!reason) return false
         const ttl = gatewayKeyRejectionTtlMs(failure)
         const current = this.options.config()
         if (version !== undefined && ttl !== undefined && sameAccountEndpoint(current, snapshot.config, ref, roster.get(ref))) {
-          this.accountHealth.remember(ref, version, gateway, ttl, reason, fingerprint)
+          this.accountHealth.remember(ref, version, gateway, ttl, reason, fingerprint, now)
         }
         trace ??= { fromRef: ref, reason }
         return true
@@ -366,8 +367,9 @@ export class OpencodeGoAdapter extends LlmAdapter {
             continue
           }
           if (chunk.type === 'finish') {
-            if (chunk.reason.kind === 'error' && reject(chunk.reason.failure)) {
-              failure = preferFailure(failure, { chunk, usage }, Date.now())
+            const now = Date.now()
+            if (chunk.reason.kind === 'error' && reject(chunk.reason.failure, now)) {
+              failure = preferFailure(failure, { chunk, usage }, now)
               retry = true
               break
             }
@@ -396,12 +398,13 @@ export class OpencodeGoAdapter extends LlmAdapter {
           }
           continue
         }
-        if (!(error instanceof LlmError) || !reject(error.failure)) {
+        const now = Date.now()
+        if (!(error instanceof LlmError) || !reject(error.failure, now)) {
           yield* pendingBlocks
           if (usage) yield usage
           throw error
         }
-        failure = preferFailure(failure, { error }, Date.now())
+        failure = preferFailure(failure, { error }, now)
       } finally { release?.() }
     }
     options.signal?.throwIfAborted()

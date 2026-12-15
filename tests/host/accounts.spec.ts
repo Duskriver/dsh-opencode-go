@@ -77,6 +77,9 @@ describe("seamless account fallback", () => {
   })
 
   it('skips an unverified backup that resolves to the primary credential already cooling down', async () => {
+    // Advance between every clock read so duplicate-key deadlines cannot tie by accident.
+    let now = Date.now()
+    vi.spyOn(Date, 'now').mockImplementation(() => now++)
     const gateway = await mockGateway({ status: 200, body: listingBody([request().model]) })
     gateway.pushCompletions({ status: 429, headers: { 'retry-after': '20' }, body: JSON.stringify({ error: { message: 'Too many requests' } }) })
     const config = configOf(gateway.url, { accounts, apiKeyEnv: 'ACCOUNT_A' })
