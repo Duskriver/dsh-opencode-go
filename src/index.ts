@@ -99,6 +99,7 @@ export function apply(ctx: Context, raw?: OpencodeGoConfig | LiveConfig): void {
     transport, onFallback: logger.fallback, onOmitted: logger.omitted,
     onWarning: warning => { ctx.logger.warn(`llm-opencode-go: ${warning}`) },
     onRefresh: () => refreshPickers(),
+    onPricesReady: () => ctx.emit('opencode-go/prices-ready'),
   })
   const adapter = new OpencodeGoAdapter({
     transport,
@@ -114,6 +115,8 @@ export function apply(ctx: Context, raw?: OpencodeGoConfig | LiveConfig): void {
         ref,
       ),
     },
+    onTiming: process.env.DSH_GO_TIMING === '1'
+      ? record => ctx.logger.info('llm-opencode-go timing ' + record) : undefined,
     onReplayDegrade: reason => {
       ctx.logger.warn(`llm-opencode-go: unusable replay state on assistant history; sending provider-neutral content (${reason})`)
     },

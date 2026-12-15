@@ -85,6 +85,36 @@ export function createGoRemotes(ctx: Context, mounted: Promise<unknown>, setting
   }
 }
 
+export type WatchSessionUsage = (id: string, changed: () => void, unavailable: () => void) => () => void
+
+export function createUsageWatcher(ctx: Context, mounted: Promise<unknown>): WatchSessionUsage {
+  return (id, changed, unavailable) => {
+    let closed = false
+    let stream: import('@deepseek-ai/dsh-api-gateway/client').RemoteStream<string> | undefined
+    const consume = async () => {
+      await mounted
+      if (closed) return
+      stream = ctx.remote.$stream({
+        name: 'OpenCode Go usage',
+        open: signal => ctx.remote.opencodeGoSessionUsage.changes(id, signal),
+        ended: () => new Error('OpenCode Go usage stream ended'),
+        carrierFailed: () => { if (!closed) unavailable() },
+      })
+      for await (const frame of stream) {
+        if (closed || frame.signal.aborted) continue
+        if (frame.value !== id) throw new Error('Session identity mismatch')
+        frame.accept()
+        changed()
+      }
+    }
+    void consume().catch(() => { if (!closed) unavailable() })
+    return () => {
+      closed = true
+      void stream?.dispose()
+    }
+  }
+}
+
 export function createSessionRemote(ctx: Context, mounted: Promise<unknown>) {
   function follow(sessionId: string, receive: (snapshot?: GoSessionAccount) => void): () => void {
     let closed = false

@@ -277,13 +277,71 @@ export function summarizeSessionUsage(
   return buildReport(cache, sessionId, (options.now ?? Date.now)())
 }
 
+declare module '@deepseek-ai/cordis' {
+  interface Events {
+    'opencode-go/prices-ready'(): void
+  }
+}
+
 export class GoSessionUsageService extends TypertRemoteService {
   private readonly cache = new WeakMap<Session, SessionCache>()
+  private readonly listeners = new Map<string, Set<() => void>>()
+  private readonly lifetime = new AbortController()
   private readonly now: () => number
 
   constructor(ctx: Context, private readonly options: SessionUsageOptions) {
     super(ctx, 'opencodeGoSessionUsage')
     this.now = options.now ?? Date.now
+    ctx.effect(() => () => this.lifetime.abort())
+    ctx.on('session/event', (session, event) => {
+      if (event.type !== 'assistant/message') return
+      const listeners = this.listeners.get(session.id)
+      if (listeners && eventIdentity(event)) for (const notify of listeners) notify()
+    })
+    ctx.on('session/created', session => {
+      for (const notify of this.listeners.get(session.id) ?? []) notify()
+    })
+    ctx.on('opencode-go/prices-ready', () => {
+      for (const listeners of this.listeners.values()) for (const notify of listeners) notify()
+    })
+  }
+
+  changes(sessionId: string, signal: AbortSignal): AsyncIterable<string> {
+    if (this.ctx.invocation?.peer.principal.kind !== 'owner') {
+      throw new RemoteError('gateway/bad-request', 'OpenCode Go usage updates require the host owner', {})
+    }
+    return this.watch(sessionId, AbortSignal.any([signal, this.lifetime.signal]))
+  }
+
+  // A single pending invalidation covers any number of commits under backpressure.
+  // Register before the initial frame so the first read and reconnect cannot miss a reply.
+  private async *watch(id: string, signal: AbortSignal): AsyncIterable<string> {
+    if (signal.aborted) return
+    const listeners = this.listeners.get(id) ?? new Set<() => void>()
+    this.listeners.set(id, listeners)
+    let pending = true
+    let wake: (() => void) | undefined
+    const notify = () => { pending = true; wake?.() }
+    const release = () => {
+      if (listeners.delete(notify) && !listeners.size) this.listeners.delete(id)
+      wake?.()
+    }
+    listeners.add(notify)
+    signal.addEventListener('abort', release, { once: true })
+    try {
+      while (!signal.aborted) {
+        if (!pending) {
+          await new Promise<void>(resolve => { wake = resolve })
+          wake = undefined
+          continue
+        }
+        pending = false
+        yield id
+      }
+    } finally {
+      signal.removeEventListener('abort', release)
+      release()
+    }
   }
 
   async read(sessionId: string): Promise<SessionUsageReport> {

@@ -98,6 +98,12 @@ export const sessionUsageRemote: TypertRemoteContribution = {
     invocation: { kind: 'direct' },
     parameters: [{ ...sessionParameter, codec: strictCodec('SessionUsageId', parseSessionUsageId) }],
     result: strictCodec('SessionUsageReport', parseSessionUsageReport),
+  }, {
+    id: 'dsh-opencode-go#opencodeGoSessionUsage/changes',
+    service: 'opencodeGoSessionUsage', namespace: 'opencodeGoSessionUsage', method: 'changes', mode: 'stream',
+    invocation: { kind: 'direct' }, cancellation: { parameter: 'signal' },
+    parameters: [{ ...sessionParameter, codec: strictCodec('SessionUsageId', parseSessionUsageId) }],
+    result: strictCodec('SessionUsageId', parseSessionUsageId),
   }],
 }
 

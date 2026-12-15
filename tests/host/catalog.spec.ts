@@ -17,8 +17,8 @@ import { listingBody, mockGateway, textEvents } from '../support/gateway.ts'
 import { modelsDocument, modelEntry, peakMultipliers, protocolEntry, zeroCost } from '../support/data.ts'
 import { configOf, context, mountRemotes, invokeRemote } from '../support/host.ts'
 
-const catalog = (url: string, options: { fetcher?: typeof fetch; onRefresh?: () => void; onFallback?: ReturnType<typeof vi.fn>; onWarning?: ReturnType<typeof vi.fn> } = {}) =>
-  new OpencodeGoCatalog(url, 60_000, options.onFallback, undefined, options.onRefresh, options.fetcher, options.onWarning)
+const catalog = (url: string, options: { fetcher?: typeof fetch; onRefresh?: () => void; onFallback?: ReturnType<typeof vi.fn>; onWarning?: ReturnType<typeof vi.fn>; onPricesReady?: () => void } = {}) =>
+  new OpencodeGoCatalog(url, 60_000, options.onFallback, undefined, options.onRefresh, options.fetcher, options.onWarning, options.onPricesReady)
 const url = 'https://gateway.example/v1'
 const model = (id: string, entry: Record<string, unknown> = modelEntry()) => readModelDirectory(modelsDocument({ [id]: entry }), url).models.get(id)!
 
@@ -338,7 +338,8 @@ describe('persistent source caches', () => {
     const requests: Headers[] = []
     const responses = [Response.json(listingBody(['saved']), { headers: { etag: '"v1"' } }),
       new Response(null, { status: 304, headers: { etag: 'W/"v2"' } }), new Response(null, { status: 503 })]
-    const instance = catalog(url, { fetcher: async (_input, init) => { requests.push(new Headers(init?.headers)); return responses.shift()! } })
+    const onPricesReady = vi.fn()
+    const instance = catalog(url, { onPricesReady, fetcher: async (_input, init) => { requests.push(new Headers(init?.headers)); return responses.shift()! } })
     await instance.snapshot(true)
     vi.setSystemTime(Date.now() + 1000)
     const verified = await instance.snapshot(true)
@@ -351,6 +352,7 @@ describe('persistent source caches', () => {
     vi.setSystemTime(Date.now() + 1000)
     expect((await instance.snapshot(true)).updatedAtMs).toBe(verified.updatedAtMs)
     expect((await readCatalogCache(catalogCachePath(), `${url}/models`))?.savedAtMs).toBe(saved?.savedAtMs)
+    expect(onPricesReady).toHaveBeenCalledOnce()
   })
   it('restores offline models immediately, shares refreshes, and publishes the committed catalog', async () => {
     await catalog(url, { fetcher: async () => Response.json(listingBody(['saved']), { headers: { etag: '"saved"' } }) }).snapshot(true)

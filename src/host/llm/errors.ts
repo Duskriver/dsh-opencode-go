@@ -21,11 +21,16 @@ export interface GatewayDiagnostics extends ContextBudget {
   proxyURL?: string
 }
 
+function overloaded(message: string): boolean {
+  return /\b(?:inference service|server|model|upstream|service) (?:is )?(?:temporarily )?overloaded\b/i.test(message)
+}
+
 function untypedCode(message: string): string {
   // Untyped errors can still come from a custom connector or the caller.
   if (isContextWindowExceededError(message)) return CONTEXT_WINDOW_EXCEEDED_CODE
   if (isQuotaExceededError(message)) return QUOTA_EXCEEDED_CODE
   if (/\b(?:401|403)\b/.test(message)) return 'AUTH'
+  if (overloaded(message)) return 'SERVER'
   if (/\b429\b|rate.?limit/i.test(message)) return 'RATE_LIMIT'
   if (/\b(?:400|413)\b|invalid.?request|failed to buffer the request body:\s*length limit exceeded|payload too large|request body too large/i.test(message)) return 'INVALID_REQUEST'
   if (/\b5\d\d\b/.test(message)) return 'SERVER'
@@ -64,12 +69,16 @@ export function gatewayCode(
   ].includes(type))) return 'QUOTA'
   if (types.some(type => ['autherror', 'authenticationerror', 'invalidapikey', 'invalidkey'].includes(type))) return 'INVALID_CREDENTIAL'
   if (types.some(type => ['regionerror', 'datapolicyerror', 'permissionerror', 'permissiondenied'].includes(type))) return 'PERMISSION_DENIED'
+  const message = typeof error?.message === 'string' ? error.message : typeof body === 'string' ? body : ''
+  // A saturated inference service is shared by accounts. A plain 429 still means rate limiting.
+  if ((status === 429 || status === 0) && (types.some(type => [
+    'overloaded', 'overloadederror', 'serveroverloaded', 'modeloverloaded', 'serviceoverloaded',
+  ].includes(type)) || overloaded(message))) return 'SERVER'
   if (types.some(type => ['ratelimiterror', 'ratelimitexceeded'].includes(type)) && reason?._tag !== 'QuotaExceeded') return 'RATE_LIMIT'
   // A proxy's 5xx page can quote an unrelated provider error. Only a
   // structured gateway code above can turn it into an account rejection.
   if (status === 408 || status === 504) return 'TIMEOUT'
   if (status >= 500) return 'SERVER'
-  const message = typeof error?.message === 'string' ? error.message : typeof body === 'string' ? body : ''
   switch (reason?._tag) {
     case 'ContextOverflow': return CONTEXT_WINDOW_EXCEEDED_CODE
     case 'QuotaExceeded':

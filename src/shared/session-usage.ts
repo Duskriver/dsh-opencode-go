@@ -1,4 +1,4 @@
-import type { RemoteResult } from '@deepseek-ai/dsh-typert-protocol'
+import type { RemoteResult, RemoteStreamHandle } from '@deepseek-ai/dsh-typert-protocol'
 
 export interface SessionUsageTotals {
   requests: number
@@ -114,6 +114,7 @@ declare module '@deepseek-ai/dsh-typert-protocol' {
   interface TypertRemoteNamespaceMap {
     opencodeGoSessionUsage: {
       read(sessionId: string): Promise<RemoteResult<SessionUsageReport>>
+      changes(sessionId: string, signal?: AbortSignal): RemoteStreamHandle<string, never>
     }
   }
 }

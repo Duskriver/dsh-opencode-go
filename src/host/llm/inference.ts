@@ -25,7 +25,16 @@ export interface SocketSettings {
   closeIdleAfter?: number
 }
 
+// Monotonic offsets from the start of one account attempt. Never retain payloads or credentials.
+export class TransportTiming {
+  private readonly start = performance.now()
+  readonly marks: Partial<Record<'connect' | 'open' | 'wsSend' | 'frame' | 'httpSend' | 'headers' | 'text', number>> = {}
+  elapsed() { return Math.round(performance.now() - this.start) }
+  mark(stage: keyof TransportTiming['marks']) { this.marks[stage] ??= this.elapsed() }
+}
+
 interface Request {
+  timing?: TransportTiming
   model: DirectoryModel
   config: OpencodeGoConfig
   context: InferenceContext
@@ -140,7 +149,11 @@ function nativeOptions(api: Api, { effort, thinkingBudget, model }: Request) {
     if (api === 'messages') return { thinking: { type: 'enabled', budgetTokens: thinkingBudget } }
     if (api === 'generate-content') return { thinkingConfig: { thinkingBudget } }
   }
-  if (model.disableThinking && effort === 'off') return api === 'chat-completions' ? {} : { reasoningEffort: 'none' }
+  if (model.disableThinking && effort === 'off') {
+    // Use the native switch so SDK defaults cannot reintroduce adaptive thinking.
+    if (api === 'messages') return { thinking: { type: 'disabled' } }
+    return api === 'chat-completions' ? {} : { reasoningEffort: 'none' }
+  }
   if (effort === undefined) return {}
   switch (api) {
     case 'messages': return { thinking: { type: 'adaptive' }, effort }
@@ -186,12 +199,16 @@ function assertSafeReplay(attempt: Attempt, cause: unknown): void {
   let data
   try { data = JSON.parse(attempt.firstFrame) } catch { throw ambiguousDelivery() }
   const error = data?.error ?? data?.response?.error ?? data
-  if ((data?.type !== 'error' && data?.type !== 'response.failed') || data?.output?.length || data?.response?.output?.length
+  if ((data?.type !== 'error' && data?.type !== 'response.failed') || data?.output?.length || data?.response?.output?.length || error?.output?.length
     || hasReportedUsage(data.usage) || hasReportedUsage(data.response?.usage) || hasReportedUsage(error?.usage)) throw ambiguousDelivery()
-  if (HTTP_FALLBACK_CODES.has(error.code ?? error.type)) return
 
   const status = Number(data.status ?? data.status_code ?? error.status ?? 0)
   const code = gatewayCode(reason, status, error)
+  // Never turn a server failure into a second inference, even with a stale checkpoint hint.
+  const hint = error.code ?? error.type
+  const transportLimit = code === 'RATE_LIMIT' && status === 429
+    && (hint === 'websocket_connection_limit_reached' || hint === 'first_frame_timeout')
+  if (HTTP_FALLBACK_CODES.has(hint) && (transportLimit || code === 'INVALID_REQUEST' || code === 'AI_ERROR')) return
   // Stale incremental requests can lack a gateway code. Specific account and
   // model rejections must reach DSH instead of being retried over HTTP.
   if (outcome === 'rejected' && (code === 'INVALID_REQUEST' || code === 'AI_ERROR')) return
@@ -234,18 +251,25 @@ export class Inference {
         if (!entry?.active) throw new Error('WebSocket session closed')
         const { request } = entry.active
         request.beforeSend()
-        return settings.connect ? settings.connect(session, handshake)
+        request.timing?.mark('connect')
+        const connecting = settings.connect ? settings.connect(session, handshake)
           : connectSocket(handshake, transport, request.config.proxyURL, entry.lifetime.signal)
+        return Promise.resolve(connecting).then(channel => {
+          request.timing?.mark('open')
+          return channel
+        })
       } },
       onSend: ({ session, frame }) => {
         const attempt = this.connections.get(session)?.active
         if (!attempt) throw new Error('WebSocket session closed')
         attempt.request.beforeSend()
+        attempt.request.timing?.mark('wsSend')
         attempt.request.delivery.pending = true
         return frame
       },
       onReceive: ({ session, frame }) => {
         const attempt = this.connections.get(session)?.active
+        attempt?.request.timing?.mark('frame')
         if (attempt && !attempt.observed) {
           if (attempt.firstFrame === undefined) attempt.firstFrame = frame
           else { attempt.observed = true; attempt.firstFrame = undefined }

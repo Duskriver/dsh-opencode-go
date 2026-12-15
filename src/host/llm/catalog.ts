@@ -92,6 +92,7 @@ export class OpencodeGoCatalog {
     private readonly onRefresh: () => void = () => {},
     private readonly fetcher?: typeof globalThis.fetch,
     private readonly onWarning?: (warning: string) => void,
+    private readonly onPricesReady?: () => void,
   ) {
     this.baseURL = assertBaseURL(baseURL)
     this.url = `${this.baseURL}/models`
@@ -129,10 +130,12 @@ export class OpencodeGoCatalog {
       this.served = this.build(readModelDirectory(cached.body, this.baseURL), false, cached.savedAtMs)
       this.startupCache = this.served
       this.cached = cached
+      this.onPricesReady?.()
     } catch {}
   }
 
   private async refresh(notify: boolean): Promise<CatalogSnapshot> {
+    const previousBody = this.cached?.body
     let snapshot: CatalogSnapshot
     try {
       const { response, body } = await fetchJsonResponse(this.url, {
@@ -160,9 +163,11 @@ export class OpencodeGoCatalog {
       this.failures = Math.min(this.failures + 1, 5)
       try { this.onFallback({ url: diagnosticURL(this.url), error: failure, kept: snapshot.models.size }) } catch {}
     }
+    const pricesUpdated = snapshot.live && this.cached?.body !== previousBody
     this.served = snapshot
     this.refreshAtMs = snapshot.fetchedAtMs + (this.failures === 0 ? this.refreshMs : Math.min(this.refreshMs, 5000 * 2 ** (this.failures - 1), 60_000))
     try {
+      if (pricesUpdated) this.onPricesReady?.()
       if (snapshot.warning && snapshot.live) this.onWarning?.(snapshot.warning)
       if (snapshot.unavailable.size) this.onOmitted([...snapshot.unavailable.keys()])
       if (notify) this.onRefresh()
@@ -235,6 +240,7 @@ export class GoCatalogManager {
     onFallback?: (detail: { url: string; error: unknown; kept: number }) => void
     onOmitted?: (ids: readonly string[]) => void
     onRefresh?: () => void
+    onPricesReady?: () => void
     onWarning?: (warning: string) => void
   }) {}
 
@@ -244,7 +250,8 @@ export class GoCatalogManager {
     if (this.current?.key !== key) {
       const catalog = new OpencodeGoCatalog(baseURL, config.refreshMinutes * 60_000, this.options.onFallback, this.options.onOmitted,
         () => { if (this.current?.catalog === catalog) this.options.onRefresh?.() },
-        this.options.transport.forProxy(config.proxyURL), this.options.onWarning)
+        this.options.transport.forProxy(config.proxyURL), this.options.onWarning,
+        () => { if (this.current?.catalog === catalog) this.options.onPricesReady?.() })
       this.current = { key, catalog }
     }
     return this.current.catalog

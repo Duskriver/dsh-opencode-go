@@ -232,10 +232,9 @@ export class GoAccountHealth {
 
   remember(
     ref: string, version: number, gateway: string, ttlMs: number, reason: GoCooldown['reason'],
-    fingerprint = this.fingerprint(ref),
+    fingerprint = this.fingerprint(ref), now = Date.now(),
   ): void {
     if (this.versions.get(ref) !== version) return
-    const now = Date.now()
     this.pruneExpired(now)
     const next = { until: now + ttlMs, reason }
     if (fingerprint === undefined) {

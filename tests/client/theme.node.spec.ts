@@ -288,7 +288,7 @@ describe('model split-pane scroll contract', () => {
 
   it('contains horizontal overscroll and uses contrast-checked scrollbars on page tabs, analytics, and usage popover', () => {
     expect(allRuleBodies(pageCss, '.tabs')).toMatch(/overscroll-behavior-x:\s*contain/)
-    expect(allRuleBodies(analyticsCss, '.shell')).toMatch(/overscroll-behavior:\s*contain/)
+    expect(allRuleBodies(analyticsCss, '.shell[role="dialog"]')).toMatch(/overscroll-behavior:\s*contain/)
     expect(allRuleBodies(analyticsCss, '.tableScroll')).toMatch(/overscroll-behavior-x:\s*contain/)
     expect(analyticsCss).toContain('--go-border-strong')
     expect(analyticsCss).toContain('@supports not (scrollbar-color: auto)')
@@ -331,8 +331,12 @@ describe('history dialog KPI grid (#132)', () => {
   }
 
   it('measures the dialog itself instead of the window', () => {
-    const shell = analyticsCss.match(/(?:^|\n)\.shell\s*\{([^}]*)\}/)
-    expect(shell, '.shell rule must exist').not.toBeNull()
+    const shell = analyticsCss.match(/(?:^|\n)\.shell\[role="dialog"\]\s*\{([^}]*)\}/)
+    expect(shell, 'override the host Modal regardless of stylesheet order').not.toBeNull()
+    expect(shell![1]).toContain('width: min(1100px, 100%)')
+    expect(shell![1]).toContain('max-height: 100%')
+    expect(shell![1]).toContain('overflow: auto')
+    expect(analyticsCss).toMatch(/@media \(max-width: 760px\)\s*\{\s*\.shell\[role="dialog"\]\s*\{[^}]*width: auto/)
     expect(shell![1], '.shell must be an inline-size container for the dashboard').toMatch(/container-type:\s*inline-size/)
   })
 

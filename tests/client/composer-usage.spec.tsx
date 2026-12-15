@@ -1,3 +1,5 @@
+import { createUsageWatcher } from '../../src/client/remotes.ts'
+import { sessionTransport } from '../support/session-stream.ts'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { ComposerUsage } from '../../src/client/usage/ComposerUsage.tsx'
@@ -41,6 +43,112 @@ describe('composer usage', () => {
 
   beforeEach(() => { vi.useFakeTimers(); vi.setSystemTime(Date.UTC(2026, 10, 6, 12)) })
   afterEach(() => { cleanup(); vi.useRealTimers(); vi.restoreAllMocks() })
+
+  function watchUsage(read = vi.fn(async () => report())) {
+    const host = settings({ accounts, apiKeyEnv: 'ACCOUNT_A', showComposerUsage: true, usageDisplay: 'off' })
+    const transport = sessionTransport()
+    const changes = vi.fn((id: string, signal: AbortSignal) => new ReadableStream({
+      start(stream) {
+        transport.open.set(signal, { id, stream })
+        stream.enqueue(id)
+        signal.addEventListener('abort', () => {
+          if (transport.open.delete(signal)) stream.close()
+        }, { once: true })
+      },
+      cancel() { transport.open.delete(signal) },
+    }))
+    const remote = { $stream: transport.$stream, opencodeGoSessionUsage: { changes } }
+    const watch = createUsageWatcher({ remote } as never, Promise.resolve())
+    const analytics = vi.fn()
+    const usageStore = testUsageStore(vi.fn())
+    const credentials = vi.fn(async () => ({ ACCOUNT_A: { configured: true } }))
+    const app = (id: string) => <ComposerUsage settings={host.form} sessionId={id} readSessionUsage={read}
+      watchSessionUsage={watch} getLocale={() => 'en'} readAnalytics={analytics} usageStore={usageStore} t={t} describeCredentials={credentials} />
+    const view = render(app('session-1'))
+    const publish = () => {
+      for (const { id, stream } of transport.open.values()) stream.enqueue(id)
+    }
+    return { read, analytics, transport, changes, view, app, publish }
+  }
+
+  const advance = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms) })
+
+  it('does no periodic reads while subscribed, batches notifications and releases hidden sessions', async () => {
+    const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible')
+    const { view, read, analytics, transport, publish, changes } = watchUsage()
+    await advance(0)
+    await advance(3_600_000)
+    expect(read).toHaveBeenCalledExactlyOnceWith('session-1')
+    await act(async () => { publish(); publish(); publish() })
+    await advance(249)
+    expect(read).toHaveBeenCalledOnce()
+    await advance(1)
+    expect(read).toHaveBeenCalledTimes(2)
+    await act(async () => publish())
+    visibility.mockReturnValue('hidden')
+    fireEvent(document, new Event('visibilitychange'))
+    await advance(120_000)
+    expect(transport.open.size).toBe(0)
+    expect(read).toHaveBeenCalledTimes(2)
+    visibility.mockReturnValue('visible')
+    await act(async () => { fireEvent(document, new Event('visibilitychange')) })
+    expect(read).toHaveBeenCalledTimes(3)
+    fireEvent.click(screen.getByRole('button', { name: new RegExp(en.composerUsageTitle) }))
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: en.composerUsageRefresh })) })
+    expect(read).toHaveBeenCalledTimes(4)
+    expect(changes).toHaveBeenCalledTimes(2)
+    view.unmount()
+    await advance(120_000)
+    expect(transport.open.size).toBe(0)
+    expect(read).toHaveBeenCalledTimes(4)
+    expect(analytics).not.toHaveBeenCalled()
+  })
+
+  it('catches up once when a reply arrives during a read and rejects stale session results', async () => {
+    const first = Promise.withResolvers<SessionUsageReport>()
+    const second = Promise.withResolvers<SessionUsageReport>()
+    const read = vi.fn(async () => report({ sessionId: 'session-2' }))
+      .mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise)
+    const { publish, view, app } = watchUsage(read)
+    await advance(0)
+    await act(async () => { publish(); publish() })
+    await advance(1000)
+    expect(read).toHaveBeenCalledOnce()
+    await act(async () => first.resolve(report()))
+    await advance(250)
+    expect(read).toHaveBeenCalledTimes(2)
+    await act(async () => view.rerender(app('session-2')))
+    expect(read).toHaveBeenLastCalledWith('session-2')
+    await act(async () => second.resolve(report({ totals: { ...report().totals, tokens: 1 } })))
+    expect(screen.getByText('2.4M')).toBeTruthy()
+    await advance(120_000)
+    expect(read).toHaveBeenCalledTimes(3)
+  })
+
+  it('falls back once per minute on carrier failure, then resumes from a fresh baseline', async () => {
+    const { transport, read } = watchUsage()
+    await advance(0)
+    await act(async () => transport.disconnect())
+    await advance(59_999)
+    expect(read).toHaveBeenCalledOnce()
+    await advance(1)
+    expect(read).toHaveBeenCalledTimes(2)
+    await act(async () => transport.reconnect())
+    expect(read).toHaveBeenCalledTimes(3)
+    await advance(120_000)
+    expect(read).toHaveBeenCalledTimes(3)
+  })
+
+  it('retries a failed read slowly and cancels the retry on the next successful event', async () => {
+    const { read, publish } = watchUsage(vi.fn(async () => report()).mockRejectedValueOnce(new Error('busy')))
+    await advance(0)
+    await advance(59_999)
+    expect(read).toHaveBeenCalledOnce()
+    await act(async () => publish())
+    await advance(250)
+    await advance(120_000)
+    expect(read).toHaveBeenCalledTimes(2)
+  })
 
   it('shows one session row and switches the popover between session and today', async () => {
     const host = settings({ accounts, apiKeyEnv: 'ACCOUNT_A', showComposerUsage: true, usageDisplay: 'off' })
