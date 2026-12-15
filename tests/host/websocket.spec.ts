@@ -33,7 +33,7 @@ function events(n: number, tool = false) {
   ]
 }
 
-type Action = 'normal' | 'handshake' | 'first_frame_timeout' | 'previous_response_not_found' | 'invalid_api_key' |
+type Action = 'overload-hint' | 'overload' | 'nested-output' | 'normal' | 'handshake' | 'first_frame_timeout' | 'previous_response_not_found' | 'invalid_api_key' |
   'websocket_connection_limit_reached' | 'unsupported_transport' | 'unsupported_protocol' | 'unsupported_model' | 'websocket_not_supported' |
   'insufficient_quota' | 'BudgetLimitError' | 'drop' | 'partial' | 'accepted' | 'usage' | 'nested-usage' | 'hang' | 'tool' | 'other'
 
@@ -79,6 +79,14 @@ async function gateway(protocol = 'chat-completions', settings: SocketSettings =
       const send = (data: unknown) => socket.send(JSON.stringify(data))
       const result = events(history.length, action === 'tool')
       if (action === 'normal' || action === 'tool') { result.forEach(send); return }
+      if (action === 'overload' || action === 'overload-hint') {
+        send({ type: 'error', status: 429, error: { code: action === 'overload' ? 'server_error' : 'first_frame_timeout', message: 'The inference service is overloaded. Please try again later.' } })
+        return
+      }
+      if (action === 'nested-output') {
+        send({ type: 'error', status: 400, error: { code: 'previous_response_not_found', output: [{ type: 'message' }] } })
+        return
+      }
       if (action === 'hang') return
       if (action === 'drop') { socket.terminate(); return }
       if (action === 'accepted' || action === 'partial') result.slice(0, action === 'accepted' ? 1 : 3).forEach(send)
@@ -90,7 +98,8 @@ async function gateway(protocol = 'chat-completions', settings: SocketSettings =
     })
   })
   const transport = new ProxyTransport()
-  const adapter = new OpencodeGoAdapter({ config: () => config, resolveApiKey: async c => c.apiKeyEnv + '-fixture',
+  const timings: string[] = []
+  const adapter = new OpencodeGoAdapter({ onTiming: record => timings.push(record), config: () => config, resolveApiKey: async c => c.apiKeyEnv + '-fixture',
     transport, sockets: { ...settings, connect: (key, handshake) => {
       handshakes.push({ key, ...handshake })
       if (actions[0] === 'handshake') { actions.shift(); throw new Error('handshake failed') }
@@ -113,7 +122,7 @@ async function gateway(protocol = 'chat-completions', settings: SocketSettings =
     expect(assembler.finish, JSON.stringify(assembler.finish)).toMatchObject({ kind: expect.stringMatching(/^(stop|tool-calls)$/) })
     return JSON.parse(JSON.stringify(assembler.message({ provider: input.provider, model: input.model, replayState: assembler.replayState })))
   }
-  return { config, adapter, sockets, actions, history, input, run, answer, handshakes, origin }
+  return { timings, config, adapter, sockets, actions, history, input, run, answer, handshakes, origin }
 }
 
 describe('Go WebSocket transport', () => {
@@ -191,7 +200,7 @@ describe('Go WebSocket transport', () => {
     expect(g.handshakes).toHaveLength(2)
   })
 
-  it.each(['drop', 'accepted', 'partial', 'usage', 'nested-usage', 'other'] as const)('does not replay after %s', async action => {
+  it.each(['nested-output', 'drop', 'accepted', 'partial', 'usage', 'nested-usage', 'other'] as const)('does not replay after %s', async action => {
     const g = await gateway()
     g.actions.push(action)
     const chunks = await g.run()
@@ -201,6 +210,30 @@ describe('Go WebSocket transport', () => {
     expect(g.handshakes).toHaveLength(1)
     await g.answer()
     expect(g.handshakes).toHaveLength(2)
+  })
+
+  it('reports timing for fresh, reused and fallback requests without request data', async () => {
+    const g = await gateway()
+    await g.answer()
+    await g.answer()
+    g.actions.push('unsupported_transport')
+    await g.answer()
+    const records = g.timings.map(line => JSON.parse(line))
+    expect(records[0]).toMatchObject({ transport: 'websocket', reused: false, outcome: 'stop',
+      ms: { connect: expect.any(Number), open: expect.any(Number), frame: expect.any(Number), text: expect.any(Number) } })
+    expect(records[1]).toMatchObject({ transport: 'websocket', reused: true })
+    expect(records[2]).toMatchObject({ transport: 'websocket→http', ms: { httpSend: expect.any(Number), headers: expect.any(Number) } })
+    expect(g.timings.join('')).not.toMatch(/session-a|fixture|context |Bearer/)
+  })
+
+  it.each(['overload', 'overload-hint'] as const)('does not rotate, cool down or replay on %s', async action => {
+    const g = await gateway()
+    g.actions.push(action)
+    expect((await g.run()).at(-1)).toMatchObject({ reason: { kind: 'error', failure: { code: 'SERVER' } } })
+    expect(g.history).toHaveLength(1)
+    await g.answer()
+    expect(g.history.map(x => x.method)).toEqual(['ws', 'ws'])
+    expect(g.history[1]?.auth).toBe(g.history[0]?.auth)
   })
 
   it('keeps a typed SDK quota rejection on WebSocket even with a generic 429 status', async () => {

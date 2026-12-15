@@ -5,7 +5,7 @@ import type { DirectoryModel } from './directory.ts'
 import { waitWithSignal, type ProxyTransport } from '../transport.ts'
 import { toContext, toStreamChunks } from './conversion.ts'
 import { imageContextForRequest, type ImageRequestContext, type OpencodeGoImageAccess } from './images.ts'
-import { ambiguousDelivery, Inference, type SocketSettings } from './inference.ts'
+import { ambiguousDelivery, Inference, TransportTiming, type SocketSettings } from './inference.ts'
 import { contextBudget } from './replay.ts'
 
 const CONTEXT_MARGIN = 4_096
@@ -26,6 +26,7 @@ export interface OpencodeGoRequestExecutorOptions {
   sockets?: SocketSettings
   resolveApiKey: (config: OpencodeGoConfig, signal?: AbortSignal) => Promise<string | undefined>
   imageAccess?: OpencodeGoImageAccess
+  onTiming?: (record: string) => void
   onReplayDegrade?: (reason: string) => void
 }
 
@@ -79,6 +80,8 @@ export class OpencodeGoRequestExecutor {
       : AbortSignal.any([options.signal, consumer.signal])
     using watchdog = idleWatchdog(upstream, config.streamIdleTimeoutMs, 'LLM_STREAM_IDLE_TIMEOUT')
     using preparation = deadline(watchdog.signal, config.requestPreparationTimeoutMs ?? DEFAULT_REQUEST_PREPARATION_TIMEOUT_MS, 'LLM_PREPARATION_TIMEOUT')
+    const timing = this.options.onTiming ? new TransportTiming() : undefined
+    let outcome = 'interrupted'
     const delivery = { pending: false }
     let sendRejection: { error: unknown } | undefined
 
@@ -109,13 +112,18 @@ export class OpencodeGoRequestExecutor {
         }
       }
       const events = this.inference.stream({
-        config, model, apiKey, credentialVersion: snapshot.credentialVersion,
+        timing, config, model, apiKey, credentialVersion: snapshot.credentialVersion,
         context, delivery, effort, thinkingBudget, signal: watchdog.signal, beforeSend,
         maxTokens,
         sessionId, stableSession: Boolean(options.sessionId?.trim() && !options.purpose),
         headers: { ...attributionHeaders(), 'x-opencode-session': sessionId },
         temperature: options.temperature, stop: options.stop,
-        fetch: (input, init) => { beforeSend(); return fetch(input, init) },
+        fetch: (input, init) => {
+          beforeSend()
+          timing?.mark('httpSend')
+          const response = fetch(input, init)
+          return timing ? response.then(value => { timing.mark('headers'); return value }) : response
+        },
       })
       const iterator = toStreamChunks(events, model.api, diagnostics)
       let exhausted = false
@@ -131,7 +139,10 @@ export class OpencodeGoRequestExecutor {
             exhausted = true
             return
           }
-          yield result.value
+          const chunk = result.value
+          if (chunk.type === 'text-delta' && chunk.text) timing?.mark('text')
+          if (chunk.type === 'finish') outcome = chunk.reason.kind === 'error' ? chunk.reason.failure.code : chunk.reason.kind
+          yield chunk
         }
       } finally {
         if (!exhausted) {
@@ -142,6 +153,10 @@ export class OpencodeGoRequestExecutor {
         }
       }
     } catch (error: unknown) {
+      outcome = options.signal?.aborted ? 'aborted'
+        : timeoutOf(watchdog.signal, 'LLM_REQUEST_TIMEOUT') || timeoutOf(watchdog.signal, 'LLM_STREAM_IDLE_TIMEOUT')
+          ? delivery.pending ? 'AMBIGUOUS_DELIVERY' : 'TIMEOUT'
+          : error instanceof LlmError ? error.code : 'error'
       // TIMEOUT is retryable in DSH. A sent WebSocket turn may still be executing.
       if (delivery.pending && (timeoutOf(watchdog.signal, 'LLM_STREAM_IDLE_TIMEOUT')
         || timeoutOf(watchdog.signal, 'LLM_REQUEST_TIMEOUT'))) throw ambiguousDelivery()
@@ -158,6 +173,17 @@ export class OpencodeGoRequestExecutor {
         throw new LlmError('opencode-go request aborted by caller', 'ABORTED', { cause: error })
       }
       throw sendRejection ? sendRejection.error : error
+    } finally {
+      if (timing) {
+        const marks = timing.marks
+        const ws = marks.connect !== undefined || marks.wsSend !== undefined
+        const transport = ws ? marks.httpSend === undefined ? 'websocket' : 'websocket→http'
+          : marks.httpSend === undefined ? 'unsent' : 'http'
+        observe(() => this.options.onTiming?.(JSON.stringify({
+          model: model.id, transport, reused: marks.wsSend !== undefined && marks.connect === undefined,
+          ms: { ...marks, total: timing.elapsed() }, outcome: options.signal?.aborted ? 'aborted' : outcome,
+        })))
+      }
     }
   }
 }

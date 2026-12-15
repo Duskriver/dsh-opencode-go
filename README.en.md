@@ -155,6 +155,8 @@ Open the **Usage** tab in the sidebar console for the full-page view (or click *
 
 ## Inference and incremental WebSocket transport
 
+Set `DSH_GO_TIMING=1` before starting DSH to enable `llm-opencode-go timing` host logs. Each account attempt reports the model, transport, connection reuse, outcome and millisecond offsets. Use `open - connect` for handshake time, `frame - wsSend` for the first frame, `headers - httpSend` for HTTP headers and `text` for time to first text. Unreached stages are omitted. Logging is off by default and excludes payloads, session IDs and credentials. Explicit inference overload does not trigger plugin account rotation or HTTP replay.
+
 This preview pins `@opencode/ai@0.0.0-dev-1450`. Go's live `/models` directory supplies protocol declarations, capabilities, prices, multipliers and context limits. The plugin supports Chat Completions, Responses, Anthropic Messages, Google Generate Content and Google Interactions. Older conversations keep readable history and recoverable signatures. Unsupported private state is discarded. Conversations from the retired provider never switch automatically to paid Go requests.
 
 Choose **Advanced → Transport** and select **Save** to apply the change or **Discard** to cancel it. The native DSH Go setting uses the same `transport` field. New installations and existing profiles without a transport setting default to `websocket`. An explicit `http` selection is preserved.
