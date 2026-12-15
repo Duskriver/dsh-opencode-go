@@ -130,15 +130,24 @@ interface MultiplierBreakdown {
   readonly upcomingDateChange?: { readonly date: string; readonly factor: number }
 }
 
-function collectConditionDates(node: PricingCondition, out: string[]): void {
+function collectDateBoundaries(node: PricingCondition, dates: Set<string>): void {
   if (node.date !== undefined) {
-    if (node.date.eq !== undefined) out.push(node.date.eq)
-    if (node.date.gte !== undefined) out.push(node.date.gte)
-    if (node.date.gt !== undefined) out.push(addUtcDays(node.date.gt, 1))
-    if (node.date.in !== undefined) out.push(...node.date.in)
+    for (const key of ['eq', 'gte', 'lt'] as const) {
+      const value = node.date[key]
+      if (value !== undefined) dates.add(value)
+    }
+    for (const key of ['gt', 'lte'] as const) {
+      const value = node.date[key]
+      if (value !== undefined) dates.add(addUtcDays(value, 1))
+    }
+    if (node.date.eq !== undefined) dates.add(addUtcDays(node.date.eq, 1))
+    for (const value of node.date.in ?? []) {
+      dates.add(value)
+      dates.add(addUtcDays(value, 1))
+    }
   }
-  node.all?.forEach(child => collectConditionDates(child, out))
-  node.any?.forEach(child => collectConditionDates(child, out))
+  node.all?.forEach(child => collectDateBoundaries(child, dates))
+  node.any?.forEach(child => collectDateBoundaries(child, dates))
 }
 
 function addUtcDays(isoDate: string, days: number): string {
@@ -163,6 +172,17 @@ function matchesDateConstraint(node: PricingCondition, utcDate: string): boolean
   return true
 }
 
+function dateFactorsAt(multipliers: readonly PriceMultiplier[], utcDate: string): { dated: number; recurring: number } {
+  let dated = 1
+  let recurring = 1
+  for (const rule of multipliers) {
+    if (!matchesDateConstraint(rule.when, utcDate)) continue
+    if (isRecurringMultiplierCondition(rule.when)) recurring *= rule.factor
+    else dated *= rule.factor
+  }
+  return { dated, recurring }
+}
+
 export function evaluateMultiplierBreakdown(
   multipliers: readonly PriceMultiplier[] | undefined,
   nowMs = Date.now(),
@@ -174,17 +194,9 @@ export function evaluateMultiplierBreakdown(
   let recurring = 1
   let dated = 1
   let maxRecurringPeak: number | undefined
-  let upcomingDateChange: { date: string; factor: number } | undefined
-  const recordUpcomingDate = (node: PricingCondition, factor: number): void => {
-    const candidates: string[] = []
-    collectConditionDates(node, candidates)
-    for (const date of candidates) {
-      if (date > utcDate && (upcomingDateChange === undefined || date < upcomingDateChange.date)) {
-        upcomingDateChange = { date, factor }
-      }
-    }
-  }
+  const boundaryDates = new Set<string>()
   for (const rule of multipliers) {
+    collectDateBoundaries(rule.when, boundaryDates)
     const isRecurring = isRecurringMultiplierCondition(rule.when)
     const matched = matchesCondition(rule.when, utcDay, utcHour, utcDate)
     if (isRecurring) {
@@ -192,15 +204,25 @@ export function evaluateMultiplierBreakdown(
       if (dateActive && rule.factor > 1 && (maxRecurringPeak === undefined || rule.factor > maxRecurringPeak)) {
         maxRecurringPeak = rule.factor
       }
-      if (matched) {
-        recurring *= rule.factor
-      } else if (!dateActive && rule.factor !== 1) {
-        recordUpcomingDate(rule.when, rule.factor)
-      }
+      if (matched) recurring *= rule.factor
     } else if (matched) {
       dated *= rule.factor
-    } else if (rule.factor !== 1) {
-      recordUpcomingDate(rule.when, rule.factor)
+    }
+  }
+  let upcomingDateChange: { date: string; factor: number } | undefined
+  const futureDates = [...boundaryDates].filter(date => date > utcDate).sort()
+  if (futureDates.length > 0) {
+    const current = dateFactorsAt(multipliers, utcDate)
+    for (const date of futureDates) {
+      const next = dateFactorsAt(multipliers, date)
+      if (next.dated !== current.dated) {
+        upcomingDateChange = { date, factor: next.dated }
+        break
+      }
+      if (next.recurring !== current.recurring) {
+        upcomingDateChange = { date, factor: next.dated * next.recurring }
+        break
+      }
     }
   }
   return {
@@ -234,20 +256,7 @@ function collectRuleBoundaries(
 ): void {
   if (node.utc_days !== undefined) hasDays.value = true
   if (node.utc_hours !== undefined) collectBoundaryMinutes(node.utc_hours, minutes)
-  if (node.date !== undefined) {
-    for (const key of ['eq', 'gte', 'lt'] as const) {
-      const value = node.date[key]
-      if (value !== undefined) dates.add(value)
-    }
-    for (const key of ['gt', 'lte'] as const) {
-      const value = node.date[key]
-      if (value !== undefined) dates.add(addUtcDays(value, 1))
-    }
-    for (const value of node.date.in ?? []) {
-      dates.add(value)
-      dates.add(addUtcDays(value, 1))
-    }
-  }
+  if (node.date !== undefined) collectDateBoundaries({ date: node.date }, dates)
   node.all?.forEach(child => collectRuleBoundaries(child, minutes, dates, hasDays))
   node.any?.forEach(child => collectRuleBoundaries(child, minutes, dates, hasDays))
 }
@@ -373,11 +382,13 @@ export function modelPriceMultiplier(model: GoModel, nowMs = Date.now()) {
 
   const { dated, recurring, maxRecurringPeak: peakFactor, upcomingDateChange } =
     evaluateMultiplierBreakdown(model.pricingMultipliers, nowMs)
-  const base = weighted * dated / (1_000_000 * goMonthlyUsage * REFERENCE_SHARE)
+  const unadjusted = weighted / (1_000_000 * goMonthlyUsage * REFERENCE_SHARE)
+  const base = unadjusted * dated
   return {
     kind: 'go' as const,
     multiplier: base * recurring,
     base,
+    unadjusted,
     isPeak: recurring > 1,
     peakFactor,
     upcomingDateChange,

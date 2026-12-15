@@ -50,6 +50,11 @@ export function clampPercent(value: number): number {
   return Math.min(100, Math.max(0, value))
 }
 
+export function remainingPercent(window: UsageWindow): number {
+  if (window.status === 'rate-limited' || window.percent >= 100) return 0
+  return Math.max(0, 100 - clampPercent(window.percent))
+}
+
 export function windowTone(window: UsageWindow): 'normal' | 'high' | 'limited' {
   if (window.status === 'rate-limited' || window.percent >= 100) return 'limited'
   return window.percent >= 80 ? 'high' : 'normal'

@@ -221,4 +221,26 @@ describe('official history dashboard', () => {
     expect(historyMoney('99999999', 'en')).toBe('$1.00')
     expect(historyMoney('900719925474099300000000', 'en')).toBe('$9,007,199,254,740,993.00')
   })
+
+  it('annotates disabled accounts, follows activeRef when default is disabled, and skips live quota for disabled history', async () => {
+    const readQuota = vi.fn(async () => quota)
+    const readAnalytics = vi.fn(async (query: AnalyticsQuery) => createAnalyticsReport(query))
+    const p = props({ readAnalytics, readQuota })
+    const view = render(<AnalyticsDialog {...p} />)
+    await screen.findAllByText('deepseek-v4.1-flash')
+    expect(readQuota).toHaveBeenCalledExactlyOnceWith('ACCOUNT_A')
+
+    const disabledFirst = [{ ...accounts[0]!, enabled: false }, { ...accounts[1]!, enabled: true }]
+    view.rerender(<AnalyticsDialog {...p} accounts={disabledFirst} activeRef="ACCOUNT_B" />)
+    await waitFor(() => expect(readAnalytics).toHaveBeenLastCalledWith({ accountRef: 'ACCOUNT_B', range: '30d' }, expect.any(AbortSignal)))
+    const select = screen.getByRole<HTMLSelectElement>('combobox', { name: en.analyticsAccount })
+    expect(select.value).toBe('ACCOUNT_B')
+    expect(Array.from(select.options).map(o => o.text)).toEqual([`Primary (${en.poolOff})`, 'Research'])
+    expect(readQuota).toHaveBeenLastCalledWith('ACCOUNT_B')
+
+    readQuota.mockClear()
+    fireEvent.change(select, { target: { value: 'ACCOUNT_A' } })
+    await waitFor(() => expect(readAnalytics).toHaveBeenLastCalledWith({ accountRef: 'ACCOUNT_A', range: '30d' }, expect.any(AbortSignal)))
+    expect(readQuota).not.toHaveBeenCalled()
+  })
 })

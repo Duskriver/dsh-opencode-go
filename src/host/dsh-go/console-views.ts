@@ -37,12 +37,18 @@ export function accountData(
   const duplicate = health.get(account.apiKeyEnv)?.duplicateOf !== undefined
   const load = pool.loads?.[index]
   const { state, enabled, label } = focused
+  const cooldown = load?.cooldown
+  const cooldownLabel = cooldown
+    ? cooldown.reason === 'quota' ? t.accountPoolQuota
+      : cooldown.reason === 'credential' ? t.accountPoolCredential
+        : t.accountPoolLimited
+    : undefined
   const details: ConsoleData['focusedAccount'] = {
     state,
     stateLabel: state === 'configured' ? t.accountConfigured : state === 'unavailable' ? t.accountMissing : t.accountUnknown,
     stateTone: state === 'configured' ? 'good' : state === 'unavailable' ? 'bad' : 'muted',
-    poolLabel: !enabled ? t.poolDisabled : load?.cooldown ? t.limited : duplicate ? t.accountPoolDuplicate : t.accountPoolIncluded,
-    poolTone: !enabled ? 'muted' : duplicate || load?.cooldown ? 'warn' : 'good',
+    poolLabel: !enabled ? t.poolDisabled : cooldownLabel ?? (duplicate ? t.accountPoolDuplicate : t.accountPoolIncluded),
+    poolTone: !enabled ? 'muted' : cooldown?.reason === 'credential' ? 'bad' : duplicate || cooldown ? 'warn' : 'good',
     note: load ? t.loadHint(load.inFlight, load.sessions) : t.accountHint,
     removeHint: ownsAccountCredential(account) ? t.accountRemoveHint(label) : t.externalRemoveHint(label),
   }
@@ -133,7 +139,7 @@ const scopeLine = (): Node => ({
   style: { size: 'caption' },
 })
 
-const quotaTab = (t: Copy, session: boolean, count: number): Node => {
+const quotaTab = (t: Copy, session: boolean, count: number, enabledCount: number): Node => {
   if (count === 0) {
     return {
       label: t.quotaTab,
@@ -159,8 +165,8 @@ const quotaTab = (t: Copy, session: boolean, count: number): Node => {
         },
         scopeLine(),
       ], 'tinted'),
-      ...count > 1
-        ? [{ type: 'select', label: t.previewLabel, bind: 'data.previewAccountId', options: { $: 'data.accountOptions' }, onChange: 'preview-account' as const }]
+      ...enabledCount > 1
+        ? [{ type: 'select', label: t.previewLabel, bind: 'data.previewAccountId', options: { $: 'data.previewOptions' }, onChange: 'preview-account' as const }]
         : [],
       card([
         noticeLine('data.quotaNotice', 'data.quotaNoticeStyle'),
@@ -172,7 +178,7 @@ const quotaTab = (t: Copy, session: boolean, count: number): Node => {
         type: 'actions',
         items: [
           { label: t.refreshQuota, action: 'refresh-quota', icon: 'refresh' },
-          ...count > 1 && session
+          ...enabledCount > 1 && session
             ? [{ label: t.accountSetSession, action: 'switch-preview' as const, icon: 'account' }]
             : [],
         ],
@@ -306,15 +312,15 @@ const modelsTab = (t: Copy): Node => ({
   ])],
 })
 
-export function consoleViews(count: () => number) {
+export function consoleViews(counts: () => { total: number; enabled: number }) {
   const viewFor = (full: boolean) => (scope: unknown, caps?: Caps) => {
     const session = isScope(scope) && typeof scope.sessionId === 'string' && scope.sessionId.length > 0
     const t = COPY[language(caps?.locale)]
-    const size = count()
-    const accounts = accountsTab(t, session, size)
+    const { total, enabled } = counts()
+    const accounts = accountsTab(t, session, total)
     return {
       v: 2, type: 'tabs', accent: 'app',
-      items: full ? [quotaTab(t, session, size), accounts, modelsTab(t)] : [accounts],
+      items: full ? [quotaTab(t, session, total, enabled), accounts, modelsTab(t)] : [accounts],
     } satisfies PanelView<ConsoleAction>
   }
   return { consoleView: viewFor(true), accountsView: viewFor(false) }

@@ -43,7 +43,7 @@ export function resolveModelMultiplierBadge(input: {
     lines.push(t('modelMultiplierDateChangeNote', {
       date: price.upcomingDateChange.date,
       factor: price.upcomingDateChange.factor,
-      rate: formatQuotaMultiplier(price.base * price.upcomingDateChange.factor),
+      rate: formatQuotaMultiplier(price.unadjusted * price.upcomingDateChange.factor),
     }))
   }
   const firstTier = model.price?.tiers?.[0]

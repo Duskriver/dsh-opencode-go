@@ -45,6 +45,18 @@ export class SessionAffinity {
     if (this.entries.delete(digest(session))) this.schedule()
   }
 
+  forgetAccount(gateway: string, account: Pick<GoAccount, 'id' | 'apiKeyEnv'>) {
+    const target = digest(gateway, account.id, account.apiKeyEnv)
+    let removed = false
+    for (const [key, value] of this.entries) {
+      if (value === target) {
+        this.entries.delete(key)
+        removed = true
+      }
+    }
+    if (removed) this.schedule()
+  }
+
   private schedule() {
     if (this.writing) { this.dirty = true; return }
     this.dirty = false

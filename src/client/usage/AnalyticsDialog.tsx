@@ -68,6 +68,7 @@ export function AnalyticsDashboard(props: AnalyticsDashboardProps) {
   const locale = getLocale?.()
   const {
     accountRef,
+    accountEnabled,
     setSelected,
     range,
     setRange,
@@ -118,7 +119,7 @@ export function AnalyticsDashboard(props: AnalyticsDashboardProps) {
           >
             {accounts.map(a => (
               <option key={a.apiKeyEnv} value={a.apiKeyEnv}>
-                {a.name || t('accountDefault')}
+                {a.enabled === false ? `${a.name || t('accountDefault')} (${t('poolOff')})` : (a.name || t('accountDefault'))}
               </option>
             ))}
           </select>
@@ -185,9 +186,9 @@ export function AnalyticsDashboard(props: AnalyticsDashboardProps) {
         </div>
       ) : null}
       {report ? <Kpis report={report} t={t} locale={locale} /> : null}
-      {quota?.reading && !quota.failure ? (
+      {accountEnabled && quota?.reading && !quota.failure ? (
         <QuotaStrip quota={quota.reading.usage} t={t} locale={locale} />
-      ) : quota?.failure ? (
+      ) : accountEnabled && quota?.failure ? (
         <p className={css.quotaUnavailable}>{t('analyticsQuotaFailed')}</p>
       ) : null}
       {report && (report.totals.requests === '0' ? (

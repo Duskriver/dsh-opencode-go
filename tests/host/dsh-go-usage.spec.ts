@@ -326,4 +326,22 @@ describe('DSH Go usage history panel', () => {
     await panel.actions['usage-range']({ sessionId: 's1' }, { value: { value: '30d' }, locale: 'zh-CN' })
     await vi.waitFor(() => expect(read).toHaveBeenCalledWith({ accountRef: REF_B, range: '30d' }, expect.any(AbortSignal)))
   })
+
+  it('annotates disabled accounts and defaults to an enabled account in usage panel', async () => {
+    const { panel, read } = await fixture({
+      accounts: [
+        { id: ID_A, name: 'work', apiKeyEnv: REF_A, enabled: false },
+        { id: ID_B, name: 'home', apiKeyEnv: REF_B, enabled: true },
+      ],
+      apiKeyEnv: REF_A,
+    })
+    const { emit, close } = await dataOf(panel)
+    expect(emit.mock.lastCall?.[0].accountId).toBe(ID_B)
+    expect(emit.mock.lastCall?.[0].accountOptions).toEqual([
+      { label: 'work (已停用)', value: ID_A },
+      { label: 'home', value: ID_B },
+    ])
+    await vi.waitFor(() => expect(read).toHaveBeenCalledWith({ accountRef: REF_B, range: '7d' }, expect.any(AbortSignal)))
+    close()
+  })
 })

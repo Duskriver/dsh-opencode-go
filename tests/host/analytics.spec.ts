@@ -449,6 +449,37 @@ describe('bounded and cancellable official history requests', () => {
     await old
     expect((await h.service.read(QUERY)).totals.requests).toBe(fresh.totals.requests)
   })
+
+  it('does not abort a healthy concurrent fetch or clear its cache when an older resolve fails late', async () => {
+    const h = harness()
+    const slowResolve = Promise.withResolvers<string>()
+    const fetchGate = Promise.withResolvers<Response>()
+    let resolveCount = 0
+    h.resolveApiKey.mockImplementation(() => {
+      resolveCount++
+      return resolveCount === 1 ? slowResolve.promise : Promise.resolve('live-api-key')
+    })
+    let signalB: AbortSignal | undefined
+    h.fetcher.mockImplementationOnce((_url, init) => {
+      signalB = init?.signal ?? undefined
+      return fetchGate.promise
+    })
+    const callA = h.service.read(QUERY)
+    const callB = h.service.read(QUERY)
+    await vi.waitFor(() => expect(h.fetcher).toHaveBeenCalledTimes(1))
+
+    slowResolve.reject(new Error('transient keychain error'))
+    await expect(callA).rejects.toMatchObject({
+      code: 'opencode-go/analytics-unavailable',
+      details: { reason: 'credential-unavailable' },
+    })
+    expect(signalB?.aborted).toBe(false)
+
+    fetchGate.resolve(response(csv([record({ requests: '7' })])))
+    await expect(callB).resolves.toMatchObject({ totals: { requests: '7' } })
+    expect((await h.service.read(QUERY)).totals.requests).toBe('7')
+    expect(h.fetcher).toHaveBeenCalledTimes(1)
+  })
 })
 
 describe('official analytics RPC contracts', () => {

@@ -515,6 +515,27 @@ describe("HTTP classification", () => {
     expect(gatewayFailure(diagnostics, httpError(status, body, tag)).code).toBe(expected)
   })
 
+  it.each(
+    [400, 401, 402, 403, 429].flatMap(status => [
+      'BudgetLimitError',
+      'FreeUsageLimitError',
+      'FreeLimitGoActiveError',
+      'BillingError',
+      'CreditLimitExceeded',
+      'UsageNotIncluded',
+      'CreditsError',
+      'GoUsageLimitError',
+    ].map(type => [status, type] as const)),
+  )('classifies SDK quota error %s on HTTP %s as QUOTA for failover', (status, type) => {
+    const error = httpError(status, { error: { type, message: 'Blocked by account quota' } }, 'QuotaExceeded')
+    expect(gatewayFailure(diagnostics, error).code).toBe('QUOTA')
+  })
+
+  it('keeps SDK QuotaExceeded on 401/403 as QUOTA when body lacks prose keywords', () => {
+    expect(gatewayFailure(diagnostics, httpError(403, { error: { message: 'Blocked' } }, 'QuotaExceeded')).code).toBe('QUOTA')
+    expect(gatewayFailure(diagnostics, httpError(401, { error: { message: 'Blocked' } }, 'QuotaExceeded')).code).toBe('QUOTA')
+  })
+
   it.each([
     { estimatedContextTokens: 70_000, maxTokens: 10_000, contextWindow: 100_000, expected: 'CONTEXT_WINDOW_EXCEEDED' },
     { estimatedContextTokens: 79_999, maxTokens: 0, contextWindow: 100_000, expected: 'INVALID_REQUEST' },

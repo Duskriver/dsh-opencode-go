@@ -91,6 +91,22 @@ describe('console page foundation', () => {
       expect.any(AbortSignal),
     )
   })
+
+  it('forwards disabled account flags to UsagePage and falls back to the active enabled account', () => {
+    const state = pageStateOf({
+      accounts: accountsStateOf([
+        { ...ACCOUNT, enabled: false },
+        { ...RESEARCH, enabled: true },
+      ], { activeRef: RESEARCH.apiKeyEnv }),
+    })
+    render(<UsagePage {...pagePropsOf({ state })} />)
+    const select = screen.getByRole<HTMLSelectElement>('combobox', { name: en.analyticsAccount })
+    expect(select.value).toBe(RESEARCH.apiKeyEnv)
+    expect(Array.from(select.options).map(option => option.text)).toEqual([
+      `${ACCOUNT.name} (${en.poolOff})`,
+      RESEARCH.name,
+    ])
+  })
 })
 
 describe('console page shell', () => {

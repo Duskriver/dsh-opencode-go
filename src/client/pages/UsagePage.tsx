@@ -7,7 +7,7 @@ import type { PageViewProps } from './types.ts'
 import css from './Page.module.css'
 
 function toAccounts(entries: PageViewProps['state']['accounts']['entries']): GoAccount[] {
-  return entries.map(({ id, name, apiKeyEnv }) => ({ id, name, apiKeyEnv }))
+  return entries.map(({ id, name, apiKeyEnv, enabled }) => ({ id, name, apiKeyEnv, enabled }))
 }
 
 export function UsagePage(props: PageViewProps) {

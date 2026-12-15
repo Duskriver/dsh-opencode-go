@@ -55,4 +55,19 @@ describe('DSH native catalog badge', () => {
     }
     expect([enCopy.modelMultiplierFreeBadge, zhCopy.modelMultiplierFreeBadge]).toEqual(['Free', '免费'])
   })
+
+  it('computes the post-expiry tooltip rate from the unadjusted base when a dated surcharge ends', () => {
+    const ending: GoModel = {
+      id: 'ending-promo',
+      name: 'Ending Surcharge',
+      price: { input: 0.66, output: 1.98, cacheRead: 0.022, cacheWrite: 0, multipliers: true },
+      goMonthlyUsage: 15,
+      pricingMultipliers: [{ when: { date: { lt: '2026-12-20' } }, factor: 2 }],
+    }
+    const during = resolveModelMultiplierBadge({ model: ending, t, locale: 'en', nowMs: Date.parse('2026-12-15T12:00:00Z') })!
+    const after = resolveModelMultiplierBadge({ model: ending, t, locale: 'en', nowMs: Date.parse('2026-12-20T00:00:00Z') })!
+    expect(during.text).toBe('16.8×')
+    expect(after.text).toBe('8.40×')
+    expect(during.lines).toContain(`From 2026-12-20: 1× (${after.text})`)
+  })
 })

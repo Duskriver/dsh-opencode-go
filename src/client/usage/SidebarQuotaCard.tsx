@@ -1,8 +1,8 @@
-import { windowTone, worstTone } from '../../shared/formatters.ts'
+import { remainingPercent, windowTone, worstTone } from '../../shared/formatters.ts'
 import shared from './UsagePill.module.css'
 import css from './SidebarQuota.module.css'
-import { useEffect, useState, type RefObject } from 'react'
-import { USAGE_WINDOWS, type AccountPoolStatus, type GoAccount, type OpencodeGoTheme } from '../../shared/contracts.ts'
+import { useEffect, useRef, useState, useSyncExternalStore, type RefObject } from 'react'
+import { USAGE_WINDOWS, type AccountPoolStatus, type GoAccount, type GoUsage, type OpencodeGoTheme } from '../../shared/contracts.ts'
 import { formatDateTime } from '../format.ts'
 import { themeStyle } from '../theme/tokens.ts'
 import { useGoThemeTokens } from '../theme/host-scheme.ts'
@@ -17,6 +17,7 @@ import {
   ChevronRight,
   RefreshIcon,
   useQuotaPolling,
+  useUsageRevision,
   type QuotaSurfaceSharedProps,
 } from './usage-shared.tsx'
 import { SidebarAccountPicker } from './SidebarAccountPicker.tsx'
@@ -111,41 +112,83 @@ export function SidebarSetup({
   </span>
 }
 
-function PoolRemaining({ store, read, accounts, t }: {
+function PoolRemaining({ store, read, accounts, activeRef, refreshToken, t }: {
   store: QuotaSurfaceSharedProps['usageStore']
   read: () => Promise<AccountPoolStatus>
   accounts: readonly GoAccount[]
+  activeRef: string
+  refreshToken: number
   t: QuotaSurfaceSharedProps['t']
 }) {
   const refs = accounts.map(row => row.apiKeyEnv).join(',')
-  const [remaining, setRemaining] = useState<number[]>()
+  const revision = useUsageRevision(store)
+  const [eligible, setEligible] = useState<readonly string[]>([])
+  const lastRefresh = useRef(refreshToken)
+  const active = useRef(activeRef)
+  active.current = activeRef
+
   useEffect(() => {
+    const forced = refreshToken !== lastRefresh.current
+    lastRefresh.current = refreshToken
     let stopped = false
-    let pending = false
-    const update = async () => {
-      if (document.visibilityState === 'hidden' || pending) return
-      pending = true
+    let run = 0
+    let retryTimer: ReturnType<typeof setTimeout> | undefined
+    const refList = refs ? refs.split(',') : []
+
+    const update = async (force = false) => {
+      if (!force && document.visibilityState === 'hidden') return
+      const currentRun = ++run
+      if (retryTimer !== undefined) { clearTimeout(retryTimer); retryTimer = undefined }
       try {
         const pool = await read()
-        if (stopped) return
-        const eligible = pool.eligibleRefs.filter(ref => refs.split(',').includes(ref))
-        if (eligible.length < 2) { setRemaining(undefined); return }
-        const readings = await Promise.all(eligible.map(ref => store.readAccount(ref)))
-        if (!stopped) setRemaining(USAGE_WINDOWS.map(key =>
-          Math.round(readings.reduce((sum, usage) => sum + 100 - usage[key].percent, 0) / readings.length)))
-      } catch { if (!stopped) setRemaining(undefined) }
-      finally { pending = false }
+        if (stopped || currentRun !== run) return
+        const nextEligible = pool.eligibleRefs.filter(ref => refList.includes(ref))
+        setEligible(previous =>
+          previous.length === nextEligible.length && previous.every((ref, i) => ref === nextEligible[i])
+            ? previous : nextEligible,
+        )
+        if (nextEligible.length < 2) {
+          const probing = refList.length >= 2
+            && (!pool.ready || pool.accounts.some(row => refList.includes(row.ref) && row.state === 'unknown'))
+          if (probing) retryTimer = setTimeout(() => { void update(false) }, 1_000)
+          return
+        }
+        await Promise.allSettled(nextEligible.map(ref =>
+          store.readAccount(ref, force && ref !== active.current),
+        ))
+      } catch {
+        if (!stopped && currentRun === run) setEligible([])
+      }
     }
-    void update()
-    const timer = setInterval(update, 60_000)
-    document.addEventListener('visibilitychange', update)
+
+    void update(forced)
+    const timer = setInterval(() => { void update(false) }, 60_000)
+    const onVisible = () => { void update(false) }
+    document.addEventListener('visibilitychange', onVisible)
     return () => {
       stopped = true
+      run++
       clearInterval(timer)
-      document.removeEventListener('visibilitychange', update)
+      if (retryTimer !== undefined) clearTimeout(retryTimer)
+      document.removeEventListener('visibilitychange', onVisible)
     }
-  }, [store, read, refs])
-  if (!remaining) return null
+  }, [store, read, refs, revision, refreshToken])
+
+  const summary = useSyncExternalStore(store.subscribe, () => {
+    if (eligible.length < 2) return ''
+    const usages: GoUsage[] = []
+    for (const ref of eligible) {
+      const snapshot = store.getSnapshot(ref)
+      if (!snapshot.reading || snapshot.failure) return ''
+      usages.push(snapshot.reading.usage)
+    }
+    return USAGE_WINDOWS.map(key =>
+      Math.round(usages.reduce((sum, usage) => sum + remainingPercent(usage[key]), 0) / usages.length),
+    ).join(',')
+  }, () => '')
+
+  if (!summary) return null
+  const remaining = summary.split(',')
   return <span className={css.poolRemaining} title={t('poolAverageHint')}>
     <strong>{t('poolRemaining')}</strong>
     <span>{USAGE_WINDOWS.map((key, index) => t(`usage_${key}`) + ' ' + remaining[index] + '%').join(' · ')}</span>
@@ -174,6 +217,11 @@ export function SidebarQuotaCard({
   rootRef: RefObject<HTMLSpanElement | null>
 }) {
   const { current, usage, failure, stale, refreshing, refresh } = useQuotaPolling(usageStore, accounts.length ? activeRef : undefined, false)
+  const [poolRefreshToken, setPoolRefreshToken] = useState(0)
+  const refreshAll = () => {
+    refresh()
+    if (readPool && accounts.length > 1) setPoolRefreshToken(value => value + 1)
+  }
   const tokens = useGoThemeTokens(appearanceTheme)
   const accountName = accounts.find(account => account.apiKeyEnv === activeRef)?.name || t('accountDefault')
   const staleUpdated = stale && !failure && current
@@ -239,7 +287,7 @@ export function SidebarQuotaCard({
             <button type="button" className={css.sidebarRefresh} disabled={refreshing}
               aria-label={t(refreshing ? 'usageRefreshing' : 'usageRefresh')}
               title={t(refreshing ? 'usageRefreshing' : 'usageRefresh')}
-              onClick={refresh}>
+              onClick={refreshAll}>
               <RefreshIcon />
             </button>
             <SidebarCollapseToggle chrome={placementChrome} t={t} />
@@ -256,7 +304,10 @@ export function SidebarQuotaCard({
           </span>)}
           {failure ? <span className={css.sidebarStatus} role="status" title={failure.message}>{t('usageUnavailable')}</span> : null}
           {!failure && stale && current ? <span className={css.sidebarStatus} data-stale="">{t('usageStaleShort')}</span> : null}
-          {readPool && accounts.length > 1 ? <PoolRemaining store={usageStore} read={readPool} accounts={accounts} t={t} /> : null}
+          {readPool && accounts.length > 1
+            ? <PoolRemaining store={usageStore} read={readPool} accounts={accounts} activeRef={activeRef}
+              refreshToken={poolRefreshToken} t={t} />
+            : null}
           {readAnalytics ? <button type="button" className={css.sidebarHistory} aria-label={t('sidebarAnalytics')} aria-haspopup="dialog"
             onClick={() => { onAnalyticsOpenChange(true) }}>
             <ChartIcon /><span>{t('analyticsOpen')}</span><ChevronRight />

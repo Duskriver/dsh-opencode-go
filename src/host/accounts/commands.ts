@@ -175,9 +175,12 @@ export class GoAccountCommands {
           throw new Error('Account changed while removing the credential')
         }
         const accounts = current.filter(entry => entry.id !== account.id)
+        const currentRef = accountRefOf(value)
         const result = await write({
           accounts: [...accounts],
-          apiKeyEnv: accounts[0]?.apiKeyEnv ?? accountRefOf(value),
+          apiKeyEnv: accounts.some(entry => entry.apiKeyEnv === currentRef)
+            ? currentRef
+            : accounts[0]?.apiKeyEnv ?? currentRef,
         })
         this.health.forget(command.ref)
         return result

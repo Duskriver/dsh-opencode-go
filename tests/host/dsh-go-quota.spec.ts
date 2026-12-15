@@ -778,4 +778,75 @@ describe('DSH Go native console', () => {
     expect(JSON.stringify(await addSecond.result())).toContain('可在下拉中选择')
     singleData.close()
   })
+
+  it('distinguishes quota, credential, and rate-limit cooldown labels in both zh and en', async () => {
+    const { consolePanel, readPool } = await fixture({
+      accounts: [
+        { id: ID_A, name: 'work', apiKeyEnv: REF_A },
+        { id: ID_B, name: 'home', apiKeyEnv: REF_B },
+        { id: 'c'.repeat(32), name: 'travel', apiKeyEnv: 'DSH_OPENCODE_GO_ACCOUNT_' + 'C'.repeat(32) },
+      ],
+    })
+    const refC = 'DSH_OPENCODE_GO_ACCOUNT_' + 'C'.repeat(32)
+    readPool.mockReturnValue({
+      accounts: [
+        { ref: REF_A, state: 'configured' },
+        { ref: REF_B, state: 'configured' },
+        { ref: refC, state: 'configured' },
+      ],
+      eligibleRefs: [REF_A, REF_B, refC],
+      configuredCount: 3,
+      ready: true,
+      coolingRefs: [REF_A, REF_B, refC],
+      loads: [
+        { inFlight: 0, sessions: 1, cooldown: { until: Date.parse('2026-12-01T00:05:00Z'), reason: 'quota' } },
+        { inFlight: 0, sessions: 0, cooldown: { until: Date.parse('2026-12-01T00:05:00Z'), reason: 'credential' } },
+        { inFlight: 0, sessions: 0, cooldown: { until: Date.parse('2026-12-01T00:00:30Z'), reason: 'rate-limit' } },
+      ],
+    })
+    const zhEmit = vi.fn<(data: any) => void>()
+    const zhClose = consolePanel.data({}, zhEmit, { locale: 'zh-CN' })
+    await vi.waitFor(() => expect(zhEmit.mock.lastCall?.[0]?.focusedAccount).toBeTruthy())
+    expect(zhEmit.mock.lastCall?.[0].focusedAccount).toMatchObject({ poolLabel: '额度耗尽', poolTone: 'warn' })
+    consolePanel.actions['focus-account']({}, { value: { id: ID_B }, locale: 'zh-CN' })
+    expect(zhEmit.mock.lastCall?.[0].focusedAccount).toMatchObject({ poolLabel: '凭据异常', poolTone: 'bad' })
+    consolePanel.actions['focus-account']({}, { value: { id: 'c'.repeat(32) }, locale: 'zh-CN' })
+    expect(zhEmit.mock.lastCall?.[0].focusedAccount).toMatchObject({ poolLabel: '已限流', poolTone: 'warn' })
+    zhClose()
+
+    const enEmit = vi.fn<(data: any) => void>()
+    const enClose = consolePanel.data({ sessionId: 'en-s' }, enEmit, { locale: 'en-US' })
+    await vi.waitFor(() => expect(enEmit.mock.lastCall?.[0]?.focusedAccount).toBeTruthy())
+    consolePanel.actions['focus-account']({ sessionId: 'en-s' }, { value: { id: ID_A }, locale: 'en-US' })
+    expect(enEmit.mock.lastCall?.[0].focusedAccount).toMatchObject({ poolLabel: 'Quota exhausted', poolTone: 'warn' })
+    consolePanel.actions['focus-account']({ sessionId: 'en-s' }, { value: { id: ID_B }, locale: 'en-US' })
+    expect(enEmit.mock.lastCall?.[0].focusedAccount).toMatchObject({ poolLabel: 'Credential rejected', poolTone: 'bad' })
+    consolePanel.actions['focus-account']({ sessionId: 'en-s' }, { value: { id: 'c'.repeat(32) }, locale: 'en-US' })
+    expect(enEmit.mock.lastCall?.[0].focusedAccount).toMatchObject({ poolLabel: 'Rate limited', poolTone: 'warn' })
+    enClose()
+  })
+
+  it('excludes disabled accounts from quota preview controls and explains disabled session switches', async () => {
+    const { consolePanel, selectSession } = await fixture({
+      accounts: [
+        { id: ID_A, name: 'work', apiKeyEnv: REF_A, enabled: true },
+        { id: ID_B, name: 'home', apiKeyEnv: REF_B, enabled: false },
+      ],
+    })
+    const view = JSON.stringify(consolePanel.view({ sessionId: 's1' }, v2))
+    expect(view).not.toContain('data.previewAccountId')
+    expect(view).not.toContain('switch-preview')
+
+    const { emit, close } = await consoleData(consolePanel, { sessionId: 's1' })
+    expect(emit.mock.lastCall?.[0].previewOptions).toEqual([{ label: 'work', value: ID_A }])
+    expect(emit.mock.lastCall?.[0].accountOptions).toEqual([
+      { label: 'work', value: ID_A },
+      { label: 'home (已停用)', value: ID_B },
+    ])
+    consolePanel.actions['focus-account']({ sessionId: 's1' }, { value: { id: ID_B }, locale: 'zh-CN' })
+    const result = await consolePanel.actions['set-session-account']({ sessionId: 's1' }, { locale: 'zh-CN' })
+    expect(result).toEqual({ toast: '该账号已停用，请先启用后再用于本会话' })
+    expect(selectSession).not.toHaveBeenCalled()
+    close()
+  })
 })

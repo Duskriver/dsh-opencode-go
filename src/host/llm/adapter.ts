@@ -294,7 +294,7 @@ export class OpencodeGoAdapter extends LlmAdapter {
       options.signal?.throwIfAborted()
       const current = this.options.config()
       assertGoNetwork(snapshot.config, current)
-      if (session && routeSessionId && !this.poolRouter.isSessionCurrent(routeSessionId, session.revision)) {
+      if (session && session.revision > 0 && routeSessionId && !this.poolRouter.isSessionCurrent(routeSessionId, session.revision)) {
         throw new LlmError('OpenCode Go session account changed; prepare the model call again', 'INVALID_PREPARED_CALL')
       }
       const live = current.accounts.find(account => account.apiKeyEnv === ref)
@@ -326,7 +326,7 @@ export class OpencodeGoAdapter extends LlmAdapter {
         const ttl = gatewayKeyRejectionTtlMs(failure)
         const current = this.options.config()
         if (version !== undefined && ttl !== undefined && sameAccountEndpoint(current, snapshot.config, ref, roster.get(ref))) {
-          this.accountHealth.remember(ref, version, gateway, ttl, reason)
+          this.accountHealth.remember(ref, version, gateway, ttl, reason, fingerprint)
         }
         trace ??= { fromRef: ref, reason }
         return true

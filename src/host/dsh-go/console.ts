@@ -104,7 +104,7 @@ export function installDshGoConsole(ctx: Context, options: PanelOptions): void {
       const id = stateFor(scope).previewId
       if (id !== undefined) {
         const account = accountForId(id)
-        if (account) return account.apiKeyEnv
+        if (account && account.enabled !== false) return account.apiKeyEnv
       }
       return activeRef(scope)
     }
@@ -191,7 +191,13 @@ export function installDshGoConsole(ctx: Context, options: PanelOptions): void {
       const { rows, activeRow, focused, details } = accountData(accounts, ref, state.accountId, pool, t)
       if (state.accountId !== focused?.id) state.rename = undefined
       state.accountId = focused?.id
-      const previewAccount = rows.find(row => row.id === state.previewId) ?? activeRow ?? rows[0]
+      const enabledRows = rows.filter(row => row.enabled)
+      const previewAccount = enabledRows.find(row => row.id === state.previewId)
+        ?? (activeRow?.enabled ? activeRow : undefined)
+        ?? enabledRows[0]
+        ?? activeRow
+        ?? rows[0]
+      if (state.previewId && !enabledRows.some(row => row.id === state.previewId)) state.previewId = undefined
       const previewId = previewAccount?.id ?? ''
       const preview = quotas.get(accounts.find(account => account.id === previewId)?.apiKeyEnv ?? ref)
       const failure = preview?.error
@@ -219,7 +225,11 @@ export function installDshGoConsole(ctx: Context, options: PanelOptions): void {
         quota,
         previewAccountId: previewId,
         previewAccountLabel: previewAccount?.label ?? t.defaultAccount,
-        accountOptions: rows.map(row => ({ label: row.label, value: row.id })),
+        previewOptions: enabledRows.map(row => ({ label: row.label, value: row.id })),
+        accountOptions: rows.map(row => ({
+          label: row.enabled ? row.label : `${row.label} (${t.poolDisabled})`,
+          value: row.id,
+        })),
         focusedAccountId: focused?.id ?? '',
         accountsSummary: rows.length === 0 ? t.noAccounts
           : t.poolSummary(pool.eligibleRefs.length - (pool.coolingRefs?.length ?? 0), rows.length),
@@ -278,7 +288,8 @@ export function installDshGoConsole(ctx: Context, options: PanelOptions): void {
       const account = preview && !state.previewId
         ? accountsOf(config()).find(row => row.apiKeyEnv === activeRef(scope))
         : accountForId((preview ? state.previewId : state.accountId) ?? '')
-      if (typeof scope.sessionId !== 'string' || !scope.sessionId || !account || account.enabled === false) {
+      if (account?.enabled === false) return { toast: t.switchDisabled }
+      if (typeof scope.sessionId !== 'string' || !scope.sessionId || !account) {
         return { toast: t.switchFailed }
       }
       if (preview && account.apiKeyEnv === activeRef(scope)) return { toast: t.alreadyCurrent }
@@ -340,7 +351,8 @@ export function installDshGoConsole(ctx: Context, options: PanelOptions): void {
       'preview-account': (scope, event) => {
         const state = stateFor(scope)
         const id = eventString(event, 'value')
-        if (id && !accountForId(id)) return undefined
+        const account = id ? accountForId(id) : undefined
+        if (id && (!account || account.enabled === false)) return undefined
         state.previewId = id || undefined
         state.quotaNotice = undefined
         const ref = previewRef(scope)
@@ -493,7 +505,10 @@ export function installDshGoConsole(ctx: Context, options: PanelOptions): void {
       }
     }
 
-    const { consoleView, accountsView } = consoleViews(() => accountsOf(config()).length)
+    const { consoleView, accountsView } = consoleViews(() => {
+      const all = accountsOf(config())
+      return { total: all.length, enabled: all.filter(account => account.enabled !== false).length }
+    })
     bridge.panel('go-console', {
       view: consoleView,
       data: data(true),

@@ -55,10 +55,26 @@ export function useAnalyticsReady(store?: SnapshotStore<boolean>): boolean {
 export function useAnalyticsData(props: AnalyticsDashboardDataProps) {
   const { activeRef, accounts, readAnalytics, usageStore } = props
   const ready = useAnalyticsReady(props.analyticsReady)
-  const [selected, setSelected] = useState(activeRef)
-  const accountRef = accounts.some(a => a.apiKeyEnv === selected)
-    ? selected
-    : (accounts.find(a => a.apiKeyEnv === activeRef)?.apiKeyEnv ?? accounts[0]?.apiKeyEnv ?? '')
+  const [selection, setSelection] = useState<{ ref: string; allowDisabled: boolean }>(() => ({
+    ref: activeRef,
+    allowDisabled: false,
+  }))
+  const enabled = accounts.filter(a => a.enabled !== false)
+  const preferredRef = enabled.find(a => a.apiKeyEnv === activeRef)?.apiKeyEnv
+    ?? enabled[0]?.apiKeyEnv
+    ?? accounts.find(a => a.apiKeyEnv === activeRef)?.apiKeyEnv
+    ?? accounts[0]?.apiKeyEnv
+    ?? ''
+  const chosen = accounts.find(a => a.apiKeyEnv === selection.ref)
+  const account = chosen && (chosen.enabled !== false || selection.allowDisabled || enabled.length === 0)
+    ? chosen
+    : accounts.find(a => a.apiKeyEnv === preferredRef)
+  const accountRef = account?.apiKeyEnv ?? ''
+  const accountEnabled = account?.enabled !== false
+  const setSelected = (nextRef: string): void => {
+    const target = accounts.find(a => a.apiKeyEnv === nextRef)
+    setSelection({ ref: nextRef, allowDisabled: target?.enabled === false })
+  }
   const [range, setRange] = useState<AnalyticsRange>('30d')
   const [revision, setRevision] = useState(0)
   const [snapshot, setSnapshot] = useState<{ key: string; value: AnalyticsReport } | null>(null)
@@ -110,15 +126,16 @@ export function useAnalyticsData(props: AnalyticsDashboardDataProps) {
     return () => controller.abort()
   }, [accountRef, range, revision, key, ready])
   useEffect(() => {
-    if (accountRef && ready) void usageStore?.readAccount(accountRef).catch(() => {})
-  }, [accountRef, identity, usageStore, ready])
+    if (accountRef && accountEnabled && ready) void usageStore?.readAccount(accountRef).catch(() => {})
+  }, [accountRef, accountEnabled, identity, usageStore, ready])
   const refresh = (): void => {
     force.current = true
     setRevision(value => value + 1)
-    if (accountRef) void usageStore?.readAccount(accountRef, true).catch(() => {})
+    if (accountRef && accountEnabled) void usageStore?.readAccount(accountRef, true).catch(() => {})
   }
   return {
     accountRef,
+    accountEnabled,
     setSelected,
     range,
     setRange,

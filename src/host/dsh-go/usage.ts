@@ -98,7 +98,11 @@ export function installDshGoUsage(ctx: Context, options: PanelOptions): void {
     const selectedAccount = (scope: Scope) => {
       const accounts = accountsOf(config())
       const state = stateFor(scope)
-      return accounts.find(account => account.id === state.accountId)
+      const explicit = state.accountId ? accounts.find(account => account.id === state.accountId) : undefined
+      if (explicit) return explicit
+      const enabled = accounts.filter(account => account.enabled !== false)
+      return enabled.find(account => account.apiKeyEnv === activeRef(scope))
+        ?? enabled[0]
         ?? accounts.find(account => account.apiKeyEnv === activeRef(scope))
         ?? accounts[0]
     }
@@ -136,10 +140,13 @@ export function installDshGoUsage(ctx: Context, options: PanelOptions): void {
       const error = missing ? t.usageErrorMissing : cached?.error ? errorText(cached.error, locale) : ''
       const loading = !missing && (!!cached?.pending || (!report && !error))
       const empty = !missing && !loading && !error && (!report || report.totals.requests === '0')
-      const accountOptions: SelectOption[] = accounts.map(account => ({
-        label: account.name?.trim() || t.defaultAccount,
-        value: account.id,
-      }))
+      const accountOptions: SelectOption[] = accounts.map(account => {
+        const name = account.name?.trim() || t.defaultAccount
+        return {
+          label: account.enabled === false ? `${name} (${t.poolDisabled})` : name,
+          value: account.id,
+        }
+      })
       const rangeOptions: SelectOption[] = [
         { label: t.usageRangeToday, value: 'today' },
         { label: t.usageRange7d, value: '7d' },

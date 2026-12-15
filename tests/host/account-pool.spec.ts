@@ -163,8 +163,117 @@ describe('unified account pool', () => {
       const next = new GoAccountManager(host.value, { warn: vi.fn() }, host.health, undefined, new SessionAffinity(path))
       expect(next.bindPoolSession('private-session').ref).toBe('KEY_C')
       host.externalEdit({ accounts: accounts.map(a => ({ ...a, enabled: a.id !== 'C' })) })
-      const last = new GoAccountManager(host.value, { warn: vi.fn() }, host.health, undefined, new SessionAffinity(path))
+      const lastCache = new SessionAffinity(path)
+      const last = new GoAccountManager(host.value, { warn: vi.fn() }, host.health, undefined, lastCache)
       expect(last.bindPoolSession('private-session').ref).not.toBe('KEY_C')
+      await lastCache.flush()
+    } finally { await rm(dir, { recursive: true, force: true }) }
+  })
+
+  it('fails over with quota cooldown when primary hits HTTP 403 BudgetLimitError', async () => {
+    const gateway = await mockGateway({ status: 200, body: listingBody([requestOf().model]) })
+    const host = accountHarness({ baseURL: gateway.url, accounts: accounts.slice(0, 2) })
+    const adapter = new OpencodeGoAdapter({
+      config: host.value,
+      accountRouter: createGoAccountRouter(host.manager),
+      resolveApiKey: async cfg => cfg.apiKeyEnv,
+    })
+    try {
+      gateway.pushCompletions({
+        status: 403,
+        body: JSON.stringify({ error: { type: 'BudgetLimitError', message: 'Budget cap reached' } }),
+      })
+      gateway.pushCompletions({ events: textEvents })
+      const chunks = await drain(adapter.stream(request('budget-403')))
+      expect(chunks.filter(chunk => chunk.type === 'text-delta').map(chunk => chunk.text).join('')).toBe('hello')
+      expect(gateway.headers.filter(h => h.authorization).map(h => h.authorization)).toEqual(['Bearer KEY_A', 'Bearer KEY_B'])
+      expect(host.health.cooldown('KEY_A', host.value().baseURL)?.reason).toBe('quota')
+      expect(host.manager.sessionAccount('budget-403')).toMatchObject({
+        ref: 'KEY_B',
+        notice: { fromRef: 'KEY_A', toRef: 'KEY_B', reason: 'quota' },
+      })
+    } finally { await adapter.dispose() }
+  })
+
+  it('routes auxiliary purpose calls via persisted affinity and races safely with the first main call', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'dsh-aux-'))
+    const gateway = await mockGateway({ status: 200, body: listingBody([requestOf().model]) })
+    try {
+      const path = join(dir, 'sessions.json')
+      const host = accountHarness({ baseURL: gateway.url, accounts })
+      const cache = new SessionAffinity(path)
+      const first = new GoAccountManager(host.value, { warn: vi.fn() }, host.health, undefined, cache)
+      first.selectSession('persisted-session', 'KEY_C')
+      await cache.flush()
+
+      const restartedCache = new SessionAffinity(path)
+      const restarted = new GoAccountManager(host.value, { warn: vi.fn() }, host.health, undefined, restartedCache)
+      const gate = Promise.withResolvers<void>()
+      let calls = 0
+      const adapter = new OpencodeGoAdapter({
+        config: host.value,
+        accountRouter: createGoAccountRouter(restarted),
+        resolveApiKey: async cfg => {
+          calls++
+          if (calls <= 2) await gate.promise
+          return cfg.apiKeyEnv
+        },
+      })
+      try {
+        gateway.pushCompletions({ events: textEvents })
+        gateway.pushCompletions({ events: textEvents })
+        // Race an auxiliary request on a brand-new session against the first main request.
+        const auxPromise = drain(adapter.stream({ ...request('brand-new'), purpose: 'title' } as never))
+        const mainPromise = drain(adapter.stream(request('brand-new')))
+        await vi.waitFor(() => expect(calls).toBe(2))
+        gate.resolve()
+        await expect(Promise.all([auxPromise, mainPromise])).resolves.toHaveLength(2)
+
+        // After restart, auxiliary request on persisted-session uses persisted KEY_C without binding memory.
+        gateway.pushCompletions({ events: textEvents })
+        await drain(adapter.stream({ ...request('persisted-session'), purpose: 'title' } as never))
+        expect(gateway.headers.filter(h => h.authorization).at(-1)?.authorization).toBe('Bearer KEY_C')
+        expect(restarted.isSessionBound('persisted-session')).toBe(false)
+      } finally {
+        gate.resolve()
+        await adapter.dispose()
+        await restartedCache.flush()
+      }
+    } finally { await rm(dir, { recursive: true, force: true }) }
+  })
+
+  it('forgets persisted disk affinity when an account is disabled or removed across restarts', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'dsh-disable-'))
+    try {
+      const path = join(dir, 'sessions.json')
+      const host = accountHarness({ accounts })
+      const initialCache = new SessionAffinity(path)
+      const initial = new GoAccountManager(host.value, { warn: vi.fn() }, host.health, undefined, initialCache)
+      initial.selectSession('sticky', 'KEY_C')
+      await initialCache.flush()
+
+      // Restart with empty in-memory sessions, disable C, then re-enable C.
+      const restartCache = new SessionAffinity(path)
+      const restarted = new GoAccountManager(host.value, { warn: vi.fn() }, host.health, undefined, restartCache)
+      host.externalEdit({ accounts: accounts.map(a => ({ ...a, enabled: a.id !== 'C' })) })
+      restarted.capture()
+      await restartCache.flush()
+      host.externalEdit({ accounts })
+      restarted.capture()
+      await restartCache.flush()
+
+      const afterReenable = new GoAccountManager(host.value, { warn: vi.fn() }, host.health, undefined, new SessionAffinity(path))
+      expect(afterReenable.bindPoolSession('sticky').ref).toBe('KEY_A')
+
+      // Removing an account also clears its persisted affinity rows.
+      const removeCache = new SessionAffinity(path)
+      const removeMgr = new GoAccountManager(host.value, { warn: vi.fn() }, host.health, undefined, removeCache)
+      removeMgr.selectSession('sticky-2', 'KEY_B')
+      await removeCache.flush()
+      host.externalEdit({ accounts: [accounts[0]!, accounts[2]!] })
+      removeMgr.capture()
+      await removeCache.flush()
+      expect(new SessionAffinity(path).restore('sticky-2', host.value().baseURL, accounts)).toBeUndefined()
     } finally { await rm(dir, { recursive: true, force: true }) }
   })
 })

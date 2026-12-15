@@ -1,6 +1,6 @@
 import { RemoteError } from '@deepseek-ai/dsh-typert-protocol'
 import {
-  enabledAccounts, previewRefOf, type AccountCommand, type GoAccountSwitch, type GoSessionAccount,
+  enabledAccounts, previewRefOf, type AccountCommand, type GoAccount, type GoAccountSwitch, type GoSessionAccount,
   type OpencodeGoConfig, type SettingsWriteResult,
 } from '../../shared/contracts.ts'
 import type { SessionAffinity } from './affinity.ts'
@@ -43,6 +43,8 @@ export class GoAccountManager {
   private latestSeq = -1
   private notice: GoAccountSwitch | undefined
   private sessionRevision = 0
+  private lastGateway: string | undefined
+  private lastEnabled = new Map<string, Pick<GoAccount, 'id' | 'apiKeyEnv'>>()
   private readonly sessions = new Map<string, SessionSelection>()
   private readonly watchers = new Map<string, Set<(value: GoSessionAccount) => void>>()
 
@@ -73,7 +75,18 @@ export class GoAccountManager {
       this.signature = signature
       this.generation++
       this.notice = undefined
-      const refs = new Map(enabledAccounts(config).map(account => [account.apiKeyEnv, account.id]))
+      const gateway = accountGateway(config)
+      const enabled = enabledAccounts(config)
+      const refs = new Map(enabled.map(account => [account.apiKeyEnv, account.id]))
+      for (const account of config.accounts) {
+        if (account.enabled === false) this.affinity?.forgetAccount(gateway, account)
+      }
+      const previousGateway = this.lastGateway ?? gateway
+      for (const [ref, previous] of this.lastEnabled) {
+        if (refs.get(ref) !== previous.id) this.affinity?.forgetAccount(previousGateway, previous)
+      }
+      this.lastGateway = gateway
+      this.lastEnabled = new Map(enabled.map(account => [account.apiKeyEnv, { id: account.id, apiKeyEnv: account.apiKeyEnv }]))
       for (const [id, selection] of this.sessions) {
         if (refs.get(selection.ref) !== selection.accountId) {
           this.health.load.removeSession(id)
@@ -116,6 +129,14 @@ export class GoAccountManager {
     this.sessions.set(sessionId, { ...route, accountId, seq: -1 })
     this.publishSession(sessionId, config)
     return route
+  }
+
+  auxiliarySession(sessionId: string, config = this.config()): GoSessionRoute {
+    this.capture()
+    const bound = this.sessions.get(sessionId)
+    if (bound) return { ref: bound.ref, revision: bound.revision }
+    const saved = this.affinity?.restore(sessionId, accountGateway(config), config.accounts)
+    return saved && this.health.canRoute(config, saved) ? { ref: saved, revision: 0 } : { revision: 0 }
   }
 
   isSessionBound(sessionId: string): boolean {

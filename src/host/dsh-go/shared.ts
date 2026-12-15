@@ -34,7 +34,7 @@ interface AccountDetails {
   stateLabel: string
   poolLabel: string
   stateTone: 'good' | 'bad' | 'muted'
-  poolTone: 'good' | 'warn' | 'muted'
+  poolTone: 'good' | 'warn' | 'bad' | 'muted'
   note: string
   removeHint: string
 }
@@ -58,6 +58,7 @@ export interface ConsoleData {
   quota: ProgressRow[]
   previewAccountId: string
   previewAccountLabel: string
+  previewOptions: SelectOption[]
   accountOptions: SelectOption[]
   focusedAccountId: string
   accountsSummary: string
@@ -314,6 +315,7 @@ export const COPY = {
     added: '账号已添加', addedSelect: '账号已添加，可在下拉中选择切换',
     addFailed: '添加账号失败，请检查名称与 Key 后重试',
     switched: '已切换账号', switchFailed: '切换失败，请重试',
+    switchDisabled: '该账号已停用，请先启用后再用于本会话',
     removed: '当前账号已删除', removeFailed: '删除账号失败，请刷新后重试',
     toggled: '模型开关已更新', toggleFailed: '模型更新失败',
     allUpdated: '已更新当前筛选的模型', refreshStarted: '正在刷新…',
@@ -329,6 +331,9 @@ export const COPY = {
     accountHint: '重命名、替换 Key 和删除在下方展开。',
     accountPoolIncluded: '已启用',
     accountPoolDuplicate: '同一 Key',
+    accountPoolLimited: '已限流',
+    accountPoolQuota: '额度耗尽',
+    accountPoolCredential: '凭据异常',
     accountDetails: '账号详情', accountSetSession: '本会话使用',
     accountRename: '重命名', accountReplaceKey: '替换 Key',
     accountRemoveConfirm: '确认删除', accountRemoveTitle: '删除账号',
@@ -397,6 +402,7 @@ export const COPY = {
     added: 'Account added', addedSelect: 'Account added; choose it in the dropdown to switch',
     addFailed: 'Could not add the account; check the name and key',
     switched: 'Account switched', switchFailed: 'Switch failed; try again',
+    switchDisabled: 'This account is disabled; enable it before using it in this session',
     removed: 'Current account removed', removeFailed: 'Could not remove the account. Refresh and try again.',
     toggled: 'Model updated', toggleFailed: 'Could not update the model',
     allUpdated: 'Updated the currently filtered models', refreshStarted: 'Refreshing…',
@@ -412,6 +418,9 @@ export const COPY = {
     accountHint: 'Rename, replace key and remove are below.',
     accountPoolIncluded: 'Enabled',
     accountPoolDuplicate: 'Same key',
+    accountPoolLimited: 'Rate limited',
+    accountPoolQuota: 'Quota exhausted',
+    accountPoolCredential: 'Credential rejected',
     accountDetails: 'Account details', accountSetSession: 'Use in this session',
     accountRename: 'Rename', accountReplaceKey: 'Replace key',
     accountRemoveConfirm: 'Remove', accountRemoveTitle: 'Remove account',

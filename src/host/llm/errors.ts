@@ -55,8 +55,12 @@ export function gatewayCode(
     .filter((value): value is string => typeof value === 'string')
     .map(value => value.replace(/[^a-z0-9]/gi, '').toLowerCase())
   if (types.some(type => ['modelerror', 'modelnotfound', 'unknownmodel'].includes(type))) return 'UNKNOWN_MODEL'
-  if (types.some(type => ['creditserror', 'monthlylimiterror', 'userlimiterror', 'gousagelimiterror',
-    'insufficientquota', 'quotaexceeded'].includes(type))) return 'QUOTA'
+  if (types.some(type => [
+    'creditserror', 'monthlylimiterror', 'userlimiterror', 'gousagelimiterror',
+    'budgetlimiterror', 'freeusagelimiterror', 'freelimitgoactiveerror',
+    'billingerror', 'creditlimitexceeded', 'usagenotincluded',
+    'insufficientquota', 'quotaexceeded',
+  ].includes(type))) return 'QUOTA'
   if (types.some(type => ['autherror', 'authenticationerror', 'invalidapikey', 'invalidkey'].includes(type))) return 'INVALID_CREDENTIAL'
   if (types.some(type => ['regionerror', 'datapolicyerror', 'permissionerror', 'permissiondenied'].includes(type))) return 'PERMISSION_DENIED'
   if (types.some(type => ['ratelimiterror', 'ratelimitexceeded'].includes(type)) && reason?._tag !== 'QuotaExceeded') return 'RATE_LIMIT'
@@ -69,8 +73,9 @@ export function gatewayCode(
     case 'ContextOverflow': return CONTEXT_WINDOW_EXCEEDED_CODE
     case 'QuotaExceeded':
       // The SDK also tags generic 402 responses as quota. Go uses 402
-      // for permission denials, which must not rotate accounts.
-      if (status === 0 || status === 429) return QUOTA_EXCEEDED_CODE
+      // for permission denials, which must not rotate accounts; a malformed
+      // 400 mentioning credits without a quota code stays INVALID_REQUEST.
+      if (status === 0 || status === 401 || status === 403 || status === 429) return QUOTA_EXCEEDED_CODE
       break
     case 'RateLimit': return isQuotaExceededError(message) ? QUOTA_EXCEEDED_CODE : 'RATE_LIMIT'
     case 'Timeout': return 'TIMEOUT'

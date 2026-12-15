@@ -1361,4 +1361,64 @@ describe('serialized account commands and session binding', () => {
       expect(gateway.headers.at(-1)?.authorization).toBe('Bearer PRIMARY_KEY')
     } finally { await adapter.dispose() }
   })
+
+  it('keeps rotated credentials isolated during slow probes and prefers configured over unknown duplicates', () => {
+    const pair = [
+      { id: 'a', name: 'Primary', apiKeyEnv: 'ACCOUNT_A' },
+      { id: 'b', name: 'Backup', apiKeyEnv: 'ACCOUNT_B' },
+    ]
+    const health = new GoAccountHealth()
+    const config = configOf('https://test.example/v1', { accounts: pair, apiKeyEnv: 'ACCOUNT_A' })
+    const gateway = accountGateway(config)
+    health.reconcile(config)
+    const va0 = health.version('ACCOUNT_A')
+    const vb0 = health.version('ACCOUNT_B')
+    health.publish('ACCOUNT_A', va0, { key: 'shared-k1' })
+    health.publish('ACCOUNT_B', vb0, { key: 'shared-k1' })
+    expect(health.canRoute(config, 'ACCOUNT_B')).toBe(false)
+
+    // Account A rotates from shared-k1 to fresh-k2, probe is slow, attempt hits 429 on fresh-k2.
+    health.invalidate('ACCOUNT_A')
+    const va1 = health.version('ACCOUNT_A')
+    const fp2 = credentialFingerprint('fresh-k2')
+    health.noteAttemptKey('ACCOUNT_A', va1, fp2)
+    health.remember('ACCOUNT_A', va1, gateway, 30_000, 'rate-limit', fp2)
+    expect(health.canRoute(config, 'ACCOUNT_B')).toBe(true)
+    expect(health.cooldown('ACCOUNT_A', gateway)?.reason).toBe('rate-limit')
+    expect(health.cooldown('ACCOUNT_B', gateway)).toBeUndefined()
+
+    // Once probe publishes fresh-k2, A keeps its cooldown and B remains clean.
+    health.publish('ACCOUNT_A', va1, { key: 'fresh-k2' })
+    expect(health.cooldown('ACCOUNT_A', gateway)?.reason).toBe('rate-limit')
+    expect(health.cooldown('ACCOUNT_B', gateway)).toBeUndefined()
+
+    // An unknown account with attemptedKey=K1 must not shadow a configured account with K1.
+    const dup = new GoAccountHealth()
+    dup.reconcile(config)
+    dup.noteAttemptKey('ACCOUNT_A', dup.version('ACCOUNT_A'), credentialFingerprint('shared-k1'))
+    dup.publish('ACCOUNT_B', dup.version('ACCOUNT_B'), { key: 'shared-k1' })
+    expect(dup.pool(config)).toMatchObject({
+      eligibleRefs: ['ACCOUNT_B'],
+      configuredCount: 1,
+      ready: true,
+      accounts: [
+        { ref: 'ACCOUNT_A', state: 'unknown', duplicateOf: 'ACCOUNT_B' },
+        { ref: 'ACCOUNT_B', state: 'configured' },
+      ],
+    })
+    expect(dup.canRoute(config, 'ACCOUNT_B')).toBe(true)
+    expect(dup.canRoute(config, 'ACCOUNT_A')).toBe(false)
+  })
+
+  it('preserves a non-first top-level apiKeyEnv when removing another account from the pool', async () => {
+    const three = [
+      { id: 'a', name: 'A', apiKeyEnv: 'KEY_A', enabled: true },
+      { id: 'b', name: 'B', apiKeyEnv: 'KEY_B', enabled: true },
+      { id: 'c', name: 'C', apiKeyEnv: 'KEY_C', enabled: true },
+    ]
+    const host = accountHarness({ accounts: three, apiKeyEnv: 'KEY_B' })
+    expect(await host.manager.execute({ kind: 'remove', ref: 'KEY_C' })).toBe('applied')
+    expect(host.value().apiKeyEnv).toBe('KEY_B')
+    expect(host.value().accounts.map(a => a.apiKeyEnv)).toEqual(['KEY_A', 'KEY_B'])
+  })
 })

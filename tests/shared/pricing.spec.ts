@@ -124,6 +124,69 @@ describe('gateway multiplier validation', () => {
       .toBe(Date.parse('2026-12-01T00:00:00Z'))
     expect(nextCatalogMultiplierTransitionMs([undefined], Date.parse('2026-11-16T00:00:00Z'))).toBeUndefined()
   })
+
+  it('reports upcomingDateChange for active lt, lte, bounded range, chained, single-day, and nested date endings', () => {
+    const now = Date.parse('2026-12-15T12:00:00Z')
+    expect(evaluateMultiplierBreakdown(
+      [{ when: { date: { lt: '2026-12-20' } }, factor: 2 }], now,
+    )).toEqual({
+      total: 2, recurring: 1, dated: 2,
+      upcomingDateChange: { date: '2026-12-20', factor: 1 },
+    })
+
+    const bounded = [{ when: { date: { gte: '2026-12-01', lte: '2026-12-20' } }, factor: 2 }]
+    expect(evaluateMultiplierBreakdown(bounded, now)).toEqual({
+      total: 2, recurring: 1, dated: 2,
+      upcomingDateChange: { date: '2026-12-21', factor: 1 },
+    })
+    expect(evaluateMultiplierBreakdown(bounded, Date.parse('2026-11-25T12:00:00Z'))).toEqual({
+      total: 1, recurring: 1, dated: 1,
+      upcomingDateChange: { date: '2026-12-01', factor: 2 },
+    })
+
+    const chained = [
+      { when: { date: { lt: '2026-12-20' } }, factor: 2 },
+      { when: { date: { gte: '2026-12-20' } }, factor: 3 },
+    ]
+    expect(evaluateMultiplierBreakdown(chained, now)).toEqual({
+      total: 2, recurring: 1, dated: 2,
+      upcomingDateChange: { date: '2026-12-20', factor: 3 },
+    })
+
+    expect(evaluateMultiplierBreakdown(
+      [{ when: { date: { eq: '2026-12-15' } }, factor: 2 }], now,
+    )).toEqual({
+      total: 2, recurring: 1, dated: 2,
+      upcomingDateChange: { date: '2026-12-16', factor: 1 },
+    })
+    expect(nextCatalogMultiplierTransitionMs(
+      [[{ when: { date: { eq: '2026-12-15' } }, factor: 2 }]], now,
+    )).toBe(Date.parse('2026-12-16T00:00:00Z'))
+
+    expect(evaluateMultiplierBreakdown(
+      [{ when: { date: { in: ['2026-12-15', '2026-12-16'] } }, factor: 2 }], now,
+    )).toEqual({
+      total: 2, recurring: 1, dated: 2,
+      upcomingDateChange: { date: '2026-12-17', factor: 1 },
+    })
+
+    const nestedAny = [{
+      when: { any: [{ date: { lt: '2026-12-20' } }, { date: { gte: '2026-12-25' } }] },
+      factor: 2,
+    }]
+    expect(evaluateMultiplierBreakdown(nestedAny, now).upcomingDateChange).toEqual({ date: '2026-12-20', factor: 1 })
+    expect(evaluateMultiplierBreakdown(nestedAny, Date.parse('2026-12-21T12:00:00Z')).upcomingDateChange)
+      .toEqual({ date: '2026-12-25', factor: 2 })
+
+    const nestedRecurring = [{
+      when: { all: [{ date: { lte: '2026-12-20' } }, { utc_hours: { gte: '01:00', lt: '04:00' } }] },
+      factor: 2,
+    }]
+    expect(evaluateMultiplierBreakdown(nestedRecurring, Date.parse('2026-12-15T02:30:00Z'))).toEqual({
+      total: 2, recurring: 2, dated: 1, maxRecurringPeak: 2,
+      upcomingDateChange: { date: '2026-12-21', factor: 1 },
+    })
+  })
 })
 
 describe('TTL-keyed cache write pricing', () => {

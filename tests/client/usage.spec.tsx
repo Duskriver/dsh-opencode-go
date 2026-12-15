@@ -129,6 +129,82 @@ describe("conversation usage", () => {
     expect(screen.queryByText(en.poolRemaining)).toBeNull()
   })
 
+  it('treats rate-limited windows as 0% remaining and syncs pool average on refresh, partial failure, and delayed readiness', async () => {
+    const accounts = twoAccounts.map(row => ({ ...row, enabled: true }))
+    const host = usageSettings({ accounts, apiKeyEnv: 'ACCOUNT_A' })
+    let readingA: GoUsage = {
+      source: 'account-a',
+      rolling: { ...usageWindow, percent: 0, status: 'ok' },
+      weekly: { ...usageWindow, percent: 0, status: 'ok' },
+      monthly: { ...usageWindow, percent: 60, status: 'rate-limited' },
+    }
+    let readingB: GoUsage = {
+      source: 'account-b',
+      rolling: { ...usageWindow, percent: 0, status: 'ok' },
+      weekly: { ...usageWindow, percent: 0, status: 'ok' },
+      monthly: { ...usageWindow, percent: 0, status: 'ok' },
+    }
+    let failB = false
+    let ready = false
+    const readAccount = vi.fn(async (ref: string) => {
+      if (ref === 'ACCOUNT_A') return readingA
+      if (failB) throw usageError({ retainPrevious: false, source: 'account-b' })
+      return readingB
+    })
+    const readPool = vi.fn(async () => ready
+      ? {
+          accounts: accounts.map(row => ({ ref: row.apiKeyEnv, state: 'configured' as const })),
+          eligibleRefs: ['ACCOUNT_A', 'ACCOUNT_B'], configuredCount: 2, ready: true,
+        }
+      : {
+          accounts: accounts.map(row => ({ ref: row.apiKeyEnv, state: 'unknown' as const })),
+          eligibleRefs: [], configuredCount: 0, ready: false,
+        })
+    const usageStore = createSharedUsageStore({ readAccount, readActive: vi.fn() })
+    await act(async () => {
+      render(<SidebarQuota wide settings={host.form} usageStore={usageStore} readPool={readPool} t={t} />)
+    })
+    expect(screen.queryByText(en.poolRemaining)).toBeNull()
+
+    // Delayed pool readiness populates within 1s without waiting 60s.
+    ready = true
+    await act(async () => { await vi.advanceTimersByTimeAsync(1_000) })
+    expect(screen.getByText(en.poolRemaining)).toBeTruthy()
+    expect(screen.getByText(/100% · .*100% · .*50%/)).toBeTruthy()
+
+    // Manual refresh forces all eligible pool accounts to refresh and updates the average immediately.
+    readingA = { ...readingA, rolling: { ...usageWindow, percent: 50 }, weekly: { ...usageWindow, percent: 50 }, monthly: { ...usageWindow, percent: 50, status: 'ok' } }
+    readingB = { ...readingB, rolling: { ...usageWindow, percent: 50 }, weekly: { ...usageWindow, percent: 50 }, monthly: { ...usageWindow, percent: 50, status: 'ok' } }
+    await act(async () => { fireEvent.click(within(sidebarQuota()).getByRole('button', { name: en.usageRefresh })) })
+    expect(screen.getByText(/50% · .*50% · .*50%/)).toBeTruthy()
+
+    // Partial failure hides the average instead of displaying stale or skewed capacity.
+    failB = true
+    await act(async () => { fireEvent.click(within(sidebarQuota()).getByRole('button', { name: en.usageRefresh })) })
+    expect(screen.queryByText(en.poolRemaining)).toBeNull()
+  })
+
+  it('clears a previewed backup account when disabled and does not jump back on re-enable', async () => {
+    const accounts = twoAccounts.map(row => ({ ...row, enabled: true }))
+    const host = usageSettings({ accounts, apiKeyEnv: 'ACCOUNT_A' })
+    const readAccount = vi.fn(async (ref: string) => ref === 'ACCOUNT_A' ? usage : updated)
+    const usageStore = createSharedUsageStore({ readAccount, readActive: vi.fn() })
+    await act(async () => {
+      render(<SidebarQuota wide settings={host.form} usageStore={usageStore} t={t} />)
+    })
+    expect(sidebarQuota().getAttribute('aria-label')).toContain('Primary')
+
+    await act(async () => { pickQuotaAccount('Backup') })
+    expect(sidebarQuota().getAttribute('aria-label')).toContain('Backup')
+
+    await act(async () => { host.publish({ value: { accounts: [accounts[0]!, { ...accounts[1]!, enabled: false }] } }) })
+    expect(sidebarQuota().getAttribute('aria-label')).toContain('Primary')
+
+    await act(async () => { host.publish({ value: { accounts } }) })
+    expect(sidebarQuota().getAttribute('aria-label')).toContain('Primary')
+    expect(sidebarQuota().getAttribute('aria-label')).not.toContain('Backup')
+  })
+
   it('shares one request, manual refresh and credential invalidation across the sidebar and composer', async () => {
     const host = usageSettings({ usageDisplay: 'always', accounts: [twoAccounts[0]!], apiKeyEnv: 'ACCOUNT_A' })
     const readAccount = vi.fn().mockResolvedValueOnce(usage).mockResolvedValueOnce(updated).mockResolvedValue(usage)

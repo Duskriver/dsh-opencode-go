@@ -177,10 +177,12 @@ function SidebarQuotaBoard({
   const viewedAccount = variant === 'sidebar' && view?.context === viewContext
     ? displayAccounts.find(account => account.id === view.id) : undefined
   const activeRef = viewedAccount?.apiKeyEnv ?? callingRef
+  const viewedAvailable = view !== undefined && view.context === viewContext
+    && displayAccounts.some(account => account.id === view.id)
 
   useEffect(() => {
-    setView(previous => previous?.context === viewContext ? previous : undefined)
-  }, [viewContext])
+    if (view !== undefined && !viewedAvailable) setView(undefined)
+  }, [view, viewedAvailable])
   useEffect(() => { setNavigationFailed(false) }, [openSettings])
 
   const openAnalytics = useCallback((next: boolean): void => {

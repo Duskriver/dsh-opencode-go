@@ -22,8 +22,8 @@ export function createGoAccountRouter(manager: GoAccountManager): GoAccountRoute
     capture: () => manager.capture(),
     session: (id, config, options) => {
       if (!options.purpose) return manager.bindPoolSession(id, config)
-      // Auxiliary requests may reuse an existing binding, but never create one.
-      return manager.isSessionBound(id) ? manager.sessionAccount(id, config) : { revision: 0 }
+      // Auxiliary requests reuse an existing or persisted binding without creating a new one.
+      return manager.auxiliarySession(id, config)
     },
     isSessionCurrent: (id, revision) => manager.isSessionCurrent(id, revision),
     settle: event => manager.settle(event),

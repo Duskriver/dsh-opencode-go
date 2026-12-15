@@ -190,9 +190,9 @@ export class GoAnalyticsService extends TypertRemoteService {
       true, source, false)
   }
 
-  private forget(ref: string): void {
+  private forget(ref: string, expected?: Identity): void {
     const identity = this.identities.get(ref)
-    if (!identity) return
+    if (!identity || (expected !== undefined && identity !== expected)) return
     this.identities.delete(ref)
     identity.controller.abort(this.cancelled(identity.source))
     for (const period of ['7d', '30d', '90d']) {
@@ -232,27 +232,29 @@ export class GoAnalyticsService extends TypertRemoteService {
     this.invalidateChanged()
     if (!this.options.accountRefs().includes(query.accountRef)) throw this.failure('unknown-account', 'The selected OpenCode account no longer exists', false)
     const network = this.network()
+    const previous = this.identities.get(query.accountRef)
     const credential = await accountKey(() => this.options.resolveApiKey(query.accountRef), signal)
     signal?.throwIfAborted()
     if ('missing' in credential) {
-      this.forget(query.accountRef)
+      if (previous) this.forget(query.accountRef, previous)
       const { missing } = credential
       throw this.failure(missing ? 'missing-credential' : 'credential-unavailable',
         missing ? 'The selected OpenCode account has no API key' : 'Could not resolve the selected OpenCode account API key', !missing, undefined, false)
     }
     try { this.assertCurrentNetwork(network) }
     catch (error) {
-      this.forget(query.accountRef)
+      this.invalidateChanged()
+      if (previous) this.forget(query.accountRef, previous)
       throw error
     }
     if (!this.options.accountRefs().includes(query.accountRef)) {
-      this.forget(query.accountRef)
+      this.invalidateChanged()
       throw this.failure('unknown-account', 'The selected OpenCode account no longer exists', false)
     }
     const { key } = credential
     let identity = this.identities.get(query.accountRef)
     if (identity?.key !== key || !sameNetwork(identity, network)) {
-      if (identity) this.forget(query.accountRef)
+      if (identity) this.forget(query.accountRef, identity)
       identity = { accountRef: query.accountRef, ...network, key, source: randomUUID(), controller: new AbortController() }
       this.identities.set(query.accountRef, identity)
     }
