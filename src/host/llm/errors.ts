@@ -9,11 +9,12 @@ const MAX_BODY_BYTES = 16 * 1024
 
 interface ContextBudget {
   contextWindow?: number
-  maxTokens?: number
+  reservedMaxTokens?: number
   estimatedContextTokens?: number
 }
 
 export interface GatewayDiagnostics extends ContextBudget {
+  maxTokens?: number
   provider: string
   model: string
   apiKey: string
@@ -102,11 +103,12 @@ export function gatewayCode(
   }
   if (reason?._tag === 'InvalidRequest' || [400, 413, 422].includes(status)) {
     if (isContextWindowExceededError([error?.type, error?.code, message].join(' '))) return 'CONTEXT_WINDOW_EXCEEDED'
-    const { contextWindow, estimatedContextTokens, maxTokens = 0 } = budget
+    // A dynamic output ceiling can span nearly the whole window even for a tiny prompt.
+    const { contextWindow, estimatedContextTokens, reservedMaxTokens = 0 } = budget
     if (status === 400 && modelOnly && contextWindow !== undefined && Number.isFinite(contextWindow) && contextWindow > 0
       && estimatedContextTokens !== undefined && Number.isFinite(estimatedContextTokens) && estimatedContextTokens >= 0
-      && Number.isFinite(maxTokens) && maxTokens >= 0
-      && estimatedContextTokens + maxTokens >= contextWindow * 0.8) return 'CONTEXT_WINDOW_EXCEEDED'
+      && Number.isFinite(reservedMaxTokens) && reservedMaxTokens >= 0
+      && estimatedContextTokens + reservedMaxTokens >= contextWindow * 0.8) return 'CONTEXT_WINDOW_EXCEEDED'
     return 'INVALID_REQUEST'
   }
   return 'AI_ERROR'

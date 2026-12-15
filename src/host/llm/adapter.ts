@@ -7,7 +7,7 @@ import {
   defaultGoRetryPolicy,
 } from '../../shared/contracts.ts'
 import { nextCatalogMultiplierTransitionMs, resolveModelCatalogBadge, type CatalogBadge, type PriceMultiplier } from '../../shared/pricing.ts'
-import { observe, OpencodeGoRequestExecutor, requestMaxTokens, type OpencodeGoRequestExecutorOptions } from './request.ts'
+import { observe, OpencodeGoRequestExecutor, type OpencodeGoRequestExecutorOptions } from './request.ts'
 import {
   LlmError,
   resolveRetryPolicy,
@@ -223,7 +223,6 @@ export class OpencodeGoAdapter extends LlmAdapter {
   }
 
   private modelInfo(model: DirectoryModel): LlmResolvedModelInfo {
-    const defaultMaxTokens = requestMaxTokens(model)
     const efforts = model.efforts.map(id => ({ id: ReasoningEffortId(id), name: id }))
     return {
       provider: PROVIDER_ID,
@@ -231,7 +230,6 @@ export class OpencodeGoAdapter extends LlmAdapter {
       name: model.name,
       inputModalities: [...model.input],
       context: { contextWindow: model.contextWindow },
-      ...defaultMaxTokens === undefined ? {} : { defaultMaxTokens },
       ...efforts.length ? { reasoning: { efforts } } : {},
     }
   }

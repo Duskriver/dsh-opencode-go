@@ -19,10 +19,6 @@ import type { InferenceContext } from './conversion.ts'
 const IDLE_MS = 10 * 60_000
 const ROTATE_MS = 45 * 60_000
 
-export function availableOutputTokens(model: DirectoryModel, contextTokens: number): number {
-  return Math.max(1, model.contextWindow - 4096 - contextTokens)
-}
-
 export interface SocketSettings {
   connect?: WebSocket.Connector['connect']
   rotateAfter?: number
@@ -39,7 +35,6 @@ interface Request {
   stableSession: boolean
   apiKey: string
   credentialVersion: number
-  contextTokens: number
   maxTokens: number
   temperature?: number
   stop?: readonly string[]
@@ -309,11 +304,9 @@ export class Inference {
 
   private run(req: Request, key?: string) {
     const api = key ? 'responses' : req.model.api
-    const room = availableOutputTokens(req.model, req.contextTokens)
-    const maxTokens = Math.min(req.maxTokens, room)
     const native = nativeOptions(api, req)
     return this.client.stream({
-      ...req.context, model: route(api, req), native, maxTokens, includeRaw: api === 'generate-content',
+      ...req.context, model: route(api, req), native, maxTokens: req.maxTokens, includeRaw: api === 'generate-content',
       temperature: req.model.temperature === false ? undefined : req.temperature,
       affinity: req.sessionId, stop: req.stop,
       http: { fetch: req.fetch, timeout: false },
