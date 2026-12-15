@@ -38,6 +38,35 @@ describe('reasoning declarations', () => {
 describe('reasoning through Harness and SDK', () => {
   afterEach(closeMockGateways)
 
+  it.each(['claude-haiku-5-5', 'qwen4-max', 'minimax-m3'])('uses the native Messages switch for %s without leaking effort defaults', async model => {
+    const levels = model === 'minimax-m3' ? [] : ['low', 'high', 'xhigh']
+    const gateway = await mockGateway({ status: 200, body: modelsDocument({ [model]: modelEntry({
+      api: protocolEntry('messages'), capabilities: { reasoning: { supported: true, toggle: true, effort: levels } },
+    }) }) })
+    const adapter = new OpencodeGoAdapter({ config: () => configOf(gateway.url), resolveApiKey: async () => 'key' })
+    const info = await adapter.resolveModel('dsh-opencode-go', model)
+    expect(info.reasoning?.efforts.map(level => level.id)).toEqual(['off', ...levels])
+    for (const effort of ['off', ...levels, 'off', undefined]) {
+      gateway.pushCompletions({ events: anthropicEvents(model), namedEvents: true })
+      const chunks = await drain(adapter.stream(requestOf({ model, maxTokens: 12288,
+        ...effort ? { reasoningEffort: ReasoningEffortId(effort) } : {} })))
+      expect(chunks.at(-1)).toMatchObject({ type: 'finish', reason: { kind: 'stop' } })
+      const body = gateway.bodies.at(-1)
+      expect(body).toHaveProperty('max_tokens', 12288)
+      if (effort === 'off') {
+        expect(body?.thinking).toEqual({ type: 'disabled' })
+        expect(body).not.toHaveProperty('output_config')
+      } else if (effort) {
+        expect(body).toMatchObject({ thinking: { type: 'adaptive' }, output_config: { effort } })
+      } else {
+        expect(body?.thinking).not.toEqual({ type: 'disabled' })
+      }
+    }
+    gateway.pushCompletions({ events: anthropicEvents(model), namedEvents: true })
+    await drain(adapter.stream(requestOf({ model, purpose: 'session-title', maxTokens: 64 })))
+    expect(gateway.bodies.at(-1)).toMatchObject({ max_tokens: 64, thinking: { type: 'disabled' } })
+  })
+
   it('keeps Anthropic thinking inside the host title budget', async () => {
     const model = 'anthropic-title'
     const gateway = await mockGateway({ status: 200, body: modelsDocument({ [model]: modelEntry({
@@ -107,14 +136,14 @@ describe('reasoning through Harness and SDK', () => {
       expect(gateway.bodies).toHaveLength(3)
     } finally { await ctx.fiber.dispose() }
   })
-  it.each([1500, 32768])('leaves a budget-only model to the gateway at %i output tokens', async output => {
+  it.each([1500, 32768])('leaves a toggle and budget model unset by default at %i output tokens', async output => {
     const gateway = await mockGateway({ status: 200, body: modelsDocument({ budget: modelEntry({
       api: protocolEntry('messages'), limit: { context: 100000, output },
       capabilities: { reasoning: { supported: true, toggle: true, budget: { min: 1024, max: 20000 } } },
     }) }) })
     const adapter = new OpencodeGoAdapter({ config: () => configOf(gateway.url), resolveApiKey: async () => 'key' })
     const prepared = await adapter.prepareCall('dsh-opencode-go', 'budget')
-    expect(prepared.model.reasoning).toBeUndefined()
+    expect(prepared.model.reasoning?.efforts.map(level => level.id)).toEqual(['off'])
     gateway.pushCompletions({ events: anthropicEvents('budget'), namedEvents: true })
     await drain(prepared.stream(requestOf({ model: 'budget', maxTokens: 2048, stop: ['done'] })))
     expect(gateway.paths.at(-1)?.split('?')[0]).toBe('/messages')

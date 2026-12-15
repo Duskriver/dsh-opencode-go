@@ -145,7 +145,11 @@ function nativeOptions(api: Api, { effort, thinkingBudget, model }: Request) {
     if (api === 'messages') return { thinking: { type: 'enabled', budgetTokens: thinkingBudget } }
     if (api === 'generate-content') return { thinkingConfig: { thinkingBudget } }
   }
-  if (model.disableThinking && effort === 'off') return api === 'chat-completions' ? {} : { reasoningEffort: 'none' }
+  if (model.disableThinking && effort === 'off') {
+    // Use the native switch so SDK defaults cannot reintroduce adaptive thinking.
+    if (api === 'messages') return { thinking: { type: 'disabled' } }
+    return api === 'chat-completions' ? {} : { reasoningEffort: 'none' }
+  }
   if (effort === undefined) return {}
   switch (api) {
     case 'messages': return { thinking: { type: 'adaptive' }, effort }

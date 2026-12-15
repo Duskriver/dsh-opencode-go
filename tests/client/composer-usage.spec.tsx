@@ -42,6 +42,32 @@ describe('composer usage', () => {
   beforeEach(() => { vi.useFakeTimers(); vi.setSystemTime(Date.UTC(2026, 10, 6, 12)) })
   afterEach(() => { cleanup(); vi.useRealTimers(); vi.restoreAllMocks() })
 
+  it('polls only current session usage while visible and stops on unmount', async () => {
+    const host = settings({ accounts, apiKeyEnv: 'ACCOUNT_A', showComposerUsage: true, usageDisplay: 'off' })
+    const read = vi.fn(async () => report())
+    const analytics = vi.fn()
+    const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible')
+    const { unmount } = render(<ComposerUsage settings={host.form} sessionId="session-1" readSessionUsage={read}
+      readAnalytics={analytics} usageStore={testUsageStore(vi.fn())} t={t}
+      describeCredentials={vi.fn(async () => ({ ACCOUNT_A: { configured: true } }))} />)
+    const advance = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms) })
+    await advance(0)
+    await advance(5999)
+    expect(read).toHaveBeenCalledExactlyOnceWith('session-1')
+    await advance(1)
+    expect(read).toHaveBeenCalledTimes(2)
+    visibility.mockReturnValue('hidden')
+    await advance(12_000)
+    expect(read).toHaveBeenCalledTimes(2)
+    visibility.mockReturnValue('visible')
+    await act(async () => { fireEvent(document, new Event('visibilitychange')) })
+    expect(read).toHaveBeenCalledTimes(3)
+    unmount()
+    await advance(6000)
+    expect(read).toHaveBeenCalledTimes(3)
+    expect(analytics).not.toHaveBeenCalled()
+  })
+
   it('shows one session row and switches the popover between session and today', async () => {
     const host = settings({ accounts, apiKeyEnv: 'ACCOUNT_A', showComposerUsage: true, usageDisplay: 'off' })
     const readSessionUsage = vi.fn(async () => report())

@@ -46,7 +46,10 @@ async function gateway(protocol = 'chat-completions', settings: SocketSettings =
   const server = createServer(async (req, res) => {
     if (req.url?.endsWith('/models')) {
       res.writeHead(200, { 'content-type': 'application/json' })
-      res.end(JSON.stringify(modelsDocument({ deepseek: modelEntry({ family: 'deepseek', api: protocolEntry(protocol) }) })))
+      res.end(JSON.stringify(modelsDocument({
+        deepseek: modelEntry({ family: 'deepseek', api: protocolEntry(protocol) }),
+        'deepseek-v4.1-flash': modelEntry({ family: 'deepseek' }),
+      })))
       return
     }
     const chunks = []
@@ -114,6 +117,15 @@ async function gateway(protocol = 'chat-completions', settings: SocketSettings =
 }
 
 describe('Go WebSocket transport', () => {
+  it('maps Flash Off to Responses none and the native Chat switch on fallback', async () => {
+    const g = await gateway()
+    g.actions.push('unsupported_transport')
+    await g.answer({ model: 'deepseek-v4.1-flash', reasoningEffort: ReasoningEffortId('off') })
+    expect(g.history[0]).toMatchObject({ method: 'ws', body: { reasoning: { effort: 'none' } } })
+    expect(g.history[1]?.body).toMatchObject({ thinking: { type: 'disabled' } })
+    expect(g.history[1]?.body).not.toHaveProperty('reasoning_effort')
+  })
+
   it('keeps the same raw effort across a WebSocket rejection and Chat HTTP fallback', async () => {
     const g = await gateway()
     const previous = await g.answer()
