@@ -5,10 +5,10 @@ import type { DirectoryModel } from './directory.ts'
 import { waitWithSignal, type ProxyTransport } from '../transport.ts'
 import { toContext, toStreamChunks } from './conversion.ts'
 import { imageContextForRequest, type ImageRequestContext, type OpencodeGoImageAccess } from './images.ts'
-import { availableOutputTokens, ambiguousDelivery, Inference, type SocketSettings } from './inference.ts'
+import { ambiguousDelivery, Inference, type SocketSettings } from './inference.ts'
 import { contextBudget } from './replay.ts'
 
-const DEFAULT_MAX_TOKENS = 65_536
+const CONTEXT_MARGIN = 4_096
 const TITLE_OUTPUT_RESERVE = 1024
 
 function titleEffort(model: DirectoryModel): string | undefined {
@@ -20,12 +20,6 @@ function titleEffort(model: DirectoryModel): string | undefined {
 export function observe(observer: (() => void) | undefined): void {
   if (observer === undefined) return
   try { observer() } catch {}
-}
-
-// Keep DSH's default output reservation bounded when a model can fill its entire context.
-export function requestMaxTokens(model: DirectoryModel, requested?: number): number | undefined {
-  if (requested !== undefined) return Math.min(requested, model.maxTokens)
-  return model.maxTokens > DEFAULT_MAX_TOKENS ? DEFAULT_MAX_TOKENS : undefined
 }
 
 export interface OpencodeGoRequestExecutorOptions {
@@ -62,19 +56,20 @@ export class OpencodeGoRequestExecutor {
     const title = options.purpose === 'session-title'
     const thinkingBudget = title ? model.titleThinkingBudget : undefined
     const requested = options.maxTokens ?? (title ? TITLE_OUTPUT_RESERVE + (thinkingBudget ?? 0) : undefined)
-    const maxTokens = requestMaxTokens(model, requested)
     const effort = options.reasoningEffort ?? (title ? titleEffort(model) : undefined)
     if (options.reasoningEffort !== undefined && !model.efforts.includes(options.reasoningEffort)) {
       throw new LlmError(`opencode-go model "${model.id}" does not support reasoning effort "${effort}"`, 'UNSUPPORTED_REASONING_EFFORT')
     }
 
     const budget = contextBudget(options)
+    const room = Math.max(1, model.contextWindow - budget.tokens - CONTEXT_MARGIN)
+    const reservedMaxTokens = requested === undefined ? undefined : Math.min(requested, model.maxTokens)
+    const maxTokens = Math.min(reservedMaxTokens ?? model.maxTokens, room)
     if (title) {
-      const cap = Math.min(maxTokens ?? model.maxTokens, availableOutputTokens(model, budget.tokens))
-      if ((model.api === 'responses' || model.api === 'compatible-responses') && cap < 16) {
+      if ((model.api === 'responses' || model.api === 'compatible-responses') && maxTokens < 16) {
         throw new LlmError('OpenAI Responses needs a title output budget of at least 16 tokens', 'INVALID_REQUEST')
       }
-      if (thinkingBudget !== undefined && cap < thinkingBudget + TITLE_OUTPUT_RESERVE) {
+      if (thinkingBudget !== undefined && maxTokens < thinkingBudget + TITLE_OUTPUT_RESERVE) {
         throw new LlmError('Insufficient title output budget for mandatory thinking', 'INVALID_REQUEST')
       }
     }
@@ -102,8 +97,9 @@ export class OpencodeGoRequestExecutor {
       watchdog.signal.throwIfAborted()
       const diagnostics = {
         provider: String(options.provider), model: model.id, apiKey, proxyURL: config.proxyURL,
-        contextWindow: model.contextWindow, maxTokens: maxTokens ?? model.maxTokens,
-        estimatedContextTokens: budget.tokens, reservedMaxTokens: maxTokens, inputChars: budget.chars, signal: watchdog.signal,
+        contextWindow: model.contextWindow, maxTokens, estimatedContextTokens: budget.tokens,
+        reservedMaxTokens,
+        inputChars: budget.chars, signal: watchdog.signal,
       }
       const fetch = this.transport.forProxy(config.proxyURL) ?? globalThis.fetch
       const beforeSend = (): void => {
@@ -115,7 +111,7 @@ export class OpencodeGoRequestExecutor {
       const events = this.inference.stream({
         config, model, apiKey, credentialVersion: snapshot.credentialVersion,
         context, delivery, effort, thinkingBudget, signal: watchdog.signal, beforeSend,
-        maxTokens: maxTokens ?? model.maxTokens, contextTokens: budget.tokens,
+        maxTokens,
         sessionId, stableSession: Boolean(options.sessionId?.trim() && !options.purpose),
         headers: { ...attributionHeaders(), 'x-opencode-session': sessionId },
         temperature: options.temperature, stop: options.stop,

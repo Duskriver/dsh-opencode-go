@@ -537,16 +537,16 @@ describe("HTTP classification", () => {
   })
 
   it.each([
-    { estimatedContextTokens: 70_000, maxTokens: 10_000, contextWindow: 100_000, expected: 'CONTEXT_WINDOW_EXCEEDED' },
-    { estimatedContextTokens: 79_999, maxTokens: 0, contextWindow: 100_000, expected: 'INVALID_REQUEST' },
-    { estimatedContextTokens: 80_000, maxTokens: 0, contextWindow: 100_000, expected: 'CONTEXT_WINDOW_EXCEEDED' },
-    { estimatedContextTokens: 95_000, maxTokens: 10_000, contextWindow: 100_000, expected: 'CONTEXT_WINDOW_EXCEEDED' },
-    { estimatedContextTokens: 1_000, maxTokens: 10_000, contextWindow: 100_000, expected: 'INVALID_REQUEST' },
-    { estimatedContextTokens: 95_000, maxTokens: undefined, contextWindow: 100_000, expected: 'CONTEXT_WINDOW_EXCEEDED' },
-    { estimatedContextTokens: 95_000, maxTokens: 10_000, contextWindow: undefined, expected: 'INVALID_REQUEST' },
-    { estimatedContextTokens: undefined, maxTokens: 100_000, contextWindow: 100_000, expected: 'INVALID_REQUEST' },
-    { estimatedContextTokens: 95_000, maxTokens: 10_000, contextWindow: 0, expected: 'INVALID_REQUEST' },
-  ])('uses request capacity to classify a model-only 400: %j', ({ expected, ...budget }) => {
+    { estimatedContextTokens: 70_000, reservedMaxTokens: 10_000, contextWindow: 100_000, expected: 'CONTEXT_WINDOW_EXCEEDED' },
+    { estimatedContextTokens: 79_999, reservedMaxTokens: 0, contextWindow: 100_000, expected: 'INVALID_REQUEST' },
+    { estimatedContextTokens: 80_000, reservedMaxTokens: 0, contextWindow: 100_000, expected: 'CONTEXT_WINDOW_EXCEEDED' },
+    { estimatedContextTokens: 95_000, reservedMaxTokens: 10_000, contextWindow: 100_000, expected: 'CONTEXT_WINDOW_EXCEEDED' },
+    { estimatedContextTokens: 1_000, reservedMaxTokens: 10_000, contextWindow: 100_000, expected: 'INVALID_REQUEST' },
+    { estimatedContextTokens: 95_000, reservedMaxTokens: undefined, contextWindow: 100_000, expected: 'CONTEXT_WINDOW_EXCEEDED' },
+    { estimatedContextTokens: 95_000, reservedMaxTokens: 10_000, contextWindow: undefined, expected: 'INVALID_REQUEST' },
+    { estimatedContextTokens: undefined, reservedMaxTokens: 100_000, contextWindow: 100_000, expected: 'INVALID_REQUEST' },
+    { estimatedContextTokens: 95_000, reservedMaxTokens: 10_000, contextWindow: 0, expected: 'INVALID_REQUEST' },
+  ])('uses reserved output and estimated input to classify a model-only 400: %j', ({ expected, ...budget }) => {
     expect(gatewayFailure({ ...diagnostics, ...budget }, httpError(400, { model: 'test' })).code).toBe(expected)
   })
 
@@ -560,7 +560,7 @@ describe("HTTP classification", () => {
     { status: 422, body: { model: 'test' }, expected: 'INVALID_REQUEST' },
     { status: 500, body: { model: 'test' }, expected: 'SERVER' },
   ])('keeps unrelated failures unchanged near capacity: %j', ({ status, body, expected }) => {
-    expect(gatewayFailure({ ...diagnostics, estimatedContextTokens: 95_000, maxTokens: 10_000, contextWindow: 100_000 },
+    expect(gatewayFailure({ ...diagnostics, estimatedContextTokens: 95_000, reservedMaxTokens: 10_000, contextWindow: 100_000 },
       httpError(status, body)).code).toBe(expected)
   })
 })

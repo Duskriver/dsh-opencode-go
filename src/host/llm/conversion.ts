@@ -258,7 +258,7 @@ function mapStopReason(event: Finish, model: string, contextWindow?: number, res
 
 export async function* toStreamChunks(
   events: AsyncIterable<StreamEvent>, api: Api,
-  diagnostics: GatewayDiagnostics & { signal?: AbortSignal; inputChars?: number; reservedMaxTokens?: number },
+  diagnostics: GatewayDiagnostics & { signal?: AbortSignal; inputChars?: number },
 ): AsyncGenerator<StreamChunk> {
   const { model, provider, signal, contextWindow, reservedMaxTokens, inputChars } = diagnostics
   const segments = new GeminiSegments()

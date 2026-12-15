@@ -155,7 +155,7 @@ describe("requests and deadlines", () => {
     })
 
     it.each([
-      { maxTokens: undefined, expected: 65_536, guidance: 'Compact the context (/compact)' },
+      { maxTokens: undefined, expected: 131_072, guidance: 'Compact the context (/compact)' },
       { maxTokens: 512, expected: 512, guidance: 'Retry with a larger output allowance' },
     ])('reports empty length completions with guidance for the $expected-token allowance', async ({ maxTokens, expected, guidance }) => {
       const gateway = await mockGateway({ status: 200, body: listingBody(fullLiveListing()) })
@@ -174,7 +174,7 @@ describe("requests and deadlines", () => {
       expect(gateway.bodies[0]).toMatchObject({ model: 'deepseek-v4.1-flash', max_tokens: expected })
     })
 
-    it('suggests compaction when the SDK clamps a large allowance to one token', async () => {
+    it('suggests compaction when the remaining context clamps output to one token', async () => {
       const gateway = await mockGateway({ status: 200, body: modelsDocument({ 'deepseek-v4.1-flash': modelEntry({ limit: { context: 4096, output: 131072 } }) }) })
       gateway.pushCompletions({ events: [
         JSON.stringify({ choices: [{ delta: {}, index: 0, finish_reason: 'length' }] }), '[DONE]',
@@ -221,7 +221,7 @@ describe("requests and deadlines", () => {
       })
       const next = createUserMessage({ content: [{ type: 'text', text: '继续' }], source: { kind: 'plugin', plugin: 'test' } })
       const chunks = await drain(adapter.stream(requestOf({ messages: [...first.messages, previous, next] })))
-      expect(gateway.bodies[0]).toMatchObject({ max_tokens: 65_536 })
+      expect(gateway.bodies[0]).toMatchObject({ max_tokens: contextWindow - 15_000 - 4_096 })
       expect(gateway.bodies[1]).toMatchObject({ max_tokens: contextWindow - 111_024 - 1 - 4_096 })
       expect(chunks.at(-1)).toMatchObject({ type: 'finish', reason: status === 400
         ? { kind: 'error', failure: { code: 'CONTEXT_WINDOW_EXCEEDED' } }
@@ -271,7 +271,9 @@ describe("requests and deadlines", () => {
             ],
           }
           const chunks = await drain(adapter.stream(next))
-          expect(gateway.bodies[1]).toMatchObject({ max_tokens: 65_536 })
+          const inputChars = (next.system?.length ?? 0) + JSON.stringify(next.tools).length
+            + next.messages.reduce((sum, message) => sum + message.content[0].text.length, 0)
+          expect(gateway.bodies[1]).toMatchObject({ max_tokens: 131_072 - 4_096 - Math.ceil(inputChars / 4) })
           expect(chunks.at(-1)).toMatchObject({ type: 'finish', reason: { kind: 'stop' } })
         } finally { await adapter.dispose() }
       },
@@ -1126,7 +1128,7 @@ describe("host and wire capacity alignment", () => {
   afterEach(closeMockGateways)
 
   it.each([
-    { requested: undefined, expected: 65_536 },
+    { requested: undefined, expected: 131_072 },
     { requested: 98_304, expected: 98_304 },
     { requested: 200_000, expected: 131_072 },
   ])('bounds the request by the catalog output ($requested)', async ({ requested, expected }) => {
@@ -1140,16 +1142,44 @@ describe("host and wire capacity alignment", () => {
     ctx.llm.registerAdapter(['dsh-opencode-go'], adapter)
     try {
       const info = await adapter.resolveModel('dsh-opencode-go', model)
-      expect(info.defaultMaxTokens).toBe(65_536)
+      expect(info).not.toHaveProperty('defaultMaxTokens')
       const prepared = await ctx.llm.prepareCall({ provider: 'dsh-opencode-go', model,
         ...requested === undefined ? {} : { maxTokens: requested } })
-      expect(prepared.config.maxTokens).toBe(requested ?? info.defaultMaxTokens)
+      expect(prepared.config.maxTokens).toBe(requested)
       for await (const chunk of prepared.stream({ provider: 'dsh-opencode-go', model, messages: [], ...prepared.config })) void chunk
       expect(gateway.bodies[0]).toMatchObject({ max_tokens: expected })
     } finally { await ctx.fiber.dispose() }
   })
 
-  it('bounds the DeepSeek V4.1 Flash default by a smaller declared output capacity without changing the catalog', async () => {
+  it('keeps Kimi K3 input space available when output and context limits are equal', async () => {
+    const model = 'kimi-k3'
+    const limit = { context: 1_048_576, output: 1_048_576 }
+    const gateway = await mockGateway({ status: 200, body: modelsDocument({ [model]: modelEntry({ limit }) }) })
+    gateway.pushCompletions({ events: textEvents })
+    gateway.pushCompletions({ status: 400, body: JSON.stringify({ model }) })
+    const config = configOf(gateway.url)
+    const adapter = new OpencodeGoAdapter({ config: () => config, resolveApiKey: async () => 'test-key' })
+    const ctx = new Context()
+    await ctx.plugin(LlmRuntime)
+    ctx.llm.registerAdapter([PROVIDER_ID], adapter)
+    try {
+      const run = async (text: string) => {
+        const prepared = await ctx.llm.prepareCall({ provider: PROVIDER_ID, model })
+        expect(prepared.config.maxTokens).toBeUndefined()
+        return Array.fromAsync(prepared.stream({
+          provider: PROVIDER_ID, model, ...prepared.config,
+          messages: [createUserMessage({ content: [{ type: 'text', text }], source: { kind: 'plugin', plugin: 'test' } })],
+        }))
+      }
+      await run('a'.repeat(3_200_000))
+      expect(gateway.bodies[0]).toMatchObject({ max_tokens: 244_480 })
+      const rejected = await run('hi')
+      expect(gateway.bodies[1]).toMatchObject({ max_tokens: 1_044_479 })
+      expect(rejected.at(-1)).toMatchObject({ type: 'finish', reason: { failure: { code: 'INVALID_REQUEST' } } })
+    } finally { await ctx.fiber.dispose() }
+  })
+
+  it('respects a smaller declared output capacity without changing the catalog', async () => {
     const model = 'deepseek-v4.1-flash'
     const original = globalThis.fetch
     vi.stubGlobal('fetch', (input: string | URL | Request, init?: RequestInit) => String(input).endsWith('/models')
@@ -1179,28 +1209,28 @@ describe("host and wire capacity alignment", () => {
     await ctx.plugin(LlmRuntime)
     ctx.llm.registerAdapter(['dsh-opencode-go'], adapter)
     try {
-      expect((await adapter.resolveModel('dsh-opencode-go', model)).defaultMaxTokens).toBe(65536)
+      expect(await adapter.resolveModel('dsh-opencode-go', model)).not.toHaveProperty('defaultMaxTokens')
       const prepared = await ctx.llm.prepareCall({ provider: 'dsh-opencode-go', model })
-      expect(prepared.config.maxTokens).toBe(65536)
+      expect(prepared.config.maxTokens).toBeUndefined()
       for await (const chunk of prepared.stream({ provider: 'dsh-opencode-go', model, messages: [], ...prepared.config })) void chunk
-      expect(gateway.bodies[0]).toMatchObject({ max_tokens: 65_536 })
+      expect(gateway.bodies[0]).toMatchObject({ max_tokens: 131_072 })
       for await (const chunk of adapter.stream({ provider: 'dsh-opencode-go', model, messages: [], maxTokens: 196_608 })) void chunk
       expect(gateway.bodies[1]).toMatchObject({ max_tokens: 131_072 })
     } finally { await ctx.fiber.dispose() }
   })
 
-  it.each([undefined, 'high'])('caps large Anthropic default allowances with reasoning=%s', async effort => {
+  it.each([undefined, 'high'])('uses the declared Anthropic output limit with reasoning=%s', async effort => {
     const model = 'claude-haiku-5-5'
     const gateway = await mockGateway({ status: 200, body: listingBody([model]) })
     gateway.pushCompletions({ status: 400, body: '{"message":"fixture rejection"}' })
     const adapter = new OpencodeGoAdapter({ config: () => configOf(gateway.url), resolveApiKey: async () => 'test-key' })
     const prepared = await adapter.prepareCall('dsh-opencode-go', model)
-    expect(prepared.model.defaultMaxTokens).toBe(65536)
+    expect(prepared.model).not.toHaveProperty('defaultMaxTokens')
     for await (const chunk of prepared.stream({ provider: 'dsh-opencode-go', model, messages: [],
       ...effort === undefined ? {} : { reasoningEffort: ReasoningEffortId(effort) },
     })) void chunk
     expect(gateway.paths.at(-1)).toMatch(/\/messages(?:\?|$)/)
-    expect(gateway.bodies[0]).toMatchObject({ max_tokens: 65536 })
+    expect(gateway.bodies[0]).toMatchObject({ max_tokens: 131_072 })
     expect(gateway.bodies[0]).not.toHaveProperty('thinking.budget_tokens')
   })
 
