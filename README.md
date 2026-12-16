@@ -37,24 +37,26 @@
 
 ### 1. 安装插件
 
+> **0.7.1** 修复了 DSH 0.3.x 中系统提示词段落粘连的问题。Markdown 标题和会话中途更新的系统指令现在会与前文空一行。
+>
 > **0.7.0** 默认优先使用 WebSocket 增量传输（握手失败或协议不支持时自动回退 HTTP SSE，发送后状态不明停止重试以避免重复计费），引入平级账号池与多智能体负载均衡，并带来全新用量看板（每日活动趋势、Token 构成条与模型细分抽屉）、固定高度侧边栏浮窗与输入框用量浮层、沉底模型页设置引导以及 DSH Go 手机端原生面板。请使用仓库根目录提供的安装包。
 
 #### 使用本地安装包
 
-1. 将仓库根目录的 [`dsh-opencode-go-0.7.0.tgz`](dsh-opencode-go-0.7.0.tgz) 保存到本地。
+1. 将仓库根目录的 [`dsh-opencode-go-0.7.1.tgz`](dsh-opencode-go-0.7.1.tgz) 保存到本地。
 2. **图形界面安装**：打开 DSH（Web / Desktop）或 **DS Bot** → **插件 → 添加插件**（若已装旧版建议先移除，已保存的 API Key 与配置会保留），填入本地 `.tgz` 完整绝对路径，点击 **安装** → **立即启用**，随后**彻底重启客户端或 `dsh web`**。
 3. 使用**命令行安装**时，按配置选择 Web 或 Headless 命令，并替换为本地安装包路径。
    ```sh
-   dsh plugin --profile web add ./dsh-opencode-go-0.7.0.tgz
+   dsh plugin --profile web add ./dsh-opencode-go-0.7.1.tgz
 
-   dsh plugin --profile headless add ./dsh-opencode-go-0.7.0.tgz
+   dsh plugin --profile headless add ./dsh-opencode-go-0.7.1.tgz
    ```
 
 ![在 DSH 中安装插件](assets/readme/install-via-dsh.gif)
 
 ### 2. 首次配置
 
-1. 重启后打开 **设置 → OpenCode Go**，确认版本为 `0.7.0`。
+1. 重启后打开 **设置 → OpenCode Go**，确认版本为 `0.7.1`。
 2. 在 **账号** 中点击 **添加账号**，填写名称与 OpenCode Go API Key。
 3. *（可选）* 在 **概览** 中打开 **侧边栏入口**，即可在 DSH 左侧栏通过手绘 `go` 图标直达完整 7 子页控制台。
 4. 在任意对话的模型选择器中选用 **DSH OpenCode Go** 下的模型，输入区下方即可看到实时用量胶囊。
@@ -63,7 +65,7 @@
 
 每个账号都需要在 `accounts` 数组中声明，默认列表为空。仅设置顶层 `apiKeyEnv` 的用户，请按 [Headless 示例](examples/headless.patch.yml) 增加账号条目。所有账号共用一个账号池。省略 `enabled` 的条目默认启用，设置 `enabled: false` 可停用该账号。移除外部账号会保留其共享凭据。
 
-## 📱 DSH Go 手机端（0.7.0）
+## 📱 DSH Go 手机端（0.7.1）
 
 原生面板需要支持完整 v2 组件的最新版 DSH Go。
 
@@ -80,7 +82,7 @@
 - DSH Go 的**完整网页版**（或桌面 DSH）保持原有的全部能力：用量胶囊、侧栏额度卡、设置页、7 页控制台、外观/风格设置都不受影响。
 - 需要 **本机引擎 + dsh-go bridge**；SSH / 中转主机暂时没有原生插槽，请从网页版入口使用。
 
-安装（0.7.0）：下载 [`dsh-opencode-go-0.7.0.tgz`](dsh-opencode-go-0.7.0.tgz)，在 DSH Go 的 **插件 → 添加插件 → 本地路径** 中选择该文件安装并启用，按提示重启引擎即可。
+安装（0.7.1）：下载 [`dsh-opencode-go-0.7.1.tgz`](dsh-opencode-go-0.7.1.tgz)，在 DSH Go 的 **插件 → 添加插件 → 本地路径** 中选择该文件安装并启用，按提示重启引擎即可。
 
 > **单一保存手势**：只有 **高级设置**（网关地址、代理、超时、重试策略等）需要点击底部「保存」；其余开关、外观、模型可见性与容量改动均**即时生效**。
 
@@ -251,7 +253,7 @@ OpenCode Go 网关支持基于会话粘性的 Prompt Cache 复用。插件会将
 <details>
 <summary><strong>Q: 为什么按包名安装后版本仍是旧版（如 0.4.0），或在 DS Bot 中设置面板高度塌陷？</strong></summary>
 
-若 npm 仓库暂未同步最新源码，直接按包名 `dsh-opencode-go` 安装可能拿到旧版。请使用上文 **使用本地安装包** 下载仓库根目录的 [`dsh-opencode-go-0.7.0.tgz`](dsh-opencode-go-0.7.0.tgz)，在插件列表移除旧版（不会清空已保存 Key 与设置）后通过本地 `.tgz` 路径重新安装启用，并**彻底退出重启客户端 / `dsh web`**。
+若 npm 仓库暂未同步最新源码，直接按包名 `dsh-opencode-go` 安装可能拿到旧版。请使用上文 **使用本地安装包** 下载仓库根目录的 [`dsh-opencode-go-0.7.1.tgz`](dsh-opencode-go-0.7.1.tgz)，在插件列表移除旧版（不会清空已保存 Key 与设置）后通过本地 `.tgz` 路径重新安装启用，并**彻底退出重启客户端 / `dsh web`**。
 </details>
 
 <details>
@@ -296,11 +298,11 @@ OpenCode Go 网关支持基于会话粘性的 Prompt Cache 复用。插件会将
 
 ### 通过 `.tgz` 离线升级（npm 未同步新版时推荐）
 
-下载最新 [`dsh-opencode-go-0.7.0.tgz`](dsh-opencode-go-0.7.0.tgz) 到本地，先移除旧包再安装本地路径（保留已存 Key 与配置）：
+下载最新 [`dsh-opencode-go-0.7.1.tgz`](dsh-opencode-go-0.7.1.tgz) 到本地，先移除旧包再安装本地路径（保留已存 Key 与配置）：
 
 ```sh
 dsh plugin --profile web remove dsh-opencode-go
-dsh plugin --profile web add /path/to/dsh-opencode-go-0.7.0.tgz
+dsh plugin --profile web add /path/to/dsh-opencode-go-0.7.1.tgz
 ```
 
 *图形界面用户可在 **插件** 页移除旧版后通过本地 `.tgz` 路径安装启用，操作完毕请彻底重启客户端或 `dsh web`。*

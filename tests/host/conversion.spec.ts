@@ -7,6 +7,7 @@ import {
 } from '@deepseek-ai/dsh-attachment'
 import {
   createAssistantMessage,
+  createMessage,
   createSystemMessage,
   createUserMessage,
   createToolResultMessage,
@@ -104,6 +105,10 @@ describe('OpenCode stream outcomes', () => {
 
 describe('current history roles and durable replay', () => {
   const callId = ToolCallId('lookup-1')
+  const system = (...texts: string[]) => createMessage({
+    role: 'system', source: { kind: 'system-prompt' },
+    content: texts.map(text => ({ type: 'text' as const, text })),
+  })
   const user = (content: ContentBlock[]) => createUserMessage({ content, source: { kind: 'plugin', plugin: 'conversion-test' } })
   const assistant = () => createAssistantMessage({
     content: [{ type: 'reasoning', text: 'think' }, { type: 'text', text: 'checking' }, { type: 'tool-call', id: callId, name: 'lookup', arguments: '{"path":"a.txt"}' }],
@@ -126,7 +131,35 @@ describe('current history roles and durable replay', () => {
     ])
   })
 
-  it('joins text blocks without trimming whitespace or inserting separators', async () => {
+  it('separates system prompt sections while preserving Markdown within each block', async () => {
+    const context = await convert(requestOf({ messages: [
+      system('Block A', '## Section\nBlock B', 'Block C'),
+    ] }))
+    expect(context.system).toBe('Block A\n\n## Section\nBlock B\n\nBlock C')
+    expect(context.messages).toEqual([])
+  })
+
+  it('separates an in-history system notice from its replacement instructions', async () => {
+    const context = await convert(requestOf({ system: 'explicit', messages: [
+      user([{ type: 'text', text: 'continue' }]),
+      system('Replace the earlier instructions.\n', '  ', '  New instructions.'),
+    ] }))
+    expect(context.system).toBe('explicit')
+    expect(context.messages).toMatchObject([
+      { role: 'user', content: [{ text: 'continue' }] },
+      { role: 'user', content: [{ text: 'Replace the earlier instructions.\n\nNew instructions.' }] },
+    ])
+  })
+
+  it('omits blank system prompts and updates without creating empty user turns', async () => {
+    const context = await convert(requestOf({ messages: [
+      system('', ' \n '), user([{ type: 'text', text: 'hello' }]), system(' ', ''),
+    ] }))
+    expect(context.system).toBeUndefined()
+    expect(context.messages).toMatchObject([{ role: 'user', content: [{ text: 'hello' }] }])
+  })
+
+  it('joins user and tool text blocks without trimming whitespace or inserting separators', async () => {
     const content: ContentBlock[] = [{ type: 'text', text: '  first\n' }, { type: 'text', text: ' second ' }]
     const context = await convert(requestOf({ messages: [
       user(content), createToolResultMessage({ callId, content, isError: false }),

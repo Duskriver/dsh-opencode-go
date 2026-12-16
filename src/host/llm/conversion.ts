@@ -137,11 +137,16 @@ interface SystemPromptSplit {
   messages: readonly Message[]
 }
 
+// DSH emits each system section and update notice as a separate text block.
+function systemText(content: readonly ContentBlock[]): string {
+  return extractTextContent(content, { separator: '\n\n', trim: true })
+}
+
 function splitSystemPrompt(options: GenerateOptions): SystemPromptSplit {
   if (options.system !== undefined) return { systemPrompt: options.system, messages: options.messages }
   const [first, ...rest] = options.messages
   if (first?.role !== 'system') return { systemPrompt: undefined, messages: options.messages }
-  const text = extractTextContent(first.content)
+  const text = systemText(first.content)
   return { systemPrompt: text.length > 0 ? text : undefined, messages: rest }
 }
 
@@ -161,6 +166,11 @@ export async function toContext(options: GenerateOptions, api: Api, images?: Ima
   const messages: AIMessage[] = []
   const toolNames = new Map<string, string>()
   for (const message of exactMessages) {
+    if (message.role === 'system') {
+      const text = systemText(message.content)
+      if (text) messages.push(AIMessage.user(text))
+      continue
+    }
     if (message.role === 'assistant') {
       const metadata = replayBlocks(message, api, options, warn)
       const parts: AssistantMessage['content'][number][] = []
