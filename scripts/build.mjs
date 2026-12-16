@@ -43,11 +43,11 @@ async function compile(output) {
   const pkg = JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8'))
   await rm(output, { recursive: true, force: true })
   await mkdir(output, { recursive: true })
-  const hostExternals = ['@deepseek-ai/*', 'undici', '@opencode/ai']
+  const hostExternals = ['@deepseek-ai/*', 'undici', '@opencode/ai', '@silvia-odwyer/photon-node']
   const bundleOptions = { bundle: true, minify: true, legalComments: 'none' }
   await build({
     ...bundleOptions, keepNames: true, supported: { 'template-literal': false },
-    entryPoints: ['src/index.ts'], outdir: output, splitting: true, chunkNames: 'chunk-[hash]',
+    entryPoints: { index: 'src/index.ts', 'image-worker': 'src/host/llm/image-worker.ts' }, outdir: output, splitting: true, chunkNames: 'chunk-[hash]',
     external: hostExternals, format: 'esm', platform: 'node', target: 'node22',
   })
   // Keep each exported declaration self-contained without a private contracts entry.

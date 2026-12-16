@@ -1,0 +1,106 @@
+# 开发与维护
+
+## 开发与验证
+
+开发依赖锁定 DSH `0.3.0-rc.2` 和 Cordis `4.2.0`。CI 分别在 DSH `0.3.0-rc.1` 和 `0.3.0-rc.2` 上安装并验证打包产物。运行这两版 DSH CLI 需要 Node.js `^24.22.3 || >=26.13.1`。
+
+```sh
+npm ci --strict-peer-deps
+npm run verify
+```
+
+`npm ci` 会自动生成 `lib/`，Git 忽略这个目录。单独构建可运行 `npm run compile`。`npm run verify` 包含类型检查、代码分层和双语词条等一致性检查、重新构建、全量测试和插件加载验证。
+
+根目录只保留当前版本的离线安装包。修改源码或其他随包发布的文件后，运行以下命令，连同源码一起提交更新的 `.tgz`。
+
+```sh
+npm run pack:release
+npm run check:pack
+```
+
+`check:pack` 会重新构建，核对安装包内的文件清单，并逐个比对文件内容。
+
+## 架构设计与工作原理
+
+<p align="center">
+  <img src="../assets/readme/architecture.svg" width="100%" alt="dsh-opencode-go 架构与出词前无感容灾流程图">
+</p>
+
+宿主和浏览器通过 DSH Typert RPC 通信。Web 用 `followSession` 订阅会话账号和切换提示，DSH Go 在宿主内监听同一份状态。目录和实时额度各有一份共享缓存。详见[会话和额度同步](state-sync.md)。
+
+**直接集成适配器的项目**可将原有的账号回调迁入 `OpencodeGoAdapterOptions.accountRouter`。路由器共用一个 `GoAccountHealth` 实例，在 `settle(event)` 中读取账号和可选的 `event.notice`。只用默认路由时可省略 `accountRouter`。模型目录的状态字段和网关探测结果都在返回值顶层。
+
+```text
+src/
+├── index.ts              宿主插件入口，装配服务和适配器
+├── host/
+│   ├── accounts/         账号命令、会话绑定、凭据健康状态和负载均衡
+│   ├── llm/              目录、推理参数、图片、容灾、传输、消息转换和历史回放
+│   ├── dsh-go/           DSH Go 手机端控制台和用量面板
+│   ├── config.ts         宿主设置与校验
+│   ├── migrations.ts     旧配置清理和网关地址迁移
+│   ├── route-sync.ts     凭据探测和模型路由热更新
+│   ├── usage.ts          实时额度
+│   ├── analytics.ts      历史用量读取与聚合
+│   ├── transport.ts      代理、响应体读取和错误诊断
+│   └── redaction.ts      凭据和网址脱敏
+├── shared/               跨端契约、设置范围、价格系数、格式化
+└── client/
+    ├── index.ts          浏览器入口，注册设置页与宿主界面组件
+    ├── remotes.ts        挂载远程服务、校验响应和订阅会话
+    ├── pages/            控制台导航、概览、用量和关于页面
+    ├── settings/         控制台和设置页共用的账号、模型、外观及高级设置
+    ├── models/           模型目录缓存
+    ├── usage/            实时额度缓存、用量胶囊、侧边栏额度卡和历史看板
+    ├── i18n/             中英文文案
+    ├── theme/            宿主主题订阅与配色
+    └── format.ts         日期和数值格式化
+```
+
+### 为什么需要 `x-opencode-session`？
+
+OpenCode Go 网关支持基于会话粘性的 Prompt Cache 复用。插件会将 DSH 对话 ID 规范化为稳定的 `x-opencode-session` 请求头：常见可打印 ASCII ID **原样透传**，仅当包含非常规字符或命中保留前缀时做 `sha256 + base64url` 单向散列（两种形式均不含对话正文），便于网关复用提示缓存。实际命中率与首字延迟取决于网关和模型。
+
+## 推理协议和 WebSocket 增量传输
+
+排查延迟时，在启动 DSH 前设置环境变量 `DSH_GO_TIMING=1`，查看宿主日志中的 `llm-opencode-go timing`。每次账号尝试记录模型、传输方式、连接复用、结果和各阶段相对起点的毫秒数。握手耗时为 `open - connect`，等待首帧为 `frame - wsSend`，HTTP 等待响应头为 `headers - httpSend`，首字为 `text`。未经过的阶段不记录。默认关闭，不记录请求正文、会话 ID、凭据或响应内容。明确的推理服务过载不会触发插件切号或 HTTP 重发。
+
+排查大请求时，`wsIncremental` 和 `wsFrameBytes` 分别表示 SDK 最后生成的 WebSocket 消息是否使用增量续接及其字节数。`wsSentBytes` 累计本次账号尝试中成功提交给 WebSocket 的字节数，包括重试，跳过发送的消息不计入。`httpBytes` 是最后一次交给 fetch 的请求体字节数。收到网关关闭码时记录 `wsCloseCode`。这些字节数不含协议开销，无法证明服务端已收到请求。
+
+本预览版锁定 `@opencode/ai@0.0.0-dev-1470`。插件从 Go 的 `/models` 读取协议、能力、价格、倍率和上下文上限。推理采用 Chat Completions、Responses、Anthropic Messages、Google Generate Content 或 Google Interactions。旧对话保留可读内容和可恢复的签名，无法恢复的私有字段会被忽略。已下线渠道的历史会话不会自动切换到付费 Go 请求。
+
+在桌面端 **高级设置 → 传输协议** 选择后点击 **保存**。选择 **放弃** 可撤销未保存的更改。DSH Go 原生设置使用同一项 `transport`。新安装和未设置此项的旧配置默认使用 `websocket`。已保存的 `http` 选择会保留。
+
+| 设置值 | 请求行为 |
+| --- | --- |
+| `websocket`（默认） | 对有稳定会话 ID、使用官方 Go OpenAI 端点的 Responses 和 Chat Completions 模型优先使用 WebSocket，包括符合条件的 DeepSeek、GLM 和 Kimi。Messages、Gemini、自定义网关和无稳定会话 ID 的请求直接使用 HTTP。 |
+| `http` | 始终按目录声明的原生协议使用 HTTP SSE，每轮发送完整上下文。 |
+
+WebSocket 使用 Responses 帧和 `store: false`。SDK 检查上下文前缀，匹配时用 `previous_response_id` 续接。编辑或压缩历史后，前缀不再匹配时会发送完整上下文。连接按会话、账号及凭据版本、模型、端点和代理隔离。握手上限为 15 秒，使用满 45 分钟后在下次请求时轮换，空闲 10 分钟后释放。HTTP、HTTPS 和 SOCKS5 代理与 HTTP 请求共用配置，代理失败不会改为直连。
+
+握手失败、确认未发出，或网关在首帧明确拒绝 WebSocket、模型协议或续接时，插件会用完整上下文自动回退到模型原生 HTTP 协议，最多一次。仅在没有输出、工具调用和正用量时才允许换号。发送后状态不明时，插件停止自动重放，请先核对本轮是否已执行。取消请求会关闭相应连接。
+
+插件在 SDK 计算增量后按 UTF-8 检查单条消息。超过 32 MiB 时，插件跳过本次 WebSocket 写入，改用 HTTP 发送完整上下文。实测 Go 的 WebSocket 网关还对同一连接的累计会话上下文设置了 32 MiB 上限，即使本轮只追加少量文字也可能超限。如果在收到任何响应之前，网关以 `1009` 关闭连接，插件会回退 HTTP 一次。收到响应后再断线不会自动重发。HTTP 回退不会建立 WebSocket 续接点，长会话后续仍可能需要全量上传。
+
+插件保留历史图片。图片以 Base64 内嵌时，体积通常增加约三分之一。实测 Go 的 `deepseek-v4.1-flash` 每次请求最多接受 999 张图片，HTTP 网关报告请求体上限为 64 MiB。不同模型或网关的限制可能变化。遇到 HTTP 413 或图片数量超限时，请减少附件、缩小图片或压缩会话后重试。
+
+运行 `npm test -- tests/host/websocket.spec.ts --reporter=verbose` 可在本地复现三轮传输对比。测试只统计模拟网关收到的 JSON 请求体字节数，不含传输头、TLS 或压缩开销。它不衡量真实网关的首字延迟，也不会消耗 Go 额度。
+
+在本版测试中，初始用户消息为 16 KiB 的 ASCII 文本。HTTP SSE 三轮请求体依次为 16,618、16,820 和 17,022 字节。WebSocket 三轮依次为 16,629、283 和 283 字节。一次握手后复用两次，共两次增量上传，未发生回退或重复请求。
+
+## 图片处理
+
+WebSocket 和 HTTP 都会自动处理用户附件和工具返回的图片，旧会话也适用。插件保留 DSH 中的原附件和会话记录，仅调整模型收到的内容。
+
+- **单图处理**采用 [OpenCode 的 Photon 编码策略](https://github.com/anomalyco/opencode/blob/v2.5.1/packages/core/src/image/photon-normalize.ts)。宽高各不超过 2000 像素，单图 Base64 不超过 5 MiB。符合限制的大幅不透明 PNG 会尝试转成较小的 JPEG。超限时按比例缩放，透明图优先使用 PNG。压缩可能影响小字和细线。
+- **历史图片预算**按顺序累计每次出现的内嵌图片。WebSocket 超过 25 MiB 时回落至 15 MiB 以内，HTTP 超过 50 MiB 时回落至 30 MiB 以内。预留空间用于文字、工具定义和协议字段。插件从最旧的图片开始用文字提示替换，回退到 HTTP 时从原历史按 HTTP 预算重新选择图片。模型无法直接看到已省略的图片，必要时可用工具重新读取或请用户重新提供。
+- **超限恢复**仅在网关明确拒绝图片数量或请求体大小、尚无输出和正用量时缩减图片重试，最多四次。回退到 HTTP 后，本次请求的缩减重试继续走 HTTP。诊断日志中的 `imageRecoveries` 记录恢复次数。
+- **限制复用**仅在协议、模型和端点相同时复用网关明确给出的整次请求图片数量上限。针对新增图片、单条消息或单轮对话的限制只用于本次重试。只有缩减后仍带图且重试成功，才会在当前会话的对应路由保存推测的数量限制和字节预算，会话压缩后清除。
+
+## 模型价格系数
+
+所有模型统一按 1,000 个输入、44,000 个缓存读取和 450 个输出 Token 加权。插件按 45,000 个输入上下文 Token 选择阶梯单价。缓存读取单价缺失或为零时，使用输入单价。
+
+加权费用等于网关公布的 Go 基准月额度（`go.monthly_usage.go`）的 1/50,000 时，系数为 `1.00×`。插件再叠加当前生效的 `cost.multipliers`。例如，平时为 `0.30×` 的模型在双倍高峰时段显示 `0.60×`，并以警示色标出。切换账号不会改变系数。
+
+输入栏弹层显示官方 5 小时、每周和每月额度的使用百分比与重置时间。

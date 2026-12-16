@@ -25,6 +25,7 @@ const REQUIRED_FILES = [
   'assets/icon.svg',
   'assets/icon.png',
   'lib/index.js',
+  'lib/image-worker.js',
   'lib/client.js',
   'lib/build-info.json',
   'lib/types/index.d.ts',

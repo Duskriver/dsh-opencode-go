@@ -4,8 +4,10 @@ import { DEFAULT_REQUEST_PREPARATION_TIMEOUT_MS, type OpencodeGoConfig } from '.
 import type { DirectoryModel } from './directory.ts'
 import { waitWithSignal, type ProxyTransport } from '../transport.ts'
 import { toContext, toStreamChunks } from './conversion.ts'
-import { imageContextForRequest, type ImageRequestContext, type OpencodeGoImageAccess } from './images.ts'
-import { ambiguousDelivery, Inference, TransportTiming, type SocketSettings } from './inference.ts'
+import { ImageProcessor } from './image-processor.ts'
+import { ImageLimits } from './image-limits.ts'
+import { imageContextForRequest, type OpencodeGoImageAccess } from './images.ts'
+import { ambiguousDelivery, Inference, initialTransport, TransportTiming, type SocketSettings } from './inference.ts'
 import { contextBudget } from './replay.ts'
 
 const CONTEXT_MARGIN = 4_096
@@ -35,13 +37,14 @@ interface OpencodeGoRequestSnapshot {
   model: DirectoryModel
   credentialVersion: number
   sessionId: string
-  resolveImageTarget: ImageRequestContext['resolveImageTarget']
   checkApiKey: (key: string) => void
   beforeSend: () => void
 }
 
 export class OpencodeGoRequestExecutor {
   readonly inference: Inference
+  readonly imageLimits = new ImageLimits()
+  private readonly processor = new ImageProcessor()
 
   constructor(
     private readonly options: OpencodeGoRequestExecutorOptions,
@@ -50,7 +53,7 @@ export class OpencodeGoRequestExecutor {
     this.inference = new Inference(transport, options.sockets)
   }
 
-  async dispose(): Promise<void> { await this.inference.dispose() }
+  async dispose(): Promise<void> { await Promise.all([this.inference.dispose(), this.processor.dispose()]) }
 
   async *stream(options: GenerateOptions, snapshot: OpencodeGoRequestSnapshot): AsyncIterable<StreamChunk> {
     const { config, model, sessionId } = snapshot
@@ -91,7 +94,9 @@ export class OpencodeGoRequestExecutor {
       )
       if (!apiKey) throw new LlmError('llm-opencode-go: no credential resolved for the route', 'MISSING_CREDENTIAL')
       snapshot.checkApiKey(apiKey)
-      const imageRequest = imageContextForRequest(options.messages, model, snapshot.resolveImageTarget, this.options.imageAccess)
+      const transport = initialTransport(config, model, Boolean(options.sessionId?.trim() && !options.purpose))
+      const limits = this.imageLimits.forRequest(sessionId, model, transport)
+      const imageRequest = imageContextForRequest(options.messages, model, this.processor, limits, this.options.imageAccess)
       const onReplayDegrade = this.options.onReplayDegrade === undefined ? undefined
         : (reason: string): void => { observe(() => this.options.onReplayDegrade?.(reason)) }
       const context = await waitWithSignal(() => toContext({ ...options, signal: preparation.signal },
@@ -114,12 +119,28 @@ export class OpencodeGoRequestExecutor {
       const events = this.inference.stream({
         timing, config, model, apiKey, credentialVersion: snapshot.credentialVersion,
         context, delivery, effort, thinkingBudget, signal: watchdog.signal, beforeSend,
+        transport,
+        projectImages: imageRequest && (async (protocol, failure) => {
+          const sent = imageRequest.sent
+          if (imageRequest.limits?.transport !== protocol) {
+            imageRequest.limits = this.imageLimits.forRequest(sessionId, model, protocol)
+          }
+          if (failure && (!sent || !imageRequest.limits.recover(failure, sent))) return
+          const next = await toContext({ ...options, signal: watchdog.signal }, model.api, imageRequest, onReplayDegrade)
+          if (failure && sent && imageRequest.sent!.count >= sent.count) return
+          return next
+        }),
         maxTokens,
-        sessionId, stableSession: Boolean(options.sessionId?.trim() && !options.purpose),
+        sessionId,
         headers: { ...attributionHeaders(), 'x-opencode-session': sessionId },
         temperature: options.temperature, stop: options.stop,
         fetch: (input, init) => {
           beforeSend()
+          if (timing) {
+            const body = init?.body
+            if (typeof body === 'string') timing.httpBytes = Buffer.byteLength(body)
+            else if (ArrayBuffer.isView(body) || body instanceof ArrayBuffer) timing.httpBytes = body.byteLength
+          }
           timing?.mark('httpSend')
           const response = fetch(input, init)
           return timing ? response.then(value => { timing.mark('headers'); return value }) : response
@@ -141,7 +162,14 @@ export class OpencodeGoRequestExecutor {
           }
           const chunk = result.value
           if (chunk.type === 'text-delta' && chunk.text) timing?.mark('text')
-          if (chunk.type === 'finish') outcome = chunk.reason.kind === 'error' ? chunk.reason.failure.code : chunk.reason.kind
+          if (chunk.type === 'finish') {
+            const { kind } = chunk.reason
+            outcome = kind === 'error' ? chunk.reason.failure.code : kind
+            // A successful text-only retry tells us nothing about which images would fit.
+            if (imageRequest?.sent?.count && (kind === 'stop' || kind === 'tool-calls' || kind === 'max-tokens')) {
+              imageRequest.limits?.commit()
+            }
+          }
           yield chunk
         }
       } finally {
@@ -176,11 +204,14 @@ export class OpencodeGoRequestExecutor {
     } finally {
       if (timing) {
         const marks = timing.marks
-        const ws = marks.connect !== undefined || marks.wsSend !== undefined
+        const ws = marks.connect !== undefined || timing.wsFrameBytes !== undefined
         const transport = ws ? marks.httpSend === undefined ? 'websocket' : 'websocket→http'
           : marks.httpSend === undefined ? 'unsent' : 'http'
         observe(() => this.options.onTiming?.(JSON.stringify({
-          model: model.id, transport, reused: marks.wsSend !== undefined && marks.connect === undefined,
+          model: model.id, transport, reused: timing.wsFrameBytes !== undefined && marks.connect === undefined,
+          wsFrameBytes: timing.wsFrameBytes, wsSentBytes: timing.wsFrameBytes === undefined ? undefined : timing.wsSentBytes,
+          imageRecoveries: timing.imageRecoveries,
+          wsIncremental: timing.wsIncremental, wsCloseCode: timing.wsCloseCode, httpBytes: timing.httpBytes,
           ms: { ...marks, total: timing.elapsed() }, outcome: options.signal?.aborted ? 'aborted' : outcome,
         })))
       }

@@ -152,7 +152,9 @@ export function gatewayFailure(options: GatewayDiagnostics, error: unknown): Llm
   const code = gatewayCode(error.reason, status, text, options)
   const presence = text ? 'nonempty' : body === undefined ? 'unavailable' : 'empty'
   message += ` [HTTP ${status}; response body: ${presence}${truncated ? ', truncated' : ''}${body === undefined ? ', incomplete read' : ''}]`
-  if ([400, 413, 422].includes(status)) {
+  if (status === 413) {
+    message += ' [Request body too large. Reduce attachment sizes or compact the conversation (/compact) before retrying.]'
+  } else if (status === 400 || status === 422) {
     const { maxTokens, contextWindow } = options
     const allowance = typeof maxTokens === 'number' ? `max_tokens=${maxTokens}` : 'output allowance unavailable'
     const window = typeof contextWindow === 'number' ? `; context window=${contextWindow}` : ''

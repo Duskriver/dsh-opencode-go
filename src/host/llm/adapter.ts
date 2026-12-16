@@ -20,6 +20,8 @@ import {
   type LlmResolvedModelInfo,
 } from '@deepseek-ai/dsh-llm'
 import { deadline, MAX_TIMER_DELAY_MS, timeoutOf } from '@deepseek-ai/dsh-timeout'
+import type { ImageAttachmentRef, ImageRequestTarget } from '@deepseek-ai/dsh-attachment'
+import { imageTarget } from './image-policy.ts'
 import type { DirectoryModel } from './directory.ts'
 import { ProxyTransport } from '../transport.ts'
 import {
@@ -116,6 +118,10 @@ export class OpencodeGoAdapter extends LlmAdapter {
     }
   }
 
+  override imageRequestTarget(_provider: string, _model: string, image: ImageAttachmentRef): ImageRequestTarget {
+    return imageTarget(image)
+  }
+
   async dispose(): Promise<void> {
     if (this.badgeClock !== undefined) clearTimeout(this.badgeClock)
     this.badgeClock = undefined
@@ -125,7 +131,11 @@ export class OpencodeGoAdapter extends LlmAdapter {
     ])
   }
 
-  closeSession(session: string): void { this.requestExecutor.inference.closeSession(opencodeSessionValue(session)) }
+  clearImageLimits(session: string): void { this.requestExecutor.imageLimits.clearSession(opencodeSessionValue(session)) }
+  closeSession(session: string): void {
+    this.clearImageLimits(session)
+    this.requestExecutor.inference.closeSession(opencodeSessionValue(session))
+  }
   closeAccount(ref: string): void { this.requestExecutor.inference.closeAccount(ref) }
   clearConnections(): void { this.requestExecutor.inference.clear() }
   syncConnections(config: OpencodeGoConfig): void { this.requestExecutor.inference.sync(config) }
@@ -347,7 +357,6 @@ export class OpencodeGoAdapter extends LlmAdapter {
           // Model limits are prepared, but credential lookup must use the roster that selected this ref.
           config: { ...snapshot.config, accounts: routeConfig.accounts, apiKeyEnv: ref },
           model: snapshot.model, credentialVersion: candidateVersion, sessionId: snapshot.sessionId,
-          resolveImageTarget: image => this.imageRequestTarget(options.provider, snapshot.model.id, image),
           checkApiKey: key => {
             fingerprint = credentialFingerprint(key)
             check(ref, candidateVersion, fingerprint)

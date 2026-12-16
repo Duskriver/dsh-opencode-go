@@ -26,11 +26,8 @@ import Loader from '@deepseek-ai/cordis-plugin-loader'
 import {
   AttachmentId,
   AttachmentStore,
-  ImageVariantId,
   type ImageAttachmentLimits,
   type ImageAttachmentRef,
-  type ImageRequestTarget,
-  type RequestImageAttachment,
   type SaveImageAttachment,
   type StoredImageAttachment,
 } from '@deepseek-ai/dsh-attachment'
@@ -558,27 +555,10 @@ describe("route lifecycle", () => {
         attachmentId,
         mediaType: 'image/png',
         bytes: 1,
-        width: 4096,
-        height: 4096,
+        width: 1,
+        height: 1,
       }
-      const readImageRequest = vi.fn((
-        value: ImageAttachmentRef,
-        _policy: ImageRequestTarget,
-        _signal?: AbortSignal,
-      ): Promise<RequestImageAttachment> => (
-        Promise.resolve({
-          variantId: ImageVariantId(`sha256:${'b'.repeat(64)}`),
-          attachment: value,
-          data: Uint8Array.of(1),
-          mediaType: value.mediaType,
-          bytes: 1,
-          width: value.width,
-          height: value.height,
-          depth: 'uchar',
-          space: 'srgb',
-          hasAlpha: true,
-        })
-      ))
+      const read = vi.fn(async (value: ImageAttachmentRef, _signal?: AbortSignal) => ({ ref: value, data: Uint8Array.of(1) }))
 
       class LateAttachmentStore extends AttachmentStore {
         readonly imageLimits: ImageAttachmentLimits = {
@@ -598,20 +578,12 @@ describe("route lifecycle", () => {
           return Promise.reject(new Error('not used'))
         }
 
-        readImage(_value: ImageAttachmentRef): Promise<StoredImageAttachment> {
-          return Promise.reject(new Error('not used'))
+        readImage(value: ImageAttachmentRef, signal?: AbortSignal): Promise<StoredImageAttachment> {
+          return read(value, signal)
         }
 
         override imageHostPath(_ref: ImageAttachmentRef): string {
           return HOST_IMAGE_PATH
-        }
-
-        override readImageRequest(
-          value: ImageAttachmentRef,
-          policy: ImageRequestTarget,
-          signal?: AbortSignal,
-        ): Promise<RequestImageAttachment> {
-          return readImageRequest(value, policy, signal)
         }
       }
 
@@ -631,8 +603,7 @@ describe("route lifecycle", () => {
         })],
       })) chunks.push(chunk)
 
-      const target = ctx.llm.imageRequestTarget('dsh-opencode-go', 'deepseek-v4.1-flash', ref)
-      expect(readImageRequest).toHaveBeenCalledWith(ref, target, expect.any(AbortSignal))
+      expect(read).toHaveBeenCalledWith(ref, expect.any(AbortSignal))
       expect(JSON.stringify(gateway.bodies[0])).toContain(MODEL_IMAGE_PATH)
       expect(chunks.find(chunk => chunk.type === 'finish')).toMatchObject({ reason: { kind: 'stop' } })
     })

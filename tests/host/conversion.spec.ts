@@ -1,7 +1,6 @@
 import { vi, describe, expect, it } from 'vitest'
 import {
   AttachmentId,
-  ImageVariantId,
   type AttachmentStore,
   type ImageAttachmentRef,
 } from '@deepseek-ai/dsh-attachment'
@@ -24,13 +23,10 @@ import { requestOf } from '../support/host.ts'
 const convert = (options: ReturnType<typeof requestOf>, access?: ImageRequestContext) =>
   toContext(options, 'chat-completions', access)
 
-const imageTarget = { width: 2048, height: 2048, maxImageBytes: 1024, imageTargetBytes: 1024 }
-
-function images(readImageRequest = vi.fn()): ImageRequestContext {
+function images(readImage = vi.fn()): ImageRequestContext {
   return {
-    attachments: { readImageRequest } as unknown as AttachmentStore,
+    attachments: { readImage } as unknown as AttachmentStore,
     resolveImageAccess: () => undefined,
-    resolveImageTarget: () => imageTarget,
   }
 }
 
@@ -216,7 +212,7 @@ describe('current history roles and durable replay', () => {
     ]) {
       const access = images()
       await expect(Promise.resolve().then(() => mode === 'text' ? convert(options) : convert(options, access))).rejects.toMatchObject({ code: 'UNSUPPORTED_CONTENT' })
-      expect(access.attachments.readImageRequest).not.toHaveBeenCalled()
+      expect(access.attachments.readImage).not.toHaveBeenCalled()
     }
   })
 })
@@ -226,8 +222,7 @@ describe('image attachments and durable offloading', () => {
   const user = (blocks: ContentBlock[]) => createUserMessage({ content: blocks, source: { kind: 'plugin', plugin: 'test' } })
   function fixture() {
     const read = vi.fn(async (attachment: ImageAttachmentRef) => ({
-      variantId: ImageVariantId('sha256:' + 'b'.repeat(64)), attachment, data: Uint8Array.of(1, 2, 3), bytes: 3,
-      mediaType: attachment.mediaType, width: 2048, height: 2048, depth: 'uchar' as const, space: 'srgb' as const, hasAlpha: true,
+      ref: attachment, data: Uint8Array.of(1, 2, 3),
     }))
     return { read, access: images(read) }
   }
@@ -238,11 +233,11 @@ describe('image attachments and durable offloading', () => {
     expect(estimate(true)).toBeLessThan(estimate(false))
   })
 
-  it('prepares a repeated attachment once, preserving every occurrence and the adapter target', async () => {
+  it('prepares a repeated attachment once, preserving every occurrence', async () => {
     const { read, access } = fixture(), image = ref()
     const options = requestOf({ messages: [user([{ type: 'text', text: 'images' }, { type: 'image', attachment: image }, { type: 'image', attachment: image }])] })
     const result = await convert(options, access)
-    expect(read).toHaveBeenCalledExactlyOnceWith(image, imageTarget, expect.any(AbortSignal))
+    expect(read).toHaveBeenCalledExactlyOnceWith(image, expect.any(AbortSignal))
     const content = result.messages[0]!.content
     const assets = content.flatMap(block => block.type === 'media' ? [block.media] : [])
     expect(assets.map(asset => asset.source.type)).toEqual(['bytes', 'bytes'])
@@ -260,7 +255,7 @@ describe('image attachments and durable offloading', () => {
   it('projects durable offloaded occurrences to text and reads only retained attachments', async () => {
     const { read, access } = fixture(), old = ref(), recent = ref(2)
     const context = await convert(requestOf({ messages: [user([{ type: 'image', attachment: old, offloaded: true }, { type: 'image', attachment: recent }])] }), access)
-    expect(read).toHaveBeenCalledExactlyOnceWith(recent, expect.any(Object), expect.any(AbortSignal))
+    expect(read).toHaveBeenCalledExactlyOnceWith(recent, expect.any(AbortSignal))
     expect(JSON.stringify(context.messages)).toContain(old.attachmentId)
     expect((context.messages[0]!.content as any[]).filter(block => block.type === 'media')).toHaveLength(1)
   })
@@ -278,7 +273,7 @@ describe('image attachments and durable offloading', () => {
     const error = new Error('failed image')
     const stalled = new Promise<never>(() => {})
     const signals: AbortSignal[] = []
-    const readImageRequest = vi.fn(async (image: ImageAttachmentRef, _policy: unknown, signal: AbortSignal) => {
+    const readImage = vi.fn(async (image: ImageAttachmentRef, signal: AbortSignal) => {
       signals.push(signal)
       if (image.attachmentId === ref(1).attachmentId) throw error
       return stalled
@@ -286,8 +281,8 @@ describe('image attachments and durable offloading', () => {
     const options = requestOf({ messages: [user(Array.from({ length: 6 }, (_, index) => ({
       type: 'image', attachment: ref(index + 1),
     })))] })
-    await expect(convert(options, images(readImageRequest))).rejects.toBe(error)
-    expect(readImageRequest).toHaveBeenCalledTimes(4)
+    await expect(convert(options, images(readImage))).rejects.toBe(error)
+    expect(readImage).toHaveBeenCalledTimes(4)
     expect(signals.every(signal => signal.aborted && signal.reason === error)).toBe(true)
   })
 

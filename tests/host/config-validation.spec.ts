@@ -58,7 +58,7 @@ describe('account pool settings', () => {
     const disabled = { id: 'b', name: 'B', apiKeyEnv: 'KEY_B', enabled: false }
     const raw = {
       autoSwitch: true, autoAssignSubagents: true, excludeDefaultFromSubagentPool: false,
-      goPlan: 'go-plus',
+      goPlan: 'go-plus', imageCompression: true,
       accounts: [{ ...account, participateInSubagentPool: false, plan: 'go' }, { ...disabled, plan: 'go-plus' }], other: 123,
     }
     const clean = removeRetiredSettings(raw)

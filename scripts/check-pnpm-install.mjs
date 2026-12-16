@@ -50,13 +50,24 @@ try {
   // Resolve import-only exports from the installed plugin's isolated pnpm tree.
   await run(process.execPath, ['--input-type=module', '--eval', [
     "import assert from 'node:assert/strict'",
+    "import { Worker } from 'node:worker_threads'",
+    "import { once } from 'node:events'",
+    "import photon from '@silvia-odwyer/photon-node'",
+    "const worker = new Worker('./lib/image-worker.js', { execArgv: [] })",
+    "const source = new photon.PhotonImage(new Uint8Array(2048 * 32 * 4).fill(255), 2048, 32)",
+    "try {",
+    "  worker.postMessage({ width: 2048, height: 32, data: source.get_bytes(), mediaType: 'image/png' })",
+    "  const [image] = await once(worker, 'message')",
+    "  assert.equal(image.width, 2000)",
+    "  assert.equal(image.mediaType, 'image/png')",
+    "} finally { source.free(); await worker.terminate() }",
     "import { AI, WebSocket } from '@opencode/ai'",
     "import { model } from '@opencode/ai/providers/openai/responses'",
     "assert.equal(typeof AI.make, 'function')",
     "assert.equal(typeof WebSocket.pool, 'function')",
     "assert.equal(typeof model, 'function')",
   ].join('\n')], dirname(await realpath(manifestPath)))
-  console.log('PASS: pnpm installs the plugin and resolves the OpenCode AI SDK without build approvals')
+  console.log('PASS: pnpm installs the plugin, runs Photon and resolves the OpenCode AI SDK without build approvals')
 } finally {
   await rm(scratch, { recursive: true, force: true })
 }

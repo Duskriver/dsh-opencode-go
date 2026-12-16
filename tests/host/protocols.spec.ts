@@ -319,10 +319,7 @@ describe('declared Responses routing', () => {
     gateway.pushCompletions({ events: responsesEvents() })
     const attachment = { attachmentId: AttachmentId(`sha256:${'a'.repeat(64)}`), mediaType: 'image/png', bytes: 1, width: 1, height: 1 }
     const adapter = new OpencodeGoAdapter({ config: () => configOf(gateway.url), resolveApiKey: async () => 'fixture-key',
-      imageAccess: { resolveImageAccess: () => undefined, resolveAttachments: () => ({ readImageRequest: async () => ({
-        variantId: `sha256:${'b'.repeat(64)}`, attachment, data: Uint8Array.of(1), mediaType: 'image/png', bytes: 1,
-        width: 1, height: 1, depth: 'uchar', space: 'srgb', hasAlpha: true,
-      }) }) as never } })
+      imageAccess: { resolveImageAccess: () => undefined, resolveAttachments: () => ({ readImage: async () => ({ ref: attachment, data: Uint8Array.of(1) }) }) as never } })
     await drain(adapter.stream(request({ messages: [createUserMessage({ content: [{ type: 'image', attachment }], source: { kind: 'plugin', plugin: 'test' } })] })))
     expect(gateway.bodies[0]).toMatchObject({ input: [expect.objectContaining({ role: 'user', content: expect.arrayContaining([
       expect.objectContaining({ type: 'input_image', image_url: 'data:image/png;base64,AQ==' }),
@@ -362,10 +359,7 @@ describe('declared Responses routing', () => {
       const attachment = { attachmentId: AttachmentId('sha256:' + 'a'.repeat(64)), mediaType: 'image/png', bytes: 1, width: 1, height: 1 }
       const adapter = new OpencodeGoAdapter({
         config: () => configOf(gateway.url, { transport: 'websocket' }), resolveApiKey: async () => 'fixture-key',
-        imageAccess: { resolveImageAccess: () => undefined, resolveAttachments: () => ({ readImageRequest: async () => ({
-          variantId: 'sha256:' + 'b'.repeat(64), attachment, data: Uint8Array.of(1), mediaType: 'image/png', bytes: 1,
-          width: 1, height: 1, depth: 'uchar', space: 'srgb', hasAlpha: true,
-        }) }) as never },
+        imageAccess: { resolveImageAccess: () => undefined, resolveAttachments: () => ({ readImage: async () => ({ ref: attachment, data: Uint8Array.of(1) }) }) as never },
       })
       const callId = ToolCallId('call_probe')
       const namedEvents = protocol === 'messages'

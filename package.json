@@ -1,6 +1,6 @@
 {
   "name": "dsh-opencode-go",
-  "version": "0.7.1",
+  "version": "0.7.2",
   "description": "OpenCode Go model provider and settings UI for DeepSeek Harness",
   "icon": "assets/icon.png",
   "type": "module",
@@ -203,7 +203,8 @@
     "@deepseek-ai/schemastery": "~3.20.0"
   },
   "dependencies": {
-    "@opencode/ai": "0.0.0-dev-1450",
+    "@opencode/ai": "0.0.0-dev-1470",
+    "@silvia-odwyer/photon-node": "0.3.4",
     "undici": "7.30.5"
   },
   "devDependencies": {

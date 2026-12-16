@@ -19,7 +19,8 @@ import { closeMockGateways, listingBody, mockGateway, textEvents, fullLiveListin
 import { modelsDocument, modelEntry, pricedGoEntry } from '../support/data.ts'
 import { createSession, mountSessions, restoreSession } from '../support/sessions.ts'
 import { type Session, SessionId, SessionSeq } from '@deepseek-ai/dsh-session'
-import { AttachmentId, ImageVariantId, type ImageAttachmentRef, type ImageRequestTarget } from '@deepseek-ai/dsh-attachment'
+import { AttachmentId, type ImageAttachmentRef } from '@deepseek-ai/dsh-attachment'
+import photon from '@silvia-odwyer/photon-node'
 import { randomUUID } from 'node:crypto'
 
 describe("requests and deadlines", () => {
@@ -853,7 +854,7 @@ describe("requests and deadlines", () => {
     let warmed = false
     const adapter = new OpencodeGoAdapter({ config: () => configOf(gateway.url, { requestPreparationTimeoutMs: warmed ? 30 : 1000 }),
       resolveApiKey: async () => 'fixture-key', imageAccess: {
-        resolveAttachments: () => ({ readImageRequest: read }) as never,
+        resolveAttachments: () => ({ readImage: read }) as never,
         resolveImageAccess: () => undefined,
       } })
     await adapter.resolveModel(PROVIDER_ID, 'deepseek-v4.1-flash')
@@ -897,42 +898,21 @@ describe("requests and deadlines", () => {
   })
 
   describe('image request target', () => {
-    const image: ImageAttachmentRef = {
-      attachmentId: AttachmentId(`sha256:${'c'.repeat(64)}`),
-      mediaType: 'image/png',
-      bytes: 4_000_000,
-      width: 4096,
-      height: 4096,
-    }
-
-    function imageRequest(adapter: OpencodeGoAdapter): Promise<StreamChunk[]> {
+    function imageRequest(adapter: OpencodeGoAdapter, image: ImageAttachmentRef): Promise<StreamChunk[]> {
       return drain(adapter.stream(requestOf({ messages: [createUserMessage({
         content: [{ type: 'image', attachment: image }],
         source: { kind: 'plugin', plugin: 'test' },
       })] })))
     }
 
-    it('uses the DSH adapter target for large attachments without applying a second size limit', async () => {
+    it('reads the normalized source at full resolution and resizes with Photon before sending', async () => {
       const gateway = await mockGateway({ status: 200, body: listingBody(fullLiveListing()) })
       gateway.pushCompletions({ events: textEvents })
-      const targets: ImageRequestTarget[] = []
-      const store = {
-        readImageRequest: vi.fn(async (ref: ImageAttachmentRef, target: ImageRequestTarget) => {
-          targets.push(target)
-          return {
-            variantId: ImageVariantId(`sha256:${'d'.repeat(64)}`),
-            attachment: ref,
-            data: Uint8Array.of(1),
-            mediaType: ref.mediaType,
-            bytes: 1,
-            width: target.width,
-            height: target.height,
-            depth: 'uchar',
-            space: 'srgb',
-            hasAlpha: false,
-          }
-        }),
-      }
+      const source = new photon.PhotonImage(new Uint8Array(2048 * 64 * 4).fill(255), 2048, 64)
+      const png = source.get_bytes()
+      source.free()
+      const image = { ...IMAGE_REF, width: 2048, height: 64, bytes: png.length }
+      const store = { readImage: vi.fn(async () => ({ ref: image, data: png })) }
       const adapter = new OpencodeGoAdapter({
         config: () => configOf(gateway.url),
         resolveApiKey: async () => 'test-key',
@@ -942,14 +922,19 @@ describe("requests and deadlines", () => {
       await adapter.resolveModel(PROVIDER_ID, 'deepseek-v4.1-flash')
       const reported = adapter.imageRequestTarget(PROVIDER_ID, 'deepseek-v4.1-flash', image)
       expect(reported).toEqual({
-        width: image.width,
-        height: image.height,
-        maxImageBytes: image.bytes,
-        imageTargetBytes: image.bytes,
+        width: 2000,
+        height: 63,
+        maxImageBytes: 3_932_160,
+        imageTargetBytes: 3_932_160,
       })
 
-      expect(finishOf(await imageRequest(adapter)).reason).toMatchObject({ kind: 'stop' })
-      expect(targets).toEqual([reported])
+      try {
+        expect(finishOf(await imageRequest(adapter, image)).reason).toMatchObject({ kind: 'stop' })
+        expect(store.readImage).toHaveBeenCalledWith(image, expect.any(AbortSignal))
+        const body = JSON.stringify(gateway.bodies[0])
+        expect(body).toContain('2000x63px')
+        expect(body).toContain('data:image/jpeg;base64,')
+      } finally { await adapter.dispose() }
     })
   })
 })

@@ -13,7 +13,7 @@ export function removeRetiredSettings<T extends Record<string, unknown>>(raw: T)
   for (const key of [
     'autoSwitch', 'autoAssignSubagents', 'excludeDefaultFromSubagentPool',
     'goPlan', 'freeEnabled', 'freeBaseURL', 'modelLimits',
-    'maxImages', 'maxRequestImageBytes', 'requestImagePixelBudget', 'requestImageMaxBytes',
+    'imageCompression', 'maxImages', 'maxRequestImageBytes', 'requestImagePixelBudget', 'requestImageMaxBytes',
   ]) {
     if (!Object.hasOwn(raw, key)) continue
     if (clean === raw) clean = { ...raw }

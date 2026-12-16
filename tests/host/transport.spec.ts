@@ -518,6 +518,13 @@ describe("HTTP classification", () => {
     expect(gatewayFailure(diagnostics, httpError(status, body, tag)).code).toBe(expected)
   })
 
+  it('reports a 413 as a request size limit without suggesting a smaller output budget', () => {
+    const failure = gatewayFailure(diagnostics, httpError(413, 'request body too large'))
+    expect(failure).toMatchObject({ code: 'INVALID_REQUEST', status: 413 })
+    expect(failure.message).toContain('Reduce attachment sizes')
+    expect(failure.message).not.toContain('max_tokens=')
+  })
+
   it.each(
     [400, 401, 402, 403, 429].flatMap(status => [
       'BudgetLimitError',

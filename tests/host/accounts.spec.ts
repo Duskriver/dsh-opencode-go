@@ -76,6 +76,20 @@ describe("seamless account fallback", () => {
     } finally { await adapter.dispose(); host.disconnect() }
   })
 
+  it('does not rotate accounts after a 429 with reported usage in the error body', async () => {
+    const gateway = await mockGateway({ status: 200, body: listingBody([request().model]) })
+    const config = configOf(gateway.url, { accounts, apiKeyEnv: 'ACCOUNT_A' })
+    const adapter = new OpencodeGoAdapter({ config: () => config, resolveApiKey: async cfg => cfg.apiKeyEnv })
+    try {
+      gateway.pushCompletions({ status: 429, body: JSON.stringify({
+        error: { type: 'RateLimitError', message: 'denied' }, usageMetadata: { promptTokenCount: 3 },
+      }) })
+      gateway.pushCompletions({ events: textEvents })
+      expect((await drain(adapter.stream(request()))).at(-1)).toMatchObject({ reason: { failure: { code: 'AMBIGUOUS_DELIVERY' } } })
+      expect(gateway.bodies).toHaveLength(1)
+    } finally { await adapter.dispose() }
+  })
+
   it('skips an unverified backup that resolves to the primary credential already cooling down', async () => {
     // Advance between every clock read so duplicate-key deadlines cannot tie by accident.
     let now = Date.now()

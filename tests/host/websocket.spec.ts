@@ -1,3 +1,5 @@
+import { AttachmentId, type ImageAttachmentRef } from '@deepseek-ai/dsh-attachment'
+import type { OpencodeGoImageAccess } from '../../src/host/llm/images.ts'
 import { once } from 'node:events'
 import { createServer } from 'node:http'
 import { WebSocketServer } from 'ws'
@@ -33,11 +35,13 @@ function events(n: number, tool = false) {
   ]
 }
 
-type Action = 'overload-hint' | 'overload' | 'nested-output' | 'normal' | 'handshake' | 'first_frame_timeout' | 'previous_response_not_found' | 'invalid_api_key' |
+type Action = 'http-413' | 'media-limit' | 'billed-media-limit' | 'media-output' | 'wrapped-usage' |
+  'too-large' | 'late-1009' | 'close-1011' | 'reason-missing' | 'reason-null' | 'reason-encrypted' |
+  'overload-hint' | 'overload' | 'nested-output' | 'normal' | 'handshake' | 'first_frame_timeout' | 'previous_response_not_found' | 'invalid_api_key' |
   'websocket_connection_limit_reached' | 'unsupported_transport' | 'unsupported_protocol' | 'unsupported_model' | 'websocket_not_supported' |
   'insufficient_quota' | 'BudgetLimitError' | 'drop' | 'partial' | 'accepted' | 'usage' | 'nested-usage' | 'hang' | 'tool' | 'other'
 
-async function gateway(protocol = 'chat-completions', settings: SocketSettings = {}) {
+async function gateway(protocol = 'chat-completions', settings: SocketSettings = {}, imageAccess?: OpencodeGoImageAccess) {
   const config = configOf(DEFAULT_BASE_URL, { apiKeyEnv: 'A',
     accounts: [{ id: 'a', name: 'A', apiKeyEnv: 'A' }, { id: 'b', name: 'B', apiKeyEnv: 'B' }] })
   const history: { method: string; body: Record<string, any>; bytes: number; auth?: string }[] = []
@@ -56,6 +60,12 @@ async function gateway(protocol = 'chat-completions', settings: SocketSettings =
     for await (const chunk of req) chunks.push(chunk)
     const payload = Buffer.concat(chunks)
     history.push({ method: req.url!, body: JSON.parse(payload.toString()), bytes: payload.length, auth: req.headers.authorization })
+    if (actions[0] === 'http-413') {
+      actions.shift()
+      res.writeHead(413, { 'content-type': 'application/json' })
+      res.end(JSON.stringify({ error: { message: 'Request body too large' } }))
+      return
+    }
     const data = req.url?.endsWith('/responses') ? events(history.length).map(e => JSON.stringify(e)) : textEvents
     res.writeHead(200, { 'content-type': 'text/event-stream' })
     res.end(data.map(row => 'data: ' + row + '\n\n').join(''))
@@ -79,6 +89,34 @@ async function gateway(protocol = 'chat-completions', settings: SocketSettings =
       const send = (data: unknown) => socket.send(JSON.stringify(data))
       const result = events(history.length, action === 'tool')
       if (action === 'normal' || action === 'tool') { result.forEach(send); return }
+      if (action === 'wrapped-usage') {
+        send({ type: 'error', status: 400, error: { code: 'previous_response_not_found' },
+          response: { error: { usageMetadata: { totalTokenCount: 1 } } } })
+        return
+      }
+      if (action === 'media-limit' || action === 'billed-media-limit' || action === 'media-output') {
+        send({ type: 'error', status: 400, error: { code: 'too_many_images', message: 'At most 2 images' },
+          ...(action === 'media-output' && { choices: [{ delta: { content: 'partial' } }] }),
+          ...(action === 'billed-media-limit' && { usage: { input_tokens: 1 } }) })
+        return
+      }
+      if (action === 'too-large' || action === 'late-1009' || action === 'close-1011') {
+        if (action === 'late-1009') send(result[0])
+        socket.close(action === 'close-1011' ? 1011 : 1009, 'private close reason')
+        return
+      }
+      if (action.startsWith('reason-')) {
+        const reasoning = { type: 'reasoning', id: 'rs_1', summary: [{ type: 'summary_text', text: 'thought' }],
+          ...action === 'reason-missing' ? {} : { encrypted_content: action === 'reason-null' ? null : 'opaque' } }
+        send(result[0])
+        send({ type: 'response.output_item.added', output_index: 0, item: { ...reasoning, summary: [] } })
+        send({ type: 'response.reasoning_summary_text.delta', item_id: reasoning.id, output_index: 0, summary_index: 0, delta: 'thought' })
+        send({ type: 'response.output_item.done', output_index: 0, item: reasoning })
+        for (const event of result.slice(1, 4)) send({ ...event, output_index: 1 })
+        const done = result.at(-1)!
+        send({ ...done, response: { ...done.response, output: [reasoning, ...done.response!.output] } })
+        return
+      }
       if (action === 'overload' || action === 'overload-hint') {
         send({ type: 'error', status: 429, error: { code: action === 'overload' ? 'server_error' : 'first_frame_timeout', message: 'The inference service is overloaded. Please try again later.' } })
         return
@@ -100,7 +138,7 @@ async function gateway(protocol = 'chat-completions', settings: SocketSettings =
   const transport = new ProxyTransport()
   const timings: string[] = []
   const adapter = new OpencodeGoAdapter({ onTiming: record => timings.push(record), config: () => config, resolveApiKey: async c => c.apiKeyEnv + '-fixture',
-    transport, sockets: { ...settings, connect: (key, handshake) => {
+    imageAccess, transport, sockets: { ...settings, connect: (key, handshake) => {
       handshakes.push({ key, ...handshake })
       if (actions[0] === 'handshake') { actions.shift(); throw new Error('handshake failed') }
       return connectSocket({ ...handshake, url: 'ws://127.0.0.1:' + port + '/responses' }, transport, config.proxyURL, new AbortController().signal)
@@ -126,6 +164,185 @@ async function gateway(protocol = 'chat-completions', settings: SocketSettings =
 }
 
 describe('Go WebSocket transport', () => {
+  it.each(['reason-missing', 'reason-null', 'reason-encrypted'] as const)(
+    'continues with the new input alone after %s without losing encrypted reasoning', async action => {
+      const g = await gateway()
+      g.actions.push(action)
+      const previous = await g.answer()
+      const messages = [...g.input.messages, previous, user('next')]
+      await g.answer({ messages })
+      expect(g.history[1].body).toMatchObject({ previous_response_id: 'resp_1', input: [{ role: 'user' }] })
+      g.adapter.closeSession('session-a')
+      await g.answer({ messages })
+      expect(g.history[2].body.input).toContainEqual(expect.objectContaining({
+        type: 'reasoning', encrypted_content: action === 'reason-encrypted' ? 'opaque' : null,
+      }))
+    },
+  )
+
+  const imageAccess: OpencodeGoImageAccess = {
+    resolveImageAccess: () => undefined,
+    resolveAttachments: () => ({
+      async readImage(ref: ImageAttachmentRef) {
+        return { ref, data: Buffer.alloc(ref.bytes, 1) }
+      },
+    }) as never,
+  }
+  const pictures = (sizes: number[]) => sizes.map((bytes, i) => ({
+    type: 'image' as const, attachment: {
+      attachmentId: AttachmentId('sha256:' + (bytes + i).toString(16).padStart(64, '0')),
+      width: 1280, height: 1280, bytes, mediaType: 'image/jpeg' as const,
+    },
+  }))
+
+  it('keeps the image prefix stable through a tool result, reconnect and another turn (#167)', async () => {
+    const g = await gateway('chat-completions', {}, imageAccess)
+    const model = 'deepseek-v4.1-flash'
+    const first = createUserMessage({ content: pictures(Array(26).fill(927607)), source: { kind: 'plugin', plugin: 'test' } })
+    const messages: GenerateOptions['messages'][number][] = [first]
+    g.actions.push('tool')
+    const call = await g.answer({ model, tools, messages })
+    messages.push(call, createToolResultMessage({ callId: ToolCallId('call_probe'), isError: false,
+      content: pictures([170437, 488706, 474617, 452547]) }))
+    await g.answer({ model, tools, messages })
+    g.adapter.closeSession('session-a')
+    const response = await g.answer({ model, tools, messages })
+    await g.answer({ model, tools, messages: [...messages, response, user('next')] })
+    expect(g.history.map(row => row.method)).toEqual(['ws', 'ws', 'ws', 'ws'])
+    expect(g.history.map(row => row.body.previous_response_id)).toEqual([undefined, 'resp_1', undefined, 'resp_3'])
+    expect(g.history.map(row => JSON.stringify(row.body).split('data:image/').length - 1)).toEqual([16, 4, 20, 0])
+    expect(g.history[2].bytes).toBeLessThan(22 * 1024 * 1024)
+    expect(g.history[3].bytes).toBeLessThan(1024)
+    expect(first.content.filter(b => b.type === 'image' && !b.offloaded)).toHaveLength(26)
+  })
+
+  it('rebuilds a smaller WS request after a classified first-frame image rejection', async () => {
+    const g = await gateway('chat-completions', {}, imageAccess)
+    g.actions.push('media-limit')
+    const messages = [createUserMessage({ content: pictures([3, 4, 5]), source: { kind: 'plugin', plugin: 'test' } })]
+    await g.answer({ messages })
+    expect(g.history.map(row => row.method)).toEqual(['ws', 'ws'])
+    expect(g.history.map(row => JSON.stringify(row.body).split('data:image/').length - 1)).toEqual([3, 1])
+    expect(JSON.parse(g.timings[0])).toMatchObject({
+      imageRecoveries: 1, wsFrameBytes: g.history[1].bytes, wsSentBytes: g.history[0].bytes + g.history[1].bytes,
+    })
+  })
+
+  it('counts only the sent delta when the full WS retry exceeds the message limit', async () => {
+    const limit = 17_200
+    const g = await gateway('chat-completions', { maxMessageBytes: limit }, imageAccess)
+    const first = await g.answer()
+    g.actions.push('media-limit')
+    const messages = [...g.input.messages, first,
+      createUserMessage({ content: pictures([3, 4, 5]), source: { kind: 'plugin', plugin: 'test' } })]
+    await g.answer({ messages })
+    expect(g.history.map(h => h.method)).toEqual(['ws', 'ws', '/inference/go/openai/v1/chat/completions'])
+    expect(g.history[1].body.previous_response_id).toBe('resp_1')
+    const timing = JSON.parse(g.timings[1])
+    expect(timing.wsFrameBytes).toBeGreaterThan(limit)
+    expect(timing).toMatchObject({ transport: 'websocket→http', imageRecoveries: 1,
+      wsSentBytes: g.history[1].bytes, httpBytes: g.history[2].bytes })
+  })
+
+  it('reprojects the full history with the HTTP budget on 1009, without reading attachments twice', async () => {
+    const read = vi.fn(async (ref: ImageAttachmentRef) => ({ ref, data: Buffer.alloc(ref.bytes, 1) }))
+    const g = await gateway('chat-completions', {}, { ...imageAccess, resolveAttachments: () => ({ readImage: read }) as never })
+    const picture = pictures([3 * 1024 * 1024])[0]
+    const messages = [createUserMessage({ content: Array(7).fill(picture), source: { kind: 'plugin', plugin: 'test' } })]
+    g.actions.push('too-large')
+    await g.answer({ messages })
+    expect(read).toHaveBeenCalledTimes(1)
+    expect(g.history.map(h => h.method)).toEqual(['ws', '/inference/go/openai/v1/chat/completions'])
+    expect(g.history.map(row => JSON.stringify(row.body).split('data:image/').length - 1)).toEqual([3, 7])
+    expect(g.history[1].bytes).toBeGreaterThan(28 * 1024 * 1024)
+  })
+
+  it('keeps 413 recovery on fallback HTTP and isolates the learned cap from the next WS call', async () => {
+    const g = await gateway('chat-completions', {}, imageAccess)
+    const messages = [createUserMessage({ content: pictures([3, 3, 3, 3]), source: { kind: 'plugin', plugin: 'test' } })]
+    g.actions.push('unsupported_transport', 'http-413')
+    await g.answer({ messages })
+    await g.answer({ messages })
+    g.config.transport = 'http'
+    await g.answer({ messages })
+    const http = '/inference/go/openai/v1/chat/completions'
+    expect(g.history.map(row => row.method)).toEqual(['ws', http, http, 'ws', http])
+    expect(g.history.map(row => JSON.stringify(row.body).split('data:image/').length - 1)).toEqual([4, 4, 1, 4, 1])
+  })
+
+  it('applies learned WS counts only to WS even when the configured transport stays WebSocket', async () => {
+    const g = await gateway('chat-completions', {}, imageAccess)
+    const messages = [createUserMessage({ content: pictures([3, 4, 5]), source: { kind: 'plugin', plugin: 'test' } })]
+    g.actions.push('media-limit', 'normal', 'unsupported_transport')
+    await g.answer({ messages })
+    await g.answer({ messages })
+    await g.answer({ messages, sessionId: undefined })
+    expect(g.history.map(row => row.method === 'ws')).toEqual([true, true, true, false, false])
+    expect(g.history.map(row => JSON.stringify(row.body).split('data:image/').length - 1)).toEqual([3, 1, 1, 3, 3])
+  })
+
+  it.each(['billed-media-limit', 'media-output', 'wrapped-usage'] as const)('never replays a WS rejection with %s', async action => {
+    const g = await gateway('chat-completions', {}, imageAccess)
+    g.actions.push(action)
+    const messages = [createUserMessage({ content: pictures([3, 4, 5]), source: { kind: 'plugin', plugin: 'test' } })]
+    expect((await g.run({ messages })).at(-1)).toMatchObject({ reason: { failure: { code: 'AMBIGUOUS_DELIVERY' } } })
+    expect(g.history).toHaveLength(1)
+  })
+
+  it('limits the UTF-8 bytes of the final message, allowing small deltas until reconnect', async () => {
+    const limit = 17_200
+    const g = await gateway('chat-completions', { maxMessageBytes: limit })
+    const first = await g.answer()
+    const messages = [...g.input.messages, first, user('图'.repeat(200))]
+    await g.answer({ messages })
+    g.adapter.closeSession('session-a')
+    await g.answer({ messages })
+    expect(g.history.map(h => h.method)).toEqual(['ws', 'ws', '/inference/go/openai/v1/chat/completions'])
+    expect(g.history[1].body.previous_response_id).toBe('resp_1')
+    expect(g.history[2].body.messages).toHaveLength(3)
+    const [initial, delta, fallback] = g.timings.map(line => JSON.parse(line))
+    expect(initial).toMatchObject({ wsIncremental: false, wsSentBytes: g.history[0].bytes })
+    expect(delta).toMatchObject({ wsIncremental: true, wsSentBytes: g.history[1].bytes })
+    expect(fallback).toMatchObject({ transport: 'websocket→http', wsIncremental: false, wsSentBytes: 0,
+      httpBytes: g.history[2].bytes, outcome: 'stop' })
+    expect(fallback.ms.wsSend).toBeUndefined()
+    expect(fallback.wsFrameBytes).toBeGreaterThan(limit)
+    expect(fallback.wsFrameBytes - 2 * 200).toBeLessThan(limit)
+  })
+
+  it('skips an oversized delta on a reused connection and sends the entire conversation over HTTP once', async () => {
+    const g = await gateway('chat-completions', { maxMessageBytes: 17_200 })
+    const first = await g.answer()
+    const text = '大'.repeat(6_000)
+    await g.answer({ messages: [...g.input.messages, first, user(text)] })
+    expect(g.history.map(h => h.method)).toEqual(['ws', '/inference/go/openai/v1/chat/completions'])
+    expect(g.history[1].body.messages).toHaveLength(3)
+    expect(g.history[1].body.messages[2].content).toBe(text)
+    expect(JSON.parse(g.timings[1])).toMatchObject({
+      wsIncremental: true, wsSentBytes: 0, reused: true, transport: 'websocket→http', httpBytes: g.history[1].bytes,
+    })
+  })
+
+  it('retries once over HTTP after a 1009 rejection before any response', async () => {
+    const g = await gateway()
+    g.actions.push('too-large')
+    await g.answer()
+    expect(g.history.map(h => h.method)).toEqual(['ws', '/inference/go/openai/v1/chat/completions'])
+    expect(JSON.parse(g.timings[0])).toMatchObject({ wsCloseCode: 1009, wsSentBytes: g.history[0].bytes,
+      httpBytes: g.history[1].bytes, transport: 'websocket→http', outcome: 'stop' })
+    expect(g.timings[0]).not.toContain('private close reason')
+  })
+
+  it.each(['late-1009', 'close-1011'] as const)('never replays an uncertain %s closure', async action => {
+    const g = await gateway()
+    g.actions.push(action)
+    const chunks = await g.run()
+    expect(chunks.at(-1)).toMatchObject({ reason: { kind: 'error', failure: { code: 'AMBIGUOUS_DELIVERY' } } })
+    expect(g.history).toHaveLength(1)
+    expect(JSON.parse(g.timings[0]).wsCloseCode).toBe(action === 'late-1009' ? 1009 : 1011)
+    expect(JSON.stringify([chunks, g.timings])).not.toContain('private close reason')
+  })
+
   it('maps Flash Off to Responses none and the native Chat switch on fallback', async () => {
     const g = await gateway()
     g.actions.push('unsupported_transport')
