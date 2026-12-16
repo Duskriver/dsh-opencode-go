@@ -1,4 +1,4 @@
-import { historyMoney, historyNumber, clampPercent, remainingPercent, windowTone, worstTone } from '../../shared/formatters.ts'
+import { historyMoney, historyNumber, clampPercent, poolAveragePercents, windowTone, worstTone } from '../../shared/formatters.ts'
 import shared from './UsagePill.module.css'
 import css from './SidebarQuota.module.css'
 import { type KeyboardEvent, useId, useEffect, useRef, useState, useSyncExternalStore, type RefObject } from 'react'
@@ -115,17 +115,23 @@ export function SidebarSetup({
   </span>
 }
 
-function PoolRemaining({ store, read, accounts, activeRef, refreshToken, t }: {
+function percentTone(percent: number): 'normal' | 'high' | 'limited' {
+  if (percent >= 100) return 'limited'
+  return percent >= 80 ? 'high' : 'normal'
+}
+
+function PoolSummary({ store, read, accounts, activeRef, refreshToken, t, compact = false }: {
   store: QuotaSurfaceSharedProps['usageStore']
   read: () => Promise<AccountPoolStatus>
   accounts: readonly GoAccount[]
   activeRef: string
   refreshToken: number
   t: QuotaSurfaceSharedProps['t']
+  compact?: boolean
 }) {
   const refs = accounts.map(row => row.apiKeyEnv).join(',')
   const revision = useUsageRevision(store)
-  const [eligible, setEligible] = useState<readonly string[]>([])
+  const [poolState, setPoolState] = useState<{ eligible: readonly string[]; ready: number }>({ eligible: [], ready: 0 })
   const lastRefresh = useRef(refreshToken)
   const active = useRef(activeRef)
   active.current = activeRef
@@ -146,9 +152,13 @@ function PoolRemaining({ store, read, accounts, activeRef, refreshToken, t }: {
         const pool = await read()
         if (stopped || currentRun !== run) return
         const nextEligible = pool.eligibleRefs.filter(ref => refList.includes(ref))
-        setEligible(previous =>
-          previous.length === nextEligible.length && previous.every((ref, i) => ref === nextEligible[i])
-            ? previous : nextEligible,
+        const cooling = (pool.coolingRefs ?? []).filter(ref => nextEligible.includes(ref))
+        const nextReady = Math.max(0, nextEligible.length - cooling.length)
+        setPoolState(previous =>
+          previous.ready === nextReady
+          && previous.eligible.length === nextEligible.length
+          && previous.eligible.every((ref, i) => ref === nextEligible[i])
+            ? previous : { eligible: nextEligible, ready: nextReady },
         )
         if (nextEligible.length < 2) {
           const probing = refList.length >= 2
@@ -160,7 +170,7 @@ function PoolRemaining({ store, read, accounts, activeRef, refreshToken, t }: {
           store.readAccount(ref, force && ref !== active.current),
         ))
       } catch {
-        if (!stopped && currentRun === run) setEligible([])
+        if (!stopped && currentRun === run) setPoolState({ eligible: [], ready: 0 })
       }
     }
 
@@ -178,23 +188,65 @@ function PoolRemaining({ store, read, accounts, activeRef, refreshToken, t }: {
   }, [store, read, refs, revision, refreshToken])
 
   const summary = useSyncExternalStore(store.subscribe, () => {
-    if (eligible.length < 2) return ''
-    const usages: GoUsage[] = []
-    for (const ref of eligible) {
+    const averages = poolAveragePercents(poolState.eligible, ref => {
       const snapshot = store.getSnapshot(ref)
-      if (!snapshot.reading || snapshot.failure) return ''
-      usages.push(snapshot.reading.usage)
-    }
-    return USAGE_WINDOWS.map(key =>
-      Math.round(usages.reduce((sum, usage) => sum + remainingPercent(usage[key]), 0) / usages.length),
-    ).join(',')
+      return snapshot.reading && !snapshot.failure ? snapshot.reading.usage : undefined
+    })
+    return averages ? averages.join(',') : ''
   }, () => '')
 
   if (!summary) return null
-  const remaining = summary.split(',')
-  return <span className={css.poolRemaining} title={t('poolAverageHint')}>
-    <strong>{t('poolRemaining')}</strong>
-    <span>{USAGE_WINDOWS.map((key, index) => t(`usage_${key}`) + ' ' + remaining[index] + '%').join(' · ')}</span>
+  const values = summary.split(',').map(Number)
+  const total = poolState.eligible.length
+  const dotTone = poolState.ready === 0 ? 'limited' : poolState.ready < total ? 'warn' : 'ok'
+  const availability = formatTranslated(t, 'poolAvailability', { ready: poolState.ready, total })
+  const summaryLabel = `${t('poolUsed')}: ${USAGE_WINDOWS.map((key, index) => `${t(`usage_${key}`)} ${values[index]}%`).join(' · ')} (${availability})`
+
+  if (compact) {
+    return <span className={css.poolCompact} title={`${t('poolAverageHint')} · ${availability}`} aria-label={summaryLabel}>
+      <span className={css.poolCompactHead}>
+        <span className={css.poolDot} data-tone={dotTone} aria-hidden="true" />
+        <strong className={css.poolCompactLabel}>{t('poolUsedShort')}</strong>
+        <span className={css.poolCount} data-tone={dotTone}>{poolState.ready}/{total}</span>
+      </span>
+      <span className={css.poolCompactValues}>
+        {USAGE_WINDOWS.map((key, index) => {
+          const percent = values[index]!
+          const tone = percentTone(percent)
+          return <span className={css.poolCompactItem} key={key} data-level={tone}>
+            <i className={css.poolCompactDot} data-tier={key} data-level={tone} aria-hidden="true" />
+            <b>{percent}%</b>
+          </span>
+        })}
+      </span>
+    </span>
+  }
+
+  return <span className={css.poolCard} title={t('poolAverageHint')} aria-label={summaryLabel}>
+    <span className={css.poolHead}>
+      <span className={css.poolLabel}>
+        <span className={css.poolDot} data-tone={dotTone} aria-hidden="true" />
+        <strong>{t('poolUsed')}</strong>
+      </span>
+      <span className={css.poolCount} data-tone={dotTone}>{availability}</span>
+    </span>
+    <span className={css.poolMetrics}>
+      {USAGE_WINDOWS.map((key, index) => {
+        const percent = values[index]!
+        const tone = percentTone(percent)
+        const shortKey = key === 'rolling' ? 'usageRollingShort' : key === 'weekly' ? 'usageWeekShort' : 'usageMonthShort'
+        return <span className={css.poolMetric} key={key}>
+          <span className={css.poolMetricTop}>
+            <span className={css.poolMetricName}>{t(`usage_${key}`)}</span>
+            <span className={css.poolMetricShort} aria-hidden="true">{t(shortKey)}</span>
+            <strong data-level={tone}>{percent}%</strong>
+          </span>
+          <span className={css.poolBar} aria-hidden="true">
+            <i className={css.poolBarFill} data-tier={key} data-level={tone} style={{ width: `${clampPercent(percent)}%` }} />
+          </span>
+        </span>
+      })}
+    </span>
   </span>
 }
 
@@ -350,36 +402,38 @@ function moveSidebarTab(event: KeyboardEvent<HTMLSpanElement>): void {
   tabs[index]?.click()
 }
 
-function SidebarPageTabs({ page, onChange, t, bottom = false }: {
+function SidebarPageTabs({ page, onChange, t, idPrefix, bottom = false }: {
   page: SidebarPage
   onChange: (page: SidebarPage) => void
   t: QuotaSurfaceSharedProps['t']
+  idPrefix: string
   bottom?: boolean
 }) {
   return <span className={bottom ? css.sidebarBottomNav : css.sidebarTabs} role="tablist" onKeyDown={moveSidebarTab}
     aria-label={t('sidebarQuotaQuickNav')}>
-    <button type="button" role="tab" aria-selected={page === 'quota'} tabIndex={page === 'quota' ? 0 : -1}
+    <button id={`${idPrefix}-tab-quota`} type="button" role="tab" aria-selected={page === 'quota'} tabIndex={page === 'quota' ? 0 : -1}
       onClick={() => { onChange('quota') }}>
       <QuotaIcon /><span>{t('sidebarQuotaTabQuota')}</span>
     </button>
-    <button type="button" role="tab" aria-selected={page === 'trend'} tabIndex={page === 'trend' ? 0 : -1}
+    <button id={`${idPrefix}-tab-trend`} type="button" role="tab" aria-selected={page === 'trend'} tabIndex={page === 'trend' ? 0 : -1}
       onClick={() => { onChange('trend') }}>
       <TrendIcon /><span>{t('sidebarQuotaTabTrend')}</span>
     </button>
   </span>
 }
 
-function SidebarQuickTabs({ page, onChange, t }: {
+function SidebarQuickTabs({ page, onChange, t, idPrefix }: {
   page: SidebarPage
   onChange: (page: SidebarPage) => void
   t: QuotaSurfaceSharedProps['t']
+  idPrefix: string
 }) {
   return <span className={css.sidebarQuickTabs} role="tablist" onKeyDown={moveSidebarTab} aria-label={t('sidebarQuotaQuickNav')}>
-    <button type="button" role="tab" aria-selected={page === 'quota'} tabIndex={page === 'quota' ? 0 : -1}
+    <button id={`${idPrefix}-tab-quota`} type="button" role="tab" aria-selected={page === 'quota'} tabIndex={page === 'quota' ? 0 : -1}
       aria-label={t('sidebarQuotaTabQuota')} title={t('sidebarQuotaTabQuota')} onClick={() => { onChange('quota') }}>
       <QuotaIcon />
     </button>
-    <button type="button" role="tab" aria-selected={page === 'trend'} tabIndex={page === 'trend' ? 0 : -1}
+    <button id={`${idPrefix}-tab-trend`} type="button" role="tab" aria-selected={page === 'trend'} tabIndex={page === 'trend' ? 0 : -1}
       aria-label={t('sidebarQuotaTabTrend')} title={t('sidebarQuotaTabTrend')} onClick={() => { onChange('trend') }}>
       <TrendIcon />
     </button>
@@ -397,6 +451,14 @@ function ForecastPanel({ forecast, t, compact = false }: {
   const risk = reached || forecast.daysToLimit !== undefined
   const state: 'ok' | 'risk' | 'limited' | 'pending' = reached ? 'limited'
     : risk ? 'risk' : forecast.projected === undefined ? 'pending' : 'ok'
+  const detail = reached ? reset
+    : forecast.projected === undefined
+      ? formatTranslated(t, 'sidebarQuotaForecastPendingHint', { percent: forecast.percent, reset })
+      : risk
+        ? formatTranslated(t, 'sidebarQuotaForecastHit', { days: Math.max(1, Math.ceil(forecast.daysToLimit!)) })
+        : formatTranslated(t, 'sidebarQuotaForecastWithin', {
+          pace: (forecast.pace ?? 0).toFixed(1), total: Math.round(forecast.projected),
+        })
   return <span className={[css.sidebarForecast, compact ? css.sidebarForecastCompact : undefined].filter(Boolean).join(' ')}
     data-state={state} data-risk={risk ? '' : undefined}>
     <span className={css.sidebarForecastCopy}>
@@ -406,14 +468,7 @@ function ForecastPanel({ forecast, t, compact = false }: {
           : forecast.projected === undefined ? <strong>{t('sidebarQuotaForecastPending')}</strong>
             : <strong>{Math.round(forecast.projected)}%</strong>}
       </span>
-      <small>{reached ? reset
-        : forecast.projected === undefined
-          ? formatTranslated(t, 'sidebarQuotaForecastPendingHint', { percent: forecast.percent, reset })
-          : risk
-            ? formatTranslated(t, 'sidebarQuotaForecastHit', { days: Math.max(1, Math.ceil(forecast.daysToLimit!)) })
-            : formatTranslated(t, 'sidebarQuotaForecastWithin', {
-              pace: (forecast.pace ?? 0).toFixed(1), total: Math.round(forecast.projected),
-            })}</small>
+      <small title={detail}>{detail}</small>
     </span>
     <ForecastSpark state={state} percent={forecast.percent} projected={forecast.projected} />
   </span>
@@ -525,7 +580,8 @@ function SidebarTrend({ report, failure, loading, range, metric, onRange, onMetr
   const inspected = activeIndex !== null && report && report.byDay[activeIndex] !== undefined
     ? { day: dayText(report.byDay[activeIndex]!.day, locale), value: trendText(values[activeIndex]!, metric, locale) }
     : undefined
-  return <span className={css.sidebarTrend}>
+  const compactTrend = style === 'compact'
+  return <span className={css.sidebarTrend} data-compact={compactTrend ? '' : undefined}>
     <span className={css.sidebarTrendHead}>
       <strong>{t('sidebarQuotaTabTrend')} <small>{t('sidebarQuotaTrendUtc')}</small></strong>
       <span className={css.sidebarTrendRanges} role="group" aria-label={t('sidebarQuotaTabTrend')}>
@@ -533,12 +589,12 @@ function SidebarTrend({ report, failure, loading, range, metric, onRange, onMetr
         <button type="button" aria-pressed={range === '30d'} onClick={() => { onRange('30d') }}>{t('sidebarQuotaTrendRange30d')}</button>
       </span>
     </span>
-    <span className={css.sidebarTrendMetrics} role="group" aria-label={t('sidebarQuotaTabTrend')}>
+    <span className={css.sidebarTrendMetrics} data-compact={compactTrend ? '' : undefined} role="group" aria-label={t('sidebarQuotaTabTrend')}>
       {(['tokens', 'requests', 'costMicroCents'] as const).map(value => <button key={value} type="button"
         aria-pressed={metric === value} onClick={() => { onMetric(value) }}>
         <span>{t(value === 'tokens' ? 'sidebarQuotaTrendMetricTokens'
           : value === 'requests' ? 'sidebarQuotaTrendMetricRequests' : 'sidebarQuotaTrendMetricSpend')}</span>
-        <strong>{today ? trendText(BigInt(today[value]), value, locale) : '—'}</strong>
+        {compactTrend ? null : <strong>{today ? trendText(BigInt(today[value]), value, locale) : '—'}</strong>}
       </button>)}
     </span>
     {failure ? <span className={css.sidebarTrendState} role="alert">
@@ -589,6 +645,7 @@ export function SidebarQuotaCard({
   rootRef: RefObject<HTMLSpanElement | null>
 }) {
   const { current, usage, failure, stale, refreshing, refresh } = useQuotaPolling(usageStore, accounts.length ? activeRef : undefined, false)
+  const tabBaseId = useId()
   const [poolRefreshToken, setPoolRefreshToken] = useState(0)
   const tokens = useGoThemeTokens(appearanceTheme)
   const accountName = accounts.find(account => account.apiKeyEnv === activeRef)?.name || t('accountDefault')
@@ -617,21 +674,25 @@ export function SidebarQuotaCard({
     if (page === 'trend') refreshTrend()
   }
 
-  const historyButton = readAnalytics ? <button type="button" className={css.sidebarHistory}
-    aria-label={t('sidebarAnalytics')} aria-haspopup="dialog"
-    onClick={() => { onAnalyticsOpenChange(true) }}>
-    <ChartIcon /><span>{t('analyticsOpen')}</span><ChevronRight />
-  </button> : null
+  const statusBadge = failure
+    ? <span className={css.sidebarStatus} role="status" title={failure.message}>{t('usageUnavailable')}</span>
+    : !failure && stale && current
+      ? <span className={css.sidebarStatus} data-stale="">{t('usageStaleShort')}</span>
+      : null
 
-  const status = <>
-    {readPool && accounts.length > 1
-      ? <PoolRemaining store={usageStore} read={readPool} accounts={accounts} activeRef={activeRef}
-        refreshToken={poolRefreshToken} t={t} />
-      : null}
+  const footer = readAnalytics || statusBadge ? <span className={css.sidebarFoot}>
+    {readAnalytics ? <button type="button" className={css.sidebarHistory}
+      aria-label={t('sidebarAnalytics')} aria-haspopup="dialog"
+      onClick={() => { onAnalyticsOpenChange(true) }}>
+      <ChartIcon /><span>{t('analyticsOpen')}</span>{statusBadge === null ? <ChevronRight /> : null}
+    </button> : null}
+    {statusBadge}
+  </span> : null
 
-    {failure ? <span className={css.sidebarStatus} role="status" title={failure.message}>{t('usageUnavailable')}</span> : null}
-    {!failure && stale && current ? <span className={css.sidebarStatus} data-stale="">{t('usageStaleShort')}</span> : null}
-  </>
+  const poolSummary = (compact = false) => readPool && accounts.length > 1
+    ? <PoolSummary store={usageStore} read={readPool} accounts={accounts} activeRef={activeRef}
+      refreshToken={poolRefreshToken} t={t} compact={compact} />
+    : null
 
   const quotaLine = (key: typeof USAGE_WINDOWS[number], compact = false) => <span className={css.sidebarQuotaLine} key={key}>
     <span className={css.sidebarQuotaLineHead}>
@@ -705,7 +766,7 @@ export function SidebarQuotaCard({
         <span className={css.sidebarHead} {...dragSurfaceProps(placementChrome, t)}>
           <SidebarPlacementTitle />
           <span className={css.sidebarHeadRight}>
-            {quotaStyle === 'compact' ? <SidebarQuickTabs page={page} onChange={setPage} t={t} /> : null}
+            {quotaStyle === 'compact' ? <SidebarQuickTabs page={page} onChange={setPage} t={t} idPrefix={tabBaseId} /> : null}
             {onViewAccount ? <SidebarAccountPicker accounts={accounts} activeRef={activeRef} callingRef={callingRef}
               accountName={accountName} fixed={placementChrome?.floating !== true} tokens={tokens}
               onSelect={onViewAccount} onReturnToMain={() => onViewAccount()} t={t} />
@@ -721,73 +782,64 @@ export function SidebarQuotaCard({
           </span>
         </span>
         <span className={css.sidebarCardBody} data-quota-body={quotaStyle}>
-          {quotaStyle === 'segmented' ? <>
-            <SidebarPageTabs page={page} onChange={setPage} t={t} />
-            {page === 'quota' ? <span className={css.sidebarQuotaPage}>
-              {USAGE_WINDOWS.map(key => quotaLine(key))}
-              {status}
-              <ForecastPanel forecast={forecast} t={t} />
-              {historyButton}
-            </span> : <span className={css.sidebarTrendPage}>
+          {quotaStyle === 'segmented' ? <SidebarPageTabs page={page} onChange={setPage} t={t} idPrefix={tabBaseId} /> : null}
+          <span className={css.sidebarStage} data-quota-stage={quotaStyle} role="tabpanel" aria-labelledby={`${tabBaseId}-tab-${page}`}>
+            {page === 'quota' ? (
+              quotaStyle === 'segmented' ? <span className={css.sidebarQuotaPage}>
+                <span className={css.sidebarQuotaLines}>
+                  {USAGE_WINDOWS.map(key => quotaLine(key))}
+                </span>
+                {poolSummary()}
+                <ForecastPanel forecast={forecast} t={t} />
+              </span> : quotaStyle === 'gauge' ? <span className={css.sidebarQuotaPage}>
+                <span className={css.sidebarGaugeArea}>
+                  {(() => {
+                    const monthlyPercent = usage ? clampPercent(usage.monthly.percent) : 0
+                    const monthlyTone = usage ? windowTone(usage.monthly) : 'normal'
+                    const circumference = 2 * Math.PI * 38
+                    const dash = usage && (monthlyPercent > 0 || usage.monthly.status === 'rate-limited')
+                      ? Math.max(circumference * 0.04, (monthlyPercent / 100) * circumference) : 0
+                    return <span className={css.sidebarGaugeRing} data-level={monthlyTone}>
+                      <svg className={css.sidebarGaugeSvg} viewBox="0 0 92 92" aria-hidden="true">
+                        <circle cx="46" cy="46" r="38" className={css.sidebarGaugeTrack} />
+                        {dash > 0 ? <circle cx="46" cy="46" r="38" className={css.sidebarGaugeArc}
+                          data-level={monthlyTone}
+                          strokeDasharray={circumference.toFixed(2)}
+                          strokeDashoffset={(circumference - dash).toFixed(2)} /> : null}
+                      </svg>
+                      <span className={css.sidebarGaugeCenter}>
+                        <small>{t('sidebarQuotaMonthlyPlan')}</small>
+                        <strong data-level={monthlyTone}>{usage ? `${usage.monthly.percent}%` : failure ? '—' : '…'}</strong>
+                      </span>
+                    </span>
+                  })()}
+                  <span className={css.sidebarGaugeRows}>
+                    {USAGE_WINDOWS.slice(0, 2).map(key => quotaLine(key, true))}
+                    <small className={css.sidebarCycleText}>{usage
+                      ? formatTranslated(t, 'sidebarQuotaCycleRemaining', { time: resetCountdown(usage.monthly.resetsAt, t, true) })
+                      : ''}</small>
+                  </span>
+                </span>
+                {poolSummary()}
+                <ForecastPanel forecast={forecast} t={t} />
+                <progress className={css.srOnly} aria-label={t('usage_monthly')} max={100}
+                  value={usage ? usage.monthly.percent : 0} />
+              </span> : <span className={css.sidebarQuotaPage}>
+                <span className={css.sidebarCompactRows}>
+                  {USAGE_WINDOWS.map(key => compactRow(key))}
+                </span>
+                {poolSummary(true)}
+                <ForecastPanel forecast={forecast} t={t} compact />
+              </span>
+            ) : <span className={css.sidebarTrendPage}>
               <SidebarTrend report={report} failure={trendError} loading={trendLoading}
                 range={range} metric={metric} onRange={setRange} onMetric={setMetric}
                 onRetry={refreshTrend} style={quotaStyle}
                 t={t} locale={locale} />
-              {historyButton}
             </span>}
-          </> : quotaStyle === 'gauge' ? <>
-            {page === 'quota' ? <>
-              <span className={css.sidebarGaugeArea}>
-                {(() => {
-                  const monthlyPercent = usage ? clampPercent(usage.monthly.percent) : 0
-                  const monthlyTone = usage ? windowTone(usage.monthly) : 'normal'
-                  const circumference = 2 * Math.PI * 38
-                  const dash = usage && (monthlyPercent > 0 || usage.monthly.status === 'rate-limited')
-                    ? Math.max(circumference * 0.04, (monthlyPercent / 100) * circumference) : 0
-                  return <span className={css.sidebarGaugeRing} data-level={monthlyTone}>
-                    <svg className={css.sidebarGaugeSvg} viewBox="0 0 92 92" aria-hidden="true">
-                      <circle cx="46" cy="46" r="38" className={css.sidebarGaugeTrack} />
-                      {dash > 0 ? <circle cx="46" cy="46" r="38" className={css.sidebarGaugeArc}
-                        data-level={monthlyTone}
-                        strokeDasharray={circumference.toFixed(2)}
-                        strokeDashoffset={(circumference - dash).toFixed(2)} /> : null}
-                    </svg>
-                    <span className={css.sidebarGaugeCenter}>
-                      <small>{t('sidebarQuotaMonthlyPlan')}</small>
-                      <strong data-level={monthlyTone}>{usage ? `${usage.monthly.percent}%` : failure ? '—' : '…'}</strong>
-                    </span>
-                  </span>
-                })()}
-                <span className={css.sidebarGaugeRows}>
-                  {USAGE_WINDOWS.slice(0, 2).map(key => quotaLine(key, true))}
-                  <small className={css.sidebarCycleText}>{usage
-                    ? formatTranslated(t, 'sidebarQuotaCycleRemaining', { time: resetCountdown(usage.monthly.resetsAt, t, true) })
-                    : ''}</small>
-                </span>
-              </span>
-              {status}
-              <ForecastPanel forecast={forecast} t={t} />
-              <progress className={css.srOnly} aria-label={t('usage_monthly')} max={100}
-                value={usage ? usage.monthly.percent : 0} />
-            </> : <SidebarTrend report={report} failure={trendError} loading={trendLoading}
-              range={range} metric={metric} onRange={setRange} onMetric={setMetric}
-              onRetry={refreshTrend} style={quotaStyle}
-              t={t} locale={locale} />}
-            <SidebarPageTabs page={page} onChange={setPage} t={t} bottom />
-            {historyButton}
-          </> : <>
-            {page === 'quota' ? <>
-              <span className={css.sidebarCompactRows}>
-                {USAGE_WINDOWS.map(key => compactRow(key))}
-              </span>
-              {status}
-              <ForecastPanel forecast={forecast} t={t} compact />
-            </> : <SidebarTrend report={report} failure={trendError} loading={trendLoading}
-              range={range} metric={metric} onRange={setRange} onMetric={setMetric}
-              onRetry={refreshTrend} style={quotaStyle}
-              t={t} locale={locale} />}
-            {historyButton}
-          </>}
+          </span>
+          {quotaStyle === 'gauge' ? <SidebarPageTabs page={page} onChange={setPage} t={t} idPrefix={tabBaseId} bottom /> : null}
+          {footer}
         </span>
       </> : <ChartIcon />}
     </Trigger>

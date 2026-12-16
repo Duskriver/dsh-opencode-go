@@ -68,8 +68,8 @@ jobs:
           npm init -y > /dev/null
           npm install --save-exact --no-audit --no-fund --ignore-scripts --strict-peer-deps \
             "$tarball" \
-            @deepseek-ai/cordis@4.2.0 \
-            @deepseek-ai/cordis-plugin-loader@1.2.0 \
+            @deepseek-ai/cordis@~4.2.0 \
+            @deepseek-ai/cordis-plugin-loader@~1.2.0 \
             @deepseek-ai/dsh@"$DSH_VERSION" \
             @deepseek-ai/dsh-llm@"$DSH_VERSION" \
             @deepseek-ai/dsh-typert-protocol@"$DSH_VERSION" \
@@ -84,7 +84,7 @@ jobs:
             @deepseek-ai/dsh-launch-environment@"$DSH_VERSION" \
             @deepseek-ai/dsh-settings@"$DSH_VERSION" \
             @deepseek-ai/dsh-timeout@"$DSH_VERSION" \
-            @deepseek-ai/schemastery@3.20.0 @types/node@24
+            @deepseek-ai/schemastery@~3.20.0 @types/node@24
       - name: Run the installed-package smoke against the temporary consumer
         run: |
           node --expose-internals scripts/installed-smoke.mjs "$CONSUMER"

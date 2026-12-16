@@ -132,8 +132,7 @@ describe('DSH Go native console', () => {
     const dsh = (manifest as any).dshGo
     expect([...panels.keys()]).toEqual(['go-console', 'go-accounts'])
     expect(dsh.contributes.panels.map((item: any) => item.id)).toEqual(['go-console', 'go-accounts', 'go-usage'])
-    expect(dsh.contributes['composer.actions'].map((item: any) => item.effect))
-      .toEqual([{ type: 'open', page: 'panel:go-console' }])
+    expect(dsh.contributes['composer.actions']).toBeUndefined()
     expect(dsh.contributes['composer.strip']).toEqual([{ id: 'go-quota', panel: 'go-console' }])
     expect(dsh.contributes['composer.tools'].map((item: any) => item.panel)).toEqual(['go-accounts', 'go-usage'])
     expect(dsh.contributes['session.actions'].map((item: any) => item.effect.page))
@@ -151,10 +150,15 @@ describe('DSH Go native console', () => {
     const view = panels.get('go-console').view({}, v2)
     expect(view.v).toBe(2)
     expect(view.type).toBe('tabs')
-    expect(view.items.map((item: any) => item.label)).toEqual(['额度', '账号池', '模型'])
+    expect(view.items.map((item: any) => item.label)).toEqual(['额度', '账号池', '模型', '设置'])
+    expect(JSON.stringify(view)).toContain('"shape":"ring"')
+    expect(JSON.stringify(view)).toContain('data.quotaResets')
     expect(JSON.stringify(view)).toContain('data.form.add.key')
     expect(JSON.stringify(view)).toContain('set-account-enabled')
-    expect(JSON.stringify(view)).toContain('data.focusedAccountId')
+    expect(JSON.stringify(view)).toContain('data.accountList')
+    expect(JSON.stringify(view)).toContain('"type":"callout"')
+    expect(JSON.stringify(view)).toContain('model-filter')
+    expect(JSON.stringify(view)).toContain('open-plugin-settings')
     expect(JSON.stringify(view)).not.toContain('set-session-account')
 
     const sessionView = panels.get('go-console').view({ sessionId: 's1' }, v2)
@@ -162,8 +166,8 @@ describe('DSH Go native console', () => {
 
     const accountsView = panels.get('go-accounts').view({}, v2)
     expect(accountsView.items).toHaveLength(1)
-    expect(JSON.stringify(accountsView)).toContain('data.focusedAccountId')
-    expect(JSON.stringify(accountsView)).not.toContain('"type":"list"')
+    expect(JSON.stringify(accountsView)).toContain('data.accountList')
+    expect(JSON.stringify(accountsView)).toContain('"type":"list"')
     expect(JSON.stringify(accountsView)).toContain('data.accountsNotice')
 
     for (const candidate of [view, accountsView]) {
@@ -441,7 +445,7 @@ describe('DSH Go native console', () => {
     replacement.resolve('applied')
     await pending
     await vi.waitFor(() => expect(emit.mock.lastCall?.[0].quota[1].percent).toBe(84))
-    expect(readAccount).toHaveBeenCalledTimes(2)
+    expect(readAccount.mock.calls.filter(([ref]) => ref === REF_A)).toHaveLength(2)
     expect(JSON.stringify(emit.mock.calls)).not.toContain('replacement-secret')
     close()
   })
@@ -489,7 +493,8 @@ describe('DSH Go native console', () => {
     const closePanel = consolePanel.data({}, vi.fn(), v2)
     consolePanel.actions['refresh-quota']({}, {})
     consolePanel.actions['refresh-models']({}, {})
-    expect(readAccount).toHaveBeenCalledOnce()
+    const callsForA = () => readAccount.mock.calls.filter(([ref]) => ref === REF_A).length
+    expect(callsForA()).toBe(1)
     expect(readModels).toHaveBeenCalledOnce()
     pending.resolve(usage)
     await vi.waitFor(() => expect(feed.mock.lastCall?.[0].text).toContain('84%'))
@@ -499,7 +504,7 @@ describe('DSH Go native console', () => {
     for (const [elapsed, quotas, catalogs] of [[29_999, 1, 1], [30_000, 2, 1], [300_000, 3, 2]]) {
       now = 1 + elapsed
       const { close } = await consoleData(consolePanel)
-      expect(readAccount).toHaveBeenCalledTimes(quotas)
+      expect(callsForA()).toBe(quotas)
       expect(readModels).toHaveBeenCalledTimes(catalogs)
       close()
     }
@@ -586,10 +591,12 @@ describe('DSH Go native console', () => {
     sessionAccount.mockImplementation(() => ({ ref: active }))
     selectSession.mockImplementation((_sessionId, ref) => { active = ref; return { ref } })
     const { close } = await consoleData(consolePanel, { sessionId: 's1' })
-    await vi.waitFor(() => expect(readAccount).toHaveBeenLastCalledWith(REF_A))
+    await vi.waitFor(() => expect(readAccount).toHaveBeenCalledWith(REF_A))
+    const beforeSwitch = readAccount.mock.calls.filter(([ref]) => ref === REF_B).length
     await consolePanel.actions['focus-account']({ sessionId: 's1' }, { value: { value: ID_B }, locale: 'zh-CN' })
     await consolePanel.actions['set-session-account']({ sessionId: 's1' }, { locale: 'zh-CN' })
-    await vi.waitFor(() => expect(readAccount).toHaveBeenLastCalledWith(REF_B))
+    await vi.waitFor(() => expect(readAccount.mock.calls.filter(([ref]) => ref === REF_B).length).toBe(beforeSwitch + 1))
+    expect(readAccount).toHaveBeenLastCalledWith(REF_B)
     close()
   })
 
@@ -620,7 +627,7 @@ describe('DSH Go native console', () => {
     expect(oneConsole).not.toContain('data.previewAccountId')
     expect(oneConsole).not.toContain('switch-preview')
     expect(oneConsole).toContain('refresh-quota')
-    expect(JSON.stringify(one.accountsPanel.view({}, v2))).toContain('data.focusedAccountId')
+    expect(JSON.stringify(one.accountsPanel.view({}, v2))).toContain('data.accountList')
 
     const many = await fixture()
     const manyConsole = many.consolePanel.view({ sessionId: 's1' }, v2)
@@ -664,6 +671,11 @@ describe('DSH Go native console', () => {
         visit(view)
       }
     }
+    const { emit, close } = await consoleData(accountsPanel, { sessionId: 's1' })
+    for (const item of emit.mock.lastCall?.[0]?.accountList ?? []) {
+      if (typeof item?.action?.id === 'string') referenced.add(item.action.id)
+    }
+    close()
     expect(referenced).toEqual(new Set(Object.keys(consolePanel.actions)))
   })
 
@@ -847,6 +859,203 @@ describe('DSH Go native console', () => {
     const result = await consolePanel.actions['set-session-account']({ sessionId: 's1' }, { locale: 'zh-CN' })
     expect(result).toEqual({ toast: '该账号已停用，请先启用后再用于本会话' })
     expect(selectSession).not.toHaveBeenCalled()
+    close()
+  })
+
+  it('filters models by enabled/disabled status and shows context window in descriptions', async () => {
+    const { consolePanel, readModels } = await fixture()
+    readModels.mockResolvedValue({
+      stale: false,
+      models: [
+        { id: 'claude-sonnet-4-5', name: 'Claude Sonnet 4.5', contextWindow: 200_000 },
+        { id: 'go-a', name: 'Go A', contextWindow: 131_072 },
+        { id: 'gpt-5-codex', deprecated: true, contextWindow: 1_000_000 },
+      ],
+    })
+    const { emit, close } = await consoleData(consolePanel)
+    await vi.waitFor(() => expect(emit.mock.lastCall?.[0].modelOptions).toHaveLength(3))
+    expect(emit.mock.lastCall?.[0].modelOptions[0].description).toContain('200K')
+    expect(emit.mock.lastCall?.[0].modelOptions[2].description).toContain('1M')
+
+    consolePanel.actions['model-filter']({}, { value: { value: 'on' } })
+    expect(emit.mock.lastCall?.[0].modelFilter).toBe('on')
+    expect(emit.mock.lastCall?.[0].modelOptions.map((o: any) => o.value)).toEqual(['off:claude-sonnet-4-5', 'off:go-a'])
+
+    consolePanel.actions['model-filter']({}, { value: { value: 'off' } })
+    expect(emit.mock.lastCall?.[0].modelFilter).toBe('off')
+    expect(emit.mock.lastCall?.[0].modelOptions.map((o: any) => o.value)).toEqual(['on:gpt-5-codex'])
+
+    consolePanel.actions['model-filter']({}, { value: { value: 'all' } })
+    expect(emit.mock.lastCall?.[0].modelOptions).toHaveLength(3)
+    close()
+  })
+
+  it('computes unified pool average immediately on open using eligibleRefs, usedPercent, and freshness', async () => {
+    let now = Date.parse('2026-12-01T00:00:00Z')
+    const { consolePanel, readAccount, readPool } = await fixture({}, () => now)
+    readAccount.mockImplementation(async ref => (ref === REF_A
+      ? {
+          rolling: { status: 'rate-limited', percent: 20, resetsAt: '2026-12-01T04:30:00Z' },
+          weekly: { status: 'ok', percent: 40, resetsAt: '2026-12-07T00:00:00Z' },
+          monthly: { status: 'ok', percent: 60, resetsAt: '2026-12-15T00:00:00Z' },
+          source: 'src-a',
+        }
+      : {
+          rolling: { status: 'ok', percent: 60, resetsAt: '2026-12-01T04:30:00Z' },
+          weekly: { status: 'ok', percent: 80, resetsAt: '2026-12-07T00:00:00Z' },
+          monthly: { status: 'ok', percent: 40, resetsAt: '2026-12-15T00:00:00Z' },
+          source: 'src-b',
+        }))
+    const { emit, close } = await consoleData(consolePanel, { sessionId: 's1' })
+    await vi.waitFor(() => expect(emit.mock.lastCall?.[0].quotaResets).toHaveLength(4))
+    // REF_A rolling is rate-limited (counted as 100% by usedPercent): avg(100, 60) = 80%
+    expect(emit.mock.lastCall?.[0].quotaResets[3]).toEqual({
+      label: '池平均已用（2 账号）',
+      value: '80% · 60% · 50%',
+      tone: 'info',
+    })
+
+    // Duplicate-key collapse (only 1 eligible ref) hides pool average
+    readPool.mockReturnValue({
+      accounts: [
+        { ref: REF_A, state: 'configured' },
+        { ref: REF_B, state: 'configured', duplicateOf: REF_A },
+      ],
+      eligibleRefs: [REF_A], configuredCount: 2, ready: true,
+    })
+    consolePanel.actions['focus-account']({ sessionId: 's1' }, { value: { id: ID_A }, locale: 'zh-CN' })
+    expect(emit.mock.lastCall?.[0].quotaResets).toHaveLength(3)
+
+    // Restore 2 eligible refs, then advance clock past staleness window (> 120s) without refresh
+    readPool.mockReturnValue({
+      accounts: [
+        { ref: REF_A, state: 'configured' },
+        { ref: REF_B, state: 'configured' },
+      ],
+      eligibleRefs: [REF_A, REF_B], configuredCount: 2, ready: true,
+    })
+    now += 125_000
+    consolePanel.actions['focus-account']({ sessionId: 's1' }, { value: { id: ID_B }, locale: 'zh-CN' })
+    expect(emit.mock.lastCall?.[0].quotaResets).toHaveLength(3)
+    close()
+  })
+
+  it('never labels unavailable, unknown, or duplicate accounts as Ready in accountList', async () => {
+    const idC = 'c'.repeat(32)
+    const idD = 'd'.repeat(32)
+    const refC = 'DSH_OPENCODE_GO_ACCOUNT_' + 'C'.repeat(32)
+    const refD = 'DSH_OPENCODE_GO_ACCOUNT_' + 'D'.repeat(32)
+    const { accountsPanel, readPool } = await fixture({
+      accounts: [
+        { id: ID_A, name: 'ok', apiKeyEnv: REF_A },
+        { id: ID_B, name: 'missing', apiKeyEnv: REF_B },
+        { id: idC, name: 'pending', apiKeyEnv: refC },
+        { id: idD, name: 'dup', apiKeyEnv: refD },
+      ],
+    })
+    readPool.mockReturnValue({
+      accounts: [
+        { ref: REF_A, state: 'configured' },
+        { ref: REF_B, state: 'unavailable' },
+        { ref: refC, state: 'unknown' },
+        { ref: refD, state: 'configured', duplicateOf: REF_A },
+      ],
+      eligibleRefs: [REF_A], configuredCount: 2, ready: true,
+    })
+    const { emit, close } = await consoleData(accountsPanel)
+    const byTitle = Object.fromEntries(emit.mock.lastCall?.[0].accountList.map((row: any) => [row.title, row]))
+    expect(byTitle.missing.trailing).toBe('未配置 Key')
+    expect(byTitle.missing.tone).toBe('bad')
+    expect(byTitle.pending.trailing).toBe('状态未知')
+    expect(byTitle.pending.tone).toBe('muted')
+    expect(byTitle.dup.trailing).toBe('同一 Key')
+    expect(byTitle.dup.tone).toBe('warn')
+    expect(byTitle.missing.trailing).not.toBe('可用')
+    expect(byTitle.pending.trailing).not.toBe('可用')
+    expect(byTitle.dup.trailing).not.toBe('可用')
+    close()
+  })
+
+  it('redacts proxy credentials in go-console, isolates them from go-accounts, and preserves them on host-unchanged saves', async () => {
+    const secretProxy = 'http://alice:super-secret-pass@127.0.0.1:7890/'
+    const { consolePanel, accountsPanel, mutate } = await fixture({ proxyURL: secretProxy })
+    const consoleSub = await consoleData(consolePanel)
+    const accountsSub = await consoleData(accountsPanel)
+
+    const consoleSnap = consoleSub.emit.mock.lastCall?.[0]
+    const accountsSnap = accountsSub.emit.mock.lastCall?.[0]
+    expect(JSON.stringify(consoleSnap)).not.toMatch(/alice|super-secret-pass/)
+    expect(JSON.stringify(accountsSnap)).not.toMatch(/alice|super-secret-pass|127\.0\.0\.1:7890/)
+    expect(accountsSnap.settings).toBeUndefined()
+    expect(accountsSnap.form.settings).toBeUndefined()
+    expect(consoleSnap.form.settings.proxyURL).toBe('http://127.0.0.1:7890/')
+    expect(consoleSnap.proxyCredentialHint).toContain('认证凭据')
+
+    // Saving a new baseURL while keeping the redacted proxy host preserves the stored credentials
+    const preserved = await consolePanel.actions['settings-network']({}, {
+      locale: 'zh-CN',
+      value: { values: { 'data.form.settings.baseURL': 'https://next.example/v1', 'data.form.settings.proxyURL': 'http://127.0.0.1:7890/' } },
+    })
+    expect(mutate).toHaveBeenLastCalledWith('opencode-go', [
+      { op: 'set', path: ['baseURL'], value: 'https://next.example/v1' },
+      { op: 'set', path: ['proxyURL'], value: secretProxy },
+    ], 7)
+    expect(JSON.stringify(preserved)).not.toMatch(/alice|super-secret-pass/)
+
+    // Clearing the proxy field removes the proxy completely
+    await consolePanel.actions['settings-network']({}, {
+      locale: 'zh-CN',
+      value: { values: { 'data.form.settings.baseURL': 'https://next.example/v1', 'data.form.settings.proxyURL': '' } },
+    })
+    expect(mutate).toHaveBeenLastCalledWith('opencode-go', [
+      { op: 'set', path: ['baseURL'], value: 'https://next.example/v1' },
+      { op: 'set', path: ['proxyURL'], value: '' },
+    ], 7)
+
+    consoleSub.close()
+    accountsSub.close()
+  })
+
+  it('edits core plugin settings inside the Settings tab and opens native plugin management', async () => {
+    const { consolePanel, mutate } = await fixture()
+    const { emit, close } = await consoleData(consolePanel)
+    expect(emit.mock.lastCall?.[0].settings).toEqual({
+      enabled: true,
+      transport: 'websocket',
+      showComposerQuota: true,
+    })
+
+    const t1 = await consolePanel.actions['settings-enabled']({}, { value: { value: false }, locale: 'zh-CN' })
+    expect(t1).toMatchObject({ toast: '设置已保存' })
+    expect(mutate).toHaveBeenLastCalledWith('opencode-go', [{ op: 'set', path: ['enabled'], value: false }], 7)
+
+    const t2 = await consolePanel.actions['settings-transport']({}, { value: { value: 'http' }, locale: 'zh-CN' })
+    expect(t2).toMatchObject({ toast: '设置已保存' })
+    expect(mutate).toHaveBeenLastCalledWith('opencode-go', [{ op: 'set', path: ['transport'], value: 'http' }], 7)
+
+    const t3 = await consolePanel.actions['settings-strip']({}, { value: { value: false }, locale: 'zh-CN' })
+    expect(t3).toMatchObject({ toast: '设置已保存' })
+    expect(mutate).toHaveBeenLastCalledWith('opencode-go', [{ op: 'set', path: ['showComposerQuota'], value: false }], 7)
+
+    mutate.mockClear()
+    const badNet = await consolePanel.actions['settings-network']({}, {
+      locale: 'zh-CN',
+      value: { values: { 'data.form.settings.baseURL': 'ftp://invalid', 'data.form.settings.proxyURL': '' } },
+    })
+    expect(badNet).toMatchObject({ toast: '网关或代理地址格式无效' })
+    expect(mutate).not.toHaveBeenCalled()
+
+    const goodNet = await consolePanel.actions['settings-network']({}, {
+      locale: 'zh-CN',
+      value: { values: { 'data.form.settings.baseURL': 'https://proxy.example/v1/', 'data.form.settings.proxyURL': 'http://127.0.0.1:7890' } },
+    })
+    expect(goodNet).toMatchObject({ toast: '设置已保存' })
+    expect(mutate).toHaveBeenCalledWith('opencode-go', [
+      { op: 'set', path: ['baseURL'], value: 'https://proxy.example/v1' },
+      { op: 'set', path: ['proxyURL'], value: 'http://127.0.0.1:7890/' },
+    ], 7)
+
+    expect(consolePanel.actions['open-plugin-settings']({}, { locale: 'zh-CN' })).toEqual({ open: 'plugins' })
     close()
   })
 })

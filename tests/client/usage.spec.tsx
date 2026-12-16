@@ -110,27 +110,30 @@ describe("conversation usage", () => {
     { id: 'b', name: 'Backup', apiKeyEnv: 'ACCOUNT_B' },
   ]
 
-  it('shows average remaining quota for unique enabled keys alongside the current session', async () => {
+  it('shows average used quota and availability for unique enabled keys alongside the current session', async () => {
     const accounts = twoAccounts.map(row => ({ ...row, enabled: true }))
     const host = usageSettings({ accounts, apiKeyEnv: 'ACCOUNT_A' })
     const readAccount = vi.fn(async (ref: string) => ref === 'ACCOUNT_A' ? usage : updated)
     const readPool = vi.fn(async () => ({
       accounts: accounts.map(row => ({ ref: row.apiKeyEnv, state: 'configured' as const })),
-      eligibleRefs: ['ACCOUNT_A', 'ACCOUNT_B'], configuredCount: 2, ready: true,
+      eligibleRefs: ['ACCOUNT_A', 'ACCOUNT_B'], coolingRefs: ['ACCOUNT_B'], configuredCount: 2, ready: true,
     }))
     const usageStore = createSharedUsageStore({ readAccount, readActive: vi.fn() })
     await act(async () => {
       render(<SidebarQuota wide settings={host.form} usageStore={usageStore} readPool={readPool} t={t} />)
     })
-    expect(screen.getByText(en.poolRemaining)).toBeTruthy()
-    expect(screen.getByText(/88% · .*80% · .*93%/)).toBeTruthy()
+    expect(screen.getByText(en.poolUsed)).toBeTruthy()
+    expect(screen.getByText('1/2 available')).toBeTruthy()
+    expect(sidebarQuota().querySelector(`.${sidebar.poolCard}`)?.getAttribute('aria-label')).toContain('13%')
+    expect(sidebarQuota().querySelector(`.${sidebar.poolCard}`)?.getAttribute('aria-label')).toContain('20%')
+    expect(sidebarQuota().querySelector(`.${sidebar.poolCard}`)?.getAttribute('aria-label')).toContain('7%')
     expect(readAccount).toHaveBeenCalledTimes(2)
     expect(sidebarQuota().getAttribute('aria-label')).toContain(percentageLabel(usage))
     await act(async () => { host.publish({ value: { showSidebarQuota: true, accounts: [accounts[0]!, { ...accounts[1]!, enabled: false }] } }) })
-    expect(screen.queryByText(en.poolRemaining)).toBeNull()
+    expect(screen.queryByText(en.poolUsed)).toBeNull()
   })
 
-  it('treats rate-limited windows as 0% remaining and syncs pool average on refresh, partial failure, and delayed readiness', async () => {
+  it('treats rate-limited windows as 100% used and syncs pool average on refresh, partial failure, and delayed readiness', async () => {
     const accounts = twoAccounts.map(row => ({ ...row, enabled: true }))
     const host = usageSettings({ accounts, apiKeyEnv: 'ACCOUNT_A' })
     let readingA: GoUsage = {
@@ -165,24 +168,25 @@ describe("conversation usage", () => {
     await act(async () => {
       render(<SidebarQuota wide settings={host.form} usageStore={usageStore} readPool={readPool} t={t} />)
     })
-    expect(screen.queryByText(en.poolRemaining)).toBeNull()
+    expect(screen.queryByText(en.poolUsed)).toBeNull()
 
     // Delayed pool readiness populates within 1s without waiting 60s.
     ready = true
     await act(async () => { await vi.advanceTimersByTimeAsync(1_000) })
-    expect(screen.getByText(en.poolRemaining)).toBeTruthy()
-    expect(screen.getByText(/100% · .*100% · .*50%/)).toBeTruthy()
+    expect(screen.getByText(en.poolUsed)).toBeTruthy()
+    expect(screen.getByText('2/2 available')).toBeTruthy()
+    expect(sidebarQuota().querySelector(`.${sidebar.poolCard}`)?.getAttribute('aria-label')).toMatch(/0% · .*0% · .*50%/)
 
     // Manual refresh forces all eligible pool accounts to refresh and updates the average immediately.
     readingA = { ...readingA, rolling: { ...usageWindow, percent: 50 }, weekly: { ...usageWindow, percent: 50 }, monthly: { ...usageWindow, percent: 50, status: 'ok' } }
     readingB = { ...readingB, rolling: { ...usageWindow, percent: 50 }, weekly: { ...usageWindow, percent: 50 }, monthly: { ...usageWindow, percent: 50, status: 'ok' } }
     await act(async () => { fireEvent.click(within(sidebarQuota()).getByRole('button', { name: en.usageRefresh })) })
-    expect(screen.getByText(/50% · .*50% · .*50%/)).toBeTruthy()
+    expect(sidebarQuota().querySelector(`.${sidebar.poolCard}`)?.getAttribute('aria-label')).toMatch(/50% · .*50% · .*50%/)
 
     // Partial failure hides the average instead of displaying stale or skewed capacity.
     failB = true
     await act(async () => { fireEvent.click(within(sidebarQuota()).getByRole('button', { name: en.usageRefresh })) })
-    expect(screen.queryByText(en.poolRemaining)).toBeNull()
+    expect(screen.queryByText(en.poolUsed)).toBeNull()
   })
 
   it('clears a previewed backup account when disabled and does not jump back on re-enable', async () => {
@@ -347,18 +351,30 @@ describe("conversation usage", () => {
     expect(nextPeriod({ ...old, reset: '2026-10-01' }, 'a', next, now).start).toBeUndefined()
   })
 
-  it.each(['segmented', 'gauge', 'compact'] as const)('renders the selected sidebar quota layout %s', async sidebarQuotaStyle => {
-    const host = usageSettings({ showSidebarQuota: true, sidebarQuotaStyle, accounts: [twoAccounts[0]!], apiKeyEnv: 'ACCOUNT_A' })
+  it.each(['segmented', 'gauge', 'compact'] as const)('renders the selected sidebar quota layout %s with a fixed stage tabpanel', async sidebarQuotaStyle => {
+    const accounts = twoAccounts.map(row => ({ ...row, enabled: true }))
+    const host = usageSettings({ showSidebarQuota: true, sidebarQuotaStyle, accounts, apiKeyEnv: 'ACCOUNT_A' })
+    const readAccount = vi.fn(async (ref: string) => ref === 'ACCOUNT_A' ? usage : updated)
+    const readPool = vi.fn(async () => ({
+      accounts: accounts.map(row => ({ ref: row.apiKeyEnv, state: 'configured' as const })),
+      eligibleRefs: ['ACCOUNT_A', 'ACCOUNT_B'], configuredCount: 2, ready: true,
+    }))
     await act(async () => {
-      render(<SidebarQuota wide settings={host.form} usageStore={testUsageStore(vi.fn().mockResolvedValue(usage))} t={t} />)
+      render(<SidebarQuota wide settings={host.form} usageStore={createSharedUsageStore({ readAccount, readActive: vi.fn() })} readPool={readPool} t={t} />)
     })
     expect(sidebarQuota().getAttribute('data-quota-style')).toBe(sidebarQuotaStyle)
+    const stage = within(sidebarQuota()).getByRole('tabpanel')
+    expect(stage.getAttribute('data-quota-stage')).toBe(sidebarQuotaStyle)
     expect(within(sidebarQuota()).getByRole('progressbar', { name: en.usage_rolling })).toBeTruthy()
     if (sidebarQuotaStyle === 'gauge') {
       expect(sidebarQuota().querySelector(`.${sidebar.sidebarGaugeRing}`)).toBeTruthy()
     }
     if (sidebarQuotaStyle === 'compact') {
       expect(within(sidebarQuota()).getAllByRole('tab')).toHaveLength(2)
+      expect(sidebarQuota().querySelector(`.${sidebar.poolCompact}`)).toBeTruthy()
+      expect(within(sidebarQuota()).getByText(en.poolUsedShort)).toBeTruthy()
+    } else {
+      expect(sidebarQuota().querySelector(`.${sidebar.poolCard}`)).toBeTruthy()
     }
   })
 
@@ -1022,10 +1038,10 @@ describe("conversation usage", () => {
     const dialog = screen.getByRole('dialog', { name: en.analyticsTitle })
     const account = within(dialog).getByRole<HTMLSelectElement>('combobox', { name: en.analyticsAccount })
     expect(account.value).toBe('ACCOUNT_B')
-    expect(readAnalytics).toHaveBeenCalledExactlyOnceWith({ accountRef: 'ACCOUNT_B', range: '30d' }, expect.any(AbortSignal))
+    expect(readAnalytics).toHaveBeenCalledExactlyOnceWith({ accountRef: 'ACCOUNT_B', range: '30d', includeDays: true }, expect.any(AbortSignal))
     expect(readAccountUsage).toHaveBeenLastCalledWith('ACCOUNT_B')
     await act(async () => { fireEvent.change(account, { target: { value: 'ACCOUNT_A' } }) })
-    expect(readAnalytics).toHaveBeenLastCalledWith({ accountRef: 'ACCOUNT_A', range: '30d' }, expect.any(AbortSignal))
+    expect(readAnalytics).toHaveBeenLastCalledWith({ accountRef: 'ACCOUNT_A', range: '30d', includeDays: true }, expect.any(AbortSignal))
     expect(selectAccount).not.toHaveBeenCalled()
     expect(host.form.getSnapshot()).toBe(original)
     expect(host.set).not.toHaveBeenCalled()
@@ -1127,7 +1143,7 @@ describe("conversation usage", () => {
     })
     expect(screen.getByRole('dialog', { name: en.analyticsTitle })).toBeTruthy()
     expect(history.getAttribute('aria-expanded')).toBe('true')
-    expect(readAnalytics).toHaveBeenCalledExactlyOnceWith({ accountRef: 'ACCOUNT_A', range: '30d' }, expect.any(AbortSignal))
+    expect(readAnalytics).toHaveBeenCalledExactlyOnceWith({ accountRef: 'ACCOUNT_A', range: '30d', includeDays: true }, expect.any(AbortSignal))
     expect(selectAccount).not.toHaveBeenCalled()
   })
 

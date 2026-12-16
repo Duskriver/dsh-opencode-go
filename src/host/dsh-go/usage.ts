@@ -6,17 +6,20 @@ import type { OpencodeGoConfig } from '../config.ts'
 import {
   previewRefOf,
   accountsOf,
+  type AnalyticsDayRow,
   type AnalyticsFailureReason,
   type AnalyticsRange,
   type AnalyticsReport,
 } from '../../shared/contracts.ts'
 import {
   COPY,
+  cleanAccountName,
   clockLabel,
   eventString,
   failedReading,
   formatMoney,
   formatNumber,
+  type KeyValueRow,
   type Locale,
   type NoticeStyle,
   type PanelOptions,
@@ -39,7 +42,9 @@ import {
 
 const USAGE_TTL_MS = 60_000
 const USAGE_TABLE_ROWS = 8
-type UsageAction = 'usage-account' | 'usage-range' | 'usage-refresh' | 'usage-open-accounts'
+const USAGE_CHART_MAX_POINTS = 60
+const USAGE_COPY_MODELS = 5
+type UsageAction = 'usage-account' | 'usage-range' | 'usage-refresh' | 'usage-copy' | 'usage-open-accounts'
 
 interface UsageState {
   range: AnalyticsRange
@@ -49,6 +54,13 @@ interface UsageState {
 const freshState = (): UsageState => ({ range: '7d' })
 type UsageError = AnalyticsFailureReason | 'unknown'
 interface Listener { scope: Scope; emit: (data: UsageData) => void; locale: Locale }
+
+interface UsageChartData {
+  categories: string[]
+  series: Array<{ name: string; values: number[] }>
+  unit: string
+  caption: string
+}
 
 interface UsageData {
   loading: boolean
@@ -60,9 +72,94 @@ interface UsageData {
   range: AnalyticsRange
   rangeOptions: SelectOption[]
   noticeStyle: NoticeStyle
-  totals: { requests: string; tokens: string; cacheHit: string; cost: string }
+  totals: { requests: string; tokens: string; cacheHit: string; cost: string; dailyAvg: string }
+  chart: UsageChartData
+  tokenBreakdown: KeyValueRow[]
   rows: string[][]
   generated: string
+}
+
+function parseBigIntSafe(value: string): bigint {
+  try { return BigInt(value) } catch { return 0n }
+}
+
+function rangeDays(range: AnalyticsRange): number {
+  switch (range) {
+    case 'today': return 1
+    case '7d': return 7
+    case '30d': return 30
+    case '90d': return 90
+  }
+}
+
+function rangeLabel(range: AnalyticsRange, locale: Locale): string {
+  const t = COPY[locale]
+  switch (range) {
+    case 'today': return t.usageRangeToday
+    case '7d': return t.usageRange7d
+    case '30d': return t.usageRange30d
+    case '90d': return t.usageRange90d
+  }
+}
+
+function buildDailyChart(days: readonly AnalyticsDayRow[] | undefined, locale: Locale): UsageChartData {
+  const t = COPY[locale]
+  if (!days || days.length === 0) {
+    return { categories: [], series: [], unit: '', caption: t.usageDailyChart }
+  }
+  const stride = days.length > USAGE_CHART_MAX_POINTS ? Math.ceil(days.length / USAGE_CHART_MAX_POINTS) : 1
+  const buckets: Array<{ label: string; tokens: bigint }> = []
+  for (let i = 0; i < days.length; i += stride) {
+    let sum = 0n
+    for (let j = i; j < Math.min(days.length, i + stride); j++) {
+      sum += parseBigIntSafe(days[j].tokens)
+    }
+    const label = days[i].day.length >= 10 ? days[i].day.slice(5) : days[i].day
+    buckets.push({ label, tokens: sum })
+  }
+  let peak = 0n
+  for (const bucket of buckets) {
+    if (bucket.tokens > peak) peak = bucket.tokens
+  }
+  if (peak <= 0n) {
+    return { categories: [], series: [], unit: '', caption: t.usageDailyChart }
+  }
+  const divisor = peak >= 10_000_000n ? 1_000_000 : peak >= 10_000n ? 1_000 : 1
+  const unit = divisor === 1_000_000 ? 'M' : divisor === 1_000 ? 'K' : ''
+  const values = buckets.map(bucket => Math.round((Number(bucket.tokens) / divisor) * 10) / 10)
+  const peakText = formatNumber(peak.toString(), locale, true)
+  const title = stride > 1 ? t.usageBucketChart(stride) : t.usageDailyChart
+  const peakLabel = stride > 1 ? t.usageBucketPeak(stride, peakText) : t.usagePeak(peakText)
+  return {
+    categories: buckets.map(bucket => bucket.label),
+    series: [{ name: stride > 1 ? title : t.usageTokens, values }],
+    unit,
+    caption: `${title} · ${peakLabel}`,
+  }
+}
+
+function buildUsageSummary(
+  accountName: string,
+  range: AnalyticsRange,
+  report: AnalyticsReport,
+  locale: Locale,
+): string {
+  const t = COPY[locale]
+  const label = cleanAccountName(accountName) || t.defaultAccount
+  const lines = [
+    `OpenCode Go · ${label} (${rangeLabel(range, locale)})`,
+    `${t.usageSpend}: ${formatMoney(report.totals.costMicroCents, locale)} | ${t.usageTokens}: ${formatNumber(report.totals.tokens, locale, true)} | ${t.usageRequests}: ${formatNumber(report.totals.requests, locale)} | ${t.usageCacheHit}: ${cacheHitRateOf(report.totals).toFixed(1)}%`,
+    `${t.usageInputOutput}: ${formatNumber(report.totals.inputTokens, locale, true)} / ${formatNumber(report.totals.outputTokens, locale, true)} | ${t.usageCacheReadWrite}: ${formatNumber(report.totals.cacheReadTokens, locale, true)} / ${formatNumber(report.totals.cacheWriteTokens, locale, true)}`,
+  ]
+  const topModels = report.byModel.slice(0, USAGE_COPY_MODELS)
+  if (topModels.length > 0) {
+    lines.push(`${t.usageByModel}:`)
+    for (const row of topModels) {
+      lines.push(`- ${row.model || row.provider}: ${formatNumber(row.requests, locale)} / ${formatNumber(row.tokens, locale, true)} / ${formatMoney(row.costMicroCents, locale)}`)
+    }
+  }
+  lines.push(`${t.usageGenerated} · ${t.usageUpdated(clockLabel(report.generatedAt, locale))}`)
+  return lines.join('\n')
 }
 
 function errorText(reason: UsageError, locale: Locale): string {
@@ -122,7 +219,7 @@ export function installDshGoUsage(ctx: Context, options: PanelOptions): void {
       const accountRef = selected.apiKeyEnv
       const { range } = stateFor(scope)
       void history.load(cacheKey(accountRef, range), force, signal =>
-        analytics.read({ accountRef, range, ...(force ? { refresh: true } : {}) }, signal))
+        analytics.read({ accountRef, range, includeDays: true, ...(force ? { refresh: true } : {}) }, signal))
     }
     const refresh = (scope: Scope) => {
       notify(scope)
@@ -153,12 +250,25 @@ export function installDshGoUsage(ctx: Context, options: PanelOptions): void {
         { label: t.usageRange30d, value: '30d' },
         { label: t.usageRange90d, value: '90d' },
       ]
+      const spanDays = rangeDays(state.range)
+      const dailyAvg = report && spanDays > 1
+        ? t.usageDailyAvg(formatMoney((parseBigIntSafe(report.totals.costMicroCents) / BigInt(spanDays)).toString(), locale))
+        : 'USD'
       const totals = report ? {
         requests: formatNumber(report.totals.requests, locale),
         tokens: formatNumber(report.totals.tokens, locale, true),
         cacheHit: `${cacheHitRateOf(report.totals).toFixed(1)}%`,
         cost: formatMoney(report.totals.costMicroCents, locale),
-      } : { requests: '—', tokens: '—', cacheHit: '—', cost: '—' }
+        dailyAvg,
+      } : { requests: '—', tokens: '—', cacheHit: '—', cost: '—', dailyAvg: 'USD' }
+      const chart = buildDailyChart(report?.byDay, locale)
+      const tokenBreakdown: KeyValueRow[] = report ? [
+        [t.usageInputOutput, `${formatNumber(report.totals.inputTokens, locale, true)} / ${formatNumber(report.totals.outputTokens, locale, true)}`],
+        [t.usageCacheReadWrite, `${formatNumber(report.totals.cacheReadTokens, locale, true)} / ${formatNumber(report.totals.cacheWriteTokens, locale, true)}`],
+      ] : [
+        [t.usageInputOutput, '— / —'],
+        [t.usageCacheReadWrite, '— / —'],
+      ]
       const rows = (report?.byModel ?? []).slice(0, USAGE_TABLE_ROWS).map(row => [
         row.model || row.provider,
         formatNumber(row.requests, locale),
@@ -179,6 +289,8 @@ export function installDshGoUsage(ctx: Context, options: PanelOptions): void {
         range: state.range,
         rangeOptions,
         totals,
+        chart,
+        tokenBreakdown,
         rows,
         generated: updatedAt ? `${t.usageGenerated} · ${updatedAt}` : t.usageGenerated,
       }
@@ -211,10 +323,10 @@ export function installDshGoUsage(ctx: Context, options: PanelOptions): void {
         }
       }
       const metrics: PanelNode<UsageAction>[] = [
-        { type: 'metric', label: t.usageRequests, value: { $: 'data.totals.requests' } },
+        { type: 'metric', label: t.usageSpend, value: { $: 'data.totals.cost' }, caption: { $: 'data.totals.dailyAvg' } },
         { type: 'metric', label: t.usageTokens, value: { $: 'data.totals.tokens' } },
+        { type: 'metric', label: t.usageRequests, value: { $: 'data.totals.requests' } },
         { type: 'metric', label: t.usageCacheHit, value: { $: 'data.totals.cacheHit' } },
-        { type: 'metric', label: t.usageSpend, value: { $: 'data.totals.cost' }, caption: 'USD' },
       ]
       return {
         v: 2,
@@ -239,7 +351,20 @@ export function installDshGoUsage(ctx: Context, options: PanelOptions): void {
           {
             type: 'stack',
             style: { card: 'surface', padding: 'M', gap: 'S' },
-            children: [{ type: 'grid', columns: 2, children: metrics }],
+            children: [
+              { type: 'grid', columns: 2, children: metrics },
+              { type: 'divider' },
+              {
+                type: 'chart',
+                kind: 'bar',
+                categories: { $: 'data.chart.categories' },
+                series: { $: 'data.chart.series' },
+                unit: { $: 'data.chart.unit' },
+                caption: { $: 'data.chart.caption' },
+              },
+              { type: 'divider' },
+              { type: 'keyValue', items: { $: 'data.tokenBreakdown' } },
+            ],
           },
           {
             type: 'stack',
@@ -252,6 +377,7 @@ export function installDshGoUsage(ctx: Context, options: PanelOptions): void {
           },
           { type: 'actions', items: [
             { label: t.usageRefresh, action: 'usage-refresh', icon: 'refresh' },
+            { label: t.usageCopy, action: 'usage-copy', icon: 'copy' },
           ] },
         ],
       }
@@ -275,6 +401,19 @@ export function installDshGoUsage(ctx: Context, options: PanelOptions): void {
       'usage-refresh': (scope, event) => {
         load(scope, true)
         return { refresh: true, toast: COPY[language(event.locale)].refreshStarted }
+      },
+      'usage-copy': (scope, event) => {
+        const locale = language(event.locale)
+        const t = COPY[locale]
+        const selected = selectedAccount(scope)
+        const state = stateFor(scope)
+        const report = selected ? history.get(cacheKey(selected.apiKeyEnv, state.range))?.value : undefined
+        if (!selected || !report || report.totals.requests === '0') return { toast: t.usageCopyEmpty }
+        const text = buildUsageSummary(selected.name ?? '', state.range, report, locale)
+        return [
+          { type: 'copy', text },
+          { type: 'toast', text: t.usageCopied },
+        ]
       },
       'usage-open-accounts': () => ({ open: 'panel:go-accounts' }),
     } satisfies PanelHandlers<UsageAction>)

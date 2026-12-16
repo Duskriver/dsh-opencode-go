@@ -202,15 +202,14 @@ describe("route lifecycle", () => {
       }
     })
 
-    it('registers the route and answers model discovery from the live listing', async () => {
+    it('registers model discovery from the live listing without polluting configurable providers', async () => {
       const gateway = await mockGateway({ status: 200, body: listingBody(fullLiveListing()) })
       const ctx = new Context()
       await ctx.plugin(LlmRuntime)
       apply(ctx, configOf(gateway.url))
 
-      const directory = ctx.llm.listConfigurableProviders().find(item => item.provider === 'dsh-opencode-go')!
-      expect(directory.settingsNs).toBe('opencode-go')
-      const models = await ctx.llm.discoverModels(directory.settingsNs, { provider: directory.provider })
+      expect(ctx.llm.listConfigurableProviders()).toEqual([])
+      const models = await ctx.llm.discoverModels('opencode-go', { provider: 'dsh-opencode-go' })
 
       expect(models.map(model => model.id)).toContain('deepseek-v4.1-flash')
     })
@@ -1161,11 +1160,11 @@ describe('profile forms and live configuration', () => {
     for (const [name, range] of Object.entries<string>(ranges)) {
       if (name !== 'dsh' && !name.startsWith('@deepseek-ai/dsh-')) continue
       for (const includePrerelease of [true, false]) {
-        for (const version of ['0.3.0-rc.1', '0.3.0-rc.2']) {
-          expect(satisfies(version, range, { includePrerelease }), name).toBe(true)
+        for (const version of ['0.3.0-rc.1', '0.3.0-rc.2', '0.3.0', '0.3.1']) {
+          expect(satisfies(version, range, { includePrerelease }), `${name}@${version}`).toBe(true)
         }
-        for (const version of ['0.2.2-rc.1', '0.2.2', '0.3.0-rc.0', '0.3.0-rc.3', '0.3.0']) {
-          expect(satisfies(version, range, { includePrerelease }), name).toBe(false)
+        for (const version of ['0.2.2-rc.1', '0.2.2', '0.3.0-rc.0', '0.4.0-rc.1', '0.4.0']) {
+          expect(satisfies(version, range, { includePrerelease }), `${name}@${version}`).toBe(false)
         }
       }
     }
@@ -1397,27 +1396,7 @@ describe('Models settings provider entry', () => {
     await closeMockGateways()
   })
 
-  it('declares the route on the official configurable-provider directory', async () => {
-    vi.stubEnv('OPENCODE_API_KEY', 'test-key')
-    const gateway = await mockGateway({ status: 200, body: listingBody(['model-a']) })
-    const ctx = new Context()
-    await ctx.plugin(LlmRuntime)
-    try {
-      apply(ctx, configOf(gateway.url))
-      expect(ctx.llm.listConfigurableProviders()).toContainEqual(expect.objectContaining({
-        provider: 'dsh-opencode-go',
-        displayName: 'DSH OpenCode Go',
-        settingsNs: 'opencode-go',
-        settingsPath: [],
-        declared: false,
-        defaultBaseURL: 'https://opencode.ai/inference/go/v1',
-      }))
-    } finally {
-      await ctx.fiber.dispose()
-    }
-  })
-
-  it('withdraws the directory entry from the same runtime when the plugin unloads', async () => {
+  it('keeps the route off the configurable-provider list while activating the live adapter', async () => {
     vi.stubEnv('OPENCODE_API_KEY', 'test-key')
     const gateway = await mockGateway({ status: 200, body: listingBody(['model-a']) })
     const ctx = new Context()
@@ -1425,27 +1404,11 @@ describe('Models settings provider entry', () => {
     const llm = ctx.llm
     try {
       apply(ctx, configOf(gateway.url))
-      expect(llm.listConfigurableProviders().some(entry => entry.provider === 'dsh-opencode-go')).toBe(true)
+      expect(llm.listConfigurableProviders().some(entry => entry.provider === 'dsh-opencode-go')).toBe(false)
+      await expect.poll(() => llm.listProviders()).toContainEqual({ id: 'dsh-opencode-go', name: 'DSH OpenCode Go' })
     } finally {
       await ctx.fiber.dispose()
     }
-    expect(llm.listConfigurableProviders().some(entry => entry.provider === 'dsh-opencode-go')).toBe(false)
-  })
-
-  it('keeps the first directory entry when the plugin is applied twice on the same context', async () => {
-    vi.stubEnv('OPENCODE_API_KEY', 'test-key')
-    const gateway = await mockGateway({ status: 200, body: listingBody(['model-a']) })
-    const ctx = new Context()
-    await ctx.plugin(LlmRuntime)
-    const errors: string[] = []
-    try {
-      apply(ctx, configOf(gateway.url))
-      ctx.logger.error = ((message: string) => { errors.push(message) }) as typeof ctx.logger.error
-      apply(ctx, configOf(gateway.url))
-      expect(errors.some(message => message.includes('not declaring the Models provider entry') && message.includes('already declared'))).toBe(true)
-      expect(ctx.llm.listConfigurableProviders().filter(entry => entry.provider === 'dsh-opencode-go')).toHaveLength(1)
-    } finally {
-      await ctx.fiber.dispose()
-    }
+    expect(llm.listProviders().some(entry => entry.id === 'dsh-opencode-go')).toBe(false)
   })
 })

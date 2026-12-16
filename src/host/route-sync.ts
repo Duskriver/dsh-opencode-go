@@ -2,13 +2,13 @@ import type { Context } from '@deepseek-ai/cordis'
 import { credentialRef, normalizeApiKey, resolveCredentialRef, type CredentialProvider } from '@deepseek-ai/dsh-credentials'
 import { launchEnvironmentOf } from '@deepseek-ai/dsh-launch-environment'
 import {
-  LlmError, type AdapterRegistrationHandle, type DirectoryRegistrationHandle,
+  LlmError, type AdapterRegistrationHandle,
   type LlmModelDiscoveryRequest,
 } from '@deepseek-ai/dsh-llm'
 import { accountRefOf, accountsOf, enabledAccounts, PROFILE_ENTRY_ID, type OpencodeGoConfig } from '../shared/contracts.ts'
 import type { GoAccountManager } from './accounts/index.ts'
 import type { OpencodeGoAdapter } from './llm/adapter.ts'
-import { DEFAULT_BASE_URL, DISPLAY_NAME, PROVIDER_ID, discoverCatalogModels, type GoCatalogManager } from './llm/catalog.ts'
+import { PROVIDER_ID, discoverCatalogModels, type GoCatalogManager } from './llm/catalog.ts'
 
 declare module '@deepseek-ai/cordis' {
   interface Events {
@@ -78,20 +78,7 @@ function isOfficialEndpoint(raw: string | undefined): boolean {
   } catch { return false }
 }
 
-function installModelDirectory(ctx: Context, { current, catalogs }: RouteOptions): void {
-  let providerDirectory: DirectoryRegistrationHandle | undefined
-  try {
-    providerDirectory = ctx.llm.registerConfigurableProviders([{
-      provider: PROVIDER_ID,
-      displayName: DISPLAY_NAME,
-      settingsNs: PROFILE_ENTRY_ID,
-      settingsPath: [],
-      declared: false,
-      defaultBaseURL: DEFAULT_BASE_URL,
-    }])
-  } catch (error) {
-    ctx.logger.error(`llm-opencode-go: not declaring the Models provider entry (${String(error)})`)
-  }
+function installModelDiscovery(ctx: Context, { current, catalogs }: RouteOptions): void {
   let undiscover: (() => void) | undefined
   try {
     undiscover = ctx.llm.registerModelDiscovery(PROFILE_ENTRY_ID, async (request: LlmModelDiscoveryRequest, signal?: AbortSignal) => {
@@ -106,7 +93,7 @@ function installModelDirectory(ctx: Context, { current, catalogs }: RouteOptions
   } catch (error: unknown) {
     ctx.logger.error(`llm-opencode-go: not registering model discovery for "${PROFILE_ENTRY_ID}" (${String(error)})`)
   }
-  ctx.effect(() => () => { undiscover?.(); providerDirectory?.() })
+  ctx.effect(() => () => { undiscover?.() })
 }
 
 function pickerSettingsKey(cfg: OpencodeGoConfig): string {
@@ -119,7 +106,7 @@ export function installRouteSync(ctx: Context, options: RouteOptions): () => voi
   const { current, adapter, accountManager } = options
   const { health } = accountManager
   const entry = current()
-  installModelDirectory(ctx, options)
+  installModelDiscovery(ctx, options)
   let registration: AdapterRegistrationHandle | undefined
   const refreshPickers = (): void => {
     if (registration) ctx.emit('llm/models-updated', PROVIDER_ID)

@@ -21,7 +21,6 @@ import { cacheHitRateOf, historyMoney, historyNumber } from '../../shared/format
 import { useAnalyticsReady } from './analytics-data.ts'
 import {
   ChartIcon,
-  ChevronDown,
   ChevronRight,
   formatTranslated,
   RefreshIcon,
@@ -42,6 +41,8 @@ export interface ComposerUsageProps extends QuotaSurfaceSharedProps {
 }
 
 type ComposerTab = 'session' | 'today'
+
+const COMPOSER_PANEL_HEIGHT = 418
 
 const noSubscription = () => () => {}
 const noConversation = () => undefined
@@ -122,9 +123,9 @@ function SessionPanel({ report, t, locale }: { report: SessionUsageReport; t: Co
     </div>
     <div className={css.infoRows}>
       <span><small>{t('composerUsageUncachedInput')}</small><strong>{historyNumber(String(totals.inputTokens), locale, true)}</strong></span>
+      <span><small>{t('composerUsageOutput')}</small><strong>{historyNumber(String(totals.outputTokens), locale, true)}</strong></span>
       <span><small>{t('composerUsageCacheRead')}</small><strong>{historyNumber(String(totals.cacheReadTokens), locale, true)}</strong></span>
       <span><small>{t('composerUsageCacheWrite')}</small><strong>{historyNumber(String(totals.cacheWriteTokens), locale, true)}</strong></span>
-      <span><small>{t('composerUsageOutput')}</small><strong>{historyNumber(String(totals.outputTokens), locale, true)}</strong></span>
       {totals.reasoningTokens > 0 ? <span><small>{t('composerUsageReasoning')}</small><strong>{historyNumber(String(totals.reasoningTokens), locale, true)}</strong></span> : null}
       {report.startedAt !== undefined ? <span><small>{t('composerUsageSessionStart')}</small><strong>{formatDateTime(report.startedAt, locale, { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })}</strong></span> : null}
     </div>
@@ -285,8 +286,8 @@ function ComposerUsageContent({
   const [sessionFailure, setSessionFailure] = useState<{ id: string; error: unknown } | null>(null)
   const [sessionLoading, setSessionLoading] = useState(false)
   const refreshSession = useRef<() => void>(() => {})
-  const [position, setPosition] = useState<{ left: number; top?: number; bottom?: number; width: number; maxHeight: number }>(
-    { left: 12, bottom: 0, width: 340, maxHeight: 420 },
+  const [position, setPosition] = useState<{ left: number; top?: number; bottom?: number; width: number; height: number; maxHeight: number }>(
+    { left: 12, bottom: 0, width: 340, height: COMPOSER_PANEL_HEIGHT, maxHeight: COMPOSER_PANEL_HEIGHT },
   )
   const identity = JSON.stringify([credentialRevision, config.value?.baseURL, config.value?.proxyURL,
     accounts.find(account => account.apiKeyEnv === callingRef)?.id])
@@ -387,9 +388,10 @@ function ComposerUsageContent({
       const below = window.innerHeight - rect.bottom - 21
       const flip = above < 240 && below > above
       const maxHeight = Math.max(0, Math.min(560, flip ? below : above))
+      const height = Math.min(COMPOSER_PANEL_HEIGHT, maxHeight)
       const anchor = flip ? { top: Math.max(12, rect.bottom + 9) }
         : { bottom: Math.max(12, window.innerHeight - rect.top + 9) }
-      setPosition({ left, ...anchor, width, maxHeight })
+      setPosition({ left, ...anchor, width, height, maxHeight })
     }
     place()
     window.addEventListener('resize', place)
@@ -472,16 +474,16 @@ function ComposerUsageContent({
           const button = panelRef.current?.querySelector<HTMLButtonElement>(`[role="tab"][data-tab="${next}"]`)
           button?.focus()
         }}>
-        <button type="button" role="tab" data-tab="session" aria-selected={tab === 'session'}
+        <button id={`${panelId}-tab-session`} type="button" role="tab" data-tab="session" aria-selected={tab === 'session'}
           tabIndex={tab === 'session' ? 0 : -1} onClick={() => { setTab('session') }}>
           {props.t('composerUsageSessionTab')}
         </button>
-        <button type="button" role="tab" data-tab="today" aria-selected={tab === 'today'}
+        <button id={`${panelId}-tab-today`} type="button" role="tab" data-tab="today" aria-selected={tab === 'today'}
           tabIndex={tab === 'today' ? 0 : -1} onClick={() => { setTab('today') }}>
           {props.t('composerUsageTodayTab')} <small>UTC</small>
         </button>
       </div>
-      <div className={css.panelBody} aria-busy={tab === 'session' ? sessionLoading : todayLoading}>
+      <div className={css.panelBody} role="tabpanel" aria-labelledby={`${panelId}-tab-${tab}`} aria-busy={tab === 'session' ? sessionLoading : todayLoading}>
         {tab === 'session'
           ? currentFailure
             ? <div className={css.error} role="alert">
@@ -536,7 +538,6 @@ function ComposerUsageContent({
         ? <span className={css.cost} title={props.t(currentReport.costComplete ? 'composerUsageEstimateHint' : 'composerUsagePartialCost')}>
           · ≈{historyMoney(String(currentReport.costMicroCents), locale)}{currentReport.costComplete ? '' : '*'}
         </span> : null}
-      <ChevronDown className={css.chevronIcon} />
     </button>
     {panel}
     {details && readAnalytics ? <AnalyticsDialog open onClose={() => { setDetails(false); focusTrigger() }}

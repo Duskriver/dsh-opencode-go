@@ -69,7 +69,7 @@ describe('console page foundation', () => {
     await act(async () => { setPageTab('usage', RESEARCH.apiKeyEnv) })
     expect(account()).toBe(RESEARCH.apiKeyEnv)
     expect(page.actions.readers!.readAnalytics).toHaveBeenLastCalledWith(
-      { accountRef: RESEARCH.apiKeyEnv, range: '30d' }, expect.any(AbortSignal),
+      { accountRef: RESEARCH.apiKeyEnv, range: '30d', includeDays: true }, expect.any(AbortSignal),
     )
     view.unmount()
     render(<UsagePage {...page} />)
