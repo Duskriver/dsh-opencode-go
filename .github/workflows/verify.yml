@@ -9,6 +9,10 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: verify-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
 jobs:
   core:
     strategy:
@@ -25,8 +29,10 @@ jobs:
           node-version: ${{ matrix.node }}
           cache: npm
       - run: npm ci --strict-peer-deps
-      - run: npm run verify
-      - run: npm run check:pack
+      # npm ci runs prepare, which builds lib/ once for this platform.
+      - run: npm run verify:built
+      - if: matrix.os == 'ubuntu-latest' && matrix.node == '24'
+        run: npm run check:dist
 
   install-pnpm:
     runs-on: ubuntu-latest
@@ -37,9 +43,7 @@ jobs:
         with:
           node-version: '24'
           cache: npm
-      - run: npm ci --strict-peer-deps
-      - run: npm run check:dist
-      - run: npm run check:install:pnpm
+      - run: npm run check:install:pnpm -- "./dsh-opencode-go-$(node -p "require('./package.json').version").tgz"
 
   installed-dsh:
     strategy:
@@ -56,14 +60,12 @@ jobs:
         with:
           node-version: '24'
           cache: npm
-      - run: npm ci --strict-peer-deps
-      - run: npm run test:ci
       - name: Install the packed plugin with DSH ${{ matrix.dsh }} into a temporary consumer
         run: |
           set -euo pipefail
           consumer="$(mktemp -d)"
           echo "CONSUMER=$consumer" >> "$GITHUB_ENV"
-          tarball="$PWD/$(npm pack --ignore-scripts --silent | tail -n 1)"
+          tarball="$PWD/dsh-opencode-go-$(node -p "require('./package.json').version").tgz"
           cd "$consumer"
           npm init -y > /dev/null
           npm install --save-exact --no-audit --no-fund --ignore-scripts --strict-peer-deps \
@@ -92,7 +94,7 @@ jobs:
       - name: Check published host and client declarations with DSH UI peers
         run: |
           set -euo pipefail
-          tsc="$PWD/node_modules/.bin/tsc"
+          typescript="$(node -p "require('./package.json').devDependencies.typescript")"
           cp tests/public-api.ts "$CONSUMER/public-api.mts"
           cd "$CONSUMER"
           npm install --save-exact --no-audit --no-fund --ignore-scripts --strict-peer-deps \
@@ -100,6 +102,21 @@ jobs:
             @deepseek-ai/dsh-client-store@"$DSH_VERSION" \
             @deepseek-ai/dsh-client-ui-slots@"$DSH_VERSION" \
             @deepseek-ai/dsh-client-ui-layout@"$DSH_VERSION" \
-            react@19.3.1 @types/react@19
-          "$tsc" --ignoreConfig --noEmit --strict --module NodeNext --target ES2024 \
+            react@19.3.1 @types/react@19 typescript@"$typescript"
+          ./node_modules/.bin/tsc --ignoreConfig --noEmit --strict --module NodeNext --target ES2024 \
             --types node --verbatimModuleSyntax public-api.mts
+
+  verify-complete:
+    if: always()
+    needs: [core, install-pnpm, installed-dsh]
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Require every matrix and installation check
+        env:
+          CORE: ${{ needs.core.result }}
+          PNPM: ${{ needs.install-pnpm.result }}
+          DSH: ${{ needs.installed-dsh.result }}
+        run: |
+          echo "core=$CORE pnpm=$PNPM installed-dsh=$DSH"
+          [[ "$CORE" == success && "$PNPM" == success && "$DSH" == success ]]

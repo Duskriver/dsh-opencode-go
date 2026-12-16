@@ -6,10 +6,10 @@
 
 ```sh
 npm ci --strict-peer-deps
-npm run verify
+npm run verify:built
 ```
 
-`npm ci` 会自动生成 `lib/`，Git 忽略这个目录。单独构建可运行 `npm run compile`。`npm run verify` 包含类型检查、代码分层和双语词条等一致性检查、重新构建、全量测试和插件加载验证。
+`npm ci` 会自动生成 `lib/`，Git 忽略这个目录。`npm run verify:built` 复用刚生成的构建，执行类型检查、代码分层和双语词条等一致性检查、全量测试、插件加载验证和离线包比对。修改源码后运行 `npm run verify` 会先重新构建。
 
 根目录只保留当前版本的离线安装包。修改源码或其他随包发布的文件后，运行以下命令，连同源码一起提交更新的 `.tgz`。
 
@@ -19,6 +19,13 @@ npm run check:pack
 ```
 
 `check:pack` 会重新构建，核对安装包内的文件清单，并逐个比对文件内容。
+
+## 发布
+
+1. 同步更新 `package.json`、`package-lock.json`、`src/client/build-info.ts` 和中英文 README 中的版本号及安装包路径。已发布的版本请保留原有内容，使用新版本号打包。
+2. 运行 `npm run pack:release` 和 `npm run verify:built`，提交变更和新版离线包。通过 PR 合入 `main`，等待该提交的 Verify 全部通过。pnpm 和两版 DSH 直接安装仓库中的离线包。
+3. 在该提交上创建与版本一致的 `vX.Y.Z` 标签。先将同一份 `.tgz` 上传到 GitHub Release 草稿，再发布正式版本。Publish 会核对附件摘要和该提交在 `main` 上的 Verify 结果，然后将已验证的离线包发布到 npm。
+4. 如需重试，可重新运行 Publish，或执行 `gh workflow run publish.yml --ref vX.Y.Z`。已发布的版本仅在 npm 上的文件摘要一致时跳过。分支、预发布版本和缺少安装包的 Release 均无法发布。
 
 ## 架构设计与工作原理
 

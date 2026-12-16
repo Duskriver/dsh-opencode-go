@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
 import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { dirname, join } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
 
@@ -24,11 +24,16 @@ async function run(command, args, cwd, env = process.env, quiet = false) {
   }
 }
 
-try {
+async function pack() {
   const packed = await run(npm, ['pack', '--ignore-scripts', '--json', '--pack-destination', scratch], root, process.env, true)
   const parsed = JSON.parse(packed)
   const entry = Array.isArray(parsed) ? parsed[0] : parsed[Object.keys(parsed)[0]]
   assert.ok(entry?.filename, 'npm pack did not return a tarball filename')
+  return join(scratch, entry.filename)
+}
+
+try {
+  const tarball = process.argv[2] ? resolve(process.argv[2]) : await pack()
   const consumer = join(scratch, 'consumer')
   const config = join(scratch, 'config')
   await mkdir(consumer)
@@ -41,7 +46,7 @@ try {
   await run(npm, [
     'exec', '--yes', '--package=pnpm@11.28.5', '--', 'pnpm', 'add',
     '--config.strict-dep-builds=true', '--config.auto-install-peers=false',
-    '--config.strict-peer-dependencies=false', '--store-dir', join(scratch, 'store'), join(scratch, entry.filename),
+    '--config.strict-peer-dependencies=false', '--store-dir', join(scratch, 'store'), tarball,
   ], consumer, env)
 
   const manifestPath = join(consumer, 'node_modules/dsh-opencode-go/package.json')
