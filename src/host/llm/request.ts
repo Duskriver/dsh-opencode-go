@@ -1,4 +1,4 @@
-import { LlmError, attributionHeaders, type GenerateOptions, type StreamChunk } from '@deepseek-ai/dsh-llm'
+import { LlmError, attributionHeaders, type GenerateOptions, type StreamChunk, type TokenUsage } from '@deepseek-ai/dsh-llm'
 import { deadline, idleWatchdog, timeoutOf } from '@deepseek-ai/dsh-timeout'
 import { DEFAULT_REQUEST_PREPARATION_TIMEOUT_MS, type OpencodeGoConfig } from '../../shared/contracts.ts'
 import type { DirectoryModel } from './directory.ts'
@@ -81,6 +81,7 @@ export class OpencodeGoRequestExecutor {
     using watchdog = idleWatchdog(upstream, config.streamIdleTimeoutMs, 'LLM_STREAM_IDLE_TIMEOUT')
     using preparation = deadline(watchdog.signal, config.requestPreparationTimeoutMs ?? DEFAULT_REQUEST_PREPARATION_TIMEOUT_MS, 'LLM_PREPARATION_TIMEOUT')
     const timing = this.options.onTiming ? new TransportTiming() : undefined
+    let usage: TokenUsage | undefined
     let outcome = 'interrupted'
     const delivery = { pending: false }
     let sendRejection: { error: unknown } | undefined
@@ -141,6 +142,10 @@ export class OpencodeGoRequestExecutor {
           }
           const chunk = result.value
           if (chunk.type === 'text-delta' && chunk.text) timing?.mark('text')
+          if (timing && chunk.type === 'usage') {
+            const { inputTokens, cacheReadTokens, cacheWriteTokens, outputTokens, reasoningTokens, totalTokens } = chunk.usage
+            usage = { inputTokens, cacheReadTokens, cacheWriteTokens, outputTokens, reasoningTokens, totalTokens }
+          }
           if (chunk.type === 'finish') outcome = chunk.reason.kind === 'error' ? chunk.reason.failure.code : chunk.reason.kind
           yield chunk
         }
@@ -176,11 +181,13 @@ export class OpencodeGoRequestExecutor {
     } finally {
       if (timing) {
         const marks = timing.marks
-        const ws = marks.connect !== undefined || marks.wsSend !== undefined
+        const ws = timing.wsOversizeBytes !== undefined || marks.connect !== undefined || marks.wsSend !== undefined
         const transport = ws ? marks.httpSend === undefined ? 'websocket' : 'websocket→http'
           : marks.httpSend === undefined ? 'unsent' : 'http'
         observe(() => this.options.onTiming?.(JSON.stringify({
           model: model.id, transport, reused: marks.wsSend !== undefined && marks.connect === undefined,
+          contextWindow: model.contextWindow, usage,
+          wsBytes: timing.wsBytes, wsOversizeBytes: timing.wsOversizeBytes, wsCloseCode: timing.wsCloseCode,
           ms: { ...marks, total: timing.elapsed() }, outcome: options.signal?.aborted ? 'aborted' : outcome,
         })))
       }

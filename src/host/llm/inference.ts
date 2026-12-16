@@ -18,15 +18,20 @@ import type { InferenceContext } from './conversion.ts'
 
 const IDLE_MS = 10 * 60_000
 const ROTATE_MS = 45 * 60_000
+const MAX_WS_BYTES = 32 * 1024 * 1024
 
 export interface SocketSettings {
   connect?: WebSocket.Connector['connect']
+  maxMessageBytes?: number
   rotateAfter?: number
   closeIdleAfter?: number
 }
 
 // Monotonic offsets from the start of one account attempt. Never retain payloads or credentials.
 export class TransportTiming {
+  wsBytes?: number
+  wsCloseCode?: number
+  wsOversizeBytes?: number
   private readonly start = performance.now()
   readonly marks: Partial<Record<'connect' | 'open' | 'wsSend' | 'frame' | 'httpSend' | 'headers' | 'text', number>> = {}
   elapsed() { return Math.round(performance.now() - this.start) }
@@ -76,6 +81,7 @@ export function connectSocket(
     const socket = new UndiciSocket(handshake.url, { headers: { ...handshake.headers }, dispatcher: transport.dispatcherFor(proxy) })
     socket.binaryType = 'arraybuffer'
     let ended = false
+    let received = false
     let endReceive: (() => void) | undefined
     const close = () => {
       if (ended) return
@@ -90,6 +96,7 @@ export function connectSocket(
       start(controller) {
         endReceive = () => controller.close()
         socket.addEventListener('message', ({ data }) => {
+          received = true
           if (!ended) controller.enqueue(typeof data === 'string' ? data : new Uint8Array(data))
         })
         socket.addEventListener('error', () => {
@@ -97,13 +104,23 @@ export function connectSocket(
           if (!ended) controller.error(new Error('WebSocket connection failed'))
           close()
         })
-        socket.addEventListener('close', close)
+        socket.addEventListener('close', ({ code }) => {
+          // Do not discard buffered response frames or turn a late close into a rejection.
+          if (!ended && !received) {
+            endReceive = undefined
+            controller.error(new AIError({ reason: new AIError.Network({
+              message: 'WebSocket closed', transport: 'websocket', operation: 'read', phase: 'close', code: String(code),
+            }) }))
+          }
+          close()
+        })
       },
       cancel() { endReceive = undefined; close() },
     })
     socket.addEventListener('open', () => {
       resolve({ receive, close, send(frame) {
         if (socket.readyState !== UndiciSocket.OPEN) throw new Error('WebSocket not open')
+        received = false
         socket.send(frame)
       } })
     })
@@ -226,6 +243,57 @@ export function ambiguousDelivery(): LlmError {
   })
 }
 
+// The SDK replays absent reasoning ciphertext as null, but compares the
+// original output against that replay literally when choosing a checkpoint.
+function normalizeReasoning(frame: string): string {
+  if (!frame.includes('reasoning') || (!frame.includes('response.output_item.done') && !frame.includes('response.completed'))) return frame
+  let event
+  try { event = JSON.parse(frame) } catch { return frame }
+  const items = event?.type === 'response.output_item.done' ? [event.item]
+    : event?.type === 'response.completed' ? event.response?.output : undefined
+  if (!Array.isArray(items)) return frame
+  let changed = false
+  for (const item of items) {
+    if (item?.type === 'reasoning' && item.encrypted_content === undefined) {
+      item.encrypted_content = null
+      changed = true
+    }
+  }
+  return changed ? JSON.stringify(event) : frame
+}
+
+// Reject frames above the gateway message ceiling before writing to the wire
+// so the turn can safely fall back to native HTTP without uploading an oversize payload.
+function boundedChannel(
+  channel: WebSocket.Channel,
+  active: () => Request | undefined,
+  maxMessageBytes = MAX_WS_BYTES,
+): WebSocket.Channel {
+  return {
+    receive: channel.receive,
+    close: () => channel.close(),
+    send(frame) {
+      const request = active()
+      if (!request) throw new Error('WebSocket session closed')
+      const bytes = Buffer.byteLength(frame)
+      if (bytes > maxMessageBytes) {
+        if (request.timing) request.timing.wsOversizeBytes = bytes
+        throw new AIError({ reason: new AIError.Network({
+          message: 'WebSocket message too large', transport: 'websocket', operation: 'write',
+          phase: 'send', delivery: 'not-sent',
+        }) })
+      }
+      request.beforeSend()
+      if (request.timing) {
+        request.timing.mark('wsSend')
+        request.timing.wsBytes = bytes
+      }
+      request.delivery.pending = true
+      return channel.send(frame)
+    },
+  }
+}
+
 export class Inference {
   private readonly connections = new Map<string, Connection>()
   private readonly pool: WebSocket.Pool
@@ -256,17 +324,10 @@ export class Inference {
           : connectSocket(handshake, transport, request.config.proxyURL, entry.lifetime.signal)
         return Promise.resolve(connecting).then(channel => {
           request.timing?.mark('open')
-          return channel
+          return boundedChannel(channel, () => entry.lifetime.signal.aborted ? undefined : entry.active?.request,
+            settings.maxMessageBytes)
         })
       } },
-      onSend: ({ session, frame }) => {
-        const attempt = this.connections.get(session)?.active
-        if (!attempt) throw new Error('WebSocket session closed')
-        attempt.request.beforeSend()
-        attempt.request.timing?.mark('wsSend')
-        attempt.request.delivery.pending = true
-        return frame
-      },
       onReceive: ({ session, frame }) => {
         const attempt = this.connections.get(session)?.active
         attempt?.request.timing?.mark('frame')
@@ -274,7 +335,7 @@ export class Inference {
           if (attempt.firstFrame === undefined) attempt.firstFrame = frame
           else { attempt.observed = true; attempt.firstFrame = undefined }
         }
-        return frame
+        return normalizeReasoning(frame)
       },
     })
     this.client = AI.make({ webSocket: this.pool })
@@ -368,6 +429,10 @@ export class Inference {
       if (entry.lifetime.signal.aborted) {
         if (req.delivery.pending) throw ambiguousDelivery()
         throw new LlmError('WebSocket session closed', 'INVALID_PREPARED_CALL')
+      }
+      if (req.timing && error instanceof AIError && error.reason._tag === 'Network'
+        && error.reason.phase === 'close' && /^\d{4}$/.test(error.reason.code ?? '')) {
+        req.timing.wsCloseCode = Number(error.reason.code)
       }
       assertSafeReplay(attempt, error)
       req.delivery.pending = false

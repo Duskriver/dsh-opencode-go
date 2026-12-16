@@ -33,7 +33,7 @@ function events(n: number, tool = false) {
   ]
 }
 
-type Action = 'overload-hint' | 'overload' | 'nested-output' | 'normal' | 'handshake' | 'first_frame_timeout' | 'previous_response_not_found' | 'invalid_api_key' |
+type Action = 'large' | 'accepted-large' | 'reason' | 'cipher' | 'counts' | 'overload-hint' | 'overload' | 'nested-output' | 'normal' | 'handshake' | 'first_frame_timeout' | 'previous_response_not_found' | 'invalid_api_key' |
   'websocket_connection_limit_reached' | 'unsupported_transport' | 'unsupported_protocol' | 'unsupported_model' | 'websocket_not_supported' |
   'insufficient_quota' | 'BudgetLimitError' | 'drop' | 'partial' | 'accepted' | 'usage' | 'nested-usage' | 'hang' | 'tool' | 'other'
 
@@ -78,6 +78,29 @@ async function gateway(protocol = 'chat-completions', settings: SocketSettings =
       const action = actions.shift() ?? 'normal'
       const send = (data: unknown) => socket.send(JSON.stringify(data))
       const result = events(history.length, action === 'tool')
+      if (action === 'large' || action === 'accepted-large') {
+        if (action === 'accepted-large') send(result[0])
+        socket.close(1009, 'fixture')
+        return
+      }
+      if (action === 'counts') {
+        Object.assign(result.at(-1)!.response!.usage!, { input_tokens: 593749, output_tokens: 2492, total_tokens: 596241,
+          input_tokens_details: { cached_tokens: 591488 }, output_tokens_details: { reasoning_tokens: 1577 } })
+        result.forEach(send)
+        return
+      }
+      if (action === 'reason' || action === 'cipher') {
+        const item = { id: 'rs_probe', type: 'reasoning', summary: [{ type: 'summary_text', text: 'visible thought' }],
+          ...(action === 'cipher' && { encrypted_content: 'OPAQUE_REASONING' }) }
+        send(result[0])
+        send({ type: 'response.output_item.added', output_index: 0, item: { ...item, summary: [] } })
+        send({ type: 'response.reasoning_summary_text.delta', item_id: item.id, output_index: 0, summary_index: 0, delta: 'visible thought' })
+        send({ type: 'response.output_item.done', output_index: 0, item })
+        for (const part of result.slice(1, -1)) send({ ...part, output_index: 1 })
+        const response = result.at(-1)!.response!
+        send({ type: 'response.completed', response: { ...response, output: [item, ...response.output] } })
+        return
+      }
       if (action === 'normal' || action === 'tool') { result.forEach(send); return }
       if (action === 'overload' || action === 'overload-hint') {
         send({ type: 'error', status: 429, error: { code: action === 'overload' ? 'server_error' : 'first_frame_timeout', message: 'The inference service is overloaded. Please try again later.' } })
@@ -100,6 +123,10 @@ async function gateway(protocol = 'chat-completions', settings: SocketSettings =
   const transport = new ProxyTransport()
   const timings: string[] = []
   const adapter = new OpencodeGoAdapter({ onTiming: record => timings.push(record), config: () => config, resolveApiKey: async c => c.apiKeyEnv + '-fixture',
+    imageAccess: { resolveImageAccess: () => undefined, resolveAttachments: () => ({ readImageRequest: async (attachment: import('@deepseek-ai/dsh-attachment').ImageAttachmentRef) => ({
+      variantId: attachment.attachmentId, attachment, data: new Uint8Array(attachment.bytes), mediaType: 'image/png', bytes: attachment.bytes,
+      width: 1, height: 1, depth: 'uchar', space: 'srgb', hasAlpha: true,
+    }) }) as never },
     transport, sockets: { ...settings, connect: (key, handshake) => {
       handshakes.push({ key, ...handshake })
       if (actions[0] === 'handshake') { actions.shift(); throw new Error('handshake failed') }
@@ -424,4 +451,80 @@ describe('WebSocket lifecycle and policy', () => {
     expect(metrics).toMatchObject({ connections: 1, reused: 2, incremental: 2, fallback: 0, duplicates: 0 })
     expect(metrics.wsBytes[2]!).toBeLessThan(metrics.httpBytes[2]! / 4)
   })
+})
+
+describe('WebSocket history and delivery safeguards', () => {
+  it('emits disjoint input and cache counts once per incremental request', async () => {
+    const g = await gateway()
+    const previous = await g.answer()
+    g.actions.push('counts')
+    const chunks = await g.run({ messages: [...g.input.messages, previous, user('next')] })
+    expect(g.history[1]?.body.previous_response_id).toBe('resp_1')
+    expect(JSON.parse(g.timings.at(-1)!)).toMatchObject({ wsBytes: g.history[1]?.bytes, contextWindow: 262144,
+      usage: { inputTokens: 2261, cacheReadTokens: 591488, outputTokens: 2492, totalTokens: 596241 } })
+    expect(chunks.filter(c => c.type === 'usage')).toEqual([{ type: 'usage', usage: {
+      inputTokens: 2261, cacheReadTokens: 591488, outputTokens: 2492, reasoningTokens: 1577, totalTokens: 596241,
+    } }])
+  })
+
+  it.each(['reason', 'cipher'] as const)('reuses reasoning with missing or present ciphertext (%s) and respects edits', async action => {
+    const g = await gateway()
+    g.actions.push(action)
+    const previous = await g.answer()
+    await g.answer({ messages: [...g.input.messages, previous, user('next')] })
+    expect(g.history[1]?.body.previous_response_id).toBe('resp_1')
+    await g.answer({ messages: [user('edited'), previous, user('next')] })
+    expect(g.history[2]?.body.previous_response_id).toBeUndefined()
+    if (action === 'cipher') expect(g.history[2]?.body.input[1].encrypted_content).toBe('OPAQUE_REASONING')
+  })
+
+  it.each(['large', 'accepted-large'] as const)('retries a 1009 close only before the first response frame (%s)', async action => {
+    const g = await gateway()
+    g.actions.push(action)
+    const chunks = await g.run()
+    if (action === 'large') {
+      expect(g.history.map(h => h.method)).toEqual(['ws', '/inference/go/openai/v1/chat/completions'])
+      expect(g.history[1]?.auth).toBe(g.history[0]?.auth)
+      expect(JSON.parse(g.timings.at(-1)!)).toMatchObject({ wsCloseCode: 1009, outcome: 'stop' })
+    } else {
+      expect(chunks.at(-1)).toMatchObject({ reason: { failure: { code: 'AMBIGUOUS_DELIVERY' } } })
+      expect(g.history).toHaveLength(1)
+    }
+  })
+
+  it('falls back to HTTP before writing an oversize WebSocket frame', async () => {
+    const g = await gateway('chat-completions', { maxMessageBytes: 1550 })
+    await g.answer({ messages: [user('short')] })
+    expect(g.history.map(h => h.method)).toEqual(['ws'])
+    await g.answer({ messages: [user('甲'.repeat(600))] })
+    expect(g.history.map(h => h.method)).toEqual(['ws', '/inference/go/openai/v1/chat/completions'])
+    const record = JSON.parse(g.timings.at(-1)!)
+    expect(record).toMatchObject({ transport: 'websocket→http', outcome: 'stop' })
+    expect(record.wsOversizeBytes).toBeGreaterThan(1550)
+    expect(record.wsBytes).toBeUndefined()
+  })
+
+  it('falls back once to HTTP on a 30-image reconnect above the 32 MiB WebSocket ceiling', async () => {
+    const g = await gateway()
+    g.config.streamIdleTimeoutMs = 30_000
+    const img = (bytes: number, i: number) => ({ type: 'image' as const, attachment: {
+      attachmentId: ('sha256:' + (i + 1).toString(16).padStart(64, '0')) as never, width: 1, height: 1, mediaType: 'image/png', bytes,
+    } })
+    const original = createUserMessage({ content: Array.from({ length: 26 }, (_, i) => img(927607, i)), source: { kind: 'plugin', plugin: 'test' } })
+    g.actions.push('tool')
+    const assistant = await g.answer({ tools, messages: [original] })
+    const result = createToolResultMessage({ callId: ToolCallId('call_probe'), content: [170437, 488706, 474617, 452547].map((n, i) => img(n, i + 26)), isError: false })
+    const opts = { tools, messages: [original, assistant, result] }
+    await g.answer(opts)
+    g.adapter.closeSession('session-a')
+    await g.answer(opts)
+    expect(g.history[1]?.body.previous_response_id).toBe('resp_1')
+    expect(g.history[1]!.bytes).toBeLessThan(3 * 1024 * 1024)
+    expect(g.history.map(h => h.method)).toEqual(['ws', 'ws', '/inference/go/openai/v1/chat/completions'])
+    const record = JSON.parse(g.timings.at(-1)!)
+    expect(record).toMatchObject({ transport: 'websocket→http', outcome: 'stop' })
+    expect(record.wsOversizeBytes).toBeGreaterThan(32 * 1024 * 1024)
+    expect(record.wsBytes).toBeUndefined()
+    expect(g.history[2]!.bytes).toBeGreaterThan(32 * 1024 * 1024)
+  }, 60_000)
 })
