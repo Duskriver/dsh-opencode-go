@@ -9,7 +9,19 @@ import type {
 } from '../../shared/contracts.ts'
 import type { SharedUsageStore } from './usage-store.ts'
 import { useUsageRevision, useUsageSnapshot } from './usage-shared.tsx'
-import type { Translate } from '../i18n/index.ts'
+import type { en, Translate } from '../i18n/index.ts'
+
+export type AnalyticsMetric = 'tokens' | 'requests' | 'costMicroCents'
+
+export const TOKEN_PARTS = ['inputTokens', 'outputTokens', 'cacheWriteTokens', 'cacheReadTokens'] as const
+export type TokenPart = typeof TOKEN_PARTS[number]
+
+export const TOKEN_PART_LABELS = {
+  inputTokens: 'analyticsInput',
+  outputTokens: 'analyticsOutput',
+  cacheWriteTokens: 'analyticsCacheWrite',
+  cacheReadTokens: 'analyticsCacheRead',
+} as const satisfies Record<TokenPart, keyof typeof en>
 
 function errorDetails(error: unknown): Record<string, unknown> {
   return error &&
@@ -70,6 +82,7 @@ export function useAnalyticsData(props: AnalyticsDashboardDataProps) {
     ? chosen
     : accounts.find(a => a.apiKeyEnv === preferredRef)
   const accountRef = account?.apiKeyEnv ?? ''
+  const accountName = account?.name || props.t('accountDefault')
   const accountEnabled = account?.enabled !== false
   const setSelected = (nextRef: string): void => {
     const target = accounts.find(a => a.apiKeyEnv === nextRef)
@@ -97,7 +110,7 @@ export function useAnalyticsData(props: AnalyticsDashboardDataProps) {
       return
     }
     const controller = new AbortController()
-    const query: AnalyticsQuery = { accountRef, range, ...(force.current ? { refresh: true } : {}) }
+    const query: AnalyticsQuery = { accountRef, range, includeDays: true, ...(force.current ? { refresh: true } : {}) }
     force.current = false
     setLoading(true)
     setFailure(null)
@@ -135,6 +148,7 @@ export function useAnalyticsData(props: AnalyticsDashboardDataProps) {
   }
   return {
     accountRef,
+    accountName,
     accountEnabled,
     setSelected,
     range,

@@ -1,7 +1,10 @@
 import { useState, type ReactNode } from 'react'
 import type { Context as ClientContext } from '@deepseek-ai/cordis'
-import { PROFILE_ENTRY_ID } from '../../shared/contracts.ts'
-import { SETTINGS_MODELS_PROVIDER_CARD_SLOT } from '../host-slots.ts'
+import { DISPLAY_NAME, PROFILE_ENTRY_ID } from '../../shared/contracts.ts'
+import { GoRowIcon } from '../GoMark.tsx'
+import { SETTINGS_MODELS_FOOTER_SLOT } from '../host-slots.ts'
+import { HostSchemeProvider, type HostScheme, useGoThemeTokens } from '../theme/host-scheme.ts'
+import { themeStyle } from '../theme/tokens.ts'
 import { openSettingsSection } from './navigation.ts'
 import css from './ModelsEntry.module.css'
 
@@ -15,11 +18,15 @@ export function installSettingsModelsEntry(
   ctx: ClientContext,
   resolveCopy: () => SettingsModelsEntryCopy,
   resolveSectionLabel: () => string,
+  hostScheme?: HostScheme,
 ): () => void {
-  return ctx.slots.inject(SETTINGS_MODELS_PROVIDER_CARD_SLOT, () => ctx.slots.register({
-    name: SETTINGS_MODELS_PROVIDER_CARD_SLOT,
-    key: PROFILE_ENTRY_ID,
-  }, () => <SettingsModelsEntry resolveCopy={resolveCopy} resolveSectionLabel={resolveSectionLabel} />))
+  return ctx.slots.inject(SETTINGS_MODELS_FOOTER_SLOT, () => ctx.slots.register({
+    name: SETTINGS_MODELS_FOOTER_SLOT,
+    id: PROFILE_ENTRY_ID,
+    order: 100,
+  }, () => <HostSchemeProvider source={hostScheme}>
+    <SettingsModelsEntry resolveCopy={resolveCopy} resolveSectionLabel={resolveSectionLabel} />
+  </HostSchemeProvider>))
 }
 
 function SettingsModelsEntry(props: {
@@ -27,8 +34,13 @@ function SettingsModelsEntry(props: {
   readonly resolveSectionLabel: () => string
 }): ReactNode {
   const copy = props.resolveCopy()
+  const tokens = useGoThemeTokens('native')
   const [unavailable, setUnavailable] = useState(false)
-  return <>
+  return <div className={css.card} style={themeStyle(tokens)}>
+    <div className={css.head}>
+      <GoRowIcon size={15} className={css.logo} />
+      <span className={css.title}>{DISPLAY_NAME}</span>
+    </div>
     <button
       type="button"
       className={css.entry}
@@ -41,5 +53,5 @@ function SettingsModelsEntry(props: {
       <span className={css.arrow} aria-hidden="true">→</span>
     </button>
     {unavailable ? <p className={css.notice} role="status">{copy.unavailable}</p> : null}
-  </>
+  </div>
 }

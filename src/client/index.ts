@@ -121,7 +121,7 @@ function mountWeb(ctx: Context, settings: ConfigForm<OpencodeGoSettings>, mounte
     installSettingsNavIcon(ctx),
     installSettingsModelsEntry(ctx, () => ({
       open: t('modelsEntryOpen'), hint: t('modelsEntryHint'), unavailable: t('modelsEntryUnavailable'),
-    }), () => t('nav')),
+    }), () => t('nav'), hostScheme),
     ctx.slots.inject('settings.section', () => ctx.slots.register({
       name: 'settings.section', id: SETTINGS_SECTION_ID, order: 20, label: () => t('nav'),
       inject: () => ({ ...face(), ...(page.registered() ? { openPage } : {}) }),

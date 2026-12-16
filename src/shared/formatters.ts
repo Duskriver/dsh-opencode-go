@@ -27,13 +27,45 @@ export function historyNumber(value: string, locale?: string, compact = false): 
   return getNumberFormat(locale, compact).format(BigInt(value))
 }
 
-export function historyMoney(value: string, locale?: string): string {
+export function historyMoneyParts(value: string, locale?: string): Intl.NumberFormatPart[] {
   const raw = BigInt(value), digits = raw < 10_000_000n ? 4 : 2
   const unit = 10n ** BigInt(8 - digits), base = 10n ** BigInt(digits)
   const rounded = (raw + unit / 2n) / unit
   const fraction = String(rounded % base).padStart(digits, '0')
   return getMoneyFormat(locale, digits)
-    .formatToParts(rounded / base).map(part => part.type === 'fraction' ? fraction : part.value).join('')
+    .formatToParts(rounded / base)
+    .map(part => part.type === 'fraction' ? { ...part, value: fraction } : part)
+}
+
+export function historyMoney(value: string, locale?: string): string {
+  return historyMoneyParts(value, locale).map(part => part.value).join('')
+}
+
+export function historyCompactParts(value: string, locale?: string): { num: string; unit: string } {
+  const parts = getNumberFormat(locale, true).formatToParts(BigInt(value))
+  let num = ''
+  let unit = ''
+  for (const part of parts) {
+    if (part.type === 'compact') unit += part.value
+    else num += part.value
+  }
+  return { num, unit }
+}
+
+export function formatShare(pct: number): string {
+  return pct > 0 && pct < 0.1 ? '<0.1%' : `${pct.toFixed(1)}%`
+}
+
+export function niceCeilingBigInt(val: bigint): bigint {
+  if (val <= 0n) return 0n
+  if (val < 12n) return val <= 3n ? 3n : ((val + 2n) / 3n) * 3n
+  const target = (val * 106n + 99n) / 100n
+  const digits = String(target).length
+  const mag = 10n ** BigInt(digits - 1)
+  const scaled10 = (target * 10n + mag - 1n) / mag
+  const steps = [12n, 15n, 18n, 21n, 24n, 30n, 33n, 36n, 45n, 60n, 75n, 90n, 105n, 120n] as const
+  const chosen = steps.find(step => step >= scaled10) ?? ((scaled10 + 2n) / 3n) * 3n
+  return (chosen * mag) / 10n
 }
 
 export function percentOf(part: bigint | string, total: bigint | string): number {
@@ -50,9 +82,9 @@ export function clampPercent(value: number): number {
   return Math.min(100, Math.max(0, value))
 }
 
-export function remainingPercent(window: UsageWindow): number {
-  if (window.status === 'rate-limited' || window.percent >= 100) return 0
-  return Math.max(0, 100 - clampPercent(window.percent))
+export function usedPercent(window: UsageWindow): number {
+  if (window.status === 'rate-limited' || window.percent >= 100) return 100
+  return clampPercent(window.percent)
 }
 
 export function windowTone(window: UsageWindow): 'normal' | 'high' | 'limited' {

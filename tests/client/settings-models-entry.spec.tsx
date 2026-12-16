@@ -5,7 +5,7 @@ import {
   installSettingsModelsEntry,
   type SettingsModelsEntryCopy,
 } from '../../src/client/settings/ModelsEntry.tsx'
-import { SETTINGS_MODELS_PROVIDER_CARD_SLOT } from '../../src/client/host-slots.ts'
+import { SETTINGS_MODELS_FOOTER_SLOT } from '../../src/client/host-slots.ts'
 import { findSettingsNavRow, openSettingsSection } from '../../src/client/settings/navigation.ts'
 import { SETTINGS_NAV_ROW_SELECTOR } from '../../src/client/settings/navigation.ts'
 
@@ -51,7 +51,7 @@ function harness(options: { seat: boolean }) {
   const registrations: Array<{ options: Record<string, unknown>; component: unknown }> = []
   const unregister = vi.fn()
   const inject = vi.fn((slot: string, install: () => unknown) => {
-    if (slot !== SETTINGS_MODELS_PROVIDER_CARD_SLOT) return () => {}
+    if (slot !== SETTINGS_MODELS_FOOTER_SLOT) return () => {}
     return options.seat ? install() : () => {}
   })
   const ctx = {
@@ -78,14 +78,15 @@ afterEach(() => {
 })
 
 describe('settings models entry: host seat', () => {
-  it('registers one keyed entry under the plugin settings namespace', () => {
+  it('registers one footer entry anchored below the provider rows and add controls', () => {
     const host = harness({ seat: true })
     installSettingsModelsEntry(host.ctx as never, () => COPY, () => LABEL)
-    expect(host.inject).toHaveBeenCalledWith(SETTINGS_MODELS_PROVIDER_CARD_SLOT, expect.any(Function))
+    expect(host.inject).toHaveBeenCalledWith(SETTINGS_MODELS_FOOTER_SLOT, expect.any(Function))
     expect(host.registrations).toHaveLength(1)
     expect(host.registrations[0]!.options).toMatchObject({
-      name: SETTINGS_MODELS_PROVIDER_CARD_SLOT,
-      key: 'opencode-go',
+      name: SETTINGS_MODELS_FOOTER_SLOT,
+      id: 'opencode-go',
+      order: 100,
     })
   })
 
@@ -97,6 +98,7 @@ describe('settings models entry: host seat', () => {
     installSettingsModelsEntry(host.ctx as never, () => COPY, () => LABEL)
     const component = host.registrations[0]!.component as () => ReactElement
     const view = render(createElement(component))
+    expect(view.getByText(DISPLAY_NAME)).toBeTruthy()
     const entry = view.getByRole('button', { name: /配置 OpenCode 模型/ })
     expect(entry.textContent).toContain(COPY.hint)
     expect(entry.getAttribute('aria-label')).toBeNull()
@@ -127,7 +129,7 @@ describe('settings models entry: host seat', () => {
 })
 
 describe('settings models entry: slot lifetime', () => {
-  it('stays dormant when the host never declares the provider-card seat', () => {
+  it('stays dormant when the host never declares the footer seat', () => {
     const host = harness({ seat: false })
     installSettingsModelsEntry(host.ctx as never, () => COPY, () => LABEL)
     expect(host.registrations).toHaveLength(0)

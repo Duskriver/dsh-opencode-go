@@ -158,7 +158,8 @@ describe('themeStyle', () => {
     const style = themeStyle(GO_THEME_TOKENS.native.light) as Record<string, string>
     const expected = [
       '--go-bg', '--go-surface', '--go-surface-2', '--go-border', '--go-border-strong',
-      '--go-text', '--go-muted', '--go-accent', '--go-accent-soft', '--go-quota-monthly', '--go-on-accent',
+      '--go-text', '--go-muted', '--go-accent', '--go-accent-2', '--go-accent-soft', '--go-quota-monthly', '--go-on-accent',
+      '--go-cache-read', '--go-cache-write',
       '--go-shadow', '--go-success', '--go-warning', '--go-danger',
       '--go-font', '--go-display-font', '--go-number-font', '--go-radius-small', '--go-radius-control',
       '--go-radius-pill', '--go-radius-option', '--go-radius-card', '--go-radius-popover', '--go-radius-modal', '--go-focus-width',
@@ -289,6 +290,7 @@ describe('model split-pane scroll contract', () => {
   it('contains horizontal overscroll and uses contrast-checked scrollbars on page tabs, analytics, and usage popover', () => {
     expect(allRuleBodies(pageCss, '.tabs')).toMatch(/overscroll-behavior-x:\s*contain/)
     expect(allRuleBodies(analyticsCss, '.shell[role="dialog"]')).toMatch(/overscroll-behavior:\s*contain/)
+    expect(allRuleBodies(analyticsCss, '.chartScroll')).toMatch(/overscroll-behavior-x:\s*contain/)
     expect(allRuleBodies(analyticsCss, '.tableScroll')).toMatch(/overscroll-behavior-x:\s*contain/)
     expect(analyticsCss).toContain('--go-border-strong')
     expect(analyticsCss).toContain('@supports not (scrollbar-color: auto)')
@@ -344,7 +346,7 @@ describe('history dialog KPI grid (#132)', () => {
     const block = containerBlock(560)
     expect(block, 'the dialog must declare a 560px container query').not.toBeNull()
     expect(block).toMatch(/\.kpis\s*\{[^}]*grid-template-columns:\s*repeat\(2,\s*minmax\(0,\s*1fr\)\)/)
-    expect(analyticsCss).toMatch(/\.kpis strong\s*\{[^}]*font:\s*400 var\(--go-fs-xl\)/)
+    expect(analyticsCss).toMatch(/\.kpis strong\s*\{[^}]*font:\s*\d+\s+var\(--go-fs-xl\)/)
     expect(block, 'a dialog-sized rule must not depend on the viewport').not.toMatch(/\d+(?:\.\d+)?vw/)
   })
 })

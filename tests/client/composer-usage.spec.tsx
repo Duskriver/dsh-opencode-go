@@ -161,14 +161,19 @@ describe('composer usage', () => {
     const trigger = screen.getByRole('button', { name: new RegExp(en.composerUsageTitle) })
     expect(within(trigger).getByText(en.composerUsageLabel)).toBeTruthy()
     expect(within(trigger).getByText('2.4M')).toBeTruthy()
+    expect(trigger.querySelectorAll('svg')).toHaveLength(1)
     fireEvent.click(trigger)
     const dialog = screen.getByRole('dialog', { name: en.composerUsageTitle })
+    const sessionHeight = dialog.style.height
+    expect(sessionHeight).toBe('418px')
+    expect(within(dialog).getByRole('tabpanel')).toBeTruthy()
     expect(within(dialog).getByRole('tab', { name: en.composerUsageSessionTab }).getAttribute('aria-selected')).toBe('true')
     expect(within(dialog).getByText(en.composerUsageCacheHit)).toBeTruthy()
     await act(async () => {
       fireEvent.click(within(dialog).getByRole('tab', { name: new RegExp(en.composerUsageTodayTab) }))
       await vi.advanceTimersByTimeAsync(0)
     })
+    expect(dialog.style.height).toBe(sessionHeight)
     expect(readAnalytics).toHaveBeenCalledWith({ accountRef: 'ACCOUNT_A', range: '7d', includeDays: true }, expect.any(AbortSignal))
     expect(within(dialog).getAllByText(en.composerUsageLast7).length).toBeGreaterThan(0)
     fireEvent.keyDown(document, { key: 'Escape' })
@@ -241,7 +246,7 @@ describe('composer usage', () => {
     const { openUsagePage } = await showToday(read)
     await act(async () => { fireEvent.click(screen.getByText(en.composerUsageOpenDetails)) })
     expect(openUsagePage).toHaveBeenCalledWith('ACCOUNT_A')
-    expect(read).toHaveBeenLastCalledWith({ accountRef: 'ACCOUNT_A', range: '30d' }, expect.any(AbortSignal))
+    expect(read).toHaveBeenLastCalledWith({ accountRef: 'ACCOUNT_A', range: '30d', includeDays: true }, expect.any(AbortSignal))
     expect(screen.queryByRole('dialog', { name: en.composerUsageTitle })).toBeNull()
   })
 

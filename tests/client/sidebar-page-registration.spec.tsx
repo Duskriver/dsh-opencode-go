@@ -322,7 +322,7 @@ describe('console page slot contract', () => {
     host.events.splice(0)
     await host.dispose()
     expect(host.selectPanel).toHaveBeenCalledWith(null)
-    expect(host.events).toContain('dispose:settings.models.provider-card')
+    expect(host.events).toContain('dispose:settings.models.footer')
     expect(host.events.filter(event => /^(select:|dispose:sidebar\.panellist|dispose:main)/.test(event)))
       .toEqual(['select:null', 'dispose:sidebar.panellist', 'dispose:main'])
   })
@@ -335,12 +335,12 @@ describe('console page slot contract', () => {
       apply(host.ctx as never)
       expect(host.liveRegistrationNames()).toEqual(expect.arrayContaining([
         'settings.section',
-        'settings.models.provider-card',
+        'settings.models.footer',
       ]))
       ;(globalThis as Record<string, unknown>).__dshGoIsland = {}
       await vi.advanceTimersByTimeAsync(100)
       expect(host.registration('settings.section')?.disposed).toBe(true)
-      expect(host.registration('settings.models.provider-card')?.disposed).toBe(true)
+      expect(host.registration('settings.models.footer')?.disposed).toBe(true)
       expect(host.liveRegistrationNames()).toEqual([])
       host.setSidebarEntry(false)
       host.setSidebarEntry(true)

@@ -18,6 +18,7 @@ export const ANALYTICS_TOTAL_FIELDS = ['requests', 'inputTokens', 'outputTokens'
 export type AnalyticsTotals = Record<typeof ANALYTICS_TOTAL_FIELDS[number], string>
 
 export interface AnalyticsModelRow extends AnalyticsTotals { provider: string; model: string }
+export interface AnalyticsDayRow extends AnalyticsTotals { day: string }
 
 export interface AnalyticsReport {
   accountRef: string
@@ -28,7 +29,7 @@ export interface AnalyticsReport {
   timeZone: 'UTC'
   totals: AnalyticsTotals
   byModel: AnalyticsModelRow[]
-  byDay?: (AnalyticsTotals & { day: string })[]
+  byDay?: AnalyticsDayRow[]
 }
 
 export type AnalyticsFailureReason = 'invalid-query' | 'unknown-account' | 'missing-credential'

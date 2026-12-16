@@ -32,13 +32,13 @@ describe('official history dashboard', () => {
     await act(async () => { analyticsReady.set(true) })
     await screen.findAllByText('deepseek-v4.1-flash')
     expect(screen.queryByText(en.analyticsUnavailable)).toBeNull()
-    expect(p.readAnalytics).toHaveBeenCalledExactlyOnceWith({ accountRef: 'ACCOUNT_A', range: '30d' }, expect.any(AbortSignal))
+    expect(p.readAnalytics).toHaveBeenCalledExactlyOnceWith({ accountRef: 'ACCOUNT_A', range: '30d', includeDays: true }, expect.any(AbortSignal))
   })
 
   it('shows exact totals, correct currency units, cache hit input denominator and official scope', async () => {
     const p = props(); render(<AnalyticsDialog {...p} />)
     await screen.findAllByText('deepseek-v4.1-flash')
-    expect(p.readAnalytics).toHaveBeenCalledWith({ accountRef: 'ACCOUNT_A', range: '30d' }, expect.any(AbortSignal))
+    expect(p.readAnalytics).toHaveBeenCalledWith({ accountRef: 'ACCOUNT_A', range: '30d', includeDays: true }, expect.any(AbortSignal))
     expect(screen.getByText(en.analyticsSubtitle)).toBeTruthy()
     expect(screen.getByText('66.7')).toBeTruthy()
     expect(screen.getAllByText('$1.23').length).toBeGreaterThan(0)
@@ -91,10 +91,11 @@ describe('official history dashboard', () => {
     await screen.findAllByText('deepseek-v4.1-flash')
     fireEvent.change(screen.getByRole('combobox', { name: en.analyticsAccount }), { target: { value: 'ACCOUNT_B' } })
     expect(screen.queryByText('$1.23')).toBeNull()
-    await waitFor(() => expect(read).toHaveBeenLastCalledWith({ accountRef: 'ACCOUNT_B', range: '30d' }, expect.any(AbortSignal)))
+    await waitFor(() => expect(read).toHaveBeenLastCalledWith({ accountRef: 'ACCOUNT_B', range: '30d', includeDays: true }, expect.any(AbortSignal)))
     expect(p.readQuota).toHaveBeenLastCalledWith('ACCOUNT_B')
     await act(async () => { resolveNext(createAnalyticsReport({ accountRef: 'ACCOUNT_B' }, { byModel: [{ ...analyticsCounts, provider: 'opencode', model: 'research-model' }] })) })
-    expect(await screen.findAllByText('research-model')).toHaveLength(1)
+    await screen.findAllByText('research-model')
+    expect(within(screen.getByRole('table')).getAllByText('research-model')).toHaveLength(1)
     expect(accounts[0].apiKeyEnv).toBe('ACCOUNT_A')
   })
 
@@ -120,7 +121,7 @@ describe('official history dashboard', () => {
     await screen.findAllByText('deepseek-v4.1-flash')
     fireEvent.click(screen.getByRole('button', { name: en.analyticsRefresh }))
     expect(await screen.findByText(en.analyticsStale)).toBeTruthy()
-    expect(read.mock.calls[1][0]).toEqual({ accountRef: 'ACCOUNT_A', range: '30d', refresh: true })
+    expect(read.mock.calls[1][0]).toEqual({ accountRef: 'ACCOUNT_A', range: '30d', includeDays: true, refresh: true })
     expect(screen.getAllByText('$1.23').length).toBeGreaterThan(0)
     fireEvent.click(screen.getByRole('button', { name: en.analyticsRefresh }))
     await waitFor(() => expect(screen.queryByText(en.analyticsStale)).toBeNull())
@@ -142,7 +143,7 @@ describe('official history dashboard', () => {
     render(<AnalyticsDialog {...props({ readQuota: async () => { throw new Error('no quota') }, t: key => zh[key], getLocale: () => 'zh-CN' })} />)
     expect(await screen.findByText(zh.analyticsQuotaFailed)).toBeTruthy()
     expect(screen.getByText(zh.analyticsSubtitle)).toBeTruthy()
-    expect(screen.getAllByText('deepseek-v4.1-flash')).toHaveLength(1)
+    expect(within(screen.getByRole('table')).getAllByText('deepseek-v4.1-flash')).toHaveLength(1)
   })
 
   it('still shows official allowance when the key lacks history permission', async () => {
@@ -203,7 +204,7 @@ describe('official history dashboard', () => {
     const view = render(<AnalyticsDialog {...p} contextKey={0} />)
     await screen.findAllByText('deepseek-v4.1-flash')
     view.rerender(<AnalyticsDialog {...p} accounts={[accounts[1]]} contextKey={1} />)
-    await waitFor(() => expect(read).toHaveBeenLastCalledWith({ accountRef: 'ACCOUNT_B', range: '30d' }, expect.any(AbortSignal)))
+    await waitFor(() => expect(read).toHaveBeenLastCalledWith({ accountRef: 'ACCOUNT_B', range: '30d', includeDays: true }, expect.any(AbortSignal)))
     expect(screen.getByRole('dialog', { name: en.analyticsTitle })).toBeTruthy()
   })
 
@@ -232,7 +233,7 @@ describe('official history dashboard', () => {
 
     const disabledFirst = [{ ...accounts[0]!, enabled: false }, { ...accounts[1]!, enabled: true }]
     view.rerender(<AnalyticsDialog {...p} accounts={disabledFirst} activeRef="ACCOUNT_B" />)
-    await waitFor(() => expect(readAnalytics).toHaveBeenLastCalledWith({ accountRef: 'ACCOUNT_B', range: '30d' }, expect.any(AbortSignal)))
+    await waitFor(() => expect(readAnalytics).toHaveBeenLastCalledWith({ accountRef: 'ACCOUNT_B', range: '30d', includeDays: true }, expect.any(AbortSignal)))
     const select = screen.getByRole<HTMLSelectElement>('combobox', { name: en.analyticsAccount })
     expect(select.value).toBe('ACCOUNT_B')
     expect(Array.from(select.options).map(o => o.text)).toEqual([`Primary (${en.poolOff})`, 'Research'])
@@ -240,7 +241,101 @@ describe('official history dashboard', () => {
 
     readQuota.mockClear()
     fireEvent.change(select, { target: { value: 'ACCOUNT_A' } })
-    await waitFor(() => expect(readAnalytics).toHaveBeenLastCalledWith({ accountRef: 'ACCOUNT_A', range: '30d' }, expect.any(AbortSignal)))
+    await waitFor(() => expect(readAnalytics).toHaveBeenLastCalledWith({ accountRef: 'ACCOUNT_A', range: '30d', includeDays: true }, expect.any(AbortSignal)))
     expect(readQuota).not.toHaveBeenCalled()
+  })
+
+  it('renders interactive daily trend with hover tooltip, pinning, legend filters, and two-step Escape', async () => {
+    const onClose = vi.fn()
+    const read = vi.fn(async (query: AnalyticsQuery) => createAnalyticsReport(query, {
+      byDay: [
+        { ...analyticsCounts, day: '2026-11-05' },
+        { ...analyticsCounts, day: '2026-11-06', requests: '0', inputTokens: '0', outputTokens: '0', cacheReadTokens: '0', cacheWriteTokens: '0', cacheWrite5mTokens: '0', cacheWrite1hTokens: '0', tokens: '0', costMicroCents: '0' },
+      ],
+    }))
+    render(<AnalyticsDialog {...props({ readAnalytics: read, onClose })} />)
+    await screen.findAllByText('deepseek-v4.1-flash')
+
+    const days = Array.from(document.querySelectorAll<HTMLButtonElement>(`.${css.dayBar}`))
+    expect(days).toHaveLength(2)
+    expect(days[0]!.getAttribute('data-peak')).toBe('true')
+    expect(document.querySelector(`.${css.peakDot}`)).not.toBeNull()
+
+    fireEvent.click(days[1]!)
+    expect(days[1]!.getAttribute('aria-pressed')).toBe('true')
+    fireEvent.pointerLeave(document.querySelector(`.${css.plot}`)!)
+    expect(document.querySelector(`.${css.pinnedPill}`)?.textContent).toContain('$0.0000')
+
+    const atDocument = vi.fn()
+    document.addEventListener('keydown', atDocument)
+    try {
+      fireEvent.keyDown(days[1]!, { key: 'Escape' })
+      expect(atDocument).not.toHaveBeenCalled()
+      expect(onClose).not.toHaveBeenCalled()
+      expect(document.querySelector(`.${css.pinnedPill}`)).toBeNull()
+      expect(document.querySelector(`.${css.chartTooltip}`)?.getAttribute('data-visible')).toBe('false')
+
+      fireEvent.keyDown(days[1]!, { key: 'Escape' })
+      expect(atDocument).toHaveBeenCalledTimes(1)
+      expect(onClose).toHaveBeenCalledTimes(1)
+    } finally {
+      document.removeEventListener('keydown', atDocument)
+    }
+
+    fireEvent.pointerEnter(days[0]!)
+    expect(document.querySelector(`.${css.chartTooltip}`)?.getAttribute('data-visible')).toBe('true')
+    expect(document.querySelector(`.${css.chartTooltip}`)?.textContent).toContain('$1.23')
+
+    const cacheReadBtn = screen.getByRole('button', { name: en.analyticsCacheRead })
+    const inputBtn = screen.getByRole('button', { name: en.analyticsInput })
+    const excludeCacheBtn = screen.getByRole('button', { name: en.analyticsExcludeCacheRead })
+    fireEvent.click(excludeCacheBtn)
+    expect(excludeCacheBtn.getAttribute('aria-pressed')).toBe('true')
+    expect(cacheReadBtn.getAttribute('aria-pressed')).toBe('false')
+    fireEvent.click(inputBtn)
+    expect(inputBtn.getAttribute('aria-pressed')).toBe('false')
+    const showAllBtn = screen.getByRole('button', { name: en.analyticsShowAllSeries })
+    fireEvent.click(showAllBtn)
+    expect(cacheReadBtn.getAttribute('aria-pressed')).toBe('true')
+    expect(inputBtn.getAttribute('aria-pressed')).toBe('true')
+
+    const trendGroup = screen.getByRole('group', { name: en.analyticsByDay })
+    fireEvent.click(within(trendGroup).getByRole('button', { name: en.analyticsSpendMode }))
+    expect(within(trendGroup).getByRole('button', { name: en.analyticsSpendMode }).getAttribute('aria-pressed')).toBe('true')
+  })
+
+  it('supports proportional share strip, expandable model breakdown drawer, full-column toggle, and idle quota label', async () => {
+    const idleQuota: GoUsage = {
+      ...quota,
+      rolling: { percent: 0, status: 'ok', resetsAt: '2026-11-07T00:00:00Z' },
+    }
+    const read = vi.fn(async (query: AnalyticsQuery) => createAnalyticsReport(query, {
+      byModel: [
+        { ...analyticsCounts, model: 'alpha-model', provider: 'opencode-go', inputTokens: '100', outputTokens: '400', cacheReadTokens: '900', cacheWriteTokens: '0', tokens: '1400', requests: '10' },
+        { ...analyticsCounts, model: 'beta-model', provider: 'opencode', inputTokens: '900', outputTokens: '100', cacheReadTokens: '100', cacheWriteTokens: '0', tokens: '1100', requests: '5' },
+      ],
+    }))
+    render(<AnalyticsDialog {...props({ readAnalytics: read, readQuota: async () => idleQuota })} />)
+    await screen.findAllByText('alpha-model')
+
+    expect(screen.getByText(en.analyticsQuotaIdle)).toBeTruthy()
+    expect(document.querySelector(`.${css.quotaWindow}[data-tier="weekly"]`)).not.toBeNull()
+    expect(document.querySelector(`.${css.quotaWindow}[data-tier="monthly"]`)).not.toBeNull()
+
+    const table = screen.getByRole('table')
+    const distButtons = Array.from(document.querySelectorAll<HTMLButtonElement>(`.${css.distSeg}`))
+    expect(distButtons).toHaveLength(2)
+    fireEvent.click(distButtons[0]!)
+    expect(distButtons[0]!.getAttribute('aria-pressed')).toBe('true')
+    expect(table.querySelectorAll('tbody tr[data-highlighted="true"]')).toHaveLength(1)
+    const drawer = table.querySelector(`tbody tr.${css.drawerRow}`)
+    expect(drawer).not.toBeNull()
+    expect(drawer?.textContent).toContain(en.analyticsNonCache)
+    expect(drawer?.textContent).toContain(en.analyticsAvgPerReq)
+
+    const densityBtn = screen.getByRole('button', { name: en.analyticsAllFields })
+    fireEvent.click(densityBtn)
+    expect(densityBtn.getAttribute('aria-pressed')).toBe('true')
+    expect(within(table).getByRole('columnheader', { name: en.analyticsCacheRead })).toBeTruthy()
   })
 })

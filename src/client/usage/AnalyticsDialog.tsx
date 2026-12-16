@@ -1,12 +1,15 @@
 import { Modal } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import { ANALYTICS_RANGES, DEFAULT_OPENCODE_GO_THEME, type AnalyticsRange } from '../../shared/contracts.ts'
 import { formatDateTime } from '../format.ts'
+import { GoRowIcon } from '../GoMark.tsx'
 import { themeStyle } from '../theme/tokens.ts'
 import { useGoThemeTokens } from '../theme/host-scheme.ts'
 import type { en } from '../i18n/index.ts'
 import css from './AnalyticsDialog.module.css'
 import { type AnalyticsDashboardDataProps, useAnalyticsData, errorText } from './analytics-data.ts'
-import { Kpis, QuotaStrip } from './AnalyticsSummary.tsx'
+import { AnalyticsIcon } from './AnalyticsIcons.tsx'
+import { OverviewBand, QuotaPanel } from './AnalyticsSummary.tsx'
+import { AnalyticsTrend } from './AnalyticsTrend.tsx'
 import { AnalyticsModels } from './AnalyticsModels.tsx'
 
 const RANGE_LABELS = {
@@ -15,34 +18,8 @@ const RANGE_LABELS = {
   '30d': 'analyticsRange30d',
   '90d': 'analyticsRange90d',
 } as const satisfies Record<AnalyticsRange, keyof typeof en>
-function Icon({ name }: { name: 'close' | 'refresh' | 'chart' }) {
-  return (
-    <svg
-      viewBox="0 0 20 20"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="1.5"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden="true"
-    >
-      {name === 'close' ? (
-        <path d="m5 5 10 10M15 5 5 15" />
-      ) : name === 'refresh' ? (
-        <>
-          <path d="M16.5 9A6.5 6.5 0 1 1 14 4.8" />
-          <path d="M16.5 3v4h-4" />
-        </>
-      ) : (
-        <>
-          <path d="M3 3v14h14M6 13V9m4 4V5m4 8V7" />
-        </>
-      )}
-    </svg>
-  )
-}
 
-interface AnalyticsDashboardProps extends AnalyticsDashboardDataProps {
+export interface AnalyticsDashboardProps extends AnalyticsDashboardDataProps {
   variant?: 'dialog' | 'page'
   onClose?: () => void
 }
@@ -68,6 +45,7 @@ export function AnalyticsDashboard(props: AnalyticsDashboardProps) {
   const locale = getLocale?.()
   const {
     accountRef,
+    accountName,
     accountEnabled,
     setSelected,
     range,
@@ -81,21 +59,29 @@ export function AnalyticsDashboard(props: AnalyticsDashboardProps) {
     refresh,
   } = useAnalyticsData(props)
   const HeadingTag = variant === 'page' ? 'h2' : 'h1'
+  const currentQuota = accountEnabled && quota?.reading && !quota.failure ? quota.reading.usage : null
+  const quotaFailed = accountEnabled && Boolean(quota?.failure)
+  const showQuotaSlot = currentQuota !== null || quotaFailed
+  const statusText = report
+    ? `${t('analyticsRefreshed')} ${formatDateTime(report.generatedAt, locale, { timeZone: 'UTC', hour: '2-digit', minute: '2-digit' })} UTC`
+    : ''
+
   return (
     <div className={css.dashboard} style={themeStyle(tokens)} aria-busy={loading} data-variant={variant}>
       <header className={css.header}>
         <div className={css.brand}>
           <span className={css.brandIcon}>
-            <Icon name="chart" />
+            <GoRowIcon size={17} />
           </span>
           <span>{t('titleLabel')}</span>
         </div>
         {onClose ? (
           <button type="button" className={css.iconButton} onClick={onClose} aria-label={t('analyticsClose')}>
-            <Icon name="close" />
+            <AnalyticsIcon name="close" />
           </button>
         ) : null}
       </header>
+
       <div className={css.heading}>
         <div>
           <HeadingTag className={css.headingTitle}>{t('analyticsTitle')}</HeadingTag>
@@ -106,63 +92,71 @@ export function AnalyticsDashboard(props: AnalyticsDashboardProps) {
           {t('analyticsKicker')}
         </span>
       </div>
+
       <div className={css.toolbar}>
-        <label className={css.accountSelect}>
-          <span>{t('analyticsAccount')}</span>
-          <select
-            aria-label={t('analyticsAccount')}
-            value={accountRef}
-            onChange={event => {
-              setSelected(event.target.value)
-            }}
-            disabled={!accounts.length}
-          >
-            {accounts.map(a => (
-              <option key={a.apiKeyEnv} value={a.apiKeyEnv}>
-                {a.enabled === false ? `${a.name || t('accountDefault')} (${t('poolOff')})` : (a.name || t('accountDefault'))}
-              </option>
+        <div className={css.toolbarLeft}>
+          <label className={css.accountSelect}>
+            <span className={css.accountLabel}>{t('analyticsAccountShort')}</span>
+            <span className={css.accountSep} aria-hidden="true" />
+            <select
+              aria-label={t('analyticsAccount')}
+              value={accountRef}
+              onChange={event => {
+                setSelected(event.target.value)
+              }}
+              disabled={!accounts.length}
+            >
+              {accounts.map(a => (
+                <option key={a.apiKeyEnv} value={a.apiKeyEnv}>
+                  {a.enabled === false ? `${a.name || t('accountDefault')} (${t('poolOff')})` : (a.name || t('accountDefault'))}
+                </option>
+              ))}
+            </select>
+            <span className={css.accountChevron} aria-hidden="true">
+              <AnalyticsIcon name="chevronDown" />
+            </span>
+          </label>
+          <div className={css.statusStamp} aria-live="polite">
+            {statusText ? <span>{statusText}</span> : null}
+            {loading && report ? <span>{t('analyticsRefreshing')}</span> : null}
+          </div>
+        </div>
+
+        <div className={css.toolbarRight}>
+          <div className={css.rangeGroup} role="group" aria-label={t('analyticsRange')}>
+            {ANALYTICS_RANGES.map(value => (
+              <button
+                type="button"
+                key={value}
+                aria-pressed={value === range}
+                onClick={() => {
+                  setRange(value)
+                }}
+              >
+                {t(RANGE_LABELS[value])}
+              </button>
             ))}
-          </select>
-        </label>
-        <div className={css.rangeGroup} role="group" aria-label={t('analyticsRange')}>
-          {ANALYTICS_RANGES.map(value => (
+          </div>
+          <span className={css.utc}>UTC</span>
+          <div className={css.toolbarActions}>
             <button
               type="button"
-              key={value}
-              aria-pressed={value === range}
-              onClick={() => {
-                setRange(value)
-              }}
+              className={css.iconButton}
+              data-loading={loading ? 'true' : undefined}
+              onClick={refresh}
+              disabled={!ready || loading || !accountRef}
+              aria-label={t('analyticsRefresh')}
+              title={t('analyticsRefresh')}
             >
-              {t(RANGE_LABELS[value])}
+              <AnalyticsIcon name="refresh" />
             </button>
-          ))}
-        </div>
-        <span className={css.utc}>UTC</span>
-        <div className={css.toolbarActions}>
-          <button
-            type="button"
-            className={css.iconButton}
-            onClick={refresh}
-            disabled={!ready || loading || !accountRef}
-            aria-label={t('analyticsRefresh')}
-            title={t('analyticsRefresh')}
-          >
-            <Icon name="refresh" />
-          </button>
+          </div>
         </div>
       </div>
-      <div className={css.statusRow} aria-live="polite">
-        <span>
-          {report
-            ? `${t('analyticsRefreshed')} ${formatDateTime(report.generatedAt, locale, { timeZone: 'UTC', hour: '2-digit', minute: '2-digit' })} UTC`
-            : ''}
-        </span>
-        {loading && report ? <span>{t('analyticsRefreshing')}</span> : null}
-      </div>
+
       {!accountRef ? (
         <div className={css.state}>
-          <Icon name="chart" />
+          <AnalyticsIcon name="chart" />
           <p>{t('analyticsNoAccounts')}</p>
         </div>
       ) : null}
@@ -185,24 +179,48 @@ export function AnalyticsDashboard(props: AnalyticsDashboardProps) {
           <p>{t('analyticsLoading')}</p>
         </div>
       ) : null}
-      {report ? <Kpis report={report} t={t} locale={locale} /> : null}
-      {accountEnabled && quota?.reading && !quota.failure ? (
-        <QuotaStrip quota={quota.reading.usage} t={t} locale={locale} />
-      ) : accountEnabled && quota?.failure ? (
-        <p className={css.quotaUnavailable}>{t('analyticsQuotaFailed')}</p>
+
+      {report ? (
+        <OverviewBand
+          report={report}
+          range={range}
+          quota={currentQuota}
+          quotaFailed={quotaFailed}
+          showQuotaSlot={showQuotaSlot}
+          accountName={accountName}
+          t={t}
+          locale={locale}
+        />
+      ) : showQuotaSlot ? (
+        <section className={css.quotaStandalone} aria-label={t('analyticsQuota')}>
+          <QuotaPanel
+            quota={currentQuota}
+            quotaFailed={quotaFailed}
+            accountName={accountName}
+            t={t}
+            locale={locale}
+          />
+        </section>
       ) : null}
-      {report && (report.totals.requests === '0' ? (
-        <div className={css.empty}>
-          <Icon name="chart" />
-          <p>{t('analyticsEmpty')}</p>
-        </div>
-      ) : (
-        <AnalyticsModels key={key} rows={report.byModel} totals={report.totals} t={t} locale={locale} />
-      ))}
+
+      {report ? (
+        report.totals.requests === '0' ? (
+          <div className={css.empty}>
+            <AnalyticsIcon name="chart" />
+            <p>{t('analyticsEmpty')}</p>
+          </div>
+        ) : (
+          <>
+            {report.byDay && report.byDay.length > 0 ? (
+              <AnalyticsTrend key={key} days={report.byDay} t={t} locale={locale} />
+            ) : null}
+            <AnalyticsModels key={`${key}:models`} rows={report.byModel} totals={report.totals} t={t} locale={locale} />
+          </>
+        )
+      ) : null}
+
       <footer className={css.footer}>
-        <span>
-          {t('analyticsKicker')} · {t('analyticsLagHint')}
-        </span>
+        <span>{t('analyticsKicker')} · {t('analyticsLagHint')}</span>
         <span>{t('analyticsAmountHint')}</span>
       </footer>
     </div>
