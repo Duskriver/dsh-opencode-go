@@ -127,11 +127,14 @@ function buildDailyChart(days: readonly AnalyticsDayRow[] | undefined, locale: L
   const divisor = peak >= 10_000_000n ? 1_000_000 : peak >= 10_000n ? 1_000 : 1
   const unit = divisor === 1_000_000 ? 'M' : divisor === 1_000 ? 'K' : ''
   const values = buckets.map(bucket => Math.round((Number(bucket.tokens) / divisor) * 10) / 10)
+  const peakText = formatNumber(peak.toString(), locale, true)
+  const title = stride > 1 ? t.usageBucketChart(stride) : t.usageDailyChart
+  const peakLabel = stride > 1 ? t.usageBucketPeak(stride, peakText) : t.usagePeak(peakText)
   return {
     categories: buckets.map(bucket => bucket.label),
-    series: [{ name: t.usageTokens, values }],
+    series: [{ name: stride > 1 ? title : t.usageTokens, values }],
     unit,
-    caption: `${t.usageDailyChart} · ${t.usagePeak(formatNumber(peak.toString(), locale, true))}`,
+    caption: `${title} · ${peakLabel}`,
   }
 }
 

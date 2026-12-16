@@ -363,6 +363,10 @@ describe('DSH Go usage history panel', () => {
     expect(data.chart.categories.length).toBeLessThanOrEqual(60)
     expect(data.chart.categories).toHaveLength(45)
     expect(data.chart.series[0].values).toHaveLength(45)
+    expect(data.chart.series[0].name).toBe('每 2 日 Tokens')
+    expect(data.chart.caption).toContain('每 2 日 Tokens')
+    expect(data.chart.caption).toContain('2 日峰值')
+    expect(data.chart.caption).not.toContain('每日 Tokens')
     expect(data.chart.unit).toBe('K')
     expect(data.tokenBreakdown).toHaveLength(2)
 

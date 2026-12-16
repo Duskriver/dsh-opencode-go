@@ -6,17 +6,17 @@ import type { GoAccountManager } from '../accounts/index.ts'
 import type { GoUsageService } from '../usage.ts'
 import type { GoModelsService } from '../llm/catalog.ts'
 import { assertBaseURL, type OpencodeGoConfig } from '../config.ts'
+import { diagnosticURL } from '../redaction.ts'
 import {
   previewRefOf,
   accountsOf,
   assertProxyURL,
   isModelEnabled,
   PROFILE_ENTRY_ID,
-  USAGE_WINDOWS,
   type GoModelCatalog,
   type GoUsage,
 } from '../../shared/contracts.ts'
-import { clampPercent } from '../../shared/formatters.ts'
+import { poolAveragePercents } from '../../shared/formatters.ts'
 import { accountData, consoleViews, modelData, modelPage, type ConsoleAction, type ModelState } from './console-views.ts'
 import {
   COPY,
@@ -52,8 +52,25 @@ import {
 
 const QUOTA_TTL_MS = 30_000
 const QUOTA_REFRESH_MS = 60_000
+const QUOTA_POOL_STALE_MS = QUOTA_REFRESH_MS * 2
 const MODEL_TTL_MS = 5 * 60_000
 type PoolStatus = ReturnType<GoAccountManager['readPool']>
+
+function hasProxyCredentials(raw: string): boolean {
+  if (!raw.trim()) return false
+  try {
+    const url = new URL(raw)
+    return Boolean(url.username || url.password)
+  } catch {
+    return false
+  }
+}
+
+function displayProxyURL(raw: string): string {
+  const trimmed = raw.trim()
+  if (!trimmed) return ''
+  return hasProxyCredentials(trimmed) ? diagnosticURL(trimmed) : trimmed
+}
 
 const accountNotice = (text: string, color: 'green' | 'red' | 'gray') => ({
   accountsNotice: text,
@@ -87,7 +104,7 @@ export function installDshGoConsole(ctx: Context, options: PanelOptions): void {
     const now = options.now ?? (() => Date.now())
     const stripListeners = new Set<StripListener>()
     const { listeners, stateFor, subscribe, notify: notifyPanels } = panelScopes<ConsoleState, Listener>(
-      ready, freshState, ({ emit, scope, locale }) => emit(build(scope, locale)),
+      ready, freshState, ({ consoleOpen, emit, scope, locale }) => emit(build(scope, locale, consoleOpen)),
     )
     const config = (): OpencodeGoConfig => options.current()
 
@@ -140,9 +157,17 @@ export function installDshGoConsole(ctx: Context, options: PanelOptions): void {
       failure: (_error, previous) => ({ value: previous.value, at: now(), error: true }),
     })
     const readQuota = (ref: string, force = false) => quotas.load(ref, force, () => usage.readAccount(ref))
+    const eligiblePoolRefs = (): string[] => {
+      const accountRefs = new Set(accountsOf(config()).map(account => account.apiKeyEnv))
+      return [...new Set(poolStatus().eligibleRefs.filter(ref => accountRefs.has(ref)))]
+    }
     const readScopeQuota = (scope: Scope, force = false) => {
-      void readQuota(activeRef(scope), force)
-      void readQuota(previewRef(scope), force)
+      const refs = new Set<string>([activeRef(scope), previewRef(scope)])
+      const eligible = eligiblePoolRefs()
+      if (eligible.length >= 2) {
+        for (const ref of eligible) refs.add(ref)
+      }
+      for (const ref of refs) void readQuota(ref, force)
     }
     const readModels = (force = false) => catalog.load('catalog', force, () => models.read())
 
@@ -151,10 +176,18 @@ export function installDshGoConsole(ctx: Context, options: PanelOptions): void {
     const interestedRefs = (): Set<string> => {
       const refs = new Set<string>()
       if (accountsOf(config()).length === 0) return refs
+      let anyConsoleOpen = false
       for (const listener of listeners) {
         if (!listener.consoleOpen) continue
+        anyConsoleOpen = true
         refs.add(activeRef(listener.scope))
         refs.add(previewRef(listener.scope))
+      }
+      if (anyConsoleOpen) {
+        const eligible = eligiblePoolRefs()
+        if (eligible.length >= 2) {
+          for (const ref of eligible) refs.add(ref)
+        }
       }
       if (config().showComposerQuota) for (const listener of stripListeners) refs.add(activeRef(listener.scope))
       return refs
@@ -189,7 +222,7 @@ export function installDshGoConsole(ctx: Context, options: PanelOptions): void {
       if (quotaTimer) clearInterval(quotaTimer)
     })
 
-    function build(scope: Scope, locale: Locale): ConsoleData {
+    function build(scope: Scope, locale: Locale, consoleOpen: boolean): ConsoleData {
       const t = COPY[locale]
       const state = stateFor(scope)
       const cfg = config()
@@ -199,7 +232,7 @@ export function installDshGoConsole(ctx: Context, options: PanelOptions): void {
       const pool = poolStatus()
       const {
         rows, activeRow, focused, details, accountList,
-        poolSummaryTag, poolSummaryTone, poolReadyValue, poolLoadValue,
+        eligibleRefs, readyCount, poolSummaryTag, poolSummaryTone, poolReadyValue, poolLoadValue,
       } = accountData(accounts, ref, state.accountId, pool, t)
       if (state.accountId !== focused?.id) state.rename = undefined
       state.accountId = focused?.id
@@ -214,28 +247,23 @@ export function installDshGoConsole(ctx: Context, options: PanelOptions): void {
       const preview = quotas.get(accounts.find(account => account.id === previewId)?.apiKeyEnv ?? ref)
       const failure = preview?.error
       const error = failure === 'missing' ? t.missingCredential : failure === 'unavailable' ? t.unavailable : undefined
-      const quota = quotaProgress(preview?.value, locale, now(), error)
-      const seenEnabledRefs = new Set<string>()
-      const cachedPoolUsages: GoUsage[] = []
-      for (const account of accounts) {
-        if (account.enabled === false || seenEnabledRefs.has(account.apiKeyEnv)) continue
-        seenEnabledRefs.add(account.apiKeyEnv)
-        const cached = quotas.get(account.apiKeyEnv)?.value
-        if (cached) cachedPoolUsages.push(cached)
-      }
+      const currentNow = now()
+      const quota = quotaProgress(preview?.value, locale, currentNow, error)
+      const poolAverage = poolAveragePercents(eligibleRefs, poolRef => {
+        const entry = quotas.get(poolRef)
+        if (!entry?.value || entry.error || !entry.at) return undefined
+        if (currentNow - entry.at >= QUOTA_POOL_STALE_MS) return undefined
+        return entry.value
+      })
       const quotaResets: ConsoleData['quotaResets'] = [
         [t.quotaReset5h, quota[0]?.resetText ?? '—'],
         [t.quotaResetWeek, quota[1]?.resetText ?? '—'],
         [t.quotaResetMonth, quota[2]?.resetText ?? '—'],
       ]
-      if (cachedPoolUsages.length >= 2) {
-        const averages = USAGE_WINDOWS.map(key => {
-          const sum = cachedPoolUsages.reduce((acc, item) => acc + clampPercent(item[key].percent), 0)
-          return `${Math.round(sum / cachedPoolUsages.length)}%`
-        })
+      if (poolAverage) {
         quotaResets.push({
-          label: t.poolAverageLabel(cachedPoolUsages.length),
-          value: averages.join(' · '),
+          label: t.poolAverageLabel(eligibleRefs.length),
+          value: poolAverage.map(pct => `${pct}%`).join(' · '),
           tone: 'info',
         })
       }
@@ -244,11 +272,24 @@ export function installDshGoConsole(ctx: Context, options: PanelOptions): void {
       const fallbackNotice = sessionNotice
         ? t.fallbackNotice(accountName(sessionNotice.fromRef), accountName(sessionNotice.toRef))
         : ''
-      const quotaNotice = [fallbackNotice, error || state.quotaNotice || updatedText(preview?.at ?? 0, locale, now())]
+      const quotaNotice = [fallbackNotice, error || state.quotaNotice || updatedText(preview?.at ?? 0, locale, currentNow)]
         .filter(Boolean).join(' · ')
       const quotaNoticeColor = failure ? 'amber' : state.quotaNotice ? 'green' : fallbackNotice ? 'amber' : 'gray'
       const scopeLabel = session?.ref ? t.scopeSession : t.accountsTab
       const scopeHint = t.routeHint
+      const settingsFields = consoleOpen ? {
+        settings: {
+          enabled: cfg.enabled !== false,
+          transport: (cfg.transport === 'http' ? 'http' : 'websocket') as 'websocket' | 'http',
+          showComposerQuota: cfg.showComposerQuota !== false,
+        },
+        transportOptions: [
+          { label: t.settingsTransportWs, value: 'websocket' },
+          { label: t.settingsTransportHttp, value: 'http' },
+        ],
+        ...(state.settingsNotice ?? settingsNotice('', 'gray')),
+        proxyCredentialHint: hasProxyCredentials(cfg.proxyURL) ? t.settingsProxyRedacted : '',
+      } : {}
       return {
         scopeLabel,
         scopeHint,
@@ -275,27 +316,19 @@ export function installDshGoConsole(ctx: Context, options: PanelOptions): void {
         accountList,
         focusedAccountId: focused?.id ?? '',
         focusedAccountTitle: focused?.label ?? t.accountDetails,
-        accountsSummary: rows.length === 0 ? t.noAccounts
-          : t.poolSummary(pool.eligibleRefs.length - (pool.coolingRefs?.length ?? 0), rows.length),
+        accountsSummary: rows.length === 0 ? t.noAccounts : t.poolSummary(readyCount, rows.length),
         accountRows: rows,
         focusedAccount: details,
         focusedEnabled: focused?.enabled === true,
-        ...modelData(state, locale, cfg, catalog.get('catalog'), now()),
-        settings: {
-          enabled: cfg.enabled !== false,
-          transport: cfg.transport === 'http' ? 'http' : 'websocket',
-          showComposerQuota: cfg.showComposerQuota !== false,
-        },
-        transportOptions: [
-          { label: t.settingsTransportWs, value: 'websocket' },
-          { label: t.settingsTransportHttp, value: 'http' },
-        ],
-        ...(state.settingsNotice ?? settingsNotice('', 'gray')),
+        ...modelData(state, locale, cfg, catalog.get('catalog'), currentNow),
+        ...settingsFields,
         form: {
           add: { name: '', key: '' },
           rename: state.rename ?? focused?.label ?? '',
           key: '',
-          settings: { baseURL: cfg.baseURL, proxyURL: cfg.proxyURL },
+          ...(consoleOpen
+            ? { settings: { baseURL: cfg.baseURL, proxyURL: displayProxyURL(cfg.proxyURL) } }
+            : {}),
         },
       }
     }
@@ -603,24 +636,43 @@ export function installDshGoConsole(ctx: Context, options: PanelOptions): void {
           settings: { showComposerQuota: config().showComposerQuota !== false },
         })
       },
-      'settings-network': (scope, event) => {
+      'settings-network': async (scope, event) => {
         const t = COPY[language(event.locale)]
         const rawBase = formValue(event, 'settings.baseURL')
         const rawProxy = formValue(event, 'settings.proxyURL')
+        const currentCfg = config()
         let baseURL: string
         let proxyURL: string
         try {
           if (typeof rawBase !== 'string' || !rawBase.trim()) throw new Error('missing baseURL')
           baseURL = assertBaseURL(rawBase.trim())
-          proxyURL = assertProxyURL(typeof rawProxy === 'string' ? rawProxy : '')
+          const trimmedProxy = typeof rawProxy === 'string' ? rawProxy.trim() : ''
+          if (!trimmedProxy) {
+            proxyURL = ''
+          } else {
+            const parsedProxy = assertProxyURL(trimmedProxy)
+            proxyURL = hasProxyCredentials(currentCfg.proxyURL)
+              && !hasProxyCredentials(parsedProxy)
+              && diagnosticURL(parsedProxy) === diagnosticURL(currentCfg.proxyURL)
+              ? currentCfg.proxyURL
+              : parsedProxy
+          }
         } catch {
           const { patch } = publishSettingsNotice(scope, t.settingsInvalidUrl, 'red')
           return { patch, toast: t.settingsInvalidUrl }
         }
-        return mutateSettings(scope, event, [
+        const res = await mutateSettings(scope, event, [
           { op: 'set', path: ['baseURL'], value: baseURL },
           { op: 'set', path: ['proxyURL'], value: proxyURL },
         ])
+        return {
+          ...res,
+          patch: {
+            ...res.patch,
+            proxyCredentialHint: hasProxyCredentials(proxyURL) ? t.settingsProxyRedacted : '',
+            form: { settings: { baseURL, proxyURL: displayProxyURL(proxyURL) } },
+          },
+        }
       },
       'open-plugin-settings': () => ({ open: 'plugins' }),
     } satisfies PanelHandlers<ConsoleAction>)
@@ -676,7 +728,10 @@ export function installDshGoConsole(ctx: Context, options: PanelOptions): void {
     })
 
     // A credentials probe may finish after an accounts-only panel has opened.
-    ready.on('opencode-go/account-health-updated', () => notify())
+    ready.on('opencode-go/account-health-updated', () => {
+      notify()
+      refreshInterested()
+    })
     watchPanelInputs(ready, config, (networkChanged, changed) => {
       quotas.invalidate(ref => networkChanged || changed.has(ref))
       if (networkChanged) {

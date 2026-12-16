@@ -33,7 +33,10 @@ export function accountData(
   }))
   const activeRow = rows.find(row => row.active)
   const focused = rows.find(row => row.id === focusedId) ?? activeRow ?? rows[0]
-  const readyCount = Math.max(0, pool.eligibleRefs.length - (pool.coolingRefs?.length ?? 0))
+  const accountRefs = new Set(accounts.map(account => account.apiKeyEnv))
+  const eligibleRefs = [...new Set(pool.eligibleRefs.filter(ref => accountRefs.has(ref)))]
+  const coolingSet = new Set(pool.coolingRefs ?? [])
+  const readyCount = eligibleRefs.filter(ref => !coolingSet.has(ref)).length
   const poolSummaryTag = t.poolSummaryShort(readyCount, rows.length)
   const poolSummaryTone: ConsoleData['poolSummaryTone'] = rows.length === 0
     ? 'muted'
@@ -45,7 +48,7 @@ export function accountData(
   if (!focused) {
     return {
       rows, activeRow, focused, details: null, accountList: [] as AccountListItem[],
-      poolSummaryTag, poolSummaryTone, poolReadyValue, poolLoadValue,
+      eligibleRefs, readyCount, poolSummaryTag, poolSummaryTone, poolReadyValue, poolLoadValue,
     }
   }
 
@@ -76,21 +79,27 @@ export function accountData(
     const subtitle = info.load
       ? `${info.poolLabel} · ${t.loadCompact(info.load.inFlight, info.load.sessions)}`
       : `${info.stateLabel} · ${info.poolLabel}`
-    const trailing = !row.enabled
+    const issueLabel = !row.enabled
       ? t.poolDisabled
       : info.cooldownLabel
-        ?? (row.active && selected ? t.accountCurrentSelectedTag
-          : row.active ? t.accountCurrentTag
-            : selected ? t.accountSelectedTag : t.accountReadyTag)
+        ?? (row.state === 'unavailable' ? t.accountMissing
+          : row.state === 'unknown' ? t.accountUnknown
+            : info.duplicate ? t.accountPoolDuplicate : undefined)
+    const trailing = issueLabel
+      ?? (row.active && selected ? t.accountCurrentSelectedTag
+        : row.active ? t.accountCurrentTag
+          : selected ? t.accountSelectedTag : t.accountReadyTag)
     const tone: AccountListItem['tone'] = !row.enabled
       ? 'muted'
       : row.state === 'unavailable' || info.cooldown?.reason === 'credential'
         ? 'bad'
         : info.cooldown || info.duplicate
           ? 'warn'
-          : row.active
-            ? 'good'
-            : selected ? 'info' : undefined
+          : row.state === 'unknown'
+            ? 'muted'
+            : row.active
+              ? 'good'
+              : selected ? 'info' : undefined
     return {
       title: row.label,
       subtitle,
@@ -115,7 +124,7 @@ export function accountData(
   }
   return {
     rows, activeRow, focused, details, accountList,
-    poolSummaryTag, poolSummaryTone, poolReadyValue, poolLoadValue,
+    eligibleRefs, readyCount, poolSummaryTag, poolSummaryTone, poolReadyValue, poolLoadValue,
   }
 }
 
@@ -453,6 +462,7 @@ const settingsTab = (t: Copy): Node => ({
           { type: 'textField', label: t.settingsProxyUrl, bind: 'data.form.settings.proxyURL', maxLength: 2048, placeholder: t.settingsProxyPlaceholder },
         ],
       },
+      { type: 'text', text: { $: 'data.proxyCredentialHint' }, tone: 'muted', style: { size: 'caption' } },
       { type: 'text', text: t.settingsHint, tone: 'muted', style: { size: 'caption' } },
     ]),
     {

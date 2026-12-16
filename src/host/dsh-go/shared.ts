@@ -55,7 +55,7 @@ interface AccountFormState {
   add: { name: string; key: string }
   rename: string
   key: string
-  settings: { baseURL: string; proxyURL: string }
+  settings?: { baseURL: string; proxyURL: string }
 }
 
 interface ConsoleSettingsData {
@@ -98,11 +98,16 @@ export interface ConsoleData {
   modelPageLabel: string
   modelQuery: string
   modelsNote: string
-  settings: ConsoleSettingsData
-  transportOptions: SelectOption[]
-  settingsNotice: string
-  settingsNoticeStyle: NoticeStyle
+  settings?: ConsoleSettingsData
+  transportOptions?: SelectOption[]
+  settingsNotice?: string
+  settingsNoticeStyle?: NoticeStyle
+  proxyCredentialHint?: string
   form: AccountFormState
+}
+
+export interface PanelBinding {
+  readonly $: string
 }
 
 // Only describe the v2 container and event fields used by these panels.
@@ -110,7 +115,7 @@ export interface ConsoleData {
 export interface PanelNode<A extends string> {
   type?: string
   children?: PanelNode<A>[]
-  items?: PanelNode<A>[]
+  items?: PanelNode<A>[] | PanelBinding
   action?: A | PanelNode<A>
   id?: A
   onChange?: A
@@ -386,6 +391,7 @@ export const COPY = {
     settingsSaved: '设置已保存',
     settingsSaveFailed: '设置保存失败，请稍后重试',
     settingsInvalidUrl: '网关或代理地址格式无效',
+    settingsProxyRedacted: '当前代理含认证凭据（页面已脱敏，不回显用户名密码）；保持地址不变将保留原凭据，清空可取消代理。',
     settingsHint: '超时与刷新间隔等高级项可在 DSH Go 插件管理中调整。',
     settingsOpenPlugins: '打开插件管理',
     prevPage: '上一页', nextPage: '下一页',
@@ -418,7 +424,9 @@ export const COPY = {
     usageRangeToday: '今日', usageRange7d: '7 天', usageRange30d: '30 天', usageRange90d: '90 天',
     usageRequests: '请求', usageTokens: 'Tokens', usageCacheHit: '缓存命中', usageSpend: '花费',
     usageDailyChart: '每日 Tokens',
+    usageBucketChart: (days: number) => `每 ${days} 日 Tokens`,
     usagePeak: (value: string) => `峰值 ${value}`,
+    usageBucketPeak: (days: number, value: string) => `${days} 日峰值 ${value}`,
     usageDailyAvg: (value: string) => `日均 ${value}`,
     usageInputOutput: '输入 / 输出',
     usageCacheReadWrite: '缓存读 / 缓存写',
@@ -516,6 +524,7 @@ export const COPY = {
     settingsSaved: 'Settings saved',
     settingsSaveFailed: 'Could not save settings; try again',
     settingsInvalidUrl: 'Invalid gateway or proxy URL',
+    settingsProxyRedacted: 'Current proxy includes credentials (redacted here); keeping this host preserves them, clearing removes the proxy.',
     settingsHint: 'Adjust timeouts and refresh interval in DSH Go Plugin settings.',
     settingsOpenPlugins: 'Open plugin settings',
     prevPage: 'Previous', nextPage: 'Next',
@@ -548,7 +557,9 @@ export const COPY = {
     usageRangeToday: 'Today', usageRange7d: '7 days', usageRange30d: '30 days', usageRange90d: '90 days',
     usageRequests: 'Requests', usageTokens: 'Tokens', usageCacheHit: 'Cache hit', usageSpend: 'Spend',
     usageDailyChart: 'Daily tokens',
+    usageBucketChart: (days: number) => `${days}-day tokens`,
     usagePeak: (value: string) => `Peak ${value}`,
+    usageBucketPeak: (days: number, value: string) => `${days}-day peak ${value}`,
     usageDailyAvg: (value: string) => `Avg ${value}/d`,
     usageInputOutput: 'Input / Output',
     usageCacheReadWrite: 'Cache read / write',

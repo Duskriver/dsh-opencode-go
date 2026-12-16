@@ -1,4 +1,4 @@
-import { historyMoney, historyNumber, clampPercent, usedPercent, windowTone, worstTone } from '../../shared/formatters.ts'
+import { historyMoney, historyNumber, clampPercent, poolAveragePercents, windowTone, worstTone } from '../../shared/formatters.ts'
 import shared from './UsagePill.module.css'
 import css from './SidebarQuota.module.css'
 import { type KeyboardEvent, useId, useEffect, useRef, useState, useSyncExternalStore, type RefObject } from 'react'
@@ -188,16 +188,11 @@ function PoolSummary({ store, read, accounts, activeRef, refreshToken, t, compac
   }, [store, read, refs, revision, refreshToken])
 
   const summary = useSyncExternalStore(store.subscribe, () => {
-    if (poolState.eligible.length < 2) return ''
-    const usages: GoUsage[] = []
-    for (const ref of poolState.eligible) {
+    const averages = poolAveragePercents(poolState.eligible, ref => {
       const snapshot = store.getSnapshot(ref)
-      if (!snapshot.reading || snapshot.failure) return ''
-      usages.push(snapshot.reading.usage)
-    }
-    return USAGE_WINDOWS.map(key =>
-      Math.round(usages.reduce((sum, usage) => sum + usedPercent(usage[key]), 0) / usages.length),
-    ).join(',')
+      return snapshot.reading && !snapshot.failure ? snapshot.reading.usage : undefined
+    })
+    return averages ? averages.join(',') : ''
   }, () => '')
 
   if (!summary) return null

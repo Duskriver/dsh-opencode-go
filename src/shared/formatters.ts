@@ -1,5 +1,5 @@
 import type { AnalyticsTotals } from './analytics.ts'
-import type { UsageWindow } from './usage.ts'
+import type { GoUsage, UsageWindow } from './usage.ts'
 
 const numberFormatters = new Map<string, Intl.NumberFormat>()
 
@@ -85,6 +85,24 @@ export function clampPercent(value: number): number {
 export function usedPercent(window: UsageWindow): number {
   if (window.status === 'rate-limited' || window.percent >= 100) return 100
   return clampPercent(window.percent)
+}
+
+export function poolAveragePercents(
+  eligibleRefs: readonly string[],
+  readUsage: (ref: string) => GoUsage | undefined,
+): [number, number, number] | undefined {
+  if (eligibleRefs.length < 2) return undefined
+  const usages: GoUsage[] = []
+  for (const ref of eligibleRefs) {
+    const usage = readUsage(ref)
+    if (!usage) return undefined
+    usages.push(usage)
+  }
+  return [
+    Math.round(usages.reduce((sum, usage) => sum + usedPercent(usage.rolling), 0) / usages.length),
+    Math.round(usages.reduce((sum, usage) => sum + usedPercent(usage.weekly), 0) / usages.length),
+    Math.round(usages.reduce((sum, usage) => sum + usedPercent(usage.monthly), 0) / usages.length),
+  ]
 }
 
 export function windowTone(window: UsageWindow): 'normal' | 'high' | 'limited' {

@@ -17,6 +17,7 @@ import { GoUsageService } from '../../src/host/usage.ts'
 import { GoAnalyticsService } from '../../src/host/analytics.ts'
 import { GoCatalogManager, GoModelsService } from '../../src/host/llm/catalog.ts'
 import { ProxyTransport } from '../../src/host/transport.ts'
+import { diagnosticURL } from '../../src/host/redaction.ts'
 
 const ROOT = resolve(fileURLToPath(new URL('../..', import.meta.url)))
 
@@ -692,8 +693,30 @@ export async function createDshGoSimulator(initialScenario = 'multi-healthy') {
     }
   }
 
+  const SENSITIVE_KEY_RE = /(^|[._-])(key|apiKey|secret|password|token|authorization)$/i
+
+  function sanitizeLogValue(value, keyName = '') {
+    if (SENSITIVE_KEY_RE.test(keyName)) {
+      return typeof value === 'string' && value.length === 0 ? '' : '[REDACTED]'
+    }
+    if (typeof value === 'string') {
+      if (/^(?:https?|socks5):\/\/[^/\s@]+@/.test(value)) return diagnosticURL(value)
+      return value
+    }
+    if (Array.isArray(value)) return value.map(item => sanitizeLogValue(item))
+    if (value && typeof value === 'object') {
+      const out = {}
+      for (const [k, v] of Object.entries(value)) {
+        out[k] = sanitizeLogValue(v, k)
+      }
+      return out
+    }
+    return value
+  }
+
   const pushLog = entry => {
-    eventLog.unshift({ id: `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`, at: Date.now(), ...entry })
+    const safe = sanitizeLogValue(entry)
+    eventLog.unshift({ id: `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`, at: Date.now(), ...safe })
     if (eventLog.length > 60) eventLog.length = 60
   }
 
@@ -919,7 +942,7 @@ export async function createDshGoSimulator(initialScenario = 'multi-healthy') {
       transport = new ProxyTransport()
       const resolveApiKey = async ref => {
         const key = process.env[ref ?? 'OPENCODE_API_KEY']?.trim()
-        return key ? { ok: true, value: key, source: 'env' } : { ok: false, reason: 'missing' }
+        return key || undefined
       }
       const sharedOpts = {
         baseURL: () => state.config.baseURL,
@@ -932,7 +955,7 @@ export async function createDshGoSimulator(initialScenario = 'multi-healthy') {
         ...sharedOpts,
         activeRef: () => state.config.apiKeyEnv,
         onUsage: () => {},
-        lastSwitch: () => 0,
+        lastSwitch: () => undefined,
       })
       const catalogs = new GoCatalogManager({
         transport,
@@ -1120,6 +1143,26 @@ export async function createDshGoSimulator(initialScenario = 'multi-healthy') {
           area: 'view',
           title: `面板 ${id} 存在协议告警`,
           detail: `nodes=${audit.nodes}/${audit.maxNodes}, depth=${audit.depth}/${audit.maxDepth}, unknown=${audit.unknownTypes.length}, brokenBindings=${audit.brokenBindings.length}, limits=${audit.limitViolations.join('; ') || 'ok'}`,
+        })
+      }
+    }
+
+    if (state.live) {
+      const consoleData = panelSnapshots['go-console']?.data
+      const usageData = panelSnapshots['go-usage']?.data
+      const liveIssues = []
+      if (consoleData?.quotaNoticeColor === 'amber' && consoleData?.quotaNotice) {
+        liveIssues.push(`额度: ${consoleData.quotaNotice}`)
+      }
+      if (usageData?.error) {
+        liveIssues.push(`用量: ${usageData.error}`)
+      }
+      if (liveIssues.length > 0) {
+        checks.push({
+          level: 'warn',
+          area: 'live',
+          title: '真实网关模式存在读取异常',
+          detail: liveIssues.join('；'),
         })
       }
     }
