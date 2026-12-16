@@ -1,0 +1,124 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>DSH Go 2.0.0 Local Debugger · dsh-opencode-go</title>
+  <link rel="stylesheet" href="/app.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-brand">
+      <img src="/icon.png" alt="OpenCode Go" class="brand-img">
+      <div>
+        <div class="brand-title">DSH Go 2.0.0 调试工作台</div>
+        <div class="brand-sub" id="pkgMeta">Loading…</div>
+      </div>
+      <span class="conn-pill" id="connPill"><i class="dot"></i><span>连接中</span></span>
+    </div>
+    <div class="topbar-controls">
+      <label class="ctrl">
+        <span>场景</span>
+        <select id="scenarioSelect"></select>
+      </label>
+      <label class="ctrl">
+        <span>语言</span>
+        <select id="localeSelect">
+          <option value="zh-CN">中文 (zh-CN)</option>
+          <option value="en-US">English (en-US)</option>
+        </select>
+      </label>
+      <label class="ctrl">
+        <span>作用域</span>
+        <select id="scopeSelect">
+          <option value="session">会话内 (sessionId)</option>
+          <option value="global">全局 (无 sessionId)</option>
+        </select>
+      </label>
+      <label class="ctrl">
+        <span>屏幕</span>
+        <select id="viewportSelect">
+          <option value="390x844">390 × 844 (默认)</option>
+          <option value="360x800">360 × 800 (紧凑 Android)</option>
+          <option value="430x932">430 × 932 (大屏)</option>
+        </select>
+      </label>
+      <label class="ctrl">
+        <span>字号</span>
+        <select id="fontScaleSelect">
+          <option value="1">1.0×</option>
+          <option value="1.2">1.2×</option>
+          <option value="1.3">1.3× (大字)</option>
+        </select>
+      </label>
+      <button type="button" class="btn-chip" id="themeBtn">浅色主题</button>
+    </div>
+  </header>
+
+  <main class="workspace">
+    <nav class="surface-nav" aria-label="DSH Go 页面切换">
+      <div class="nav-group-title">DSH Go 原生入口</div>
+      <button type="button" class="nav-item active" data-surface="chat-slots">
+        <span class="nav-title">对话页插槽</span>
+        <span class="nav-sub">Strip · 加号工具 · 会话菜单</span>
+      </button>
+      <button type="button" class="nav-item" data-surface="go-console">
+        <span class="nav-title">Go 控制台</span>
+        <span class="nav-sub">panel: go-console (额度 / 账号池 / 模型 / 设置)</span>
+      </button>
+      <button type="button" class="nav-item" data-surface="go-accounts">
+        <span class="nav-title">Go 账号</span>
+        <span class="nav-sub">panel: go-accounts (账号池页)</span>
+      </button>
+      <button type="button" class="nav-item" data-surface="go-usage">
+        <span class="nav-title">Go 用量</span>
+        <span class="nav-sub">panel: go-usage (用量统计)</span>
+      </button>
+
+      <div class="nav-group-title">原生插件设置 (Config)</div>
+      <button type="button" class="nav-item" data-surface="plugin-config">
+        <span class="nav-title">插件设置页</span>
+        <span class="nav-sub">plugin-config · src/host/config.ts</span>
+      </button>
+
+      <div class="nav-card" id="manifestCard"></div>
+    </nav>
+
+    <section class="stage" aria-label="手机模拟器">
+      <div class="phone-frame" id="phoneFrame" data-phone-theme="dark">
+        <div class="phone-status">
+          <span class="status-time">10:55</span>
+          <span class="status-pill" id="phoneViewportTag">390×844</span>
+          <span class="status-icons">5G · 92%</span>
+        </div>
+        <div class="phone-appbar">
+          <button type="button" class="appbar-back" id="phoneBackBtn" title="返回对话插槽">←</button>
+          <div class="appbar-titles">
+            <div class="appbar-title" id="phoneTitle">DSH Go</div>
+            <div class="appbar-badge" id="phoneBadge">插件内容 · v2</div>
+          </div>
+          <button type="button" class="appbar-menu" id="phoneRefreshBtn" title="重新拉取状态">↻</button>
+        </div>
+        <div class="phone-body" id="phoneBody"></div>
+        <div class="phone-pending" id="phonePending" hidden>
+          <span class="spinner"></span>
+          <span id="phonePendingText">处理中…</span>
+        </div>
+        <div class="phone-toast" id="phoneToast" hidden></div>
+        <div class="phone-home-indicator"><i></i></div>
+      </div>
+    </section>
+
+    <aside class="inspector" aria-label="协议体检与调试检查器">
+      <div class="inspector-tabs" role="tablist">
+        <button type="button" class="insp-tab active" data-tab="audit">体检报告</button>
+        <button type="button" class="insp-tab" data-tab="json">View / Data</button>
+        <button type="button" class="insp-tab" data-tab="log">事件日志</button>
+      </div>
+      <div class="inspector-body" id="inspectorBody"></div>
+    </aside>
+  </main>
+
+  <script type="module" src="/app.js"></script>
+</body>
+</html>

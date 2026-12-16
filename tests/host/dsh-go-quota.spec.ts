@@ -132,8 +132,7 @@ describe('DSH Go native console', () => {
     const dsh = (manifest as any).dshGo
     expect([...panels.keys()]).toEqual(['go-console', 'go-accounts'])
     expect(dsh.contributes.panels.map((item: any) => item.id)).toEqual(['go-console', 'go-accounts', 'go-usage'])
-    expect(dsh.contributes['composer.actions'].map((item: any) => item.effect))
-      .toEqual([{ type: 'open', page: 'panel:go-console' }])
+    expect(dsh.contributes['composer.actions']).toBeUndefined()
     expect(dsh.contributes['composer.strip']).toEqual([{ id: 'go-quota', panel: 'go-console' }])
     expect(dsh.contributes['composer.tools'].map((item: any) => item.panel)).toEqual(['go-accounts', 'go-usage'])
     expect(dsh.contributes['session.actions'].map((item: any) => item.effect.page))
@@ -151,10 +150,15 @@ describe('DSH Go native console', () => {
     const view = panels.get('go-console').view({}, v2)
     expect(view.v).toBe(2)
     expect(view.type).toBe('tabs')
-    expect(view.items.map((item: any) => item.label)).toEqual(['额度', '账号池', '模型'])
+    expect(view.items.map((item: any) => item.label)).toEqual(['额度', '账号池', '模型', '设置'])
+    expect(JSON.stringify(view)).toContain('"shape":"ring"')
+    expect(JSON.stringify(view)).toContain('data.quotaResets')
     expect(JSON.stringify(view)).toContain('data.form.add.key')
     expect(JSON.stringify(view)).toContain('set-account-enabled')
-    expect(JSON.stringify(view)).toContain('data.focusedAccountId')
+    expect(JSON.stringify(view)).toContain('data.accountList')
+    expect(JSON.stringify(view)).toContain('"type":"callout"')
+    expect(JSON.stringify(view)).toContain('model-filter')
+    expect(JSON.stringify(view)).toContain('open-plugin-settings')
     expect(JSON.stringify(view)).not.toContain('set-session-account')
 
     const sessionView = panels.get('go-console').view({ sessionId: 's1' }, v2)
@@ -162,8 +166,8 @@ describe('DSH Go native console', () => {
 
     const accountsView = panels.get('go-accounts').view({}, v2)
     expect(accountsView.items).toHaveLength(1)
-    expect(JSON.stringify(accountsView)).toContain('data.focusedAccountId')
-    expect(JSON.stringify(accountsView)).not.toContain('"type":"list"')
+    expect(JSON.stringify(accountsView)).toContain('data.accountList')
+    expect(JSON.stringify(accountsView)).toContain('"type":"list"')
     expect(JSON.stringify(accountsView)).toContain('data.accountsNotice')
 
     for (const candidate of [view, accountsView]) {
@@ -620,7 +624,7 @@ describe('DSH Go native console', () => {
     expect(oneConsole).not.toContain('data.previewAccountId')
     expect(oneConsole).not.toContain('switch-preview')
     expect(oneConsole).toContain('refresh-quota')
-    expect(JSON.stringify(one.accountsPanel.view({}, v2))).toContain('data.focusedAccountId')
+    expect(JSON.stringify(one.accountsPanel.view({}, v2))).toContain('data.accountList')
 
     const many = await fixture()
     const manyConsole = many.consolePanel.view({ sessionId: 's1' }, v2)
@@ -664,6 +668,11 @@ describe('DSH Go native console', () => {
         visit(view)
       }
     }
+    const { emit, close } = await consoleData(accountsPanel, { sessionId: 's1' })
+    for (const item of emit.mock.lastCall?.[0]?.accountList ?? []) {
+      if (typeof item?.action?.id === 'string') referenced.add(item.action.id)
+    }
+    close()
     expect(referenced).toEqual(new Set(Object.keys(consolePanel.actions)))
   })
 
@@ -847,6 +856,106 @@ describe('DSH Go native console', () => {
     const result = await consolePanel.actions['set-session-account']({ sessionId: 's1' }, { locale: 'zh-CN' })
     expect(result).toEqual({ toast: '该账号已停用，请先启用后再用于本会话' })
     expect(selectSession).not.toHaveBeenCalled()
+    close()
+  })
+
+  it('filters models by enabled/disabled status and shows context window in descriptions', async () => {
+    const { consolePanel, readModels } = await fixture()
+    readModels.mockResolvedValue({
+      stale: false,
+      models: [
+        { id: 'claude-sonnet-4-5', name: 'Claude Sonnet 4.5', contextWindow: 200_000 },
+        { id: 'go-a', name: 'Go A', contextWindow: 131_072 },
+        { id: 'gpt-5-codex', deprecated: true, contextWindow: 1_000_000 },
+      ],
+    })
+    const { emit, close } = await consoleData(consolePanel)
+    await vi.waitFor(() => expect(emit.mock.lastCall?.[0].modelOptions).toHaveLength(3))
+    expect(emit.mock.lastCall?.[0].modelOptions[0].description).toContain('200K')
+    expect(emit.mock.lastCall?.[0].modelOptions[2].description).toContain('1M')
+
+    consolePanel.actions['model-filter']({}, { value: { value: 'on' } })
+    expect(emit.mock.lastCall?.[0].modelFilter).toBe('on')
+    expect(emit.mock.lastCall?.[0].modelOptions.map((o: any) => o.value)).toEqual(['off:claude-sonnet-4-5', 'off:go-a'])
+
+    consolePanel.actions['model-filter']({}, { value: { value: 'off' } })
+    expect(emit.mock.lastCall?.[0].modelFilter).toBe('off')
+    expect(emit.mock.lastCall?.[0].modelOptions.map((o: any) => o.value)).toEqual(['on:gpt-5-codex'])
+
+    consolePanel.actions['model-filter']({}, { value: { value: 'all' } })
+    expect(emit.mock.lastCall?.[0].modelOptions).toHaveLength(3)
+    close()
+  })
+
+  it('computes pool average usage across cached enabled accounts in quotaResets', async () => {
+    const { consolePanel, readAccount } = await fixture()
+    readAccount.mockImplementation(async ref => (ref === REF_A
+      ? {
+          rolling: { status: 'ok', percent: 20, resetsAt: '2026-12-01T04:30:00Z' },
+          weekly: { status: 'ok', percent: 40, resetsAt: '2026-12-07T00:00:00Z' },
+          monthly: { status: 'ok', percent: 60, resetsAt: '2026-12-15T00:00:00Z' },
+          source: 'src-a',
+        }
+      : {
+          rolling: { status: 'ok', percent: 60, resetsAt: '2026-12-01T04:30:00Z' },
+          weekly: { status: 'ok', percent: 80, resetsAt: '2026-12-07T00:00:00Z' },
+          monthly: { status: 'ok', percent: 40, resetsAt: '2026-12-15T00:00:00Z' },
+          source: 'src-b',
+        }))
+    const { emit, close } = await consoleData(consolePanel, { sessionId: 's1' })
+    await vi.waitFor(() => expect(emit.mock.lastCall?.[0].quota[0].ringCaption).toBe('60%'))
+    expect(emit.mock.lastCall?.[0].quotaResets).toHaveLength(3)
+
+    await consolePanel.actions['preview-account']({ sessionId: 's1' }, { value: { value: ID_A }, locale: 'zh-CN' })
+    await vi.waitFor(() => expect(emit.mock.lastCall?.[0].quotaResets).toHaveLength(4))
+    expect(emit.mock.lastCall?.[0].quotaResets[3]).toEqual({
+      label: '池平均已用（2 账号）',
+      value: '40% · 60% · 50%',
+      tone: 'info',
+    })
+    close()
+  })
+
+  it('edits core plugin settings inside the Settings tab and opens native plugin management', async () => {
+    const { consolePanel, mutate } = await fixture()
+    const { emit, close } = await consoleData(consolePanel)
+    expect(emit.mock.lastCall?.[0].settings).toEqual({
+      enabled: true,
+      transport: 'websocket',
+      showComposerQuota: true,
+    })
+
+    const t1 = await consolePanel.actions['settings-enabled']({}, { value: { value: false }, locale: 'zh-CN' })
+    expect(t1).toMatchObject({ toast: '设置已保存' })
+    expect(mutate).toHaveBeenLastCalledWith('opencode-go', [{ op: 'set', path: ['enabled'], value: false }], 7)
+
+    const t2 = await consolePanel.actions['settings-transport']({}, { value: { value: 'http' }, locale: 'zh-CN' })
+    expect(t2).toMatchObject({ toast: '设置已保存' })
+    expect(mutate).toHaveBeenLastCalledWith('opencode-go', [{ op: 'set', path: ['transport'], value: 'http' }], 7)
+
+    const t3 = await consolePanel.actions['settings-strip']({}, { value: { value: false }, locale: 'zh-CN' })
+    expect(t3).toMatchObject({ toast: '设置已保存' })
+    expect(mutate).toHaveBeenLastCalledWith('opencode-go', [{ op: 'set', path: ['showComposerQuota'], value: false }], 7)
+
+    mutate.mockClear()
+    const badNet = await consolePanel.actions['settings-network']({}, {
+      locale: 'zh-CN',
+      value: { values: { 'data.form.settings.baseURL': 'ftp://invalid', 'data.form.settings.proxyURL': '' } },
+    })
+    expect(badNet).toMatchObject({ toast: '网关或代理地址格式无效' })
+    expect(mutate).not.toHaveBeenCalled()
+
+    const goodNet = await consolePanel.actions['settings-network']({}, {
+      locale: 'zh-CN',
+      value: { values: { 'data.form.settings.baseURL': 'https://proxy.example/v1/', 'data.form.settings.proxyURL': 'http://127.0.0.1:7890' } },
+    })
+    expect(goodNet).toMatchObject({ toast: '设置已保存' })
+    expect(mutate).toHaveBeenCalledWith('opencode-go', [
+      { op: 'set', path: ['baseURL'], value: 'https://proxy.example/v1' },
+      { op: 'set', path: ['proxyURL'], value: 'http://127.0.0.1:7890/' },
+    ], 7)
+
+    expect(consolePanel.actions['open-plugin-settings']({}, { locale: 'zh-CN' })).toEqual({ open: 'plugins' })
     close()
   })
 })

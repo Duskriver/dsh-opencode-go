@@ -12,6 +12,8 @@ export interface StripData { text: string | null; tone?: StripTone }
 interface ProgressRow {
   percent: number
   caption: string
+  ringCaption: string
+  resetText: string
   tone?: 'warn' | 'bad'
 }
 export type NoticeStyle = { size: 'caption'; color?: 'green' | 'amber' | 'red' }
@@ -20,6 +22,16 @@ export function noticeStyle(color: 'green' | 'amber' | 'red' | 'gray'): NoticeSt
   return color === 'gray' ? { size: 'caption' } : { size: 'caption', color }
 }
 export interface SelectOption { label: string; value: string; description?: string }
+export type KeyValueRow = [string, string] | { label: string; value: string; tone?: 'good' | 'warn' | 'bad' | 'info' | 'muted' }
+export interface AccountListItem {
+  title: string
+  subtitle: string
+  trailing: string
+  icon: 'account'
+  tone?: 'good' | 'warn' | 'bad' | 'info' | 'muted'
+  action: { id: 'focus-account'; args: { id: string } }
+}
+export type ModelFilter = 'all' | 'on' | 'off'
 
 interface AccountRow {
   id: string
@@ -43,6 +55,13 @@ interface AccountFormState {
   add: { name: string; key: string }
   rename: string
   key: string
+  settings: { baseURL: string; proxyURL: string }
+}
+
+interface ConsoleSettingsData {
+  enabled: boolean
+  transport: 'websocket' | 'http'
+  showComposerQuota: boolean
 }
 
 export interface ConsoleData {
@@ -50,25 +69,39 @@ export interface ConsoleData {
   scopeHint: string
   scopeLine: string
   accountLabel: string
+  poolSummaryTag: string
+  poolSummaryTone: 'good' | 'warn' | 'bad' | 'muted'
+  poolReadyValue: string
+  poolLoadValue: string
+  poolLoadCaption: string
   quotaNotice: string
   quotaNoticeColor: 'green' | 'amber' | 'red' | 'gray'
   quotaNoticeStyle: NoticeStyle
   accountsNotice: string
   accountsNoticeStyle: NoticeStyle
   quota: ProgressRow[]
+  quotaResets: KeyValueRow[]
   previewAccountId: string
   previewAccountLabel: string
   previewOptions: SelectOption[]
   accountOptions: SelectOption[]
+  accountList: AccountListItem[]
   focusedAccountId: string
+  focusedAccountTitle: string
   accountsSummary: string
   accountRows: AccountRow[]
   focusedAccount: AccountDetails | null
   focusedEnabled: boolean
+  modelFilter: ModelFilter
+  modelFilterOptions: SelectOption[]
   modelOptions: SelectOption[]
   modelPageLabel: string
   modelQuery: string
   modelsNote: string
+  settings: ConsoleSettingsData
+  transportOptions: SelectOption[]
+  settingsNotice: string
+  settingsNoticeStyle: NoticeStyle
   form: AccountFormState
 }
 
@@ -284,7 +317,26 @@ export const COPY = {
     accountsTab: '账号池', poolToggle: '启用此账号', poolDisabled: '已停用',
     routeHint: '新会话和智能体按负载分配，已有会话尽量沿用原账号。',
     loadHint: (count: number, sessions: number) => `${count} 个请求进行中 · ${sessions} 个活跃会话`,
+    loadCompact: (count: number, sessions: number) => `${count} 请求中 · ${sessions} 会话`,
     poolSummary: (ready: number, total: number) => `${ready}/${total} 个账号可用`,
+    poolSummaryShort: (ready: number, total: number) => `${ready}/${total} 可用`,
+    poolReadyMetric: '可用账号',
+    poolLoadMetric: '池负载',
+    poolLoadCaption: '请求中 · 活跃会话',
+    poolAverageLabel: (count: number) => `池平均已用（${count} 账号）`,
+    quotaReset5h: '5 小时重置',
+    quotaResetWeek: '本周重置',
+    quotaResetMonth: '本月重置',
+    accountsListTitle: '账号列表',
+    accountsListHint: '点按查看与编辑',
+    accountCurrentTag: '当前',
+    accountSelectedTag: '已选',
+    accountCurrentSelectedTag: '当前 · 已选',
+    accountReadyTag: '可用',
+    modelFilterLabel: '状态筛选',
+    modelFilterAll: '全部',
+    modelFilterOn: '已开启',
+    modelFilterOff: '已关闭',
     fiveHour: '5 小时', weekly: '本周', monthly: '本月',
     used: '已用',
     addAccount: '添加账号',
@@ -319,7 +371,23 @@ export const COPY = {
     removed: '当前账号已删除', removeFailed: '删除账号失败，请刷新后重试',
     toggled: '模型开关已更新', toggleFailed: '模型更新失败',
     allUpdated: '已更新当前筛选的模型', refreshStarted: '正在刷新…',
-    quotaTab: '额度', modelsTab: '模型',
+    quotaTab: '额度', modelsTab: '模型', settingsTab: '设置',
+    settingsGeneralTitle: '常规与协议',
+    settingsEnabled: '启用 OpenCode Go',
+    settingsTransport: '传输协议',
+    settingsTransportWs: 'WebSocket（优先）',
+    settingsTransportHttp: 'HTTP',
+    settingsStrip: '输入框上方显示额度条',
+    settingsNetworkTitle: '网关与代理',
+    settingsBaseUrl: 'Go 网关地址',
+    settingsProxyUrl: '代理地址（可选）',
+    settingsProxyPlaceholder: '留空直连，支持 http:// / https:// / socks5://',
+    settingsSaveNetwork: '保存网络设置',
+    settingsSaved: '设置已保存',
+    settingsSaveFailed: '设置保存失败，请稍后重试',
+    settingsInvalidUrl: '网关或代理地址格式无效',
+    settingsHint: '超时与刷新间隔等高级项可在 DSH Go 插件管理中调整。',
+    settingsOpenPlugins: '打开插件管理',
     prevPage: '上一页', nextPage: '下一页',
     pageLabel: (page: number, total: number) => `第 ${page}/${total} 页`,
     modelCount: (total: number) => `共 ${total} 个模型，每页 8 个`,
@@ -349,6 +417,14 @@ export const COPY = {
     usageRange: '时间范围',
     usageRangeToday: '今日', usageRange7d: '7 天', usageRange30d: '30 天', usageRange90d: '90 天',
     usageRequests: '请求', usageTokens: 'Tokens', usageCacheHit: '缓存命中', usageSpend: '花费',
+    usageDailyChart: '每日 Tokens',
+    usagePeak: (value: string) => `峰值 ${value}`,
+    usageDailyAvg: (value: string) => `日均 ${value}`,
+    usageInputOutput: '输入 / 输出',
+    usageCacheReadWrite: '缓存读 / 缓存写',
+    usageCopy: '复制摘要',
+    usageCopied: '已复制用量摘要',
+    usageCopyEmpty: '暂无可复制的用量',
     usageByModel: '模型排行',
     usageLoading: '正在读取用量历史…', usageEmpty: '所选范围内没有用量记录',
     usageRefresh: '刷新',
@@ -371,7 +447,26 @@ export const COPY = {
     accountsTab: 'Account pool', poolToggle: 'Enable this account', poolDisabled: 'Disabled',
     routeHint: 'New sessions and agents share the load. Existing sessions keep their account when possible.',
     loadHint: (count: number, sessions: number) => `${count} in flight · ${sessions} active sessions`,
+    loadCompact: (count: number, sessions: number) => `${count} active · ${sessions} sess`,
     poolSummary: (ready: number, total: number) => `${ready}/${total} accounts available`,
+    poolSummaryShort: (ready: number, total: number) => `${ready}/${total} ready`,
+    poolReadyMetric: 'Available',
+    poolLoadMetric: 'Pool load',
+    poolLoadCaption: 'In flight · sessions',
+    poolAverageLabel: (count: number) => `Pool avg (${count} accts)`,
+    quotaReset5h: '5h reset',
+    quotaResetWeek: 'Weekly reset',
+    quotaResetMonth: 'Monthly reset',
+    accountsListTitle: 'Accounts',
+    accountsListHint: 'Tap to inspect & edit',
+    accountCurrentTag: 'Current',
+    accountSelectedTag: 'Selected',
+    accountCurrentSelectedTag: 'Current · Selected',
+    accountReadyTag: 'Ready',
+    modelFilterLabel: 'Filter',
+    modelFilterAll: 'All',
+    modelFilterOn: 'Enabled',
+    modelFilterOff: 'Disabled',
     fiveHour: '5 hours', weekly: 'Weekly', monthly: 'Monthly',
     used: 'used',
     addAccount: 'Add account',
@@ -406,7 +501,23 @@ export const COPY = {
     removed: 'Current account removed', removeFailed: 'Could not remove the account. Refresh and try again.',
     toggled: 'Model updated', toggleFailed: 'Could not update the model',
     allUpdated: 'Updated the currently filtered models', refreshStarted: 'Refreshing…',
-    quotaTab: 'Quota', modelsTab: 'Models',
+    quotaTab: 'Quota', modelsTab: 'Models', settingsTab: 'Settings',
+    settingsGeneralTitle: 'General & transport',
+    settingsEnabled: 'Enable OpenCode Go',
+    settingsTransport: 'Transport',
+    settingsTransportWs: 'WebSocket (preferred)',
+    settingsTransportHttp: 'HTTP',
+    settingsStrip: 'Show composer quota strip',
+    settingsNetworkTitle: 'Gateway & proxy',
+    settingsBaseUrl: 'Gateway URL',
+    settingsProxyUrl: 'Proxy URL (optional)',
+    settingsProxyPlaceholder: 'Leave blank for direct; http://, https:// or socks5://',
+    settingsSaveNetwork: 'Save network',
+    settingsSaved: 'Settings saved',
+    settingsSaveFailed: 'Could not save settings; try again',
+    settingsInvalidUrl: 'Invalid gateway or proxy URL',
+    settingsHint: 'Adjust timeouts and refresh interval in DSH Go Plugin settings.',
+    settingsOpenPlugins: 'Open plugin settings',
     prevPage: 'Previous', nextPage: 'Next',
     pageLabel: (page: number, total: number) => `Page ${page}/${total}`,
     modelCount: (total: number) => `${total} models, 8 per page`,
@@ -436,6 +547,14 @@ export const COPY = {
     usageRange: 'Range',
     usageRangeToday: 'Today', usageRange7d: '7 days', usageRange30d: '30 days', usageRange90d: '90 days',
     usageRequests: 'Requests', usageTokens: 'Tokens', usageCacheHit: 'Cache hit', usageSpend: 'Spend',
+    usageDailyChart: 'Daily tokens',
+    usagePeak: (value: string) => `Peak ${value}`,
+    usageDailyAvg: (value: string) => `Avg ${value}/d`,
+    usageInputOutput: 'Input / Output',
+    usageCacheReadWrite: 'Cache read / write',
+    usageCopy: 'Copy summary',
+    usageCopied: 'Usage summary copied',
+    usageCopyEmpty: 'No usage to copy yet',
     usageByModel: 'Model ranking',
     usageLoading: 'Reading usage history…', usageEmpty: 'No usage in the selected range',
     usageRefresh: 'Refresh',
@@ -550,6 +669,16 @@ function stripStatus(accountName: string, text: string): string {
   return account && budget >= 1 ? truncateText(account, budget) + ' ' + text : text
 }
 
+export function formatContextWindow(tokens?: number): string {
+  if (typeof tokens !== 'number' || !Number.isFinite(tokens) || tokens <= 0) return ''
+  if (tokens >= 1_000_000) {
+    const millions = tokens / 1_000_000
+    return `${Number.isInteger(millions) ? millions : millions.toFixed(1)}M`
+  }
+  if (tokens >= 1_000) return `${Math.round(tokens / 1_000)}K`
+  return `${tokens}`
+}
+
 export function quotaProgress(usage: GoUsage | undefined, locale: Locale, now: number, error: string | undefined): ProgressRow[] {
   const t = COPY[locale]
   return USAGE_WINDOWS.map(key => {
@@ -562,8 +691,12 @@ export function quotaProgress(usage: GoUsage | undefined, locale: Locale, now: n
     const caption = !window
       ? (error ?? t.loading)
       : `${percent}% ${t.used}${status ? ` · ${status}` : ''}${reset ? ` · ${reset}` : ''}`
+    const ringCaption = window ? `${percent}%` : '—'
+    const resetLabel = !window
+      ? '—'
+      : [status, reset].filter(Boolean).join(' · ') || '—'
     const tone = window && progressTone(windowTone(window))
-    return { percent, caption, ...(tone ? { tone } : {}) }
+    return { percent, caption, ringCaption, resetText: resetLabel, ...(tone ? { tone } : {}) }
   })
 }
 
@@ -612,7 +745,10 @@ export function eventStrings(event: Event): string[] | undefined {
   return raw
 }
 
-export function formValue(event: Event, path: 'rename' | 'key' | 'add.name' | 'add.key'): unknown {
+export function formValue(
+  event: Event,
+  path: 'rename' | 'key' | 'add.name' | 'add.key' | 'settings.baseURL' | 'settings.proxyURL',
+): unknown {
   const values = (event.value as { values?: unknown } | undefined)?.values
   if (!values || typeof values !== 'object') return undefined
   return (values as Record<string, unknown>)[`data.form.${path}`]

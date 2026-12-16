@@ -1,21 +1,24 @@
 import {
-  isModelEnabled, type AccountPoolStatus, type GoAccount, type GoModel, type GoModelCatalog, type OpencodeGoConfig,
+  DEFAULT_BASE_URL, isModelEnabled, type AccountPoolStatus, type GoAccount, type GoModel, type GoModelCatalog,
+  type OpencodeGoConfig,
 } from '../../shared/contracts.ts'
 import { resolveModelCatalogBadge } from '../../shared/pricing.ts'
 import { ownsAccountCredential } from '../accounts/commands.ts'
 import {
-  COPY, cleanAccountName, isScope, language, type Caps, type ConsoleData, type Copy, type Locale,
-  type PanelEntry, type PanelNode, type PanelView, type SelectOption,
+  COPY, cleanAccountName, formatContextWindow, isScope, language, type AccountListItem, type Caps, type ConsoleData,
+  type Copy, type Locale, type ModelFilter, type PanelEntry, type PanelNode, type PanelView, type SelectOption,
 } from './shared.ts'
 
 export type ConsoleAction =
   | 'refresh-quota' | 'refresh-view' | 'refresh-models' | 'preview-account'
   | 'focus-account' | 'switch-preview' | 'set-session-account'
-  | 'model-search'
+  | 'model-search' | 'model-filter'
   | 'models-prev' | 'models-next' | 'models-toggle' | 'models-all-on'
   | 'models-all-off' | 'rename-account'
   | 'set-account-enabled'
   | 'replace-key' | 'add-account' | 'remove-account'
+  | 'settings-enabled' | 'settings-transport' | 'settings-strip'
+  | 'settings-network' | 'open-plugin-settings'
 
 export function accountData(
   accounts: readonly GoAccount[], active: string, focusedId: string | undefined, pool: AccountPoolStatus, t: Copy,
@@ -30,32 +33,93 @@ export function accountData(
   }))
   const activeRow = rows.find(row => row.active)
   const focused = rows.find(row => row.id === focusedId) ?? activeRow ?? rows[0]
-  if (!focused) return { rows, activeRow, focused, details: null }
-
-  const index = rows.indexOf(focused)
-  const account = accounts[index]
-  const duplicate = health.get(account.apiKeyEnv)?.duplicateOf !== undefined
-  const load = pool.loads?.[index]
-  const { state, enabled, label } = focused
-  const cooldown = load?.cooldown
-  const cooldownLabel = cooldown
-    ? cooldown.reason === 'quota' ? t.accountPoolQuota
-      : cooldown.reason === 'credential' ? t.accountPoolCredential
-        : t.accountPoolLimited
-    : undefined
-  const details: ConsoleData['focusedAccount'] = {
-    state,
-    stateLabel: state === 'configured' ? t.accountConfigured : state === 'unavailable' ? t.accountMissing : t.accountUnknown,
-    stateTone: state === 'configured' ? 'good' : state === 'unavailable' ? 'bad' : 'muted',
-    poolLabel: !enabled ? t.poolDisabled : cooldownLabel ?? (duplicate ? t.accountPoolDuplicate : t.accountPoolIncluded),
-    poolTone: !enabled ? 'muted' : cooldown?.reason === 'credential' ? 'bad' : duplicate || cooldown ? 'warn' : 'good',
-    note: load ? t.loadHint(load.inFlight, load.sessions) : t.accountHint,
-    removeHint: ownsAccountCredential(account) ? t.accountRemoveHint(label) : t.externalRemoveHint(label),
+  const readyCount = Math.max(0, pool.eligibleRefs.length - (pool.coolingRefs?.length ?? 0))
+  const poolSummaryTag = t.poolSummaryShort(readyCount, rows.length)
+  const poolSummaryTone: ConsoleData['poolSummaryTone'] = rows.length === 0
+    ? 'muted'
+    : readyCount === 0 ? 'bad' : readyCount < rows.length ? 'warn' : 'good'
+  const poolReadyValue = `${readyCount} / ${rows.length}`
+  const totalInFlight = (pool.loads ?? []).reduce((sum, entry) => sum + (entry?.inFlight ?? 0), 0)
+  const totalSessions = (pool.loads ?? []).reduce((sum, entry) => sum + (entry?.sessions ?? 0), 0)
+  const poolLoadValue = `${totalInFlight} · ${totalSessions}`
+  if (!focused) {
+    return {
+      rows, activeRow, focused, details: null, accountList: [] as AccountListItem[],
+      poolSummaryTag, poolSummaryTone, poolReadyValue, poolLoadValue,
+    }
   }
-  return { rows, activeRow, focused, details }
+
+  const statusFor = (index: number) => {
+    const row = rows[index]
+    const account = accounts[index]
+    const duplicate = health.get(account.apiKeyEnv)?.duplicateOf !== undefined
+    const load = pool.loads?.[index]
+    const cooldown = load?.cooldown
+    const cooldownLabel = cooldown
+      ? cooldown.reason === 'quota' ? t.accountPoolQuota
+        : cooldown.reason === 'credential' ? t.accountPoolCredential
+          : t.accountPoolLimited
+      : undefined
+    const stateLabel = row.state === 'configured' ? t.accountConfigured
+      : row.state === 'unavailable' ? t.accountMissing : t.accountUnknown
+    const stateTone: 'good' | 'bad' | 'muted' = row.state === 'configured' ? 'good'
+      : row.state === 'unavailable' ? 'bad' : 'muted'
+    const poolLabel = !row.enabled ? t.poolDisabled : cooldownLabel ?? (duplicate ? t.accountPoolDuplicate : t.accountPoolIncluded)
+    const poolTone: 'good' | 'warn' | 'bad' | 'muted' = !row.enabled ? 'muted'
+      : cooldown?.reason === 'credential' ? 'bad' : duplicate || cooldown ? 'warn' : 'good'
+    return { row, account, duplicate, load, cooldown, cooldownLabel, stateLabel, stateTone, poolLabel, poolTone }
+  }
+
+  const accountList: AccountListItem[] = rows.map((row, index) => {
+    const info = statusFor(index)
+    const selected = row.id === focused.id
+    const subtitle = info.load
+      ? `${info.poolLabel} · ${t.loadCompact(info.load.inFlight, info.load.sessions)}`
+      : `${info.stateLabel} · ${info.poolLabel}`
+    const trailing = !row.enabled
+      ? t.poolDisabled
+      : info.cooldownLabel
+        ?? (row.active && selected ? t.accountCurrentSelectedTag
+          : row.active ? t.accountCurrentTag
+            : selected ? t.accountSelectedTag : t.accountReadyTag)
+    const tone: AccountListItem['tone'] = !row.enabled
+      ? 'muted'
+      : row.state === 'unavailable' || info.cooldown?.reason === 'credential'
+        ? 'bad'
+        : info.cooldown || info.duplicate
+          ? 'warn'
+          : row.active
+            ? 'good'
+            : selected ? 'info' : undefined
+    return {
+      title: row.label,
+      subtitle,
+      trailing,
+      icon: 'account',
+      ...(tone ? { tone } : {}),
+      action: { id: 'focus-account', args: { id: row.id } },
+    }
+  })
+
+  const focusedInfo = statusFor(rows.indexOf(focused))
+  const details: ConsoleData['focusedAccount'] = {
+    state: focused.state,
+    stateLabel: focusedInfo.stateLabel,
+    stateTone: focusedInfo.stateTone,
+    poolLabel: focusedInfo.poolLabel,
+    poolTone: focusedInfo.poolTone,
+    note: focusedInfo.load ? t.loadHint(focusedInfo.load.inFlight, focusedInfo.load.sessions) : t.accountHint,
+    removeHint: ownsAccountCredential(focusedInfo.account)
+      ? t.accountRemoveHint(focused.label)
+      : t.externalRemoveHint(focused.label),
+  }
+  return {
+    rows, activeRow, focused, details, accountList,
+    poolSummaryTag, poolSummaryTone, poolReadyValue, poolLoadValue,
+  }
 }
 
-export interface ModelState { modelPage: number; modelQuery: string }
+export interface ModelState { modelPage: number; modelQuery: string; modelFilter: ModelFilter }
 
 type CatalogEntry = PanelEntry<GoModelCatalog, boolean> | undefined
 
@@ -67,16 +131,26 @@ function modelName(model: GoModel): string {
 function filteredModels(
   catalog: GoModelCatalog | undefined,
   query: string,
+  filter: ModelFilter,
+  visibility: OpencodeGoConfig['modelVisibility'],
 ): GoModel[] {
   const all = (catalog?.models ?? []).filter(model => !model.configurationMissing)
+  const byStatus = filter === 'all'
+    ? all
+    : all.filter(model => isModelEnabled(model, visibility) === (filter === 'on'))
   const needle = query.trim().toLowerCase()
   return needle
-    ? all.filter(model => model.id.toLowerCase().includes(needle) || modelName(model).toLowerCase().includes(needle))
-    : all
+    ? byStatus.filter(model => model.id.toLowerCase().includes(needle) || modelName(model).toLowerCase().includes(needle))
+    : byStatus
 }
 
-export const modelPage = (state: ModelState, catalog: CatalogEntry, offset = 0) => {
-  const filtered = filteredModels(catalog?.value, state.modelQuery)
+export const modelPage = (
+  state: ModelState,
+  catalog: CatalogEntry,
+  visibility?: OpencodeGoConfig['modelVisibility'],
+  offset = 0,
+) => {
+  const filtered = filteredModels(catalog?.value, state.modelQuery, state.modelFilter, visibility)
   const pageCount = Math.max(1, Math.ceil(filtered.length / MODEL_PAGE_SIZE))
   const page = Math.min(Math.max(0, state.modelPage + offset), pageCount - 1)
   const pageModels = filtered.slice(page * MODEL_PAGE_SIZE, (page + 1) * MODEL_PAGE_SIZE)
@@ -87,7 +161,7 @@ export const modelData = (
   state: ModelState, locale: Locale, cfg: OpencodeGoConfig, catalog: CatalogEntry, nowMs: number,
 ) => {
   const t = COPY[locale]
-  const { filtered, page, pageCount, pageModels } = modelPage(state, catalog)
+  const { filtered, page, pageCount, pageModels } = modelPage(state, catalog, cfg.modelVisibility)
   state.modelPage = page
   const modelOptions: SelectOption[] = pageModels.map(model => {
     const enabled = isModelEnabled(model, cfg.modelVisibility)
@@ -98,18 +172,26 @@ export const modelData = (
       value: (enabled ? 'off:' : 'on:') + model.id,
       description: [
         model.id,
+        formatContextWindow(model.contextWindow),
         'Go',
         model.deprecated ? t.modelDeprecated : '',
         multiplier,
       ].filter(Boolean).join(' · '),
     }
   })
+  const modelFilterOptions: SelectOption[] = [
+    { label: t.modelFilterAll, value: 'all' },
+    { label: t.modelFilterOn, value: 'on' },
+    { label: t.modelFilterOff, value: 'off' },
+  ]
   const modelsNote = !catalog?.value
     ? (catalog?.error ? t.unavailable : t.loading)
     : filtered.length === 0
       ? t.noModels
       : t.modelCount(filtered.length)
   return {
+    modelFilter: state.modelFilter,
+    modelFilterOptions,
     modelOptions,
     modelPageLabel: filtered.length === 0 ? '—' : t.pageLabel(page + 1, pageCount),
     modelQuery: state.modelQuery,
@@ -159,20 +241,39 @@ const quotaTab = (t: Copy, session: boolean, count: number, enabledCount: number
     children: [tabBody([
       card([
         {
-          type: 'text',
-          text: { $: 'data.accountLabel' },
-          style: { size: 'body', weight: 'semibold' },
+          type: 'row',
+          style: { gap: 'S', align: 'center' },
+          children: [
+            {
+              type: 'text',
+              text: { $: 'data.accountLabel' },
+              style: { size: 'subtitle', weight: 'semibold' },
+            },
+            {
+              type: 'tag',
+              text: { $: 'data.poolSummaryTag' },
+              tone: { $: 'data.poolSummaryTone' },
+            },
+          ],
         },
         scopeLine(),
+        ...enabledCount > 1
+          ? [{ type: 'select', label: t.previewLabel, bind: 'data.previewAccountId', options: { $: 'data.previewOptions' }, onChange: 'preview-account' as const }]
+          : [],
       ], 'tinted'),
-      ...enabledCount > 1
-        ? [{ type: 'select', label: t.previewLabel, bind: 'data.previewAccountId', options: { $: 'data.previewOptions' }, onChange: 'preview-account' as const }]
-        : [],
       card([
         noticeLine('data.quotaNotice', 'data.quotaNoticeStyle'),
-        { type: 'progress', label: t.fiveHour, value: { $: 'data.quota.0.percent' }, caption: { $: 'data.quota.0.caption' }, tone: { $: 'data.quota.0.tone' } },
-        { type: 'progress', label: t.weekly, value: { $: 'data.quota.1.percent' }, caption: { $: 'data.quota.1.caption' }, tone: { $: 'data.quota.1.tone' } },
-        { type: 'progress', label: t.monthly, value: { $: 'data.quota.2.percent' }, caption: { $: 'data.quota.2.caption' }, tone: { $: 'data.quota.2.tone' } },
+        {
+          type: 'row',
+          style: { columns: [1, 1, 1], gap: 'S' },
+          children: [
+            { type: 'progress', shape: 'ring', label: t.fiveHour, value: { $: 'data.quota.0.percent' }, caption: { $: 'data.quota.0.ringCaption' }, tone: { $: 'data.quota.0.tone' } },
+            { type: 'progress', shape: 'ring', label: t.weekly, value: { $: 'data.quota.1.percent' }, caption: { $: 'data.quota.1.ringCaption' }, tone: { $: 'data.quota.1.tone' } },
+            { type: 'progress', shape: 'ring', label: t.monthly, value: { $: 'data.quota.2.percent' }, caption: { $: 'data.quota.2.ringCaption' }, tone: { $: 'data.quota.2.tone' } },
+          ],
+        },
+        { type: 'divider' },
+        { type: 'keyValue', items: { $: 'data.quotaResets' } },
       ]),
       {
         type: 'actions',
@@ -204,7 +305,7 @@ const accountGroups = (t: Copy): Node[] => [
           { type: 'textField', label: t.accountFormKey, bind: 'data.form.key', required: true, maxLength: 400, placeholder: t.keyPlaceholder },
         ],
       },
-      { type: 'text', text: t.keyWarning, tone: 'muted', style: { size: 'caption' } },
+      { type: 'callout', text: t.keyWarning, tone: 'info' },
     ],
   },
   {
@@ -219,14 +320,14 @@ const accountGroups = (t: Copy): Node[] => [
 const accountDetail = (t: Copy, session: boolean): Node[] => {
   const identity: Node = {
     type: 'row',
-    style: { gap: 'S' },
+    style: { gap: 'S', align: 'center' },
     children: [
+      { type: 'text', text: { $: 'data.focusedAccountTitle' }, style: { size: 'subtitle', weight: 'semibold' } },
       { type: 'tag', text: { $: 'data.focusedAccount.stateLabel' }, tone: { $: 'data.focusedAccount.stateTone' } },
       { type: 'tag', text: { $: 'data.focusedAccount.poolLabel' }, tone: { $: 'data.focusedAccount.poolTone' } },
     ],
   }
   return [
-    { type: 'text', text: t.accountDetails, style: { size: 'subtitle', weight: 'semibold' } },
     identity,
     { type: 'toggle', label: t.poolToggle, bind: 'data.focusedEnabled', onChange: 'set-account-enabled' },
     { type: 'text', text: { $: 'data.focusedAccount.note' }, tone: 'muted', style: { size: 'caption' } },
@@ -249,7 +350,7 @@ const addAccountForm = (t: Copy, expanded: boolean): Node => ({
         { type: 'textField', label: t.accountFormKey, bind: 'data.form.add.key', required: true, maxLength: 400, placeholder: t.keyPlaceholder },
       ],
     },
-    { type: 'text', text: t.keyWarning, tone: 'muted', style: { size: 'caption' } },
+    { type: 'callout', text: t.keyWarning, tone: 'info' },
   ],
 })
 
@@ -276,17 +377,29 @@ const accountsTab = (
   return {
     label: t.accountsTab,
     children: [tabBody([
+      {
+        type: 'grid',
+        columns: 2,
+        children: [
+          { type: 'metric', label: t.poolReadyMetric, value: { $: 'data.poolReadyValue' }, caption: { $: 'data.accountsSummary' } },
+          { type: 'metric', label: t.poolLoadMetric, value: { $: 'data.poolLoadValue' }, caption: { $: 'data.poolLoadCaption' } },
+        ],
+      },
       card([
-        summary,
+        {
+          type: 'row',
+          style: { gap: 'S', align: 'center' },
+          children: [
+            { type: 'text', text: t.accountsListTitle, style: { size: 'subtitle', weight: 'semibold' } },
+            { type: 'text', text: t.accountsListHint, tone: 'muted', style: { size: 'caption' } },
+          ],
+        },
         scope,
         notice,
-        addAccountForm(t, false),
+        { type: 'list', items: { $: 'data.accountList' } },
       ]),
-      { type: 'divider' },
-      card([
-        { type: 'select', label: t.editAccount, bind: 'data.focusedAccountId', options: { $: 'data.accountOptions' }, onChange: 'focus-account' },
-        ...accountDetail(t, session),
-      ]),
+      card(accountDetail(t, session)),
+      addAccountForm(t, false),
     ])],
   }
 }
@@ -296,19 +409,58 @@ const modelsTab = (t: Copy): Node => ({
   children: [tabBody([
     card([
       { type: 'textField', label: t.searchModels, bind: 'data.modelQuery', onChange: 'model-search', placeholder: t.searchPlaceholder },
+      { type: 'segmented', label: t.modelFilterLabel, bind: 'data.modelFilter', options: { $: 'data.modelFilterOptions' }, onChange: 'model-filter' },
       { type: 'options', id: 'models-toggle', multi: false, options: { $: 'data.modelOptions' }, selected: [] },
-      { type: 'text', text: { $: 'data.modelPageLabel' }, tone: 'muted', style: { size: 'caption' } },
+      {
+        type: 'row',
+        style: { gap: 'S', align: 'center' },
+        children: [
+          { type: 'text', text: { $: 'data.modelPageLabel' }, tone: 'muted', style: { size: 'caption' } },
+          { type: 'text', text: { $: 'data.modelsNote' }, tone: 'muted', style: { size: 'caption' } },
+        ],
+      },
       { type: 'actions', items: [
         { label: t.prevPage, action: 'models-prev' },
         { label: t.nextPage, action: 'models-next' },
       ] },
-      { type: 'text', text: { $: 'data.modelsNote' }, tone: 'muted', style: { size: 'caption' } },
     ]),
     { type: 'actions', items: [
       { label: t.enableFiltered, action: 'models-all-on' },
       { label: t.disableFiltered, action: 'models-all-off' },
       { label: t.refreshModels, action: 'refresh-models', icon: 'refresh' },
     ] },
+  ])],
+})
+
+const settingsTab = (t: Copy): Node => ({
+  label: t.settingsTab,
+  children: [tabBody([
+    card([
+      { type: 'text', text: t.settingsGeneralTitle, style: { size: 'subtitle', weight: 'semibold' } },
+      noticeLine('data.settingsNotice', 'data.settingsNoticeStyle'),
+      { type: 'toggle', label: t.settingsEnabled, bind: 'data.settings.enabled', onChange: 'settings-enabled' },
+      { type: 'segmented', label: t.settingsTransport, bind: 'data.settings.transport', options: { $: 'data.transportOptions' }, onChange: 'settings-transport' },
+      { type: 'toggle', label: t.settingsStrip, bind: 'data.settings.showComposerQuota', onChange: 'settings-strip' },
+    ]),
+    card([
+      {
+        type: 'form',
+        label: t.settingsNetworkTitle,
+        submit: 'settings-network',
+        submitLabel: t.settingsSaveNetwork,
+        children: [
+          { type: 'textField', label: t.settingsBaseUrl, bind: 'data.form.settings.baseURL', required: true, maxLength: 2048, placeholder: DEFAULT_BASE_URL },
+          { type: 'textField', label: t.settingsProxyUrl, bind: 'data.form.settings.proxyURL', maxLength: 2048, placeholder: t.settingsProxyPlaceholder },
+        ],
+      },
+      { type: 'text', text: t.settingsHint, tone: 'muted', style: { size: 'caption' } },
+    ]),
+    {
+      type: 'actions',
+      items: [
+        { label: t.settingsOpenPlugins, action: 'open-plugin-settings', icon: 'settings' },
+      ],
+    },
   ])],
 })
 
@@ -320,7 +472,7 @@ export function consoleViews(counts: () => { total: number; enabled: number }) {
     const accounts = accountsTab(t, session, total)
     return {
       v: 2, type: 'tabs', accent: 'app',
-      items: full ? [quotaTab(t, session, total, enabled), accounts, modelsTab(t)] : [accounts],
+      items: full ? [quotaTab(t, session, total, enabled), accounts, modelsTab(t), settingsTab(t)] : [accounts],
     } satisfies PanelView<ConsoleAction>
   }
   return { consoleView: viewFor(true), accountsView: viewFor(false) }

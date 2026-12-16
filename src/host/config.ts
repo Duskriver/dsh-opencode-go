@@ -40,14 +40,18 @@ function numericSetting(name: NumericSetting) {
 }
 
 const fields = {
-  enabled: z.boolean().default(true),
-  transport: z.union([z.const('http'), z.const('websocket')]).default(DEFAULT_TRANSPORT)
-    .description({ zh: '传输协议（默认优先使用 WebSocket，不支持或连接失败时使用 HTTP）', en: 'Transport (prefer WebSocket by default and use HTTP if unsupported or unable to connect)' } as never),
+  enabled: z.boolean().default(true)
+    .description({ zh: '启用 OpenCode Go（在对话模型选择器中显示 Go 模型）', en: 'Enable OpenCode Go (show Go models in conversations)' } as never),
+  transport: z.union([
+    z.const('websocket').description({ zh: 'WebSocket（优先）', en: 'WebSocket' } as never),
+    z.const('http').description({ zh: 'HTTP', en: 'HTTP' } as never),
+  ]).default(DEFAULT_TRANSPORT)
+    .description({ zh: '传输协议（优先 WebSocket，不支持或失败时自动回退 HTTP）', en: 'Transport (prefer WebSocket; fall back to HTTP on failure)' } as never),
   sidebarEntry: z.boolean().default(false),
   usageDisplay: z.union(USAGE_DISPLAY_MODES.map(mode => z.const(mode))).default(DEFAULT_USAGE_DISPLAY),
   showSidebarQuota: z.boolean().default(DEFAULT_SHOW_SIDEBAR_QUOTA),
   showComposerQuota: z.boolean().default(true)
-    .description({ zh: '额度在输入框常驻显示', en: 'Keep the Go quota above the composer' } as never),
+    .description({ zh: '输入框上方显示额度条（常驻显示当前账号 5h / 周 / 月已用）', en: 'Keep the Go quota above the composer' } as never),
   showComposerUsage: z.boolean().default(DEFAULT_SHOW_COMPOSER_USAGE),
   sidebarQuotaStyle: z.union(SIDEBAR_QUOTA_STYLES.map(style => z.const(style))).default(DEFAULT_SIDEBAR_QUOTA_STYLE),
   showModelMultiplier: z.boolean().default(DEFAULT_SHOW_MODEL_MULTIPLIER),
@@ -62,12 +66,18 @@ const fields = {
     apiKeyEnv: z.string().role('credential-ref').pattern(ACCOUNT_REF_PATTERN).required(),
     enabled: z.boolean(),
   })).max(MAX_ACCOUNTS).default([]),
-  baseURL: z.string().default(DEFAULT_BASE_URL),
-  proxyURL: z.string().default(''),
-  refreshMinutes: numericSetting('refreshMinutes'),
-  streamIdleTimeoutMs: numericSetting('streamIdleTimeoutMs'),
-  requestPreparationTimeoutMs: numericSetting('requestPreparationTimeoutMs'),
-  requestTimeoutMs: numericSetting('requestTimeoutMs'),
+  baseURL: z.string().default(DEFAULT_BASE_URL)
+    .description({ zh: 'Go 网关地址（官方网关自动匹配端点，自定义网关填前缀）', en: 'Go gateway URL (official endpoints auto-selected)' } as never),
+  proxyURL: z.string().default('')
+    .description({ zh: '代理地址（支持 HTTP(S) / SOCKS5，留空直连）', en: 'Proxy address (HTTP(S) or SOCKS5; empty for direct)' } as never),
+  refreshMinutes: numericSetting('refreshMinutes')
+    .description({ zh: '目录缓存（分钟；模型目录本地缓存时长）', en: 'Catalog cache (minutes)' } as never),
+  streamIdleTimeoutMs: numericSetting('streamIdleTimeoutMs')
+    .description({ zh: '流式空闲超时（流式事件间隔上限）', en: 'Stream idle timeout' } as never),
+  requestPreparationTimeoutMs: numericSetting('requestPreparationTimeoutMs')
+    .description({ zh: '请求准备超时（路由、凭据与附件准备上限）', en: 'Request preparation timeout' } as never),
+  requestTimeoutMs: numericSetting('requestTimeoutMs')
+    .description({ zh: '请求总超时（含重试与账号回退的整体上限）', en: 'Request timeout' } as never),
   retryPolicy: RetryPolicySchema.default(defaultGoRetryPolicy()),
 }
 
@@ -80,7 +90,7 @@ export type LiveConfig = { [K in keyof OpencodeGoConfig]-?: { get(): OpencodeGoC
 const DSH_GO_HIDDEN_FIELDS = new Set<keyof typeof fields>([
   'sidebarEntry', 'usageDisplay', 'showSidebarQuota', 'showComposerUsage', 'sidebarQuotaStyle', 'showModelMultiplier',
   'usagePillStyle', 'usagePillBorder', 'appearanceTheme',
-  'accounts', 'modelVisibility',
+  'apiKeyEnv', 'accounts', 'modelVisibility',
   'retryPolicy',
 ])
 

@@ -113,7 +113,7 @@ describe('DSH Go usage history panel', () => {
     sessionAccount.mockReturnValue({ ref: REF_A })
     publish()
     expect(emit.mock.lastCall?.[0].accountLabel).toBe('work')
-    expect(read).toHaveBeenLastCalledWith({ accountRef: REF_A, range: '7d' }, expect.any(AbortSignal))
+    expect(read).toHaveBeenLastCalledWith({ accountRef: REF_A, range: '7d', includeDays: true }, expect.any(AbortSignal))
     const id = emit.mock.lastCall?.[0].accountId
     await panel.actions['usage-account'](scope, { value: { value: id } })
     sessionAccount.mockReturnValue({ ref: REF_B })
@@ -134,7 +134,7 @@ describe('DSH Go usage history panel', () => {
     expect(serialized.indexOf('data.notice')).toBeLessThan(serialized.indexOf('data.totals.requests'))
 
     const { emit, close } = await dataOf(panel, { sessionId: 's1' })
-    await vi.waitFor(() => expect(read).toHaveBeenCalledWith({ accountRef: REF_B, range: '7d' }, expect.any(AbortSignal)))
+    await vi.waitFor(() => expect(read).toHaveBeenCalledWith({ accountRef: REF_B, range: '7d', includeDays: true }, expect.any(AbortSignal)))
     const data = emit.mock.lastCall?.[0]
     expect(data.accountLabel).toBe('home')
     expect(data.totals.requests).toBe('120')
@@ -154,13 +154,13 @@ describe('DSH Go usage history panel', () => {
       .toEqual(['today', '7d', '30d', '90d'])
     for (const range of ['today', '90d', '30d']) {
       await panel.actions['usage-range']({}, { value: { value: range }, locale: 'zh-CN' })
-      expect(read).toHaveBeenLastCalledWith({ accountRef: REF_A, range }, expect.any(AbortSignal))
+      expect(read).toHaveBeenLastCalledWith({ accountRef: REF_A, range, includeDays: true }, expect.any(AbortSignal))
     }
     await panel.actions['usage-account']({}, { value: { value: ID_B }, locale: 'zh-CN' })
     await vi.waitFor(() => expect(emit.mock.lastCall?.[0]).toMatchObject({ accountId: ID_B, range: '30d', loading: false }))
-    expect(read).toHaveBeenCalledWith({ accountRef: REF_B, range: '30d' }, expect.any(AbortSignal))
+    expect(read).toHaveBeenCalledWith({ accountRef: REF_B, range: '30d', includeDays: true }, expect.any(AbortSignal))
     panel.actions['usage-refresh']({}, { locale: 'en' })
-    expect(read).toHaveBeenLastCalledWith({ accountRef: REF_B, range: '30d', refresh: true }, expect.any(AbortSignal))
+    expect(read).toHaveBeenLastCalledWith({ accountRef: REF_B, range: '30d', includeDays: true, refresh: true }, expect.any(AbortSignal))
     close()
   })
 
@@ -261,7 +261,10 @@ describe('DSH Go usage history panel', () => {
     expect(serialized).toContain('"type":"grid"')
     expect(serialized).toContain('"columns":2')
     expect(serialized.match(/"type":"metric"/g)).toHaveLength(4)
-    expect(serialized).not.toMatch(/"trend"|"chart"|usage-export|usage-metric/)
+    expect(serialized).toContain('"type":"chart"')
+    expect(serialized).toContain('"type":"keyValue"')
+    expect(serialized).toContain('usage-copy')
+    expect(serialized).not.toMatch(/usage-export|usage-metric/)
     expect(serialized).toContain('"text":{"$":"data.notice"},"tone":"muted"')
     expect(serialized).not.toContain('"color":"gray"')
     const measured = measureView(view)
@@ -324,7 +327,7 @@ describe('DSH Go usage history panel', () => {
   it('uses the session account when switching range before explicit account selection', async () => {
     const { panel, read } = await fixture()
     await panel.actions['usage-range']({ sessionId: 's1' }, { value: { value: '30d' }, locale: 'zh-CN' })
-    await vi.waitFor(() => expect(read).toHaveBeenCalledWith({ accountRef: REF_B, range: '30d' }, expect.any(AbortSignal)))
+    await vi.waitFor(() => expect(read).toHaveBeenCalledWith({ accountRef: REF_B, range: '30d', includeDays: true }, expect.any(AbortSignal)))
   })
 
   it('annotates disabled accounts and defaults to an enabled account in usage panel', async () => {
@@ -341,7 +344,35 @@ describe('DSH Go usage history panel', () => {
       { label: 'work (已停用)', value: ID_A },
       { label: 'home', value: ID_B },
     ])
-    await vi.waitFor(() => expect(read).toHaveBeenCalledWith({ accountRef: REF_B, range: '7d' }, expect.any(AbortSignal)))
+    await vi.waitFor(() => expect(read).toHaveBeenCalledWith({ accountRef: REF_B, range: '7d', includeDays: true }, expect.any(AbortSignal)))
+    close()
+  })
+
+  it('buckets 90-day daily activity within DSH Go 60-point chart limit and copies credential-free summary', async () => {
+    const start = Date.parse('2026-09-02T00:00:00Z')
+    const ninetyDays = Array.from({ length: 90 }, (_, idx) => ({
+      ...totals,
+      day: new Date(start + idx * 86_400_000).toISOString().slice(0, 10),
+      tokens: String((idx + 1) * 20_000),
+    }))
+    const { panel } = await fixture({
+      read: async () => report({ period: '90d', byDay: ninetyDays }),
+    })
+    const { emit, close } = await dataOf(panel, { sessionId: 's1' })
+    const data = emit.mock.lastCall?.[0]
+    expect(data.chart.categories.length).toBeLessThanOrEqual(60)
+    expect(data.chart.categories).toHaveLength(45)
+    expect(data.chart.series[0].values).toHaveLength(45)
+    expect(data.chart.unit).toBe('K')
+    expect(data.tokenBreakdown).toHaveLength(2)
+
+    const copied = panel.actions['usage-copy']({ sessionId: 's1' }, { locale: 'zh-CN' }) as Array<{ type: string; text: string }>
+    expect(copied).toHaveLength(2)
+    expect(copied[0].type).toBe('copy')
+    expect(copied[0].text).toContain('OpenCode Go · home')
+    expect(copied[0].text).toContain('claude-sonnet-4-5')
+    expect(copied[0].text).not.toMatch(/DSH_OPENCODE_GO_ACCOUNT|source-1/)
+    expect(copied[1]).toEqual({ type: 'toast', text: '已复制用量摘要' })
     close()
   })
 })
