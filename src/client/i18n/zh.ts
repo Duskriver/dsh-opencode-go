@@ -191,6 +191,8 @@ export const zh: typeof en = {
   transportHint: '默认优先通过 WebSocket 增量传输会话历史。不支持、连接失败或网关拒绝续接时，自动改用 HTTP。若无法确认请求是否已执行，则不自动重发。',
   websocketLabel: 'WebSocket',
   modelsGoSource: 'Go 模型源',
+  autoEnableNewModels: '自动启用新模型',
+  autoEnableNewModelsHint: '仅影响以后加入目录的模型。现有模型的开关保持不变。',
   modelsRefresh: '刷新',
   modelsBatchMenu: '批量',
   modelsBatchMenuLabel: '模型批量操作',

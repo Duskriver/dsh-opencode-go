@@ -54,6 +54,32 @@ Headless 用户请参考[账号与默认模型配置示例](examples/headless.pa
 
 </details>
 
+<details>
+<summary>控制新模型是否自动启用</summary>
+
+**设置 → OpenCode Go → 模型 → 自动启用新模型** 默认开启。关闭后，新加入目录的模型需手动启用。每次切换前，插件都会刷新目录并保留当前目录中所有模型的开关状态，包括搜索或筛选后看不到的模型。刷新失败时，开关保持原状。
+
+例如，关闭期间新增了模型 B。重新开启时，如果 B 仍在目录中，它会保持关闭。如果 B 已经下架，之后再上架时就会按新模型处理。手动设置过的模型始终保留你的选择。
+
+插件会单独记录关闭时的模型 ID。只有手动选择才会写入 `modelVisibility`。如果官方后来弃用了某个模型，除非你明确启用过它，否则它会从选择器中隐藏。
+
+**部署时只显示指定模型**
+
+新建配置档时，可以在 `cordis.patch.yml` 中关闭自动启用，并列出允许显示的模型。将示例 ID 换成你要启用的模型 ID。
+
+```yaml
+- id: opencode-go
+  config:
+    autoEnableNewModels: false
+    knownModelIds: []
+    modelVisibility:
+      deepseek-v4.1-flash: true
+```
+
+这里的 `knownModelIds: []` 表示不保留任何默认启用的模型。若要保留现有模型，请直接在界面中关闭开关。此设置只控制对话选择器，不限制通过模型 ID 直接调用。
+
+</details>
+
 ## 主要功能
 
 在 **设置 → OpenCode Go → 概览** 开启 **侧边栏入口**，就能从左侧打开控制台。

@@ -157,7 +157,7 @@ export class OpencodeGoAdapter extends LlmAdapter {
     const config = this.options.config()
     const snapshot = await this.catalogOf(config).snapshot()
     const listed = [...snapshot.models.values()]
-      .filter(model => isModelEnabled({ id: model.id, ...snapshot.details.get(model.id) }, config.modelVisibility))
+      .filter(model => isModelEnabled({ id: model.id, ...snapshot.details.get(model.id) }, config))
     const badgeOf = this.badgePublisherOf(config, snapshot)
     this.armBadgeClock(badgeOf === undefined ? [] : listed.map(model => snapshot.details.get(model.id)?.pricingMultipliers))
     return listed.map(model => ({

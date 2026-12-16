@@ -232,6 +232,60 @@ describe('DSH Go native console', () => {
     close()
   })
 
+  it('saves the whole catalog when switching off auto-enable from a filtered page', async () => {
+    const { consolePanel, readModels, mutate } = await fixture()
+    const models = Array.from({ length: 10 }, (_, i) => ({ id: 'item-' + i }))
+    readModels.mockResolvedValue({ stale: false, models })
+    const { emit, close } = await consoleData(consolePanel)
+    await vi.waitFor(() => expect(emit.mock.lastCall?.[0].modelOptions).toHaveLength(8))
+    expect(emit.mock.lastCall?.[0].autoEnableNewModels).toBe(true)
+    const { actions } = consolePanel
+    actions['model-search']({}, { value: { value: 'item-1' } })
+    const latest = [...models, { id: 'new' }]
+    readModels.mockResolvedValue({ stale: false, models: latest })
+    await actions['models-auto-enable']({}, { value: { value: false } })
+    expect(mutate).toHaveBeenCalledWith('opencode-go', [
+      { op: 'set', path: ['autoEnableNewModels'], value: false },
+      { op: 'set', path: ['knownModelIds'], value: latest.map(({ id }) => id) },
+    ], 7)
+    mutate.mockRejectedValueOnce(new Error('conflict'))
+    await expect(actions['models-auto-enable']({}, { value: { value: false } }))
+      .resolves.toMatchObject({ patch: { autoEnableNewModels: true } })
+    close()
+  })
+
+  it('rejects a stale refresh and defers new models on a successful retry', async () => {
+    const { consolePanel, readModels, mutate } = await fixture({
+      autoEnableNewModels: false, knownModelIds: catalog.models.map(model => model.id),
+    })
+    const { emit, close } = await consoleData(consolePanel)
+    await vi.waitFor(() => expect(emit.mock.lastCall?.[0].modelOptions).toHaveLength(3))
+    const enable = () => consolePanel.actions['models-auto-enable']({}, { value: { value: true } })
+    readModels.mockResolvedValueOnce({ ...catalog, stale: true })
+    await expect(enable()).resolves.toMatchObject({ patch: { autoEnableNewModels: false } })
+    expect(mutate).not.toHaveBeenCalled()
+    readModels.mockResolvedValueOnce({ ...catalog, models: [...catalog.models, { id: 'new' }] })
+    await enable()
+    expect(mutate).toHaveBeenCalledWith('opencode-go', [
+      { op: 'set', path: ['autoEnableNewModels'], value: true },
+      { op: 'set', path: ['knownModelIds'], value: [] },
+      { op: 'set', path: ['deferredModelIds'], value: ['new'] },
+    ], 7)
+    close()
+  })
+
+  it('lets the disabled filter and toggle opt in an unlisted model', async () => {
+    const { consolePanel, mutate } = await fixture({ autoEnableNewModels: false, modelVisibility: { 'claude-sonnet-4-5': true } })
+    const { emit, close } = await consoleData(consolePanel)
+    const { actions } = consolePanel
+    await vi.waitFor(() => expect(emit.mock.lastCall?.[0].modelOptions).toHaveLength(3))
+    actions['model-filter']({}, { value: { value: 'off' } })
+    expect(emit.mock.lastCall?.[0].modelOptions.map((o: any) => o.value)).toEqual(['on:go-a', 'on:gpt-5-codex'])
+    await actions['models-toggle']({}, { value: { value: 'on:go-a' } })
+    expect(mutate).toHaveBeenCalledWith('opencode-go', [{ op: 'set', path: ['modelVisibility', 'go-a'], value: true }], 7)
+    close()
+  })
+
   it('limits model selection to the current page and bulk changes to the filtered list', async () => {
     const { consolePanel, readModels, mutate } = await fixture()
     const models = Array.from({ length: 10 }, (_, i) => ({ id: 'item-' + i }))

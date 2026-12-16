@@ -8,7 +8,7 @@ import {
 } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { en, Translate } from '../i18n/index.ts'
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { isModelEnabled, isNewModel, type GoModel } from '../../shared/contracts.ts'
+import { isNewModel, type GoModel } from '../../shared/contracts.ts'
 import { modelPriceMultiplier } from '../../shared/pricing.ts'
 import { resolveModelMultiplierBadge } from '../models/quota-badge.ts'
 import { ModelDetails } from './ModelDetails.tsx'
@@ -43,14 +43,14 @@ export function filterAndSortModels(input: {
   filter: ModelFilterMode
   sortMode: ModelSortMode
   now: number
-  modelVisibility: Readonly<Record<string, boolean>>
+  enabledModels: ReadonlySet<GoModel>
 }): GoModel[] {
-  const { all, query, filter, sortMode, now, modelVisibility } = input
+  const { all, query, filter, sortMode, now, enabledModels } = input
   const normalized = query.trim().toLocaleLowerCase()
   const filtered = all.filter(model => `${model.name ?? ''} ${model.id}`.toLocaleLowerCase().includes(normalized)
     && (filter === 'all'
-      || filter === 'enabled' && isModelEnabled(model, modelVisibility)
-      || filter === 'disabled' && !isModelEnabled(model, modelVisibility)
+      || filter === 'enabled' && enabledModels.has(model)
+      || filter === 'disabled' && !enabledModels.has(model)
       || filter === 'new' && isNewModel(model, now)
       || filter === 'deprecated' && model.deprecated))
   if (sortMode === 'default') return filtered
@@ -96,8 +96,8 @@ export function useDisclosurePopover(open: boolean, onClose: () => void) {
   return { wrapRef, triggerRef }
 }
 
-export function ModelEditor({ modelVisibility, t, locale, disabled, visibilitySaving, onModelEnabled, view }: {
-  modelVisibility: Readonly<Record<string, boolean>>
+export function ModelEditor({ enabledModels, t, locale, disabled, visibilitySaving, onModelEnabled, view }: {
+  enabledModels: ReadonlySet<GoModel>
   t: Translate
   locale?: string
   disabled: boolean
@@ -110,7 +110,7 @@ export function ModelEditor({ modelVisibility, t, locale, disabled, visibilitySa
   const [selected, setSelected] = useState<string>()
   const filterPopover = useDisclosurePopover(filterMenuOpen, () => { setFilterMenuOpen(false) })
   const normalized = query.trim().toLocaleLowerCase()
-  const enabledCount = useMemo(() => all.filter(entry => isModelEnabled(entry, modelVisibility)).length, [all, modelVisibility])
+  const enabledCount = enabledModels.size
   const quickFilters = useMemo(() => [
     ['all', 'filterAll', all.length],
     ['enabled', 'filterEnabled', enabledCount],
@@ -225,7 +225,7 @@ export function ModelEditor({ modelVisibility, t, locale, disabled, visibilitySa
                   </span></> : null}
                 </button>
                 <Switch label={t('modelVisibleLabel', { name: entry.name ?? entry.id })}
-                  checked={isModelEnabled(entry, modelVisibility)} disabled={visibilityDisabled || entry.configurationMissing}
+                  checked={enabledModels.has(entry)} disabled={visibilityDisabled || entry.configurationMissing}
                   onChange={enabled => { onModelEnabled(entry.id, enabled) }} />
               </div>
             })}

@@ -92,6 +92,7 @@ export interface ConsoleData {
   accountRows: AccountRow[]
   focusedAccount: AccountDetails | null
   focusedEnabled: boolean
+  autoEnableNewModels: boolean
   modelFilter: ModelFilter
   modelFilterOptions: SelectOption[]
   modelOptions: SelectOption[]
@@ -338,6 +339,7 @@ export const COPY = {
     accountSelectedTag: '已选',
     accountCurrentSelectedTag: '当前 · 已选',
     accountReadyTag: '可用',
+    autoEnableNewModels: '自动启用新模型',
     modelFilterLabel: '状态筛选',
     modelFilterAll: '全部',
     modelFilterOn: '已开启',
@@ -471,6 +473,7 @@ export const COPY = {
     accountSelectedTag: 'Selected',
     accountCurrentSelectedTag: 'Current · Selected',
     accountReadyTag: 'Ready',
+    autoEnableNewModels: 'Automatically enable new models',
     modelFilterLabel: 'Filter',
     modelFilterAll: 'All',
     modelFilterOn: 'Enabled',

@@ -86,14 +86,54 @@ export interface GoModelCatalog {
   readonly warning?: string
 }
 
+export interface ModelVisibilitySettings {
+  autoEnableNewModels?: boolean
+  knownModelIds?: readonly string[]
+  deferredModelIds?: readonly string[]
+  modelVisibility?: Readonly<Record<string, boolean>>
+}
+
 export function isModelEnabled(
   model: Pick<GoModel, 'id' | 'deprecated' | 'configurationMissing'>,
-  modelVisibility?: Readonly<Record<string, boolean>>,
+  settings: ModelVisibilitySettings = {},
 ): boolean {
   if (model.configurationMissing) return false
-  const key = model.id
-  const enabled = modelVisibility && Object.hasOwn(modelVisibility, key) ? modelVisibility[key] : undefined
-  return typeof enabled === 'boolean' ? enabled : !model.deprecated
+  const { modelVisibility, autoEnableNewModels, knownModelIds, deferredModelIds } = settings
+  if (modelVisibility && Object.hasOwn(modelVisibility, model.id)) {
+    const enabled = modelVisibility[model.id]
+    if (typeof enabled === 'boolean') return enabled
+  }
+  if (model.deprecated || deferredModelIds?.includes(model.id)) return false
+  return autoEnableNewModels !== false || knownModelIds?.includes(model.id) === true
+}
+
+// Snapshot the whole catalog without turning automatic defaults into manual overrides.
+export function autoEnableModelOps(
+  models: readonly GoModel[],
+  settings: ModelVisibilitySettings,
+  autoEnable: boolean,
+) {
+  const ops: Array<{ op: 'set'; path: string[]; value: boolean | string[] }> = [
+    { op: 'set', path: ['autoEnableNewModels'], value: autoEnable },
+  ]
+  if (autoEnable === (settings.autoEnableNewModels !== false)) return ops
+  if (!autoEnable) {
+    ops.push({ op: 'set', path: ['knownModelIds'], value: models.map(model => model.id) })
+    return ops
+  }
+
+  // Only defer additions still present when automatic enablement resumes.
+  const known = new Set(settings.knownModelIds)
+  const deferred = new Set(settings.deferredModelIds)
+  const previousSize = deferred.size
+  for (const { id } of models) {
+    if (!known.has(id) && !Object.hasOwn(settings.modelVisibility ?? {}, id)) deferred.add(id)
+  }
+  ops.push({ op: 'set', path: ['knownModelIds'], value: [] })
+  if (deferred.size !== previousSize) {
+    ops.push({ op: 'set', path: ['deferredModelIds'], value: [...deferred] })
+  }
+  return ops
 }
 
 export function isNewModel(model: GoModel, now = Date.now()): boolean {

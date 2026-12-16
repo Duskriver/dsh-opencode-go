@@ -1,6 +1,7 @@
 import shared from './Section.module.css'
 import css from './Models.module.css'
-import { Button, IconChevronDownOutlineRegular as ChevronDown } from '@deepseek-ai/dsh-client-ui-primitives/client'
+import { Button, Switch, IconChevronDownOutlineRegular as ChevronDown } from '@deepseek-ai/dsh-client-ui-primitives/client'
+import { HintMark } from './Fields.tsx'
 import type { Translate } from '../i18n/index.ts'
 import { formatDateTime } from '../format.ts'
 import { useMemo, useState } from 'react'
@@ -66,11 +67,12 @@ function ModelsBody({ models, t }: {
     {models.count === 0 ? <p className={shared.hint}>{t('modelsEmpty')}</p> : null}</>
 }
 
-export function ModelsSettings({ state, t, locale, disabled, setModelEnabled, loadModels, surface = 'settings' }: {
+export function ModelsSettings({ state, t, locale, disabled, setAutoEnableNewModels, setModelEnabled, loadModels, surface = 'settings' }: {
   state: OpencodeGoSectionState
   t: Translate
   locale?: string
   disabled: boolean
+  setAutoEnableNewModels: (next: boolean) => void
   setModelEnabled: (id: string | readonly string[], next: boolean) => Promise<boolean>
   loadModels: () => void
   surface?: 'settings' | 'page'
@@ -90,12 +92,17 @@ export function ModelsSettings({ state, t, locale, disabled, setModelEnabled, lo
   )
   const now = useScheduledTransitionClock(schedules, true)
   const all = useMemo(() => sortModels(modelEntries ?? [], now), [modelEntries, now])
+  const { autoEnableNewModels, knownModelIds, deferredModelIds, modelVisibility } = state
+  const enabledModels = useMemo(() => {
+    const settings = { autoEnableNewModels, knownModelIds, deferredModelIds, modelVisibility }
+    return new Set(all.filter(model => isModelEnabled(model, settings)))
+  }, [all, autoEnableNewModels, knownModelIds, deferredModelIds, modelVisibility])
   const filteredEntries = useMemo(() => filterAndSortModels({
-    all, query, filter, sortMode, now, modelVisibility: state.modelVisibility,
-  }), [all, query, filter, sortMode, now, state.modelVisibility])
+    all, query, filter, sortMode, now, enabledModels,
+  }), [all, query, filter, sortMode, now, enabledModels])
   const toggleable = useMemo(() => filteredEntries.filter(entry => !entry.configurationMissing), [filteredEntries])
-  const enableTargets = useMemo(() => toggleable.filter(entry => !isModelEnabled(entry, state.modelVisibility)), [toggleable, state.modelVisibility])
-  const disableTargets = useMemo(() => toggleable.filter(entry => isModelEnabled(entry, state.modelVisibility)), [toggleable, state.modelVisibility])
+  const enableTargets = useMemo(() => toggleable.filter(entry => !enabledModels.has(entry)), [toggleable, enabledModels])
+  const disableTargets = useMemo(() => toggleable.filter(entry => enabledModels.has(entry)), [toggleable, enabledModels])
   const visibilityDisabled = disabled || state.pickerSaving
   const canEnableAll = !visibilityDisabled && enableTargets.length > 0
   const canDisableAll = !visibilityDisabled && disableTargets.length > 0
@@ -114,6 +121,13 @@ export function ModelsSettings({ state, t, locale, disabled, setModelEnabled, lo
     <div id="opencode-go-models" className={shared.cardBody + ' ' + css.modelsBody}>
       <div className={css.modelToolbar}>
         <strong>{t('modelsGoTab')}{models.status === 'ready' ? " · " + models.count : ""}</strong>
+        <div className={css.autoEnable}>
+          <span>{t('autoEnableNewModels')}</span>
+          <HintMark hint={t('autoEnableNewModelsHint')} />
+          <Switch label={t('autoEnableNewModels')} checked={autoEnableNewModels}
+            disabled={visibilityDisabled || state.saving || models.status !== 'ready' || models.refreshing || models.stale}
+            onChange={setAutoEnableNewModels} />
+        </div>
         <div className={css.modelTools}>
           <ModelSyncStatus models={models} t={t} locale={locale} />
           <Button variant="outline" size="sm"
@@ -146,7 +160,7 @@ export function ModelsSettings({ state, t, locale, disabled, setModelEnabled, lo
         <ModelsBody models={models} t={t} />
         {state.pickerFailed ? <p className={shared.failedNote} role="alert">{t('pickerFailed')}</p> : null}
         <ModelEditor t={t} locale={locale} disabled={disabled}
-          modelVisibility={state.modelVisibility} visibilitySaving={state.pickerSaving}
+          enabledModels={enabledModels} visibilitySaving={state.pickerSaving}
           view={viewState}
           onModelEnabled={setModelEnabled} />
       </div>

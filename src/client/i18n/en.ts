@@ -189,6 +189,8 @@ export const en = {
   transportHint: 'WebSocket is preferred by default for supported sessions on the official Go gateway. Unsupported requests, failed connections and rejected continuations fall back to HTTP. If delivery is uncertain, the request is not sent again.',
   websocketLabel: 'WebSocket',
   modelsGoSource: 'Go model source',
+  autoEnableNewModels: 'Automatically enable new models',
+  autoEnableNewModelsHint: 'Applies only to future catalog additions. Current models keep their settings.',
   modelsRefresh: 'Refresh',
   modelsBatchMenu: 'Batch',
   modelsBatchMenuLabel: 'Batch model actions',

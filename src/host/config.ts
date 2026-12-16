@@ -59,6 +59,9 @@ const fields = {
     .default(DEFAULT_USAGE_PILL_STYLE),
   usagePillBorder: z.boolean().default(DEFAULT_USAGE_PILL_BORDER),
   appearanceTheme: z.union(OPENCODE_GO_THEMES.map(theme => z.const(theme))).default(DEFAULT_OPENCODE_GO_THEME),
+  autoEnableNewModels: z.boolean().default(true),
+  knownModelIds: z.array(z.string().required()).default([]),
+  deferredModelIds: z.array(z.string().required()).default([]),
   modelVisibility: z.dict(z.boolean().required()).default({}),
   apiKeyEnv: z.string().role('credential-ref').pattern(ACCOUNT_REF_PATTERN).default(DEFAULT_ACCOUNT_REF),
   accounts: z.array(z.object({
@@ -90,7 +93,7 @@ export type LiveConfig = { [K in keyof OpencodeGoConfig]-?: { get(): OpencodeGoC
 const DSH_GO_HIDDEN_FIELDS = new Set<keyof typeof fields>([
   'sidebarEntry', 'usageDisplay', 'showSidebarQuota', 'showComposerUsage', 'sidebarQuotaStyle', 'showModelMultiplier',
   'usagePillStyle', 'usagePillBorder', 'appearanceTheme',
-  'apiKeyEnv', 'accounts', 'modelVisibility',
+  'apiKeyEnv', 'accounts', 'autoEnableNewModels', 'knownModelIds', 'deferredModelIds', 'modelVisibility',
   'retryPolicy',
 ])
 

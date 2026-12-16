@@ -11,6 +11,7 @@ import {
   previewRefOf,
   accountsOf,
   assertProxyURL,
+  autoEnableModelOps,
   isModelEnabled,
   PROFILE_ENTRY_ID,
   type GoModelCatalog,
@@ -400,7 +401,7 @@ export function installDshGoConsole(ctx: Context, options: PanelOptions): void {
 
     const turnModelPage = (scope: Scope, offset: -1 | 1) => {
       const state = stateFor(scope)
-      state.modelPage = modelPage(state, catalog.get('catalog'), config().modelVisibility, offset).page
+      state.modelPage = modelPage(state, catalog.get('catalog'), config(), offset).page
       notify(scope)
     }
 
@@ -409,13 +410,13 @@ export function installDshGoConsole(ctx: Context, options: PanelOptions): void {
       const settings = ready.get('settings')
       const row = settings?.describe().find(row => row.ns === PROFILE_ENTRY_ID)
       if (!settings || !row) return { toast: t.toggleFailed }
-      const visibility = (row.value as OpencodeGoConfig).modelVisibility
-      const { filtered, pageModels } = modelPage(stateFor(scope), catalog.get('catalog'), visibility)
+      const cfg = row.value as OpencodeGoConfig
+      const { filtered, pageModels } = modelPage(stateFor(scope), catalog.get('catalog'), cfg)
       const bulk = typeof selection === 'boolean'
       // A tap identifies one specific change. Never interpret a stale page as a new set of unchecked rows.
       const next = bulk ? selection : selection.startsWith('on:')
       const targets = bulk ? filtered : pageModels.filter(model => {
-        const prefix = isModelEnabled(model, visibility) ? 'off:' : 'on:'
+        const prefix = isModelEnabled(model, cfg) ? 'off:' : 'on:'
         return selection === prefix + model.id
       })
       if (!targets.length) return { toast: t.toggleFailed }
@@ -532,6 +533,27 @@ export function installDshGoConsole(ctx: Context, options: PanelOptions): void {
         state.modelPage = 0
         notify(scope)
         return undefined
+      },
+      'models-auto-enable': async (_scope, event) => {
+        const next = eventBoolean(event)
+        if (next === undefined) return undefined
+        const t = COPY[language(event.locale)]
+        const failed = () => ({ patch: { autoEnableNewModels: config().autoEnableNewModels !== false }, toast: t.toggleFailed })
+        const settings = ready.get('settings')
+        const row = settings?.describe().find(row => row.ns === PROFILE_ENTRY_ID)
+        const entry = catalog.get('catalog')
+        if (!settings || !row || !entry || entry.pending) return failed()
+        await readModels(true)
+        if (catalog.get('catalog') !== entry || !entry.value || entry.pending || entry.error || entry.value.stale) return failed()
+        const ops = autoEnableModelOps(entry.value.models, row.value as OpencodeGoConfig, next)
+        try {
+          await settings.mutate(row.ns, ops, row.revision)
+          notify()
+          return { toast: t.settingsSaved }
+        } catch {
+          notify()
+          return failed()
+        }
       },
       'models-prev': scope => turnModelPage(scope, -1),
       'models-next': scope => turnModelPage(scope, 1),

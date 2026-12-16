@@ -3,7 +3,7 @@ import type {} from '@deepseek-ai/dsh-api-settings-controller/remote'
 import { createSnapshotStore, type SnapshotStore } from '@deepseek-ai/dsh-client-store'
 import type { ConfigForm } from '@deepseek-ai/dsh-client-ui-settings/client'
 import {
-  DEFAULT_OPENCODE_GO_THEME, SETTINGS_NAMESPACE, type OpencodeGoConfig,
+  autoEnableModelOps, DEFAULT_OPENCODE_GO_THEME, SETTINGS_NAMESPACE, type OpencodeGoConfig,
   type OpencodeGoSettings, type OpencodeGoTheme,
 } from '../../shared/contracts.ts'
 import {
@@ -54,6 +54,9 @@ export interface OpencodeGoSectionState extends FormShell, Record<TextField, Fie
   sidebarEntryFailed: boolean
   writeFailed?: ImmediateTextField
   appliedAppearanceTheme: OpencodeGoTheme
+  autoEnableNewModels: boolean
+  knownModelIds: readonly string[]
+  deferredModelIds: readonly string[]
   modelVisibility: Readonly<Record<string, boolean>>
   pickerSaving: boolean
   pickerFailed: boolean
@@ -67,6 +70,7 @@ export interface OpencodeGoSectionFace extends FormActions, GoAccountsActions {
   loadModels(): void
   setEnabled(next: boolean): void
   setSidebarEntry(next: boolean): void
+  setAutoEnableNewModels(next: boolean): void
   setModelEnabled(id: string | readonly string[], next: boolean): Promise<boolean>
 }
 
@@ -130,6 +134,9 @@ export class OpencodeGoSectionController {
       ...plan.fields,
       retryInitialDelayMs: plan.retryInitialDelayMs,
       appliedAppearanceTheme: snapshot.value?.appearanceTheme ?? DEFAULT_OPENCODE_GO_THEME,
+      autoEnableNewModels: snapshot.value?.autoEnableNewModels !== false,
+      knownModelIds: snapshot.value?.knownModelIds ?? [],
+      deferredModelIds: snapshot.value?.deferredModelIds ?? [],
       modelVisibility: snapshot.value?.modelVisibility ?? {}, pickerSaving: this.pickerSaving, pickerFailed: this.pickerFailed,
       enabledFailed: this.enabledFailed,
       models: this.services.catalog.getSnapshot(),
@@ -200,8 +207,26 @@ export class OpencodeGoSectionController {
     finally { this.saving = false; this.publish() }
   }
 
-  async setEnabled(next: boolean): Promise<void> { await this.writePickerSetting('enabled', next) }
-  async setSidebarEntry(next: boolean): Promise<void> { await this.writePickerSetting('sidebarEntry', next) }
+  async setEnabled(next: boolean): Promise<void> {
+    await this.writePickerSetting('enabled', () => this.scope.set('enabled', next))
+  }
+  async setSidebarEntry(next: boolean): Promise<void> {
+    await this.writePickerSetting('sidebarEntry', () => this.scope.set('sidebarEntry', next))
+  }
+  async setAutoEnableNewModels(next: boolean): Promise<void> {
+    const { value, revision } = this.scope.getSnapshot()
+    if (!value || revision === undefined || this.disposed) return
+    await this.writePickerSetting('modelVisibility', async () => {
+      // The picker can have a newer catalog than this settings page.
+      await this.services.catalog.refresh()
+      const models = this.services.catalog.getSnapshot()
+      if (this.disposed || models.status !== 'ready' || models.refreshing || models.stale) return false
+      const current = this.scope.getSnapshot()
+      if (!current.writable || current.revision !== revision) return false
+      return this.scope.mutate(autoEnableModelOps(models.entries, value, next), revision)
+    })
+  }
+
   async setModelEnabled(id: string | readonly string[], next: boolean): Promise<boolean> {
     const ids = typeof id === 'string' ? [id] : id
     const models = this.services.catalog.getSnapshot()
@@ -211,14 +236,16 @@ export class OpencodeGoSectionController {
         : [],
     )
     const validIds = [...new Set(ids.filter(key => key.length > 0 && !missing.has(key)))]
-    if (validIds.length === 0) return false
-    return this.writePickerSetting('modelVisibility', next, validIds)
+    const { revision } = this.scope.getSnapshot()
+    if (validIds.length === 0 || revision === undefined) return false
+    const ops = validIds.map(id => ({ op: 'set' as const, path: ['modelVisibility', id], value: next }))
+    return this.writePickerSetting('modelVisibility', () => this.scope.mutate(ops, revision))
   }
 
   private async writePickerSetting(
-    field: 'enabled' | 'sidebarEntry' | 'modelVisibility', value: boolean, ids: readonly string[] = [],
+    field: 'enabled' | 'sidebarEntry' | 'modelVisibility', write: () => Promise<boolean>,
   ): Promise<boolean> {
-    const { writable, revision } = this.scope.getSnapshot()
+    const { writable } = this.scope.getSnapshot()
     if (this.blocked() || this.accounts.busy || !writable) return false
     this.pickerSaving = true
     if (field === 'enabled') this.enabledFailed = false
@@ -226,9 +253,7 @@ export class OpencodeGoSectionController {
     else this.pickerFailed = false
     this.publish()
     try {
-      const accepted = field === 'modelVisibility'
-        ? revision !== undefined && await this.scope.mutate(ids.map(id => ({ op: 'set', path: ['modelVisibility', id], value })), revision)
-        : await this.scope.set(field, value)
+      const accepted = await write()
       if (field === 'enabled') this.enabledFailed = !accepted
       else if (field === 'sidebarEntry') this.sidebarEntryFailed = !accepted
       else this.pickerFailed = !accepted
@@ -247,6 +272,7 @@ export class OpencodeGoSectionController {
       loadModels: () => this.loadModels(),
       setEnabled: next => { void this.setEnabled(next) },
       setSidebarEntry: next => { void this.setSidebarEntry(next) },
+      setAutoEnableNewModels: next => { void this.setAutoEnableNewModels(next) },
       setModelEnabled: (id, next) => this.setModelEnabled(id, next),
       edit: (field, text) => this.edit(field, text),
       resetField: field => this.resetField(field), save: () => { void this.save() },

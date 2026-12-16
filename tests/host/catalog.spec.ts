@@ -12,7 +12,7 @@ import {
 import { OpencodeGoAdapter } from '../../src/host/llm/adapter.ts'
 import { ProxyTransport } from '../../src/host/transport.ts'
 import { PlainConfig, validateGoConfig } from '../../src/host/config.ts'
-import { DEFAULT_BASE_URL, isModelEnabled, isNewModel, sortModels, parseGoModelCatalog } from '../../src/shared/contracts.ts'
+import { autoEnableModelOps, DEFAULT_BASE_URL, isModelEnabled, isNewModel, sortModels, parseGoModelCatalog } from '../../src/shared/contracts.ts'
 import { listingBody, mockGateway, textEvents } from '../support/gateway.ts'
 import { modelsDocument, modelEntry, peakMultipliers, protocolEntry, zeroCost } from '../support/data.ts'
 import { configOf, context, mountRemotes, invokeRemote } from '../support/host.ts'
@@ -546,10 +546,29 @@ describe('settings RPC and lifecycle', () => {
   })
   it('uses own boolean overrides and lifecycle defaults without confusing the two routes', () => {
     expect(isModelEnabled({ id: 'a', deprecated: true })).toBe(false)
-    expect(isModelEnabled({ id: 'a', deprecated: true }, { a: true })).toBe(true)
-    expect(isModelEnabled({ id: 'a' }, Object.create({ a: false }))).toBe(true)
-    expect(isModelEnabled({ id: 'a', configurationMissing: true }, { a: true })).toBe(false)
+    expect(isModelEnabled({ id: 'a', deprecated: true }, { modelVisibility: { a: true } })).toBe(true)
+    expect(isModelEnabled({ id: 'a' }, { modelVisibility: Object.create({ a: false }) })).toBe(true)
+    expect(isModelEnabled({ id: 'a', configurationMissing: true }, { modelVisibility: { a: true } })).toBe(false)
     expect(() => PlainConfig({ modelVisibility: { a: 'false' } })).toThrow()
+  })
+  it('keeps catalog history separate from manual overrides and lifecycle defaults', () => {
+    expect(PlainConfig()).toMatchObject({ autoEnableNewModels: true, knownModelIds: [], deferredModelIds: [] })
+    expect(() => PlainConfig({ autoEnableNewModels: 'true' as never })).toThrow()
+    expect(() => PlainConfig({ knownModelIds: [42 as never] })).toThrow()
+    const settings = { autoEnableNewModels: false, knownModelIds: ['a', 'b'], modelVisibility: { b: false, old: true } }
+    expect(isModelEnabled({ id: 'a' }, settings)).toBe(true)
+    expect(isModelEnabled({ id: 'a', deprecated: true }, settings)).toBe(false)
+    expect(isModelEnabled({ id: 'b' }, settings)).toBe(false)
+    expect(isModelEnabled({ id: 'old', deprecated: true }, settings)).toBe(true)
+    expect(isModelEnabled({ id: 'old', configurationMissing: true }, settings)).toBe(false)
+    expect(isModelEnabled({ id: 'new' }, settings)).toBe(false)
+    expect(isModelEnabled({ id: 'new' }, { ...settings, modelVisibility: Object.create({ new: true }) })).toBe(false)
+  })
+  it('saves new deferred IDs even when the previous list contains duplicates', () => {
+    const settings = PlainConfig({ autoEnableNewModels: false, deferredModelIds: ['x', 'x'] })
+    expect(autoEnableModelOps([{ id: 'b' }], settings, true)).toContainEqual({
+      op: 'set', path: ['deferredModelIds'], value: ['x', 'b'],
+    })
   })
   it('uses real UTC calendar dates for the seven-day badge and sorts deprecated models last', () => {
     const now = Date.parse('2026-11-02T23:59:59Z')

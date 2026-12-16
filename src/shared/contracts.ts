@@ -172,6 +172,9 @@ export interface OpencodeGoConfig {
   usagePillStyle: UsagePillStyle
   usagePillBorder: boolean
   appearanceTheme: OpencodeGoTheme
+  autoEnableNewModels?: boolean
+  knownModelIds?: string[]
+  deferredModelIds?: string[]
   modelVisibility?: Record<string, boolean>
   apiKeyEnv: string
   accounts: GoAccount[]

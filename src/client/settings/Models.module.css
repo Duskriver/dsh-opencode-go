@@ -225,6 +225,7 @@
   .modelToolbar .modelTools { width: 100%; margin-left: 0; justify-content: space-between; }
 }
 .modelToolbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; padding: 2px 0 10px; margin-bottom: 2px; border-bottom: 1px solid var(--go-border); }
+.autoEnable { display: inline-flex; align-items: center; gap: 5px; color: var(--go-text); font-size: var(--go-fs-xs); }
 .modelTools { display: flex; flex: none; flex-wrap: wrap; align-items: center; gap: 10px; margin-left: auto; }
 .modelSync { display: inline-flex; align-items: center; gap: 5px; font-size: var(--go-fs-2xs); line-height: 18px; color: var(--go-muted); white-space: nowrap; }
 .modelSync time { margin-left: 2px; font-variant-numeric: tabular-nums; }

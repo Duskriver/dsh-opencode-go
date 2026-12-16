@@ -85,7 +85,7 @@ export function OverviewPage({ state, actions, locale, go }: PageViewProps): Rea
   const cacheRate = today === undefined ? 0 : cacheHitRateOf(today)
   const reportNote = reportLoading ? t('overviewLoading') : reportFailed ? t('analyticsFailed') : t('overviewNoReport')
   const modelEntries = state.models.status === 'ready' ? state.models.entries : undefined
-  const enabledModels = modelEntries ? modelEntries.filter(model => isModelEnabled(model, state.modelVisibility)).length : 0
+  const enabledModels = modelEntries?.filter(model => isModelEnabled(model, state)).length ?? 0
   return <div>
     <section className={css.kpis} aria-busy={reportLoading}>
       <Kpi label={t('overviewTodayRequests')}

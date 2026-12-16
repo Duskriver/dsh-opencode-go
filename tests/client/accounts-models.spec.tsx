@@ -78,6 +78,7 @@ describe("model availability and picker visibility", () => {
       expect(screen.getByRole('alert').textContent).toBe(en.modelsStale)
       expect(screen.getAllByText(en.configurationMissing).length).toBeGreaterThan(0)
       expect(toggle(id).disabled).toBe(true)
+      expect(screen.getByRole<HTMLButtonElement>('switch', { name: en.autoEnableNewModels }).disabled).toBe(true)
       expect(toggle('Alpha').disabled).toBe(false)
       await flip(id)
       expect(host.set).not.toHaveBeenCalled()
@@ -130,6 +131,113 @@ describe("model availability and picker visibility", () => {
       expect(snapshot().dirty).toBe(false)
       expect(screen.queryByRole('button', { name: en.save })).toBeNull()
       expect(screen.queryByRole('button', { name: en.discard })).toBeNull()
+    })
+
+    it('changes auto-enable only for future additions, even when the list is filtered', async () => {
+      const initial = [...models, { id: 'missing', configurationMissing: true }]
+      const { host, read } = await mountOpen({
+        value: { modelVisibility: { beta: false, old: true, absent: true } },
+        catalog: { models: initial, stale: false },
+      })
+      const auto = () => screen.getByRole('switch', { name: en.autoEnableNewModels })
+      expect(auto().getAttribute('aria-checked')).toBe('true')
+      const search = screen.getByLabelText(en.limitsFilterLabel)
+      fireEvent.change(search, { target: { value: 'Beta' } })
+      await act(async () => { fireEvent.click(auto()) })
+      expect(host.mutate).toHaveBeenCalledTimes(1)
+      expect(host.mutate).toHaveBeenCalledWith([
+        { op: 'set', path: ['autoEnableNewModels'], value: false },
+        { op: 'set', path: ['knownModelIds'], value: ['alpha', 'beta', 'old', 'missing'] },
+      ], 0)
+      expect(auto().getAttribute('aria-checked')).toBe('false')
+      fireEvent.change(search, { target: { value: '' } })
+      expect(['Alpha', 'Beta', 'Old', 'missing'].map(checked)).toEqual([true, false, true, false])
+      const expanded = [...initial, { id: 'later' }]
+      read.mockResolvedValue({ ok: true, value: { models: expanded, stale: false } })
+      await refresh()
+      expect(checked('later')).toBe(false)
+      await act(async () => { fireEvent.click(auto()) })
+      expect(auto().getAttribute('aria-checked')).toBe('true')
+      expect(host.form.getSnapshot().value).toMatchObject({
+        autoEnableNewModels: true, knownModelIds: [], deferredModelIds: ['later'],
+      })
+      expect(host.form.getSnapshot().value?.modelVisibility).toEqual({ beta: false, old: true, absent: true })
+      expect(host.form.getSnapshot().user).not.toHaveProperty('modelVisibility')
+      read.mockResolvedValue({ ok: true, value: { models: [...expanded, { id: 'newest' }], stale: false } })
+      await refresh()
+      expect(['Alpha', 'Beta', 'Old', 'later', 'newest'].map(checked)).toEqual([true, false, true, false, true])
+      await act(async () => { fireEvent.click(auto()) })
+      expect(['Alpha', 'Beta', 'Old', 'later', 'newest'].map(checked)).toEqual([true, false, true, false, true])
+      await flip('later')
+      expect(checked('later')).toBe(true)
+      expect(host.form.getSnapshot().user?.modelVisibility).toEqual({ later: true })
+    })
+
+    it('refreshes before both transitions when the picker has discovered more models than the page', async () => {
+      const { host, read } = await mountOpen({ catalog: { models: [{ id: 'a' }], stale: false } })
+      const auto = () => screen.getByRole('switch', { name: en.autoEnableNewModels })
+      read.mockResolvedValueOnce({ ok: true, value: { models: [{ id: 'a' }, { id: 'b' }], stale: false } })
+      await act(async () => { fireEvent.click(auto()) })
+      expect(host.form.getSnapshot().value?.knownModelIds).toEqual(['a', 'b'])
+      expect(checked('b')).toBe(true)
+      read.mockResolvedValueOnce({ ok: true, value: { models: [{ id: 'a' }, { id: 'b' }, { id: 'c' }], stale: false } })
+      await act(async () => { fireEvent.click(auto()) })
+      expect(host.form.getSnapshot().value?.deferredModelIds).toEqual(['c'])
+      expect(checked('c')).toBe(false)
+    })
+
+    it('does not save a cached catalog if the pre-toggle refresh fails', async () => {
+      const { host, read } = await mountOpen()
+      read.mockRejectedValueOnce(new Error('offline'))
+      const auto = screen.getByRole<HTMLButtonElement>('switch', { name: en.autoEnableNewModels })
+      await act(async () => { fireEvent.click(auto) })
+      expect(host.mutate).not.toHaveBeenCalled()
+      expect(auto.getAttribute('aria-checked')).toBe('true')
+      expect(screen.getByText(en.modelsStale)).toBeTruthy()
+      expect(checked('Alpha')).toBe(true)
+    })
+
+    it('does not apply a pending toggle to a newer settings revision', async () => {
+      const { host, read } = await mountOpen()
+      const pending = Promise.withResolvers<{ ok: true; value: GoModelCatalog }>()
+      read.mockReturnValueOnce(pending.promise)
+      const auto = screen.getByRole<HTMLButtonElement>('switch', { name: en.autoEnableNewModels })
+      await act(async () => { fireEvent.click(auto) })
+      expect(auto.disabled).toBe(true)
+      await act(async () => {
+        host.publish({ revision: 1 })
+        pending.resolve({ ok: true, value: { models, stale: false } })
+      })
+      expect(host.mutate).not.toHaveBeenCalled()
+      expect(auto.disabled).toBe(false)
+      expect(screen.getByText(en.pickerFailed)).toBeTruthy()
+    })
+
+    it('keeps the default and current models on when the atomic save fails', async () => {
+      const { host } = await mountOpen()
+      host.mutate.mockResolvedValueOnce(false)
+      const auto = screen.getByRole('switch', { name: en.autoEnableNewModels })
+      await act(async () => { fireEvent.click(auto) })
+      expect(screen.getByRole('alert').textContent).toBe(en.pickerFailed)
+      expect(auto.getAttribute('aria-checked')).toBe('true')
+      expect(checked('Alpha')).toBe(true)
+      expect(host.form.getSnapshot().user).toEqual({})
+    })
+
+    it('keeps new models off after a catalog refresh and lets the disabled filter enable them', async () => {
+      const { host, read } = await mountOpen({
+        value: { autoEnableNewModels: false, modelVisibility: { alpha: true } },
+        catalog: { models: [models[0]!], stale: false },
+      })
+      read.mockResolvedValueOnce({ ok: true, value: { models: models.slice(0, 2), stale: false } })
+      await refresh()
+      expect(checked('Alpha')).toBe(true)
+      expect(checked('Beta')).toBe(false)
+      fireEvent.click(screen.getByRole('button', { name: new RegExp(en.filterDisabled + ' 1') }))
+      openBatchMenu()
+      await act(async () => { fireEvent.click(screen.getByRole('button', { name: en.modelsEnableAll })) })
+      expect(host.mutate).toHaveBeenCalledWith([{ op: 'set', path: ['modelVisibility', 'beta'], value: true }], 0)
+      expect(host.form.getSnapshot().value).toMatchObject({ autoEnableNewModels: false, modelVisibility: { alpha: true, beta: true } })
     })
 
     it('keeps the model list clean and shows each model\'s gateway tariff in the parameter card', async () => {

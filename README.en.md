@@ -54,6 +54,32 @@ For Headless, follow the [account and default model example](examples/headless.p
 
 </details>
 
+<details>
+<summary>Control whether new models are enabled automatically</summary>
+
+**Settings → OpenCode Go → Models → Automatically enable new models** is on by default. Turn it off to review future additions before enabling them. Before each change, the plugin refreshes the catalog and preserves the settings of all models currently listed, including those hidden by a search or filter. If the refresh fails, the switch stays in its previous position.
+
+Suppose model B appears while automatic enablement is off. If B is still listed when you turn it back on, B stays disabled. If B has been removed by then, it counts as a new model when it returns. Any manual choice you made for B still applies.
+
+The plugin records existing model IDs separately. Only manual choices go into `modelVisibility`. If the provider later deprecates a model, it disappears from the picker unless you explicitly enabled it.
+
+**Show only selected models in a new deployment**
+
+For a new profile, turn off automatic enablement in `cordis.patch.yml` and list the models to show. Replace the example ID with the model IDs you want to enable.
+
+```yaml
+- id: opencode-go
+  config:
+    autoEnableNewModels: false
+    knownModelIds: []
+    modelVisibility:
+      deepseek-v4.1-flash: true
+```
+
+An empty `knownModelIds` list keeps no models enabled by default. To preserve an existing selection, turn off the switch in the UI instead. These settings control the conversation picker only. They do not block direct requests by model ID.
+
+</details>
+
 ## Features
 
 Enable **Sidebar entry** in **Settings → OpenCode Go → Overview** to open the console from the sidebar.

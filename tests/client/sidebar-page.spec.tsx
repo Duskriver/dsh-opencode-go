@@ -327,7 +327,7 @@ describe('console page shell', () => {
   it('renders nothing when one required inject seat is missing', () => {
     const required = [
       'useOpencodeGo', 't', 'edit', 'resetField', 'save', 'discard',
-      'loadModels', 'setEnabled', 'setSidebarEntry', 'setModelEnabled', 'loadAccounts', 'addAccount',
+      'loadModels', 'setEnabled', 'setSidebarEntry', 'setAutoEnableNewModels', 'setModelEnabled', 'loadAccounts', 'addAccount',
       'renameAccount', 'removeAccount', 'setAccountEnabled', 'refreshPool',
       'replaceAccountKey',
     ]
@@ -530,6 +530,8 @@ describe('console sub-pages', () => {
     expect(screen.getByText(en.visibilityHint)).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: en.modelsRefresh }))
     expect(props.actions.loadModels).toHaveBeenCalledTimes(1)
+    fireEvent.click(screen.getByRole('switch', { name: en.autoEnableNewModels }))
+    expect(props.actions.setAutoEnableNewModels).toHaveBeenCalledWith(false)
     const visible = en.modelVisibleLabel.replace('{name}', GO_MODEL.name)
     fireEvent.click(screen.getByRole('switch', { name: visible }))
     expect(props.actions.setModelEnabled).toHaveBeenCalledWith(GO_MODEL.id, false)

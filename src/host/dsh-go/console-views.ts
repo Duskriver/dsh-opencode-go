@@ -12,7 +12,7 @@ import {
 export type ConsoleAction =
   | 'refresh-quota' | 'refresh-view' | 'refresh-models' | 'preview-account'
   | 'focus-account' | 'switch-preview' | 'set-session-account'
-  | 'model-search' | 'model-filter'
+  | 'model-search' | 'model-filter' | 'models-auto-enable'
   | 'models-prev' | 'models-next' | 'models-toggle' | 'models-all-on'
   | 'models-all-off' | 'rename-account'
   | 'set-account-enabled'
@@ -141,12 +141,12 @@ function filteredModels(
   catalog: GoModelCatalog | undefined,
   query: string,
   filter: ModelFilter,
-  visibility: OpencodeGoConfig['modelVisibility'],
+  cfg: OpencodeGoConfig,
 ): GoModel[] {
   const all = (catalog?.models ?? []).filter(model => !model.configurationMissing)
   const byStatus = filter === 'all'
     ? all
-    : all.filter(model => isModelEnabled(model, visibility) === (filter === 'on'))
+    : all.filter(model => isModelEnabled(model, cfg) === (filter === 'on'))
   const needle = query.trim().toLowerCase()
   return needle
     ? byStatus.filter(model => model.id.toLowerCase().includes(needle) || modelName(model).toLowerCase().includes(needle))
@@ -156,10 +156,10 @@ function filteredModels(
 export const modelPage = (
   state: ModelState,
   catalog: CatalogEntry,
-  visibility?: OpencodeGoConfig['modelVisibility'],
+  cfg: OpencodeGoConfig,
   offset = 0,
 ) => {
-  const filtered = filteredModels(catalog?.value, state.modelQuery, state.modelFilter, visibility)
+  const filtered = filteredModels(catalog?.value, state.modelQuery, state.modelFilter, cfg)
   const pageCount = Math.max(1, Math.ceil(filtered.length / MODEL_PAGE_SIZE))
   const page = Math.min(Math.max(0, state.modelPage + offset), pageCount - 1)
   const pageModels = filtered.slice(page * MODEL_PAGE_SIZE, (page + 1) * MODEL_PAGE_SIZE)
@@ -170,10 +170,10 @@ export const modelData = (
   state: ModelState, locale: Locale, cfg: OpencodeGoConfig, catalog: CatalogEntry, nowMs: number,
 ) => {
   const t = COPY[locale]
-  const { filtered, page, pageCount, pageModels } = modelPage(state, catalog, cfg.modelVisibility)
+  const { filtered, page, pageCount, pageModels } = modelPage(state, catalog, cfg)
   state.modelPage = page
   const modelOptions: SelectOption[] = pageModels.map(model => {
-    const enabled = isModelEnabled(model, cfg.modelVisibility)
+    const enabled = isModelEnabled(model, cfg)
     const badge = resolveModelCatalogBadge({ model, nowMs })
     const multiplier = typeof badge?.text === 'string' ? badge.text : badge?.text[locale]
     return {
@@ -199,6 +199,7 @@ export const modelData = (
       ? t.noModels
       : t.modelCount(filtered.length)
   return {
+    autoEnableNewModels: cfg.autoEnableNewModels !== false,
     modelFilter: state.modelFilter,
     modelFilterOptions,
     modelOptions,
@@ -417,6 +418,7 @@ const modelsTab = (t: Copy): Node => ({
   label: t.modelsTab,
   children: [tabBody([
     card([
+      { type: 'toggle', label: t.autoEnableNewModels, bind: 'data.autoEnableNewModels', onChange: 'models-auto-enable' },
       { type: 'textField', label: t.searchModels, bind: 'data.modelQuery', onChange: 'model-search', placeholder: t.searchPlaceholder },
       { type: 'segmented', label: t.modelFilterLabel, bind: 'data.modelFilter', options: { $: 'data.modelFilterOptions' }, onChange: 'model-filter' },
       { type: 'options', id: 'models-toggle', multi: false, options: { $: 'data.modelOptions' }, selected: [] },
