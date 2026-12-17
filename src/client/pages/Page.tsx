@@ -40,7 +40,7 @@ function Loaded({ seats }: { seats: PageShellProps & SectionProps }): ReactNode 
   const view: PageViewProps = { state, actions: seats, locale, go: setPageTab }
   const statusText = state.enabled ? seats.t('pageStatusOn') : seats.t('pageStatusOff')
   const ready = state.status === 'ready'
-  return <div className={css.root} data-opencode-go-page="" style={themeStyle(tokens)}>
+  return <div className={css.root} data-opencode-go-page="" data-page-tab={tab} style={themeStyle(tokens)}>
     <div className={css.scroller} ref={scroller}>
       <div className={css.page}>
         <header className={css.head}>

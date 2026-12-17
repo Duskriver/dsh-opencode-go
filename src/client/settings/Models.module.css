@@ -35,7 +35,8 @@
 .cardModelsPage {
   display: flex;
   flex-direction: column;
-  flex: 1 0 auto;
+  flex: 1 1 auto;
+  min-height: 0;
   padding: 16px 18px;
   border: 1px solid var(--go-border);
   border-radius: var(--go-radius-card);
@@ -44,6 +45,8 @@
 }
 
 .cardModelsPage > .modelsBody {
+  flex: 1 1 auto;
+  min-height: 0;
   padding-top: 0;
 }
 
@@ -53,6 +56,12 @@
   flex: 1 0 auto;
   gap: 8px;
   padding-top: 2px;
+}
+
+.cardModelsPage .modelPanel,
+.cardModelsPage .limitsEditor {
+  flex: 1 1 auto;
+  min-height: 0;
 }
 
 .modelSearchRow { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; }
@@ -165,7 +174,6 @@
   max-height: none;
   min-height: 0;
 }
-.cardModelsPage .modelDetails { overflow: visible; }
 
 .modelList { overflow-y: auto; min-height: 0; overscroll-behavior-x: contain; overscroll-behavior-y: auto; scrollbar-gutter: stable; scroll-padding-block: 6px; padding: 4px 6px; border-right: 1px solid var(--go-border); background: var(--go-surface-sunken); }
 .modelPanel { display: flex; flex-direction: column; gap: 8px; width: 100%; min-width: 0; }

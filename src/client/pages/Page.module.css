@@ -63,6 +63,31 @@
 .settingsPage { gap: 12px; }
 .usagePage { width: 100%; }
 
+/* The Models tab fits the viewport; only its two panes scroll. */
+.root[data-page-tab='models'] .scroller {
+  display: flex;
+  flex-direction: column;
+}
+
+.root[data-page-tab='models'] .page {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+.root[data-page-tab='models'] .body {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+.root[data-page-tab='models'] .settingsPage {
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
 .footnote { margin: 0; font-size: var(--go-fs-xs); line-height: 1.6; color: var(--go-muted); }
 
 .usageUnavailable {
@@ -214,6 +239,19 @@
 
 @media (prefers-reduced-motion: reduce) {
   .body { animation: none; }
+}
+
+/* Very short windows and the stacked narrow layout fall back to page scrolling. */
+@media (max-height: 480px) {
+  .root[data-page-tab='models'] .scroller { display: block; }
+  .root[data-page-tab='models'] .page { display: block; }
+  .root[data-page-tab='models'] .body { display: block; flex: none; }
+  .root[data-page-tab='models'] .settingsPage { flex: none; }
+}
+
+@container (max-width: 440px) {
+  .root[data-page-tab='models'] .body { display: block; flex: none; }
+  .root[data-page-tab='models'] .settingsPage { flex: none; }
 }
 
 .crash {
