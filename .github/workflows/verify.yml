@@ -14,7 +14,31 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  reuse:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && !github.event.forced && !github.event.created
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    permissions:
+      contents: read
+      pull-requests: read
+      actions: read
+    outputs:
+      run_id: ${{ steps.lookup.outputs.run_id }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - id: lookup
+        name: Find a successful PR verification of this tree
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BEFORE: ${{ github.event.before }}
+        run: node scripts/verified-pr.mjs
+
+  # An explicit status function lets PRs and manual runs proceed when reuse is skipped.
   core:
+    needs: reuse
+    if: ${{ !cancelled() && needs.reuse.outputs.run_id == '' }}
     strategy:
       fail-fast: false
       matrix:
@@ -35,6 +59,8 @@ jobs:
         run: npm run check:dist
 
   install-pnpm:
+    needs: reuse
+    if: ${{ !cancelled() && needs.reuse.outputs.run_id == '' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -46,6 +72,8 @@ jobs:
       - run: npm run check:install:pnpm -- "./dsh-opencode-go-$(node -p "require('./package.json').version").tgz"
 
   installed-dsh:
+    needs: reuse
+    if: ${{ !cancelled() && needs.reuse.outputs.run_id == '' }}
     strategy:
       fail-fast: false
       matrix:
@@ -108,15 +136,28 @@ jobs:
 
   verify-complete:
     if: always()
-    needs: [core, install-pnpm, installed-dsh]
+    needs: [reuse, core, install-pnpm, installed-dsh]
     runs-on: ubuntu-latest
     timeout-minutes: 2
     steps:
-      - name: Require every matrix and installation check
+      # The runs API reports the PR head, while checkout tests github.sha (the merge ref).
+      # Record that exact commit in the successful gate step, including for fork PRs.
+      - name: >-
+          ${{ github.event_name == 'pull_request'
+              && format('Verify PR #{0} at {1}', github.event.number, github.sha)
+              || 'Require full checks or a verified PR' }}
         env:
+          REUSE: ${{ needs.reuse.result }}
+          RUN_ID: ${{ needs.reuse.outputs.run_id }}
           CORE: ${{ needs.core.result }}
           PNPM: ${{ needs.install-pnpm.result }}
           DSH: ${{ needs.installed-dsh.result }}
         run: |
-          echo "core=$CORE pnpm=$PNPM installed-dsh=$DSH"
-          [[ "$CORE" == success && "$PNPM" == success && "$DSH" == success ]]
+          echo "reuse=$REUSE core=$CORE pnpm=$PNPM installed-dsh=$DSH"
+          if [[ -n "$RUN_ID" ]]; then
+            [[ "$GITHUB_EVENT_NAME" == push && "$GITHUB_REF" == refs/heads/main && "$REUSE" == success ]] || exit 1
+            [[ "$CORE" == skipped && "$PNPM" == skipped && "$DSH" == skipped ]] || exit 1
+            echo "Reused [PR Verify run $RUN_ID]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$RUN_ID) for \`$GITHUB_SHA\`." >> "$GITHUB_STEP_SUMMARY"
+          else
+            [[ "$CORE" == success && "$PNPM" == success && "$DSH" == success ]] || exit 1
+          fi
