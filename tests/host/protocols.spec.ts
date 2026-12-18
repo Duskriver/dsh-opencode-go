@@ -410,6 +410,40 @@ describe('declared Responses routing', () => {
       } finally { await adapter.dispose() }
     },
   )
+
+  it.each(['responses', 'compatible-responses'])('clamps near-full context output budget to the 16-token Responses minimum on %s', async protocol => {
+    const model = 'near-full-responses'
+    const gateway = await mockGateway({ status: 200, body: modelsDocument({ [model]: modelEntry({
+      api: protocolEntry(protocol), limit: { context: 4096, output: 131072 },
+    }) }) })
+    const adapter = new OpencodeGoAdapter({ config: () => configOf(gateway.url), resolveApiKey: async () => 'fixture-key' })
+    try {
+      gateway.pushCompletions({ events: responsesEvents() })
+      const ok = await drain(adapter.stream(request({ model })))
+      expect(ok.at(-1)).toMatchObject({ type: 'finish', reason: { kind: 'stop' } })
+      expect(gateway.bodies[0]).toMatchObject({ max_output_tokens: 16 })
+
+      gateway.pushCompletions({ status: 400, body: JSON.stringify({
+        error: { code: 'context_length_exceeded', message: 'Your input exceeds the context window of this model.' },
+      }) })
+      const overflow = await drain(adapter.stream(request({ model })))
+      expect(gateway.bodies[1]).toMatchObject({ max_output_tokens: 16 })
+      expect(overflow.at(-1)).toMatchObject({ type: 'finish', reason: { kind: 'error', failure: { code: 'CONTEXT_WINDOW_EXCEEDED' } } })
+    } finally { await adapter.dispose() }
+  })
+
+  it.each(['responses', 'compatible-responses'])('rejects a non-title cap below the Responses protocol minimum before generation on %s', async protocol => {
+    const model = 'tiny-responses'
+    const gateway = await mockGateway({ status: 200, body: modelsDocument({ [model]: modelEntry({
+      api: protocolEntry(protocol),
+    }) }) })
+    const adapter = new OpencodeGoAdapter({ config: () => configOf(gateway.url), resolveApiKey: async () => 'fixture-key' })
+    try {
+      await expect(drain(adapter.stream(request({ model, maxTokens: 8 }))))
+        .rejects.toMatchObject({ code: 'INVALID_REQUEST' })
+      expect(gateway.bodies).toHaveLength(0)
+    } finally { await adapter.dispose() }
+  })
 })
 describe("Google transport and replay", () => {
   const id = 'gemini-4-argon'

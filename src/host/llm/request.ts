@@ -12,6 +12,7 @@ import { contextBudget } from './replay.ts'
 
 const CONTEXT_MARGIN = 4_096
 const TITLE_OUTPUT_RESERVE = 1024
+const RESPONSES_MIN_OUTPUT_TOKENS = 16
 
 function titleEffort(model: DirectoryModel): string | undefined {
   if (model.disableThinking) return 'off'
@@ -66,16 +67,25 @@ export class OpencodeGoRequestExecutor {
     }
 
     const budget = contextBudget(options)
-    const room = Math.max(1, model.contextWindow - budget.tokens - CONTEXT_MARGIN)
     const reservedMaxTokens = requested === undefined ? undefined : Math.min(requested, model.maxTokens)
+    let transport = initialTransport(config, model, Boolean(options.sessionId?.trim() && !options.purpose))
+    if (transport === 'websocket' && model.api === 'chat-completions'
+      && reservedMaxTokens !== undefined && reservedMaxTokens < RESPONSES_MIN_OUTPUT_TOKENS) {
+      transport = 'http'
+    }
+    const usesResponses = transport === 'websocket' || model.api === 'responses' || model.api === 'compatible-responses'
+    const minRoom = usesResponses ? Math.min(RESPONSES_MIN_OUTPUT_TOKENS, model.maxTokens) : 1
+    const room = Math.max(minRoom, model.contextWindow - budget.tokens - CONTEXT_MARGIN)
     const maxTokens = Math.min(reservedMaxTokens ?? model.maxTokens, room)
-    if (title) {
-      if ((model.api === 'responses' || model.api === 'compatible-responses') && maxTokens < 16) {
-        throw new LlmError('OpenAI Responses needs a title output budget of at least 16 tokens', 'INVALID_REQUEST')
-      }
-      if (thinkingBudget !== undefined && maxTokens < thinkingBudget + TITLE_OUTPUT_RESERVE) {
-        throw new LlmError('Insufficient title output budget for mandatory thinking', 'INVALID_REQUEST')
-      }
+    if (usesResponses && maxTokens < RESPONSES_MIN_OUTPUT_TOKENS) {
+      throw new LlmError(
+        title ? 'OpenAI Responses needs a title output budget of at least 16 tokens'
+          : 'OpenAI Responses needs an output budget of at least 16 tokens',
+        'INVALID_REQUEST',
+      )
+    }
+    if (title && thinkingBudget !== undefined && maxTokens < thinkingBudget + TITLE_OUTPUT_RESERVE) {
+      throw new LlmError('Insufficient title output budget for mandatory thinking', 'INVALID_REQUEST')
     }
     const consumer = new AbortController()
     const upstream = options.signal === undefined
@@ -94,7 +104,6 @@ export class OpencodeGoRequestExecutor {
       )
       if (!apiKey) throw new LlmError('llm-opencode-go: no credential resolved for the route', 'MISSING_CREDENTIAL')
       snapshot.checkApiKey(apiKey)
-      const transport = initialTransport(config, model, Boolean(options.sessionId?.trim() && !options.purpose))
       const limits = this.imageLimits.forRequest(sessionId, model, transport)
       const imageRequest = imageContextForRequest(options.messages, model, this.processor, limits, this.options.imageAccess)
       const onReplayDegrade = this.options.onReplayDegrade === undefined ? undefined

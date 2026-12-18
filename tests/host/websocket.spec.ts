@@ -60,7 +60,7 @@ type Action = 'http-413' | 'http-reason-cipher' | 'media-limit' | 'billed-media-
   'websocket_connection_limit_reached' | 'unsupported_transport' | 'unsupported_protocol' | 'unsupported_model' | 'websocket_not_supported' |
   'insufficient_quota' | 'BudgetLimitError' | 'drop' | 'partial' | 'accepted' | 'usage' | 'nested-usage' | 'hang' | 'tool' | 'other'
 
-async function gateway(protocol = 'chat-completions', settings: SocketSettings = {}, imageAccess?: OpencodeGoImageAccess) {
+async function gateway(protocol = 'chat-completions', settings: SocketSettings = {}, imageAccess?: OpencodeGoImageAccess, limit?: { context: number; output: number }) {
   const config = configOf(DEFAULT_BASE_URL, { apiKeyEnv: 'A',
     accounts: [{ id: 'a', name: 'A', apiKeyEnv: 'A' }, { id: 'b', name: 'B', apiKeyEnv: 'B' }] })
   const history: { method: string; body: Record<string, any>; bytes: number; auth?: string }[] = []
@@ -73,7 +73,7 @@ async function gateway(protocol = 'chat-completions', settings: SocketSettings =
     if (req.url?.endsWith('/models')) {
       res.writeHead(200, { 'content-type': 'application/json' })
       res.end(JSON.stringify(modelsDocument({
-        deepseek: modelEntry({ family: 'deepseek', api: apiEntry }),
+        deepseek: modelEntry({ family: 'deepseek', api: apiEntry, ...(limit && { limit }) }),
         'deepseek-v4.1-flash': modelEntry({ family: 'deepseek' }),
       })))
       return
@@ -797,5 +797,22 @@ describe('WebSocket lifecycle and policy', () => {
     expect(g.history[2]!.body.input).toContainEqual(expect.objectContaining({
       type: 'message', id: 'msg_1', role: 'assistant',
     }))
+  })
+
+  it('clamps near-full context output budget to 16 on chat-completions over WebSocket Responses', async () => {
+    const g = await gateway('chat-completions', {}, undefined, { context: 4096, output: 131072 })
+    await g.answer({ messages: [user('hello')] })
+    expect(g.history).toHaveLength(1)
+    expect(g.history[0]?.method).toBe('ws')
+    expect(g.history[0]?.body).toMatchObject({ max_output_tokens: 16 })
+  })
+
+  it('routes explicit tiny maxTokens on chat-completions over HTTP instead of WebSocket Responses', async () => {
+    const g = await gateway('chat-completions')
+    await g.answer({ maxTokens: 8 })
+    expect(g.history).toHaveLength(1)
+    expect(g.history[0]?.method).toBe('/inference/go/openai/v1/chat/completions')
+    expect(g.history[0]?.body).toMatchObject({ max_tokens: 8 })
+    expect(g.history[0]?.body).not.toHaveProperty('max_output_tokens')
   })
 })
