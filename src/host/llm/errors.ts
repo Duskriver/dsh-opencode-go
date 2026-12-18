@@ -69,7 +69,9 @@ export function gatewayCode(
   ].includes(type))) return 'QUOTA'
   if (types.some(type => ['autherror', 'authenticationerror', 'invalidapikey', 'invalidkey'].includes(type))) return 'INVALID_CREDENTIAL'
   if (types.some(type => ['regionerror', 'datapolicyerror', 'permissionerror', 'permissiondenied'].includes(type))) return 'PERMISSION_DENIED'
-  const message = typeof error?.message === 'string' ? error.message : typeof body === 'string' ? body : ''
+  const message = typeof error?.message === 'string' ? error.message
+    : typeof body === 'string' && body.length > 0 ? body
+    : typeof reason?.message === 'string' ? reason.message : ''
   // A saturated inference service is shared by accounts. A plain 429 still means rate limiting.
   if ((status === 429 || status === 0) && (types.some(type => [
     'overloaded', 'overloadederror', 'serveroverloaded', 'modeloverloaded', 'serviceoverloaded',
@@ -144,11 +146,15 @@ export function gatewayFailure(options: GatewayDiagnostics, error: unknown): Llm
   if (!(error instanceof AIError)) return { code: untypedCode(raw), message }
 
   const { http, body } = error.reason
-  if (!http || http.status < 400) return { code: gatewayCode(error.reason), message }
-  const { status } = http
   const bytes = Buffer.from((body ?? '').slice(0, MAX_BODY_BYTES + 1))
   const truncated = bytes.length > MAX_BODY_BYTES
   const text = bytes.subarray(0, MAX_BODY_BYTES).toString('utf8').replace(/\uFFFD$/, '')
+  const delay = http ? retryDelay(http.headers, error.retryAfterMs) : error.retryAfterMs
+  const retryAfter = delay !== undefined && Number.isSafeInteger(delay) && delay > 0 ? { providerRetryAfterMs: delay } : {}
+  if (!http || http.status < 400) {
+    return { code: gatewayCode(error.reason, 0, text || undefined, options), message, ...retryAfter }
+  }
+  const { status } = http
   const code = gatewayCode(error.reason, status, text, options)
   const presence = text ? 'nonempty' : body === undefined ? 'unavailable' : 'empty'
   message += ` [HTTP ${status}; response body: ${presence}${truncated ? ', truncated' : ''}${body === undefined ? ', incomplete read' : ''}]`
@@ -160,7 +166,5 @@ export function gatewayFailure(options: GatewayDiagnostics, error: unknown): Llm
     const window = typeof contextWindow === 'number' ? `; context window=${contextWindow}` : ''
     message += ` [${allowance}${window}. For context capacity failures, compact the conversation (/compact), then retry.]`
   }
-  const delay = retryDelay(http.headers, error.retryAfterMs)
-  return { code, message, status,
-    ...(delay !== undefined && Number.isSafeInteger(delay) && delay > 0 && { providerRetryAfterMs: delay }) }
+  return { code, message, status, ...retryAfter }
 }

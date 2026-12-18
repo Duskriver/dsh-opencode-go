@@ -573,6 +573,65 @@ describe("HTTP classification", () => {
     expect(gatewayFailure({ ...diagnostics, estimatedContextTokens: 95_000, reservedMaxTokens: 10_000, contextWindow: 100_000 },
       httpError(status, body)).code).toBe(expected)
   })
+
+  it('classifies mid-stream RateLimit overload without HTTP or on HTTP 200 as SERVER without status 200', () => {
+    const body = '{"error":{"type":"overloaded_error","message":"The inference service is overloaded"}}'
+    const noHttp = gatewayFailure(diagnostics, new AIError({
+      reason: new AIError.RateLimit({ message: 'overloaded', body }),
+    }))
+    expect(noHttp.code).toBe('SERVER')
+    expect(noHttp.status).toBeUndefined()
+
+    const sse200 = gatewayFailure(diagnostics, new AIError({
+      reason: new AIError.RateLimit({
+        message: 'overloaded',
+        body,
+        http: { status: 200, headers: {}, url: 'https://gateway.invalid' },
+      }),
+    }))
+    expect(sse200.code).toBe('SERVER')
+    expect(sse200.status).toBeUndefined()
+    expect(sse200.message).not.toContain('[HTTP 200')
+  })
+
+  it('preserves providerRetryAfterMs on mid-stream RateLimit without HTTP', () => {
+    const failure = gatewayFailure(diagnostics, new AIError({
+      reason: new AIError.RateLimit({ message: 'Too many requests', retryAfterMs: 12_000 }),
+    }))
+    expect(failure.code).toBe('RATE_LIMIT')
+    expect(failure.providerRetryAfterMs).toBe(12_000)
+  })
+
+  it('classifies mid-stream RateLimit GoUsageLimitError on HTTP 200 as QUOTA', () => {
+    const failure = gatewayFailure(diagnostics, new AIError({
+      reason: new AIError.RateLimit({
+        message: 'Monthly limit reached',
+        body: '{"error":{"type":"GoUsageLimitError","message":"Monthly limit reached"}}',
+        http: { status: 200, headers: {}, url: 'https://gateway.invalid' },
+      }),
+    }))
+    expect(failure.code).toBe('QUOTA')
+    expect(failure.status).toBeUndefined()
+  })
+
+  it('classifies mid-stream Authentication without HTTP or body using reason.message', () => {
+    const failure = gatewayFailure(diagnostics, new AIError({
+      reason: new AIError.Authentication({ message: 'Invalid API key provided' }),
+    }))
+    expect(failure.code).toBe('INVALID_CREDENTIAL')
+  })
+
+  it('classifies mid-stream InvalidRequest context overflow on HTTP 200 as CONTEXT_WINDOW_EXCEEDED', () => {
+    const failure = gatewayFailure(diagnostics, new AIError({
+      reason: new AIError.InvalidRequest({
+        message: 'context length exceeded',
+        body: '{"error":{"message":"context length exceeded"}}',
+        http: { status: 200, headers: {}, url: 'https://gateway.invalid' },
+      }),
+    }))
+    expect(failure.code).toBe('CONTEXT_WINDOW_EXCEEDED')
+    expect(failure.status).toBeUndefined()
+  })
 })
 
 it('scrubs credential variants and arbitrary URL parameters from gateway messages', () => {
