@@ -780,7 +780,7 @@ describe("conversation usage", () => {
     })
     placement.setOverlayReady(true)
     const host = usageSettings({ showSidebarQuota: true, accounts: twoAccounts, apiKeyEnv: 'ACCOUNT_A' })
-    const readAccountUsage = vi.fn(async () => ({ ...usage, source: 'ACCOUNT_A' }))
+    const readAccountUsage = vi.fn(async () => ({ ...usage, monthly: { ...usage.monthly, percent: 97 }, source: 'ACCOUNT_A' }))
     const props = {
       settings: host.form, usageStore: testUsageStore(vi.fn(), readAccountUsage),
       describeCredentials: vi.fn(async () => ({ ACCOUNT_A: { configured: true }, ACCOUNT_B: { configured: true } })), t,
@@ -800,6 +800,10 @@ describe("conversation usage", () => {
     await act(async () => { await vi.advanceTimersByTimeAsync(0) })
     const pill = screen.getByRole('group', { name: /OpenCode Go quota/i })
     expect(pill.classList.contains(sidebar.sidebarCompactPill)).toBe(true)
+    const month = pill.querySelector(`.${css.monthAlert}[data-level="high"]`)
+    expect(month?.textContent).toBe(`${en.usageMonthShort} 97%`)
+    expect(month?.previousElementSibling?.classList.contains(css.sep)).toBe(true)
+    expect(month?.previousElementSibling?.textContent).toBe(' · ')
     expect(pill.textContent).toContain('0%')
     expect(pill.textContent).toContain('10%')
     expect(pill.textContent).toContain('Primary')
@@ -1361,7 +1365,10 @@ describe("conversation usage", () => {
         t={t} />)
     })
     expect(trigger().textContent).toContain(`${en.usageMonthShort} 92%`)
-    expect(trigger().querySelector(`.${css.monthAlert}[data-level="high"]`)).not.toBeNull()
+    const monthAlert = trigger().querySelector(`.${css.monthAlert}[data-level="high"]`)
+    expect(monthAlert).not.toBeNull()
+    expect(monthAlert?.textContent).toBe(`${en.usageMonthShort} 92%`)
+    expect(trigger().querySelectorAll(`.${css.suffixSep}`).length).toBeGreaterThanOrEqual(2)
 
     showDetails()
     await act(async () => {
