@@ -11,7 +11,7 @@ function compileUsageModule(file: UsageModule): { css: string; classes: Record<s
     code: readFileSync(new URL(`../../${filename}`, import.meta.url)),
     // Keep these options aligned with scripts/build.mjs so the assertions cover
     // the minified CSS and hashed class/container names that actually ship.
-    cssModules: { pattern: '[hash]_[local]', minify: true },
+    cssModules: { pattern: '[hash]_[local]' },
     minify: true,
   })
   return {
@@ -30,9 +30,15 @@ describe('DSH layout compatibility in built CSS modules', () => {
     expect(css).toContain(`@container ${classes['go-composer-root']} (width<=699px){.${classes.root}{display:none}}`)
   })
 
-  it('yields the inline quota pill in narrow composer rows without touching sidebar roots', () => {
+  it('keeps the account button accessible in narrow composer rows and only hides its full reading', () => {
     const { css, classes } = compileUsageModule('UsagePill.module.css')
-    expect(css).toContain(`@container (width<=543px){[data-composer-card] .${classes.root}{display:none}}`)
+    expect(css).toContain(`.${classes.fullReading}{display:contents}`)
+    expect(css).toContain(`.${classes.compactIcon}{display:none}`)
+    const narrow = css.split('@container (width<=543px){')[1]!
+    expect(narrow).toContain(`[data-composer-card] .${classes.fullReading}{display:none}`)
+    expect(narrow).toContain(`[data-composer-card] .${classes.compactIcon}{display:inline-flex}`)
+    expect(narrow).not.toContain(`.${classes.root}{display:none}`)
+    expect(narrow).not.toContain(`.${classes.trigger}{display:none}`)
   })
 
   it('wraps sidebar footer actions and keeps the quota card at its natural width beside other actions', () => {

@@ -180,6 +180,34 @@ describe('composer usage', () => {
     expect(screen.queryByRole('dialog', { name: en.composerUsageTitle })).toBeNull()
   })
 
+  it('closes the portalled panel when the dock hides its trigger without a window resize', async () => {
+    const observe = vi.fn()
+    const disconnect = vi.fn()
+    let resize!: () => void
+    vi.stubGlobal('ResizeObserver', class {
+      constructor(callback: () => void) { resize = callback }
+      observe = observe
+      disconnect = disconnect
+    })
+    const host = settings({ accounts, apiKeyEnv: 'ACCOUNT_A', showComposerUsage: true })
+    render(<ComposerUsage settings={host.form} sessionId="session-1" readSessionUsage={async () => report()}
+      usageStore={testUsageStore(vi.fn())} t={t} />)
+    await advance(0)
+    const trigger = screen.getByRole('button', { name: new RegExp(en.composerUsageTitle) })
+    const root = trigger.parentElement!
+    fireEvent.click(trigger)
+    expect(observe).toHaveBeenCalledWith(root)
+    expect(screen.getByRole('dialog')).toBeTruthy()
+    root.style.display = 'none'
+    act(() => resize())
+    expect(screen.queryByRole('dialog', { hidden: true })).toBeNull()
+    expect(disconnect).toHaveBeenCalledOnce()
+    root.style.display = ''
+    expect(trigger.getAttribute('aria-expanded')).toBe('false')
+    fireEvent.click(trigger)
+    expect(screen.getByRole('dialog')).toBeTruthy()
+  })
+
   it('hides when the setting is off and shows setup when no credential is configured', async () => {
     const off = settings({ accounts, showComposerUsage: false, usageDisplay: 'off' })
     const read = vi.fn(async () => report())

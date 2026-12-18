@@ -269,15 +269,16 @@ describe("conversation usage", () => {
     expect(trigger().classList.contains(css.borderless)).toBe(true)
 
     await act(async () => { pill.publish({ value: { usageDisplay: 'always', usagePillStyle: 'concentric', usagePillBorder: true } }) })
-    expect(trigger().querySelectorAll('svg')).toHaveLength(1)
-    expect(trigger().querySelectorAll('circle')).toHaveLength(4)
+    expect(trigger().querySelector(`.${css.compactIcon}[data-level="limited"] svg`)).toBeTruthy()
+    expect(trigger().querySelectorAll(`.${css.fullReading} svg`)).toHaveLength(1)
+    expect(trigger().querySelectorAll(`.${css.fullReading} circle`)).toHaveLength(4)
     expect(trigger().querySelector(`.${triggerStyle.ringArc}[data-role="rolling"]`)?.getAttribute('data-level')).toBe('high')
     expect(trigger().querySelector(`.${triggerStyle.ringArc}[data-role="weekly"]`)?.getAttribute('data-level')).toBe('limited')
     expect(trigger().querySelector(`.${css.valTone}[data-level="high"]`)?.textContent).toBe('85%')
     expect(trigger().querySelector(`.${css.valTone}[data-level="limited"]`)?.textContent).toBe('100%!')
 
     await act(async () => { pill.publish({ value: { usageDisplay: 'always', usagePillStyle: 'rings', usagePillBorder: false } }) })
-    expect(trigger().querySelectorAll('svg')).toHaveLength(2)
+    expect(trigger().querySelectorAll(`.${css.fullReading} svg`)).toHaveLength(2)
     expect(trigger().classList.contains(css.borderless)).toBe(true)
 
     await act(async () => { pill.publish({ value: { usageDisplay: 'always', usagePillStyle: 'bars', usagePillBorder: true } }) })
@@ -1884,7 +1885,7 @@ describe("conversation usage", () => {
     const read = vi.fn().mockResolvedValue(usage)
     const selectAccount = vi.fn().mockResolvedValue(true)
     await act(async () => { render(<UsagePill settings={host.form} directory={directory('dsh-opencode-go')} usageStore={testUsageStore(read)} t={t} selectAccount={selectAccount} />) })
-    showDetails()
+    fireEvent.click(trigger().querySelector(`.${css.compactIcon} svg`)!)
     fireEvent.click(switchButton())
     const list = screen.getByRole('listbox', { name: en.accountSwitchTitle })
     const options = within(list).getAllByRole('option')
