@@ -487,6 +487,46 @@ describe('bounded and cancellable official history requests', () => {
     expect((await h.service.read(QUERY)).totals.requests).toBe('7')
     expect(h.fetcher).toHaveBeenCalledTimes(1)
   })
+
+  it('does not emit unhandledRejection when caller aborts across microtask offsets after credential resolution', async () => {
+    for (let ticks = 0; ticks <= 6; ticks++) {
+      const unhandled: unknown[] = []
+      const onUnhandled = (reason: unknown) => { unhandled.push(reason) }
+      process.on('unhandledRejection', onUnhandled)
+      try {
+        const h = harness()
+        const keyGate = Promise.withResolvers<string>()
+        h.resolveApiKey.mockImplementationOnce(() => keyGate.promise)
+        let fetchSignal: AbortSignal | undefined
+        let abortedAttempt = true
+        h.fetcher.mockImplementation((_url, init) => {
+          if (!abortedAttempt) return Promise.resolve(response())
+          fetchSignal = init?.signal ?? undefined
+          if (fetchSignal?.aborted) return Promise.reject(fetchSignal.reason)
+          return new Promise<Response>((_resolve, reject) => {
+            fetchSignal?.addEventListener('abort', () => reject(fetchSignal!.reason), { once: true })
+          })
+        })
+        const ac = new AbortController()
+        const abortReason = new Error(`caller aborted at ${ticks}`)
+        const pendingRead = h.service.read(QUERY, ac.signal)
+        await vi.waitFor(() => expect(h.resolveApiKey).toHaveBeenCalledTimes(1))
+        keyGate.resolve('fixture-api-key')
+        for (let i = 0; i < ticks; i++) await Promise.resolve()
+        ac.abort(abortReason)
+        await expect(pendingRead).rejects.toBe(abortReason)
+        await new Promise(resolve => setTimeout(resolve, 0))
+        expect(unhandled).toEqual([])
+        if (fetchSignal) expect(fetchSignal.aborted).toBe(true)
+        const pending = (h.service as unknown as { pending: Map<string, unknown> }).pending
+        expect(pending.size).toBe(0)
+        abortedAttempt = false
+        expect((await h.service.read(QUERY)).totals.requests).toBe('3')
+      } finally {
+        process.off('unhandledRejection', onUnhandled)
+      }
+    }
+  })
 })
 
 describe('official analytics RPC contracts', () => {

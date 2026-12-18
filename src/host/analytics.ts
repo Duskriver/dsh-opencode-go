@@ -296,6 +296,7 @@ export class GoAnalyticsService extends TypertRemoteService {
     }).finally(() => {
       if (this.pending.get(key)?.promise === promise) this.pending.delete(key)
     })
+    void promise.catch(() => {})
     const task = { promise, day, shared: false }
     this.pending.set(key, task)
     try {
