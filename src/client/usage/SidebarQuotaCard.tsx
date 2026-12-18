@@ -732,9 +732,10 @@ export function SidebarQuotaCard({
           <span className={shared.sep}> · </span>
           <span className={shared.unit}>{t('usageWeekShort')} </span>
           <span className={shared.valTone} data-level={windowTone(usage.weekly)}>{usage.weekly.percent}%</span>
-          {monthlyTone !== 'normal' ? <span className={shared.monthAlert} data-level={monthlyTone}>
-            {' · '}{t('usageMonthShort')} {usage.monthly.percent}%
-          </span> : null}
+          {monthlyTone !== 'normal' ? <>
+            <span className={shared.sep}> · </span>
+            <span className={shared.monthAlert} data-level={monthlyTone}>{t('usageMonthShort')} {usage.monthly.percent}%</span>
+          </> : null}
           {!failure && stale && current ? <span className={shared.stale}> · {t('usageStaleShort')}</span> : null}
         </span> : <span className={css.sidebarCompactMuted}>
           {failure ? t('usageUnavailable') : '…'}
