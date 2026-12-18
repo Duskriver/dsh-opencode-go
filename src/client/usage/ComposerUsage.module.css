@@ -146,3 +146,19 @@
 @media (forced-colors: active) {
   .barButton i { forced-color-adjust: none; }
 }
+
+/* DSH layout compatibility: keep the inline summary out of native composer
+   stats when space is tight. The native InputBar root owns the dock but has
+   no stable data hook, so anchor on its direct data-composer-dock child and
+   only while this module's root is rendered inside it. */
+div:has(> [data-composer-dock] .root) {
+  box-sizing: border-box;
+  width: 100%;
+  container-name: go-composer-root;
+  container-type: inline-size;
+}
+div:has(> [data-composer-dock] .root) .value { flex: 0 1 auto; }
+div:has(> [data-composer-dock] .root) .trigger { overflow: hidden; }
+@container go-composer-root (max-width: 699px) {
+  .root { display: none; }
+}
