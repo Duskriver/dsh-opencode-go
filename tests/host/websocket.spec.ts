@@ -46,7 +46,7 @@ async function gateway(protocol = 'chat-completions', settings: SocketSettings =
     accounts: [{ id: 'a', name: 'A', apiKeyEnv: 'A' }, { id: 'b', name: 'B', apiKeyEnv: 'B' }] })
   const history: { method: string; body: Record<string, any>; bytes: number; auth?: string }[] = []
   const handshakes: { key: string; headers: Readonly<Record<string, string>>; url: string }[] = []
-  const actions: Action[] = []
+  const actions: (Action | (() => Promise<void>))[] = []
   const server = createServer(async (req, res) => {
     if (req.url?.endsWith('/models')) {
       res.writeHead(200, { 'content-type': 'application/json' })
@@ -82,12 +82,14 @@ async function gateway(protocol = 'chat-completions', settings: SocketSettings =
   })
   const sockets = new WebSocketServer({ server })
   sockets.on('connection', (socket, req) => {
-    socket.on('message', raw => {
+    socket.on('message', async raw => {
       const body = JSON.parse(raw.toString())
-      history.push({ method: 'ws', body, bytes: Buffer.byteLength(raw.toString()), auth: req.headers.authorization })
-      const action = actions.shift() ?? 'normal'
+      const index = history.push({ method: 'ws', body, bytes: Buffer.byteLength(raw.toString()), auth: req.headers.authorization })
+      const next = actions.shift() ?? 'normal'
+      const action = typeof next === 'function' ? (await next(), 'normal' as const) : next
+      if (socket.readyState !== socket.OPEN) return
       const send = (data: unknown) => socket.send(JSON.stringify(data))
-      const result = events(history.length, action === 'tool')
+      const result = events(index, action === 'tool')
       if (action === 'normal' || action === 'tool') { result.forEach(send); return }
       if (action === 'wrapped-usage') {
         send({ type: 'error', status: 400, error: { code: 'previous_response_not_found' },
@@ -531,6 +533,73 @@ describe('WebSocket lifecycle and policy', () => {
     expect(g.history.at(-1)?.body.previous_response_id).toBeUndefined()
     g.adapter.syncConnections({ ...g.config, transport: 'http' })
     await vi.waitFor(() => expect(g.sockets.clients.size).toBe(0))
+  })
+
+  it('keeps B active and warm when A is removed and apiKeyEnv shifts to B', async () => {
+    const g = await gateway('responses')
+    await g.answer()
+    expect(g.history[0]?.auth).toBe('Bearer A-fixture')
+
+    let releaseB!: () => void
+    g.actions.push(() => new Promise<void>(resolve => { releaseB = resolve }))
+    const sessionB = { sessionId: 'session-b' as never }
+    const turnB = g.answer(sessionB)
+    await vi.waitFor(() => expect(g.history).toHaveLength(2))
+    expect(g.history[1]?.auth).toBe('Bearer B-fixture')
+    expect(g.sockets.clients.size).toBe(2)
+
+    g.config.apiKeyEnv = 'B'
+    g.config.accounts = [g.config.accounts[1]!]
+    g.adapter.syncConnections(g.config)
+
+    await vi.waitFor(() => expect(g.sockets.clients.size).toBe(1))
+    releaseB()
+    const replyB = await turnB
+
+    await g.answer({ ...sessionB, messages: [...g.input.messages, replyB, user('next on B')] })
+    expect(g.handshakes).toHaveLength(2)
+    expect(g.history[2]).toMatchObject({
+      auth: 'Bearer B-fixture',
+      body: { previous_response_id: 'resp_2', input: [{ role: 'user' }] },
+    })
+  })
+
+  it('gracefully drains A when disabled and apiKeyEnv shifts to B without disrupting B', async () => {
+    const g = await gateway('responses')
+    let releaseA!: () => void
+    let releaseB!: () => void
+    g.actions.push(
+      () => new Promise<void>(resolve => { releaseA = resolve }),
+      () => new Promise<void>(resolve => { releaseB = resolve }),
+    )
+
+    const turnA = g.answer()
+    await vi.waitFor(() => expect(g.history).toHaveLength(1))
+    expect(g.history[0]?.auth).toBe('Bearer A-fixture')
+
+    const sessionB = { sessionId: 'session-b' as never }
+    const turnB = g.answer(sessionB)
+    await vi.waitFor(() => expect(g.history).toHaveLength(2))
+    expect(g.history[1]?.auth).toBe('Bearer B-fixture')
+    expect(g.sockets.clients.size).toBe(2)
+
+    g.config.apiKeyEnv = 'B'
+    g.config.accounts = [{ ...g.config.accounts[0]!, enabled: false }, g.config.accounts[1]!]
+    g.adapter.syncConnections(g.config)
+    expect(g.sockets.clients.size).toBe(2)
+
+    releaseB()
+    releaseA()
+    const [replyA, replyB] = await Promise.all([turnA, turnB])
+    expect(replyA.content).toBeTruthy()
+
+    await vi.waitFor(() => expect(g.sockets.clients.size).toBe(1))
+    await g.answer({ ...sessionB, messages: [...g.input.messages, replyB, user('next on B')] })
+    expect(g.handshakes).toHaveLength(2)
+    expect(g.history[2]).toMatchObject({
+      auth: 'Bearer B-fixture',
+      body: { previous_response_id: 'resp_2', input: [{ role: 'user' }] },
+    })
   })
 
   it('rotates expired connections and frees idle sockets', async () => {
