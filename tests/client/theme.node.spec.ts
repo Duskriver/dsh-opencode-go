@@ -268,22 +268,25 @@ describe('model split-pane scroll contract', () => {
     expect(stackedMatch![1]).toMatch(/grid-template-rows:\s*auto/)
   })
 
-  it('fills the models page viewport through a shrinkable flex chain while the page itself stays fixed', () => {
+  it('keeps the tab strip visible and lets the page scroll below the pane minimum', () => {
     const pageSource = readFileSync(new URL('../../src/client/pages/Page.tsx', import.meta.url), 'utf8')
     expect(pageSource).toContain('data-page-tab={tab}')
+    expect(allRuleBodies(pageCss, '.tabs')).toMatch(/flex:\s*none/)
+    expect(allRuleBodies(pageCss, '.scroller')).toMatch(/overflow-y:\s*auto/)
     expect(allRuleBodies(pageCss, ".root[data-page-tab='models'] .scroller")).toMatch(/display:\s*flex/)
-    expect(allRuleBodies(pageCss, ".root[data-page-tab='models'] .page")).toMatch(/flex:\s*1 1 auto/)
     expect(allRuleBodies(pageCss, ".root[data-page-tab='models'] .body")).toMatch(/display:\s*flex/)
-    expect(allRuleBodies(pageCss, ".root[data-page-tab='models'] .settingsPage")).toMatch(/flex:\s*1 1 auto/)
     for (const selector of ['page', 'body', 'settingsPage']) {
       const body = allRuleBodies(pageCss, `.root[data-page-tab='models'] .${selector}`)
-      expect(body, `${selector} must be shrinkable`).toMatch(/min-height:\s*0/)
+      expect(body, selector).toMatch(/flex:\s*1 0 auto/)
     }
-    for (const selector of ['.cardModelsPage', '.cardModelsPage > .modelsBody', '.cardModelsPage .modelPanel', '.cardModelsPage .limitsEditor']) {
-      const body = allRuleBodies(modelsCss, selector)
-      expect(body, `${selector} must join the models viewport chain`).toMatch(/flex:\s*1 1 auto/)
-      expect(body, `${selector} must be shrinkable`).toMatch(/min-height:\s*0/)
+    for (const selector of ['.cardModelsPage', '.cardModelsPage > .modelsBody', '.cardModelsPage .modelPanel', '.limitsEditor']) {
+      expect(allRuleBodies(modelsCss, selector), selector).toMatch(/flex:\s*1 0 auto/)
     }
+  })
+
+  it('reserves space for the split panes without sizing the page to the entire catalog', () => {
+    expect(allRuleBodies(modelsCss, '.cardModelsPage .modelLayout')).toMatch(/min-height:\s*144px/)
+    expect(modelsCss).toMatch(/@media\s*\(height > 480px\)\s*\{\s*@container\s*\(width > 440px\)\s*\{\s*\.cardModelsPage \.modelLayout\s*\{\s*contain:\s*size/)
   })
 
   it('keeps both model panes scrollable with parent scroll chaining and contained outer scrollers', () => {
