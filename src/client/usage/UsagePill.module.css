@@ -15,8 +15,9 @@
 .pillStatus[data-level='limited'] { background: var(--go-danger); box-shadow: 0 0 0 3px color-mix(in srgb, var(--go-danger) 18%, transparent); }
 .unit { color: var(--go-muted); }
 .sep { color: var(--go-muted); }
+.suffixSep { margin-inline: -4px; }
 .stale, .fallback { color: var(--go-warning); font-size: var(--go-fs-2xs); }
-.monthAlert { flex: none; font-family: var(--go-number-font); font-size: var(--go-fs-2xs); font-variant-numeric: tabular-nums; font-weight: 500; }
+.monthAlert { flex: none; font-family: var(--go-font); font-size: inherit; line-height: inherit; letter-spacing: -.01em; font-variant-numeric: tabular-nums; font-weight: 500; }
 .monthAlert[data-level='high'] { color: var(--go-warning); }
 .monthAlert[data-level='limited'] { color: var(--go-danger); }
 .account { flex: 0 100 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--go-muted); }

@@ -368,3 +368,16 @@ describe('history dialog KPI grid (#132)', () => {
     expect(block, 'a dialog-sized rule must not depend on the viewport').not.toMatch(/\d+(?:\.\d+)?vw/)
   })
 })
+
+describe('usage pill monthly alert alignment', () => {
+  const pillCss = readFileSync(new URL('../../src/client/usage/UsagePill.module.css', import.meta.url), 'utf8')
+
+  it('keeps monthly alerts aligned with the pill reading font and symmetric separators', () => {
+    const alert = pillCss.match(/(?:^|\n)\.monthAlert\s*\{([^}]*)\}/)
+    expect(alert, '.monthAlert rule must exist').not.toBeNull()
+    expect(alert![1]).toMatch(/font-family:\s*var\(--go-font\)/)
+    expect(alert![1]).toMatch(/font-size:\s*inherit/)
+    expect(alert![1]).toMatch(/line-height:\s*inherit/)
+    expect(pillCss).toMatch(/\.suffixSep\s*\{[^}]*margin-inline:\s*-4px/)
+  })
+})
