@@ -63,7 +63,7 @@
 .settingsPage { gap: 12px; }
 .usagePage { width: 100%; }
 
-/* The Models tab fits the viewport; only its two panes scroll. */
+/* Grow from the toolbar and pane minimums. When they no longer fit, scroll the page. */
 .root[data-page-tab='models'] .scroller {
   display: flex;
   flex-direction: column;
@@ -72,20 +72,17 @@
 .root[data-page-tab='models'] .page {
   display: flex;
   flex-direction: column;
-  flex: 1 1 auto;
-  min-height: 0;
+  flex: 1 0 auto;
 }
 
 .root[data-page-tab='models'] .body {
   display: flex;
   flex-direction: column;
-  flex: 1 1 auto;
-  min-height: 0;
+  flex: 1 0 auto;
 }
 
 .root[data-page-tab='models'] .settingsPage {
-  flex: 1 1 auto;
-  min-height: 0;
+  flex: 1 0 auto;
 }
 
 .footnote { margin: 0; font-size: var(--go-fs-xs); line-height: 1.6; color: var(--go-muted); }
@@ -173,6 +170,7 @@
 
 .tabs {
   display: flex;
+  flex: none;
   align-items: center;
   gap: 2px;
   margin: 18px 0 20px;
