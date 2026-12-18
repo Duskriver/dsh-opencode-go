@@ -44,6 +44,17 @@ function parseArguments(raw: string): Record<string, unknown> {
 
 type ReplayPart = { segments?: Segment[]; type: string; native?: Extract<AssistantMessage['content'][number], { type: 'text' }>['native']; encrypted?: string }
 
+function replayNative(api: Api, native: ReplayPart['native']): ReplayPart['native'] {
+  if (!native || (api !== 'compatible-responses' && api !== 'responses')) return native
+  const metadata = native['openai-compatible'] ?? native.openai
+  if (!metadata) return native
+  return {
+    ...native,
+    openai: native.openai ?? metadata,
+    'openai-compatible': native['openai-compatible'] ?? metadata,
+  }
+}
+
 function replayBlocks(message: HistoryMessage, api: Api, options: GenerateOptions, warn?: (reason: string) => void): ReplayPart[] {
   const source = message.source
   if (source.kind !== 'model' || source.replayState === undefined) return []
@@ -176,7 +187,8 @@ export async function toContext(options: GenerateOptions, api: Api, images?: Ima
       const metadata = replayBlocks(message, api, options, warn)
       const parts: AssistantMessage['content'][number][] = []
       message.content.forEach((block, index) => {
-        const { native, encrypted, segments } = metadata[index] ?? {}
+        const { native: rawNative, encrypted, segments } = metadata[index] ?? {}
+        const native = replayNative(api, rawNative)
         if (api === 'generate-content' && segments && (block.type === 'text' || block.type === 'reasoning')
           && segments.reduce((n, part) => n + part.length, 0) === block.text.length) {
           let start = 0

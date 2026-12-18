@@ -17,7 +17,7 @@ import {
 import { AIError, Message, type StreamEvent, type Usage } from '@opencode/ai'
 import { mapUsage, toContext, toStreamChunks } from '../../src/host/llm/conversion.ts'
 import type { ImageRequestContext } from '../../src/host/llm/images.ts'
-import { contextBudget } from '../../src/host/llm/replay.ts'
+import { contentKey, contextBudget } from '../../src/host/llm/replay.ts'
 import { requestOf } from '../support/host.ts'
 
 const convert = (options: ReturnType<typeof requestOf>, access?: ImageRequestContext) =>
@@ -201,6 +201,35 @@ describe('current history roles and durable replay', () => {
     const result = await toContext(requestOf({ messages: [previous] }), 'chat-completions', undefined, warn)
     expect(warn).toHaveBeenCalledOnce()
     expect(result.messages[0]?.content[1]).toMatchObject({ text: 'checking' })
+  })
+
+  it.each([
+    ['compatible-responses', 'openai'],
+    ['compatible-responses', 'openai-compatible'],
+    ['responses', 'openai'],
+    ['responses', 'openai-compatible'],
+  ] as const)('aligns %s replay native metadata from %s across transport keys', async (api, sourceKey) => {
+    const { model, provider } = requestOf()
+    const content = [
+      { type: 'reasoning' as const, text: 'think' },
+      { type: 'text' as const, text: 'checking' },
+      { type: 'tool-call' as const, id: callId, name: 'lookup', arguments: '{"path":"a.txt"}' },
+    ]
+    const blocks = [
+      { type: 'reasoning', native: { [sourceKey]: { itemId: 'rs_1', reasoningEncryptedContent: 'CIPHER_1' } } },
+      { type: 'text', native: { [sourceKey]: { itemId: 'msg_1', phase: 'final_answer' } } },
+      { type: 'tool-call', native: { [sourceKey]: { itemId: 'fc_1' } } },
+    ]
+    const previous = createAssistantMessage({
+      content,
+      source: { model, provider, replayState: { response: { kind: 'opencode-ai', version: 1, api, model, provider, contentKey: contentKey(content) }, blocks } },
+    })
+    const result = await toContext(requestOf({ messages: [previous] }), api)
+    expect(result.messages[0]?.content).toMatchObject([
+      { type: 'reasoning', native: { openai: blocks[0]!.native[sourceKey], 'openai-compatible': blocks[0]!.native[sourceKey] } },
+      { type: 'text', native: { openai: blocks[1]!.native[sourceKey], 'openai-compatible': blocks[1]!.native[sourceKey] } },
+      { type: 'tool-call', native: { openai: blocks[2]!.native[sourceKey], 'openai-compatible': blocks[2]!.native[sourceKey] } },
+    ])
   })
 
   it.each(['text', 'images'] as const)('rejects unsupported history and deferred tools before I/O on the %s path', async mode => {
