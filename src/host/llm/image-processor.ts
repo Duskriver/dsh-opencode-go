@@ -11,16 +11,30 @@ export class ImageProcessor {
   private cache = new Map<string, RequestImage | undefined>()
   private bytes = 0
 
-  async normalize(input: RequestImage, signal: AbortSignal): Promise<RequestImage | null> {
+  async normalize(
+    input: RequestImage,
+    signal: AbortSignal,
+    allowedMediaTypes?: readonly string[],
+  ): Promise<RequestImage | null> {
     signal.throwIfAborted()
-    if (fits(input) && (input.mediaType !== 'image/png' || input.data.byteLength <= 288 * 1024
-      || input.width * input.height <= SMALL_PIXELS)) return input
-    const key = createHash('sha256').update(input.mediaType).update(input.data).digest('hex')
+    const mediaType = input.mediaType.toLowerCase()
+    const supported = !allowedMediaTypes || allowedMediaTypes.includes(mediaType)
+    const allowPng = !allowedMediaTypes || allowedMediaTypes.includes('image/png')
+    const allowJpeg = !allowedMediaTypes || allowedMediaTypes.includes('image/jpeg')
+    if (supported && fits(input) && (mediaType !== 'image/png' || !allowJpeg
+      || input.data.byteLength <= 288 * 1024 || input.width * input.height <= SMALL_PIXELS)) return input
+    const key = createHash('sha256')
+      .update(mediaType)
+      .update('\0')
+      .update(`${supported ? 1 : 0}${allowPng ? 1 : 0}${allowJpeg ? 1 : 0}`)
+      .update('\0')
+      .update(input.data)
+      .digest('hex')
     const task = this.tail.then(async () => {
       signal.throwIfAborted()
       if (this.disposed) throw new Error('Image processor disposed')
       if (this.cache.has(key)) return this.cache.get(key) ?? input
-      const result = await this.encode(input, signal)
+      const result = await this.encode(input, signal, { forceTranscode: !supported, allowPng, allowJpeg })
       if (result === null) return null
       this.cache.set(key, result)
       this.bytes += result?.data.byteLength ?? 0
@@ -35,7 +49,11 @@ export class ImageProcessor {
     return task
   }
 
-  private async encode(input: RequestImage, signal: AbortSignal) {
+  private async encode(
+    input: RequestImage,
+    signal: AbortSignal,
+    options: { forceTranscode: boolean; allowPng: boolean; allowJpeg: boolean },
+  ) {
     const file = import.meta.url.endsWith('.ts') ? './image-worker.ts' : './image-worker.js'
     const worker = this.worker ??= new Worker(new URL(file, import.meta.url), { execArgv: [] })
     worker.ref()
@@ -45,7 +63,15 @@ export class ImageProcessor {
     signal.addEventListener('abort', cancel, { once: true })
     worker.once('message', job.resolve).once('error', job.reject).once('exit', exit)
     try {
-      worker.postMessage({ data: input.data, mediaType: input.mediaType, width: input.width, height: input.height })
+      worker.postMessage({
+        data: input.data,
+        mediaType: input.mediaType,
+        width: input.width,
+        height: input.height,
+        forceTranscode: options.forceTranscode,
+        allowPng: options.allowPng,
+        allowJpeg: options.allowJpeg,
+      })
       return await job.promise
     } catch (error) {
       this.worker = undefined

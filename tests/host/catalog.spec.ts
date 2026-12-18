@@ -73,6 +73,21 @@ describe('gateway directory parsing', () => {
     }, status: 'deprecated', release_date: '2026-11-01' }) }), url)
     expect(result.details.get('mime')).toEqual({ deprecated: true, releaseDate: '2026-11-01', inputModalities: ['text', 'image', 'audio', 'video', 'pdf'] })
     expect(result.models.get('mime')?.input).toEqual(['text', 'image'])
+    expect(result.models.get('mime')?.imageMediaTypes).toBeUndefined()
+  })
+  it('preserves explicit image/* MIME types on DirectoryModel and leaves generic image unrestricted', () => {
+    const result = readModelDirectory(modelsDocument({
+      grok: modelEntry({ modalities: { input: ['text', 'image/jpeg', 'image/png', 'image/webp'] } }),
+      normalized: modelEntry({ modalities: { input: ['text', ' image/JPG ', 'image/PNG', 'image/jpeg'] } }),
+      generic: modelEntry({ modalities: { input: ['text', 'image'] } }),
+      wildcard: modelEntry({ modalities: { input: ['text', 'image/*'] } }),
+      textOnly: modelEntry({ modalities: { input: ['text'] } }),
+    }), url)
+    expect(result.models.get('grok')?.imageMediaTypes).toEqual(['image/jpeg', 'image/png', 'image/webp'])
+    expect(result.models.get('normalized')?.imageMediaTypes).toEqual(['image/jpeg', 'image/png'])
+    expect(result.models.get('generic')?.imageMediaTypes).toBeUndefined()
+    expect(result.models.get('wildcard')?.imageMediaTypes).toBeUndefined()
+    expect(result.models.get('textOnly')?.imageMediaTypes).toBeUndefined()
   })
   it('reads only the positive numeric Go allowance and ignores other monthly entries', () => {
     const result = readModelDirectory(modelsDocument({

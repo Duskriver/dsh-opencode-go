@@ -19,6 +19,7 @@ export interface DirectoryModel {
   contextWindow: number
   maxTokens: number
   input: ('text' | 'image')[]
+  imageMediaTypes?: readonly string[]
   price?: GoModelPrice
   efforts: readonly string[]
   disableThinking?: boolean
@@ -108,6 +109,21 @@ function listingRows(body: unknown) {
   return { rows, warning }
 }
 
+function readImageMediaTypes(rawInput: unknown): readonly string[] | undefined {
+  if (!Array.isArray(rawInput)) return undefined
+  const normalized = rawInput
+    .filter((item): item is string => typeof item === 'string')
+    .map(item => item.trim().toLowerCase().split(';')[0]!.trim())
+    .filter(item => item.length > 0)
+  if (normalized.includes('image') || normalized.includes('image/*')) return undefined
+  const mediaTypes = [...new Set(
+    normalized
+      .filter(item => item.startsWith('image/'))
+      .map(item => item === 'image/jpg' ? 'image/jpeg' : item),
+  )]
+  return mediaTypes.length > 0 ? mediaTypes : undefined
+}
+
 export function readModelDirectory(body: unknown, baseURL: string): ModelDirectory {
   const models = new Map<string, DirectoryModel>(), details = new Map<string, ModelDetails>(), errors = new Map<string, string>()
   const { rows, warning } = listingRows(body)
@@ -115,7 +131,9 @@ export function readModelDirectory(body: unknown, baseURL: string): ModelDirecto
     if (data.type !== 'chat') continue
     const id = data.id as string, pricing = readModelCost(data.cost)
     if (details.has(id)) continue
-    const input = normalizeInputModalities(record(data.modalities).input)
+    const rawInput = record(data.modalities).input
+    const input = normalizeInputModalities(rawInput)
+    const imageMediaTypes = readImageMediaTypes(rawInput)
     const goMonthlyUsage = parseGoMonthlyUsage(record(record(data.go).monthly_usage).go)
     details.set(id, { deprecated: data.status === 'deprecated' || data.deprecated === true,
       ...validReleaseDate(data.release_date) ? { releaseDate: data.release_date } : {},
@@ -130,6 +148,7 @@ export function readModelDirectory(body: unknown, baseURL: string): ModelDirecto
         id, name: typeof data.name === 'string' && data.name.length > 0 ? data.name : id,
         ...route, baseURL: modelBaseURL(route.api, baseURL, endpoint.base_url),
         input: input.filter((modality): modality is 'text' | 'image' => modality === 'text' || modality === 'image'),
+        ...imageMediaTypes === undefined ? {} : { imageMediaTypes },
         contextWindow: positiveInteger(record(data.limit).context, 'context limit'),
         maxTokens: positiveInteger(record(data.limit).output, 'output limit'),
         // Free short-lived cache writes can hide a paid longer TTL.

@@ -19,17 +19,27 @@ function transparent(pixels: Uint8Array, width: number, height: number): boolean
   return count > rows * columns * 0.05
 }
 
-function normalize(input: RequestImage): RequestImage | undefined {
+interface WorkerImageInput extends RequestImage {
+  forceTranscode?: boolean
+  allowPng?: boolean
+  allowJpeg?: boolean
+}
+
+function normalize(input: WorkerImageInput): RequestImage | undefined {
+  const forceTranscode = input.forceTranscode ?? false
+  const allowPng = input.allowPng ?? true
+  const allowJpeg = input.allowJpeg ?? true
   const decoded = photon.PhotonImage.new_from_byteslice(input.data)
   try {
     const w = decoded.get_width(), h = decoded.get_height()
     const alpha = input.mediaType !== 'image/jpeg' && transparent(decoded.get_raw_pixels(), w, h)
-    if (fits({ ...input, width: w, height: h })) {
-      if (alpha) return
+    if (!forceTranscode && fits({ ...input, width: w, height: h })) {
+      if (alpha || !allowJpeg) return
       const data = decoded.get_bytes_jpeg(qualities[0])
       if (Math.ceil(data.length / 3) >= Math.ceil(input.data.length / 3)) return
       return { data, mediaType: 'image/jpeg', width: w, height: h }
     }
+    if (!allowPng && !allowJpeg) throw new Error('Image format is not supported by this model')
     const scale = Math.min(1, MAX_EDGE / w, MAX_EDGE / h)
     let width = Math.max(1, Math.round(w * scale))
     let height = Math.max(1, Math.round(h * scale))
@@ -38,7 +48,9 @@ function normalize(input: RequestImage): RequestImage | undefined {
         : photon.resize(decoded, width, height, photon.SamplingFilter.Lanczos3)
       try {
         const pngFirst = alpha || width * height <= SMALL_PIXELS
-        for (const quality of pngFirst ? [0, ...qualities] : [...qualities, 0]) {
+        const rawFormats = pngFirst ? [0, ...qualities] : [...qualities, 0]
+        const formats = rawFormats.filter(q => q === 0 ? allowPng : allowJpeg)
+        for (const quality of formats) {
           const data = quality ? resized.get_bytes_jpeg(quality) : resized.get_bytes()
           if (data.length <= MAX_BYTES) return { data, mediaType: quality ? 'image/jpeg' : 'image/png', width, height }
         }
@@ -55,7 +67,7 @@ function normalize(input: RequestImage): RequestImage | undefined {
   }
 }
 
-parentPort!.on('message', (input: RequestImage) => {
+parentPort!.on('message', (input: WorkerImageInput) => {
   try {
     const image = normalize(input)
     parentPort!.postMessage(image, image ? [image.data.buffer as ArrayBuffer] : [])

@@ -8,6 +8,46 @@ import { imageTarget, MAX_BYTES } from '../../src/host/llm/image-policy.ts'
 import { ImageLimits, retainedImages } from '../../src/host/llm/image-limits.ts'
 import { configOf, drain, requestOf } from '../support/host.ts'
 import { listingBody, mockGateway, textEvents } from '../support/gateway.ts'
+import { modelEntry, modelsDocument } from '../support/data.ts'
+
+function make16x16Gif(): Uint8Array {
+  const bits: number[] = []
+  const push3 = (v: number) => { bits.push(v & 1, (v >> 1) & 1, (v >> 2) & 1) }
+  push3(4)
+  for (let i = 0; i < 256; i++) {
+    push3(0)
+    if (i % 2 === 1 && i < 255) push3(4)
+  }
+  push3(5)
+  const lzw: number[] = []
+  for (let i = 0; i < bits.length; i += 8) {
+    let byte = 0
+    for (let j = 0; j < 8 && i + j < bits.length; j++) byte |= bits[i + j]! << j
+    lzw.push(byte)
+  }
+  const subblocks: number[] = []
+  for (let i = 0; i < lzw.length; i += 255) {
+    const chunk = lzw.slice(i, i + 255)
+    subblocks.push(chunk.length, ...chunk)
+  }
+  return Uint8Array.from([
+    0x47, 0x49, 0x46, 0x38, 0x39, 0x61,
+    16, 0, 16, 0,
+    0x80, 0, 0,
+    0xff, 0xff, 0xff, 0x00, 0x00, 0x00,
+    0x2c, 0, 0, 0, 0, 16, 0, 16, 0, 0,
+    2,
+    ...subblocks,
+    0,
+    0x3b,
+  ])
+}
+
+function make16x16Webp(): Uint8Array {
+  const source = new photon.PhotonImage(new Uint8Array(16 * 16 * 4).fill(255), 16, 16)
+  try { return source.get_bytes_webp() }
+  finally { source.free() }
+}
 
 const MiB = 1024 * 1024
 const ref: ImageAttachmentRef = {
@@ -57,6 +97,117 @@ describe('OpenCode image projection', () => {
     expect(image).toMatchObject({ width: 1280, height: 1280, mediaType: 'image/jpeg' })
     expect(4 * Math.ceil(image!.data.length / 3)).toBeLessThanOrEqual(5 * MiB)
   })
+
+  it('transcodes unsupported image/gif to image/png while keeping supported image/webp untouched', async () => {
+    const gif = { data: make16x16Gif(), width: 16, height: 16, mediaType: 'image/gif' as const }
+    const webp = { data: make16x16Webp(), width: 16, height: 16, mediaType: 'image/webp' as const }
+    const grokAllowed = ['image/jpeg', 'image/png', 'image/webp']
+
+    const normalizedGif = await processor.normalize(gif, signal, grokAllowed)
+    expect(normalizedGif).toMatchObject({ mediaType: 'image/png', width: 16, height: 16 })
+    const decoded = photon.PhotonImage.new_from_byteslice(normalizedGif!.data)
+    try {
+      expect(decoded.get_width()).toBe(16)
+      expect(decoded.get_height()).toBe(16)
+    } finally { decoded.free() }
+
+    expect(await processor.normalize(webp, signal, grokAllowed)).toBe(webp)
+  })
+
+  it('does not collide in ImageProcessor cache across models with different allowed image MIME types', async () => {
+    const gif = { data: make16x16Gif(), width: 16, height: 16, mediaType: 'image/gif' as const }
+    const withGif = ['image/jpeg', 'image/png', 'image/gif', 'image/webp']
+    const withoutGif = ['image/jpeg', 'image/png', 'image/webp']
+
+    expect(await processor.normalize(gif, signal, withGif)).toBe(gif)
+    const transcodedFirst = await processor.normalize(gif, signal, withoutGif)
+    expect(transcodedFirst).toMatchObject({ mediaType: 'image/png', width: 16, height: 16 })
+    expect(await processor.normalize(gif, signal, withGif)).toBe(gif)
+
+    const reverse = new ImageProcessor()
+    try {
+      const transcodedSecond = await reverse.normalize(gif, signal, withoutGif)
+      expect(transcodedSecond).toMatchObject({ mediaType: 'image/png', width: 16, height: 16 })
+      expect(await reverse.normalize(gif, signal, withGif)).toBe(gif)
+    } finally { await reverse.dispose() }
+
+    const source = new photon.PhotonImage(new Uint8Array(2048 * 16 * 4).fill(255), 2048, 16)
+    const oversizedPng = { data: source.get_bytes(), width: 2048, height: 16, mediaType: 'image/png' as const }
+    source.free()
+    const pngResized = await processor.normalize(oversizedPng, signal, ['image/png'])
+    expect(pngResized).toMatchObject({ mediaType: 'image/png', width: 2000, height: 16 })
+    const jpegResized = await processor.normalize(oversizedPng, signal, ['image/jpeg'])
+    expect(jpegResized).toMatchObject({ mediaType: 'image/jpeg', width: 2000, height: 16 })
+    expect(await processor.normalize(oversizedPng, signal, ['image/png'])).toBe(pngResized)
+  })
+
+  it('respects JPEG-only and PNG-only model image policies', async () => {
+    const gif = { data: make16x16Gif(), width: 16, height: 16, mediaType: 'image/gif' as const }
+    const smallSource = new photon.PhotonImage(new Uint8Array(16 * 16 * 4).fill(255), 16, 16)
+    const smallPng = { data: smallSource.get_bytes(), width: 16, height: 16, mediaType: 'image/png' as const }
+    smallSource.free()
+
+    expect(await processor.normalize(gif, signal, ['image/jpeg'])).toMatchObject({ mediaType: 'image/jpeg', width: 16, height: 16 })
+    expect(await processor.normalize(smallPng, signal, ['image/jpeg'])).toMatchObject({ mediaType: 'image/jpeg', width: 16, height: 16 })
+
+    const pixels = new Uint8Array(512 * 512 * 4)
+    let state = 67890
+    for (let i = 0; i < pixels.length; i++) {
+      state = (Math.imul(1664525, state) + 1013904223) >>> 0
+      pixels[i] = i % 4 === 3 ? 255 : state >>> 24
+    }
+    const largeSource = new photon.PhotonImage(pixels, 512, 512)
+    const largePng = { data: largeSource.get_bytes(), width: 512, height: 512, mediaType: 'image/png' as const }
+    largeSource.free()
+    expect(largePng.data.length).toBeGreaterThan(288 * 1024)
+    expect(await processor.normalize(largePng, signal, ['image/png'])).toBe(largePng)
+    expect(await processor.normalize(gif, signal, ['image/webp'])).toBeNull()
+  })
+})
+
+it('transcodes unsupported GIF while keeping WebP end-to-end for models declaring explicit image modalities', async () => {
+  const gifBytes = make16x16Gif()
+  const webpBytes = make16x16Webp()
+  const gifRef: ImageAttachmentRef = {
+    attachmentId: AttachmentId('sha256:' + '2'.repeat(64)), width: 16, height: 16, bytes: gifBytes.length, mediaType: 'image/gif',
+  }
+  const webpRef: ImageAttachmentRef = {
+    attachmentId: AttachmentId('sha256:' + '3'.repeat(64)), width: 16, height: 16, bytes: webpBytes.length, mediaType: 'image/webp',
+  }
+  const gateway = await mockGateway({
+    status: 200,
+    body: modelsDocument({
+      'grok-4.7': modelEntry({ modalities: { input: ['text', 'image/jpeg', 'image/png', 'image/webp'], output: ['text'] } }),
+    }),
+  })
+  const adapter = new OpencodeGoAdapter({
+    config: () => configOf(gateway.url, { transport: 'http' }),
+    resolveApiKey: async () => 'test-key',
+    imageAccess: {
+      resolveImageAccess: () => undefined,
+      resolveAttachments: () => ({
+        readImage: vi.fn(async (target: ImageAttachmentRef) => ({
+          ref: target,
+          data: target.attachmentId === gifRef.attachmentId ? gifBytes : webpBytes,
+        })),
+      }) as never,
+    },
+  })
+  try {
+    gateway.pushCompletions({ events: textEvents })
+    const chunks = await drain(adapter.stream(requestOf({
+      model: 'grok-4.7',
+      messages: [createUserMessage({
+        source: { kind: 'plugin', plugin: 'test' },
+        content: [{ type: 'image', attachment: gifRef }, { type: 'image', attachment: webpRef }],
+      })],
+    })))
+    expect(chunks.at(-1)).toMatchObject({ reason: { kind: 'stop' } })
+    const payload = JSON.stringify(gateway.bodies[0])
+    expect(payload).not.toContain('data:image/gif;')
+    expect(payload).toContain('data:image/png;base64,')
+    expect(payload).toContain(`data:image/webp;base64,${Buffer.from(webpBytes).toString('base64')}`)
+  } finally { await adapter.dispose() }
 })
 
 it('limits both dimensions and counts base64 padding against the 5 MiB cap', () => {
