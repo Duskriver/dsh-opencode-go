@@ -506,3 +506,14 @@ button.sidebarIcon:focus-visible { outline: var(--go-focus-width) solid var(--go
   .poolMetrics { gap: 6px; }
   .poolCompactValues { gap: 5px; }
 }
+
+/* DSH layout compatibility: keep the quota card at full width beside other
+   footer actions. DSH lays these actions out in a nowrap flex row; allow
+   wrapping, add a 4px row gap, and stop shrinking the card. */
+div:has(> [data-slot="sidebar.footer.action"] > [data-plugin="dsh-opencode-go"] .sidebarRoot) {
+  flex-wrap: wrap;
+  row-gap: 4px;
+}
+[data-slot="sidebar.footer.action"] [data-plugin="dsh-opencode-go"] > .sidebarRoot {
+  flex: none;
+}

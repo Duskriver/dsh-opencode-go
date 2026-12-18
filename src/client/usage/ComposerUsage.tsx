@@ -378,9 +378,15 @@ function ComposerUsageContent({
 
   useLayoutEffect(() => {
     if (!open) return
+    const root = rootRef.current
     const place = (): void => {
       const trigger = triggerRef.current
       if (trigger === null || typeof window === 'undefined') return
+      // The panel lives in document.body, outside the dock's container query.
+      if (root && getComputedStyle(root).display === 'none') {
+        close()
+        return
+      }
       const rect = trigger.getBoundingClientRect()
       const width = Math.min(340, Math.max(0, window.innerWidth - 24))
       const left = Math.max(12, Math.min(window.innerWidth - width - 12, rect.left + rect.width / 2 - width / 2))
@@ -394,9 +400,12 @@ function ComposerUsageContent({
       setPosition({ left, ...anchor, width, height, maxHeight })
     }
     place()
+    const observer = typeof ResizeObserver === 'function' ? new ResizeObserver(place) : undefined
+    if (root) observer?.observe(root)
     window.addEventListener('resize', place)
     window.addEventListener('scroll', place, true)
     return () => {
+      observer?.disconnect()
       window.removeEventListener('resize', place)
       window.removeEventListener('scroll', place, true)
     }

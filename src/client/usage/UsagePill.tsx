@@ -1,4 +1,5 @@
-import { windowTone } from '../../shared/formatters.ts'
+import { windowTone, worstTone } from '../../shared/formatters.ts'
+import { GoRowIcon } from '../GoMark.tsx'
 import css from './UsagePill.module.css'
 import { useCallback, useEffect, useId, useRef, useState, useSyncExternalStore } from 'react'
 import type { SnapshotStore } from '@deepseek-ai/dsh-client-store'
@@ -167,8 +168,13 @@ function ComposerUsagePill({
       setPanelShiftX(previous => (Math.abs(previous - shift) < 1 ? previous : Math.round(shift)))
     }
     clamp()
+    const observer = typeof ResizeObserver === 'function' ? new ResizeObserver(clamp) : undefined
+    if (triggerRef.current) observer?.observe(triggerRef.current)
     window.addEventListener('resize', clamp)
-    return () => { window.removeEventListener('resize', clamp) }
+    return () => {
+      observer?.disconnect()
+      window.removeEventListener('resize', clamp)
+    }
   }, [open, accountsView])
 
   const switchable = accounts.length > 1 && writable && selectAccount !== undefined
@@ -207,12 +213,18 @@ function ComposerUsagePill({
       onClick={() => {
         if (open) { setOpen(false); focusTrigger() } else { setView('usage'); setOpen(true) }
       }}>
-      {usage ? <UsageTriggerContent style={pillStyle} rolling={usage.rolling} weekly={usage.weekly} monthly={usage.monthly}
-        rollingShort={t('usageRollingShort')} weekShort={t('usageWeekShort')} monthShort={t('usageMonthShort')}
-        accountName={accounts.length > 0 ? accountName : undefined}
-        stale={Boolean(failure || stale)} staleLabel={t('usageStaleShort')}
-        fallback={Boolean(notice)} fallbackLabel={t('usageFallbackShort')} />
-        : unavailableSegments}
+      <span className={css.compactIcon} aria-hidden="true"
+        data-level={failure ? 'limited' : worstTone(usage?.rolling, usage?.weekly, usage?.monthly)}>
+        <GoRowIcon size={16} />
+      </span>
+      <span className={css.fullReading}>
+        {usage ? <UsageTriggerContent style={pillStyle} rolling={usage.rolling} weekly={usage.weekly} monthly={usage.monthly}
+          rollingShort={t('usageRollingShort')} weekShort={t('usageWeekShort')} monthShort={t('usageMonthShort')}
+          accountName={accounts.length > 0 ? accountName : undefined}
+          stale={Boolean(failure || stale)} staleLabel={t('usageStaleShort')}
+          fallback={Boolean(notice)} fallbackLabel={t('usageFallbackShort')} />
+          : unavailableSegments}
+      </span>
     </button>
     {open && <div className={css.panel} id={panelId} ref={panelRef} role="dialog"
       style={panelShiftX !== 0 ? { transform: `translateX(${panelShiftX}px)` } : undefined}
