@@ -1188,11 +1188,17 @@ describe('profile forms and live configuration', () => {
 
   it('declares the current host baseline and retains both published entry exports', async () => {
     const pkg = JSON.parse(await readFile(new URL('../../package.json', import.meta.url), 'utf8'))
+    for (const version of ['24.22.3', '26.13.1', '26.15.1']) {
+      expect(satisfies(version, pkg.engines.node), `node@${version}`).toBe(true)
+    }
+    for (const version of ['22.19.0', '24.22.2', '25.0.0', '26.13.0']) {
+      expect(satisfies(version, pkg.engines.node), `node@${version}`).toBe(false)
+    }
     const ranges = { dsh: pkg.engines.dsh, ...pkg.peerDependencies }
     for (const [name, range] of Object.entries<string>(ranges)) {
       if (name !== 'dsh' && !name.startsWith('@deepseek-ai/dsh-')) continue
       for (const includePrerelease of [true, false]) {
-        for (const version of ['0.3.0-rc.1', '0.3.0-rc.2', '0.3.0', '0.3.1']) {
+        for (const version of ['0.3.0-rc.1', '0.3.0-rc.2', '0.3.0-rc.3', '0.3.0-rc.4', '0.3.0', '0.3.1']) {
           expect(satisfies(version, range, { includePrerelease }), `${name}@${version}`).toBe(true)
         }
         for (const version of ['0.2.2-rc.1', '0.2.2', '0.3.0-rc.0', '0.4.0-rc.1', '0.4.0']) {

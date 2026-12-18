@@ -2,7 +2,7 @@ import { notifySubscribers } from '@deepseek-ai/dsh-client-store'
 import { previewRefOf, parseAccountSwitch, type GoAccountSwitch, type GoUsage, type OpencodeGoSettings } from '../../shared/contracts.ts'
 import { endpointKeyOf } from '../models/model-catalog-store.ts'
 
-interface UsageFailure {
+export interface UsageFailure {
   message?: string
   retainPrevious: boolean
   source?: string
@@ -26,12 +26,12 @@ function usageFailure(error: unknown): UsageFailure {
   return { retainPrevious: false }
 }
 
-interface UsageReading {
+export interface UsageReading {
   readonly usage: GoUsage
   readonly updatedAt: number
 }
 
-interface UsageSnapshot {
+export interface UsageSnapshot {
   readonly reading?: UsageReading
   readonly failure?: UsageFailure
   readonly refreshing: boolean

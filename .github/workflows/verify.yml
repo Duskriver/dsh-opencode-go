@@ -28,6 +28,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
       - id: lookup
         name: Find a successful PR verification of this tree
         env:
@@ -43,7 +47,7 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, windows-latest]
-        node: ['22.19.0', '24']
+        node: &node-versions ['24.22.3', '26.15.1']
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     steps:
@@ -55,7 +59,7 @@ jobs:
       - run: npm ci --strict-peer-deps
       # npm ci runs prepare, which builds lib/ once for this platform.
       - run: npm run verify:built
-      - if: matrix.os == 'ubuntu-latest' && matrix.node == '24'
+      - if: matrix.os == 'ubuntu-latest'
         run: npm run check:dist
 
   install-pnpm:
@@ -67,7 +71,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
         with:
-          node-version: '24'
+          node-version-file: .nvmrc
           cache: npm
       - run: npm run check:install:pnpm -- "./dsh-opencode-go-$(node -p "require('./package.json').version").tgz"
 
@@ -77,7 +81,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        dsh: ['0.3.0-rc.1', '0.3.0-rc.2']
+        dsh: ['0.3.0-rc.1', '0.3.0-rc.2', '0.3.0-rc.4']
+        node: *node-versions
     env:
       DSH_VERSION: ${{ matrix.dsh }}
     runs-on: ubuntu-latest
@@ -86,7 +91,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
         with:
-          node-version: '24'
+          node-version: ${{ matrix.node }}
           cache: npm
       - name: Install the packed plugin with DSH ${{ matrix.dsh }} into a temporary consumer
         run: |

@@ -2,7 +2,11 @@
 
 ## 开发与验证
 
-开发依赖锁定 DSH `0.3.0-rc.2` 和 Cordis `4.2.0`。CI 分别在 DSH `0.3.0-rc.1` 和 `0.3.0-rc.2` 上安装并验证打包产物。运行这两版 DSH CLI 需要 Node.js `^24.22.3 || >=26.13.1`。
+本地开发和发布使用 [`.nvmrc`](../.nvmrc) 指定的 Node.js 26.15.1。在仓库根目录运行 `nvm install` 即可安装并切换版本。CI 在 Node.js 24.22.3 和 26.15.1 上验证构建、测试和插件安装。宿主代码以 Node.js 24 为编译目标，使用 `@types/node` 24.x。
+
+开发依赖锁定 DSH `0.3.0-rc.4` 和 Cordis `4.2.1`。CI 分别在 DSH `0.3.0-rc.1`、`0.3.0-rc.2` 和 `0.3.0-rc.4` 上安装并验证打包产物。插件和这三版 DSH CLI 的 Node.js 运行要求一致，均为 `^24.22.3 || >=26.13.1`。
+
+类型检查、声明生成和源码检查均使用 TypeScript 7。`rolldown-plugin-dts` 通过 `tsgo` 生成声明，Rolldown 分别打包宿主和客户端的两个入口。`npm run check:types` 检查这两个入口的公开类型，`npm run check:hygiene` 通过 `typescript/sync` 和 `typescript/ast` 检查源码。
 
 ```sh
 npm ci --strict-peer-deps
@@ -82,7 +86,7 @@ OpenCode Go 网关支持基于会话粘性的 Prompt Cache 复用。插件会将
 
 排查大请求时，`wsIncremental` 和 `wsFrameBytes` 分别表示 SDK 最后生成的 WebSocket 消息是否使用增量续接及其字节数。`wsSentBytes` 累计本次账号尝试中成功提交给 WebSocket 的字节数，包括重试，跳过发送的消息不计入。`httpBytes` 是最后一次交给 fetch 的请求体字节数。收到网关关闭码时记录 `wsCloseCode`。这些字节数不含协议开销，无法证明服务端已收到请求。
 
-本预览版锁定 `@opencode/ai@0.0.0-dev-1470`。插件从 Go 的 `/models` 读取协议、能力、价格、倍率和上下文上限。推理采用 Chat Completions、Responses、Anthropic Messages、Google Generate Content 或 Google Interactions。旧对话保留可读内容和可恢复的签名，无法恢复的私有字段会被忽略。已下线渠道的历史会话不会自动切换到付费 Go 请求。
+本预览版锁定 `@opencode/ai@0.0.0-dev-1493`。插件从 Go 的 `/models` 读取协议、能力、价格、倍率和上下文上限。推理采用 Chat Completions、Responses、Anthropic Messages、Google Generate Content 或 Google Interactions。旧对话保留可读内容和可恢复的签名，无法恢复的私有字段会被忽略。已下线渠道的历史会话不会自动切换到付费 Go 请求。
 
 在桌面端 **高级设置 → 传输协议** 选择后点击 **保存**。选择 **放弃** 可撤销未保存的更改。DSH Go 原生设置使用同一项 `transport`。新安装和未设置此项的旧配置默认使用 `websocket`。已保存的 `http` 选择会保留。
 

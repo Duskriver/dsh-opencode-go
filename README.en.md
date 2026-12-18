@@ -43,6 +43,8 @@ The native panels require a recent DSH Go app and a local engine. For SSH or rel
 <details>
 <summary>Install from the command line for Web or Headless</summary>
 
+For DSH installed via npm, use Node.js 24.22.3 or later in the 24.x series, or 26.13.1 or later. DSH Desktop includes its own runtime.
+
 From the download directory, run the command for your profile.
 
 ```sh

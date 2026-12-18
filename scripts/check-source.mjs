@@ -1,5 +1,6 @@
 import { readdirSync, readFileSync } from 'node:fs'
-import ts from 'typescript'
+import * as ts from 'typescript/ast'
+import { API } from 'typescript/sync'
 import { satisfies } from 'semver'
 import { transform } from 'lightningcss'
 import { posix, sep } from 'node:path'
@@ -15,6 +16,7 @@ const files = ['src', 'scripts', 'tests'].flatMap(root =>
 files.push('vitest.config.ts')
 
 const problems = []
+using compiler = new API()
 const manifest = JSON.parse(readFileSync('package.json', 'utf8'))
 const dictionaries = { web: {}, mobile: {} }
 const stylesheets = new Map()
@@ -37,7 +39,8 @@ function objectOf(expression) {
 }
 
 function inspectModule(path, text) {
-  const source = ts.createSourceFile(path, text, ts.ScriptTarget.Latest, true)
+  using file = compiler.createSourceFile(path, text)
+  const source = file.sourceFile
   const layer = path.split('/')[1]
   const styles = new Map()
   for (const statement of source.statements) {
@@ -56,7 +59,7 @@ function inspectModule(path, text) {
       : ts.isImportTypeNode(node) && ts.isLiteralTypeNode(node.argument) ? node.argument.literal
       : ts.isCallExpression(node) && (node.expression.kind === ts.SyntaxKind.ImportKeyword ||
         ts.isIdentifier(node.expression) && node.expression.text === 'require') ? node.arguments[0] : undefined
-    if (specifier && ts.isStringLiteralLike(specifier)) {
+    if (specifier && ts.isStringLiteralLikeNode(specifier)) {
       const name = specifier.text
       if (name.startsWith('.')) {
         const target = posix.join(posix.dirname(path), name)
@@ -74,7 +77,7 @@ function inspectModule(path, text) {
       const sheet = styles.get(node.expression.text)
       if (sheet) {
         const key = ts.isPropertyAccessExpression(node) ? node.name.text
-          : ts.isStringLiteralLike(node.argumentExpression) ? node.argumentExpression.text : undefined
+          : ts.isStringLiteralLikeNode(node.argumentExpression) ? node.argumentExpression.text : undefined
         if (key && !cssExports(sheet).has(key)) problem(node, 'Unknown CSS class ' + key + ' in ' + sheet)
       }
     }
@@ -82,13 +85,13 @@ function inspectModule(path, text) {
       const method = node.expression.name.text
       const first = node.arguments[0]
       if (method === 'updateProfile') problem(node, 'Use an account command or a versioned settings path edit')
-      if (method === 'set' && first && ts.isStringLiteralLike(first) && ['accounts', 'modelVisibility'].includes(first.text)) {
+      if (method === 'set' && first && ts.isStringLiteralLikeNode(first) && ['accounts', 'modelVisibility'].includes(first.text)) {
         problem(node, 'Use an account command or a nested modelVisibility path')
       }
     }
     if (ts.isPropertyAssignment(node) && node.name.getText(source) === 'path' && ts.isArrayLiteralExpression(node.initializer)) {
       const keys = node.initializer.elements
-      if (keys.length === 1 && ts.isStringLiteralLike(keys[0]) && keys[0].text === 'modelVisibility') {
+      if (keys.length === 1 && ts.isStringLiteralLikeNode(keys[0]) && keys[0].text === 'modelVisibility') {
         problem(node, 'Write visibility by model ID')
       }
     }
@@ -104,7 +107,7 @@ function inspectModule(path, text) {
         for (const lang of ['en', 'zh']) dictionaries.mobile[lang] = objectOf(copy?.get(lang))
       }
     }
-    ts.forEachChild(node, visit)
+    node.forEachChild(visit)
   }
   visit(source)
 }
@@ -160,6 +163,7 @@ checkMetadata()
 if (problems.length > 0) {
   for (const problem of problems) console.error(problem)
   console.error(`FAIL: ${problems.length} hygiene problem(s) in ${files.length} source files`)
-  process.exit(1)
+  process.exitCode = 1
+} else {
+  console.log(`PASS: ${files.length} source files are clean (UTF-8, LF, no trailing whitespace, single final newline)`)
 }
-console.log(`PASS: ${files.length} source files are clean (UTF-8, LF, no trailing whitespace, single final newline)`)

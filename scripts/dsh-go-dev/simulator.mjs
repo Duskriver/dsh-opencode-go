@@ -1052,19 +1052,21 @@ export async function createDshGoSimulator(initialScenario = 'multi-healthy') {
     const dshRange = manifest.engines?.dsh ?? ''
     const nodeRange = manifest.engines?.node ?? ''
 
-    // 1. DSH Go version compatibility (0.3.0-rc.2, 0.3.0 stable, 0.3.1 future)
-    const fits030Rc2 = dshRange ? satisfies('0.3.0-rc.2', dshRange, { includePrerelease: true }) : true
+    // 1. Check the pinned development host alongside stable 0.3.x versions.
+    const devHost = manifest.devDependencies['@deepseek-ai/dsh-llm']
+    const fitsDevHost = dshRange ? satisfies(devHost, dshRange, { includePrerelease: true }) : true
     const fits030 = dshRange ? satisfies('0.3.0', dshRange, { includePrerelease: true }) : true
     const fits031 = dshRange ? satisfies('0.3.1', dshRange, { includePrerelease: true }) : true
-    const nodeFits200 = nodeRange ? satisfies('24.22.3', nodeRange) : true
+    const nodeFits = nodeRange ? satisfies('24.22.3', nodeRange) : true
+    const compatible = fitsDevHost && fits030 && fits031 && nodeFits
 
     checks.push({
-      level: fits030 && fits030Rc2 && fits031 && nodeFits200 ? 'ok' : 'error',
+      level: compatible ? 'ok' : 'error',
       area: 'enable',
-      title: fits030 && fits030Rc2 && fits031 && nodeFits200
-        ? 'DSH 0.3.0 稳定版与 0.3.x 全系列兼容（DSH Go 最新版可直接启用）'
+      title: compatible
+        ? `版本声明兼容 DSH ${devHost}、0.3.0 和 0.3.1`
         : 'DSH 0.3.0 / 0.3.x 兼容性未完全满足',
-      detail: `engines.dsh="${dshRange}" (0.3.0-rc.2=${fits030Rc2}, 0.3.0=${fits030}, 0.3.1=${fits031}), engines.node="${nodeRange}"`,
+      detail: `engines.dsh="${dshRange}" (${devHost}=${fitsDevHost}, 0.3.0=${fits030}, 0.3.1=${fits031}), engines.node="${nodeRange}"`,
     })
 
     // 2. cordis.patch.yml & peerDependencies check

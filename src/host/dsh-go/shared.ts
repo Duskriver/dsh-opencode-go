@@ -33,7 +33,7 @@ export interface AccountListItem {
 }
 export type ModelFilter = 'all' | 'on' | 'off'
 
-interface AccountRow {
+export interface AccountRow {
   id: string
   label: string
   active: boolean
@@ -41,7 +41,7 @@ interface AccountRow {
   state: 'configured' | 'unavailable' | 'unknown'
 }
 
-interface AccountDetails {
+export interface AccountDetails {
   state: AccountRow['state']
   stateLabel: string
   poolLabel: string

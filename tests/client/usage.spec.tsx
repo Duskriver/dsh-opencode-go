@@ -812,6 +812,8 @@ describe("conversation usage", () => {
     expect(readAccountUsage).toHaveBeenCalledTimes(callsBeforeCollapse)
     expect(JSON.parse(storage.get('dsh-opencode-go:sidebar-quota-placement:v1')!)).toMatchObject({ collapsed: true })
 
+    // Synthetic pointer events do not register an active pointer in jsdom.
+    Object.assign(pill, { setPointerCapture: vi.fn(), releasePointerCapture: vi.fn() })
     fireEvent.pointerDown(pill, { pointerId: 31, button: 0, clientX: 100, clientY: 100 })
     fireEvent.pointerMove(pill, { pointerId: 31, clientX: 180, clientY: 140 })
     fireEvent.pointerUp(pill, { pointerId: 31, clientX: 180, clientY: 140 })
