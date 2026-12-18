@@ -471,7 +471,7 @@ describe('gateway evidence', () => {
   })
 })
 
-type ErrorTag = 'Authentication' | 'QuotaExceeded' | 'InvalidRequest' | 'Provider' | 'ContextOverflow' | 'InvalidOutput'
+type ErrorTag = 'Authentication' | 'QuotaExceeded' | 'InvalidRequest' | 'Provider' | 'ContextOverflow' | 'InvalidOutput' | 'ContentFilter'
 function httpError(status: number, body: unknown, tag: ErrorTag = 'InvalidRequest', message = 'error') {
   const context = { message, body: JSON.stringify(body), http: { status, headers: {}, url: 'https://gateway.invalid' } }
   const reason = tag === 'Provider' ? new AIError.Provider({ ...context, problem: 'internal' }) : new AIError[tag](context)
@@ -630,6 +630,36 @@ describe("HTTP classification", () => {
       }),
     }))
     expect(failure.code).toBe('CONTEXT_WINDOW_EXCEEDED')
+    expect(failure.status).toBeUndefined()
+  })
+
+  it('classifies HTTP 500 ContentFilter (sensitive_words_detected) as CONTENT_REFUSED rather than SERVER', () => {
+    const failure = gatewayFailure(
+      diagnostics,
+      httpError(500, { error: { code: 'sensitive_words_detected', message: 'Sensitive words detected' } }, 'ContentFilter'),
+    )
+    expect(failure.code).toBe('CONTENT_REFUSED')
+    expect(failure.status).toBe(500)
+  })
+
+  it.each([400, 422])('classifies HTTP %s ContentFilter as CONTENT_REFUSED without a /compact hint', status => {
+    const failure = gatewayFailure(
+      diagnostics,
+      httpError(status, { error: { code: 'content_policy_violation', message: 'Blocked by safety policy' } }, 'ContentFilter'),
+    )
+    expect(failure.code).toBe('CONTENT_REFUSED')
+    expect(failure.status).toBe(status)
+    expect(failure.message).not.toContain('/compact')
+  })
+
+  it('classifies status-0 / no-HTTP ContentFilter as CONTENT_REFUSED', () => {
+    const failure = gatewayFailure(diagnostics, new AIError({
+      reason: new AIError.ContentFilter({
+        message: 'Content blocked by safety filter',
+        code: 'content_policy_violation',
+      }),
+    }))
+    expect(failure.code).toBe('CONTENT_REFUSED')
     expect(failure.status).toBeUndefined()
   })
 })

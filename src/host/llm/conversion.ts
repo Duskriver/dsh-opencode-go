@@ -275,6 +275,14 @@ function mapStopReason(event: Finish, model: string, contextWindow?: number, res
       }
       return { kind: 'max-tokens' }
     case 'tool-calls': return { kind: 'tool-calls' }
+    case 'content-filter':
+      return {
+        kind: 'error',
+        failure: {
+          code: 'CONTENT_REFUSED',
+          message: `model "${model}" refused to complete the request due to content filtering`,
+        },
+      }
     default: return { kind: 'error', failure: { code: 'AI_ERROR', message: 'OpenCode stream ended with ' + event.reason } }
   }
 }

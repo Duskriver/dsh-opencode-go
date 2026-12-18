@@ -77,6 +77,9 @@ export function gatewayCode(
     'overloaded', 'overloadederror', 'serveroverloaded', 'modeloverloaded', 'serviceoverloaded',
   ].includes(type)) || overloaded(message))) return 'SERVER'
   if (types.some(type => ['ratelimiterror', 'ratelimitexceeded'].includes(type)) && reason?._tag !== 'QuotaExceeded') return 'RATE_LIMIT'
+  if (reason?._tag === 'ContentFilter' || types.some(type => [
+    'contentpolicyviolation', 'contentfilter', 'sensitivewordsdetected', 'cyberpolicy',
+  ].includes(type))) return 'CONTENT_REFUSED'
   // A proxy's 5xx page can quote an unrelated provider error. Only a
   // structured gateway code above can turn it into an account rejection.
   if (status === 408 || status === 504) return 'TIMEOUT'
@@ -160,7 +163,7 @@ export function gatewayFailure(options: GatewayDiagnostics, error: unknown): Llm
   message += ` [HTTP ${status}; response body: ${presence}${truncated ? ', truncated' : ''}${body === undefined ? ', incomplete read' : ''}]`
   if (status === 413) {
     message += ' [Request body too large. Reduce attachment sizes or compact the conversation (/compact) before retrying.]'
-  } else if (status === 400 || status === 422) {
+  } else if ((status === 400 || status === 422) && code !== 'CONTENT_REFUSED') {
     const { maxTokens, contextWindow } = options
     const allowance = typeof maxTokens === 'number' ? `max_tokens=${maxTokens}` : 'output allowance unavailable'
     const window = typeof contextWindow === 'number' ? `; context window=${contextWindow}` : ''

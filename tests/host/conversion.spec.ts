@@ -58,6 +58,11 @@ describe('OpenCode stream outcomes', () => {
       .toEqual([{ type: 'finish', reason: { kind: 'error', failure: { code, message: expect.any(String) } }, replayState: expect.any(Object) }])
   })
 
+  it('maps stream finish reason content-filter to CONTENT_REFUSED', async () => {
+    expect(await chunks({ type: 'finish', reason: 'content-filter', usage: { totalTokens: 0 }, message: Message.assistant([]) }))
+      .toEqual([{ type: 'finish', reason: { kind: 'error', failure: { code: 'CONTENT_REFUSED', message: expect.any(String) } }, replayState: expect.any(Object) }])
+  })
+
   it.each(['text-delta', 'text-end', 'reasoning-delta', 'reasoning-end', 'tool-input-delta'])(
     'returns a protocol failure for an orphan %s without exposing its payload', async type => {
       const result = await chunks({ type, id: 'private-id', text: 'private-text' })

@@ -58,7 +58,7 @@ type Action = 'http-413' | 'http-reason-cipher' | 'media-limit' | 'billed-media-
   'too-large' | 'late-1009' | 'close-1011' | 'reason-missing' | 'reason-null' | 'reason-encrypted' | 'reason-cipher' |
   'overload-hint' | 'overload' | 'nested-output' | 'normal' | 'handshake' | 'first_frame_timeout' | 'previous_response_not_found' | 'invalid_api_key' |
   'websocket_connection_limit_reached' | 'unsupported_transport' | 'unsupported_protocol' | 'unsupported_model' | 'websocket_not_supported' |
-  'insufficient_quota' | 'BudgetLimitError' | 'drop' | 'partial' | 'accepted' | 'usage' | 'nested-usage' | 'hang' | 'tool' | 'other'
+  'insufficient_quota' | 'BudgetLimitError' | 'content_policy_violation' | 'drop' | 'partial' | 'accepted' | 'usage' | 'nested-usage' | 'hang' | 'tool' | 'other'
 
 async function gateway(protocol = 'chat-completions', settings: SocketSettings = {}, imageAccess?: OpencodeGoImageAccess, limit?: { context: number; output: number }) {
   const config = configOf(DEFAULT_BASE_URL, { apiKeyEnv: 'A',
@@ -147,6 +147,10 @@ async function gateway(protocol = 'chat-completions', settings: SocketSettings =
       }
       if (action === 'nested-output') {
         send({ type: 'error', status: 400, error: { code: 'previous_response_not_found', output: [{ type: 'message' }] } })
+        return
+      }
+      if (action === 'content_policy_violation') {
+        send({ type: 'error', status: 400, error: { code: 'content_policy_violation', message: 'Blocked by safety filter' } })
         return
       }
       if (action === 'hang') return
@@ -483,6 +487,15 @@ describe('Go WebSocket transport', () => {
     g.actions.push('BudgetLimitError')
     expect((await g.run()).at(-1)).toMatchObject({ reason: { kind: 'error', failure: { code: 'QUOTA' } } })
     expect(g.history).toHaveLength(1)
+  })
+
+  it('surfaces CONTENT_REFUSED without HTTP fallback when a WebSocket first frame is rejected for content_policy_violation', async () => {
+    const g = await gateway()
+    g.actions.push('content_policy_violation')
+    const chunks = await g.run()
+    expect(chunks.at(-1)).toMatchObject({ reason: { kind: 'error', failure: { code: 'CONTENT_REFUSED' } } })
+    expect(g.history).toHaveLength(1)
+    expect(g.history[0]?.method).toBe('ws')
   })
 
   it.each(['invalid_api_key', 'insufficient_quota', 'BudgetLimitError'] as const)('restarts with full context on another account after %s', async action => {
