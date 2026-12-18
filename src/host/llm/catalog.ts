@@ -13,7 +13,7 @@ import { createReadStream } from 'node:fs'
 import { stat } from 'node:fs/promises'
 import { cachePath, writeCacheFile } from '../cache-file.ts'
 import { diagnosticURL } from '../redaction.ts'
-import { fetchJsonResponse, transportFailure, waitWithSignal, type ProxyTransport } from '../transport.ts'
+import { fetchJsonResponse, ProxyTransport, transportFailure, waitWithSignal } from '../transport.ts'
 import { assertBaseURL } from '../config.ts'
 import type { Context } from '@deepseek-ai/cordis'
 import { TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
@@ -323,15 +323,20 @@ export class GoModelsService extends TypertRemoteService {
   async probe(input: ConnectionProbeInput = {}): Promise<ProbeEndpointResult> {
     const live = this.options.config?.()
     const rawProxy = input.proxyURL !== undefined ? input.proxyURL.trim() : (live?.proxyURL ?? '')
-    let fetcher: typeof globalThis.fetch | undefined
+    let proxy: string
     try {
-      const proxy = assertProxyURL(rawProxy)
-      fetcher = this.options.transport?.forProxy(proxy)
+      proxy = assertProxyURL(rawProxy)
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error)
       return { ok: false, latencyMs: 0, error: message.slice(0, 1024) }
     }
     const baseURL = input.baseURL?.trim() || live?.baseURL || DEFAULT_BASE_URL
-    return probeGatewayEndpoint(baseURL, fetcher)
+    if (!proxy) return probeGatewayEndpoint(baseURL)
+    const probeTransport = new ProxyTransport()
+    try {
+      return await probeGatewayEndpoint(baseURL, probeTransport.forProxy(proxy))
+    } finally {
+      await probeTransport.dispose()
+    }
   }
 }

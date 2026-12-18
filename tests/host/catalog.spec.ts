@@ -625,4 +625,38 @@ describe('settings RPC and lifecycle', () => {
     expect(badProxy.error).not.toContain('secretPass')
     await transport.dispose()
   })
+  it('does not retire or replace the shared transport dispatcher when probing draft proxies', async () => {
+    const gateway = await mockGateway({ status: 200, body: modelsDocument({ alpha: modelEntry(), beta: modelEntry() }) })
+    const ctx = context()
+    await mountRemotes(ctx)
+    const transport = new ProxyTransport()
+    try {
+      const liveDispatcher = transport.dispatcherFor('http://127.0.0.1:7890/')
+      expect(liveDispatcher).toBeDefined()
+      const config = configOf(gateway.url, { proxyURL: 'http://127.0.0.1:7890/' })
+      await ctx.plugin(GoModelsService, {
+        catalog: () => catalog(gateway.url),
+        config: () => config,
+        transport,
+      })
+
+      const directProbe = await invokeRemote(ctx, {
+        namespace: 'opencodeGoModels',
+        method: 'probe',
+        args: { input: { baseURL: gateway.url, proxyURL: '' } },
+      }) as { ok: boolean; modelCount?: number }
+      expect(directProbe).toMatchObject({ ok: true, modelCount: 2 })
+      expect(transport.dispatcherFor('http://127.0.0.1:7890/')).toBe(liveDispatcher)
+
+      const draftProxyProbe = await invokeRemote(ctx, {
+        namespace: 'opencodeGoModels',
+        method: 'probe',
+        args: { input: { baseURL: gateway.url, proxyURL: 'http://127.0.0.1:9999/' } },
+      }) as { ok: boolean; error?: string }
+      expect(draftProxyProbe.ok).toBe(false)
+      expect(transport.dispatcherFor('http://127.0.0.1:7890/')).toBe(liveDispatcher)
+    } finally {
+      await transport.dispose()
+    }
+  })
 })
