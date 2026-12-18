@@ -20,6 +20,14 @@ npm run check:pack
 
 `check:pack` 会重新构建，核对安装包内的文件清单，并逐个比对文件内容。
 
+## 合并后复用验证结果
+
+PR 和手动触发的 Verify 都会运行完整测试矩阵和安装检查。PR 通过时，`verify-complete` 的步骤名会记录 PR 编号和实际测试的临时合并提交。
+
+推送到 `main` 后，Verify 会查找引入该提交的已合并 PR，核对最近一次对应的 Verify 运行、成功的汇总步骤、临时合并提交的两个父提交，以及它和主线提交的 Git 文件树。全部匹配时，主线跳过重复的矩阵和安装检查，在汇总中链接到原始运行。主线仍为该提交生成独立的 Verify 记录，供 Publish 校验。
+
+直接推送、缺少记录、文件树变化或 GitHub API 查询失败都会触发全量验证。需要主动重新验证时，可运行 `gh workflow run verify.yml --ref main`。手动运行不会替代 Publish 要求的主线推送记录。
+
 ## 发布
 
 1. 同步更新 `package.json`、`package-lock.json`、`src/client/build-info.ts` 和中英文 README 中的版本号及安装包路径。已发布的版本请保留原有内容，使用新版本号打包。
