@@ -72,15 +72,19 @@ function UsageTriggerSuffix({ monthly, monthShort, stale, staleLabel, fallback, 
   UsageTriggerContentProps, 'monthly' | 'monthShort' | 'stale' | 'staleLabel' | 'fallback' | 'fallbackLabel' | 'accountName'
 >) {
   const monthlyTone = monthly ? windowTone(monthly) : 'normal'
+  const sepClass = `${shared.sep} ${shared.suffixSep}`
   return <>
     {monthly && monthlyTone !== 'normal' && monthShort
-      ? <span className={shared.monthAlert} data-level={monthlyTone}>
-        {' · '}{monthShort} {monthly.percent}%<LimitMark window={monthly} />
-      </span>
+      ? <>
+        <span className={sepClass}> · </span>
+        <span className={shared.monthAlert} data-level={monthlyTone}>
+          {monthShort} {monthly.percent}%<LimitMark window={monthly} />
+        </span>
+      </>
       : null}
     {stale && staleLabel ? <span className={shared.stale}> · {staleLabel}</span> : null}
     {fallback && fallbackLabel ? <span className={shared.fallback}> · {fallbackLabel}</span> : null}
-    {accountName ? <>{' · '}<span className={shared.account}>{accountName}</span></> : null}
+    {accountName ? <><span className={sepClass}> · </span><span className={shared.account}>{accountName}</span></> : null}
   </>
 }
 

@@ -1361,7 +1361,10 @@ describe("conversation usage", () => {
         t={t} />)
     })
     expect(trigger().textContent).toContain(`${en.usageMonthShort} 92%`)
-    expect(trigger().querySelector(`.${css.monthAlert}[data-level="high"]`)).not.toBeNull()
+    const monthAlert = trigger().querySelector(`.${css.monthAlert}[data-level="high"]`)
+    expect(monthAlert).not.toBeNull()
+    expect(monthAlert?.textContent).toBe(`${en.usageMonthShort} 92%`)
+    expect(trigger().querySelectorAll(`.${css.suffixSep}`).length).toBeGreaterThanOrEqual(2)
 
     showDetails()
     await act(async () => {
