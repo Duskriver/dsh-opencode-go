@@ -33,7 +33,7 @@ export function sessionTransport() {
   }
   return {
     $stream: <T,>(options: RemoteStreamOptions<T>) => new RemoteStream({ generation } as never, options),
-    accounts: { followSession, selectSession, readSession: vi.fn() },
+    accounts: { followSession, selectSession },
     open, publish, disconnect, reconnect: () => generation.set(2),
   }
 }

@@ -176,7 +176,6 @@ declare module '@deepseek-ai/dsh-typert-protocol' {
     opencodeGoAccounts: {
       execute(command: AccountCommand): Promise<RemoteResult<SettingsWriteResult>>
       readPool(): Promise<RemoteResult<AccountPoolStatus>>
-      readSession(sessionId: string): Promise<RemoteResult<GoSessionAccount>>
       followSession(sessionId: string, signal?: AbortSignal): RemoteStreamHandle<GoSessionAccount, never>
       selectSession(sessionId: string, ref: string): Promise<RemoteResult<GoSessionAccount>>
     }

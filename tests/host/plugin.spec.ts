@@ -1196,11 +1196,28 @@ describe('profile forms and live configuration', () => {
     await expect(call('execute', { command: { kind: 'add', id: 'a'.repeat(32), name: 'Backup', key: 'backup-fixture-key' } }))
       .resolves.toBe('applied')
     const ref = 'DSH_OPENCODE_GO_ACCOUNT_' + 'A'.repeat(32)
+    const readSession = async (sessionId: string) => {
+      const controller = new AbortController()
+      const peer = {
+        id: 'stream-owner' as never, ctx, principal: { kind: 'owner' as const },
+        signal: controller.signal, interactions: 'none' as const, dispose: () => ctx.fiber.dispose(),
+      }
+      const stream = (await ctx.typertGateway.stream({
+        namespace: 'opencodeGoAccounts', method: 'followSession', args: { sessionId },
+        peer, signal: controller.signal,
+      }))[Symbol.asyncIterator]()
+      try {
+        return (await stream.next()).value
+      } finally {
+        controller.abort()
+        await stream.next().catch(() => {})
+      }
+    }
     const initial = view()
-    await expect(call('readSession', { sessionId: 'first' })).resolves.toEqual({ ref: 'OPENCODE_API_KEY' })
+    await expect(readSession('first')).resolves.toEqual({ ref: 'OPENCODE_API_KEY' })
     await expect(call('selectSession', { sessionId: 'first', ref })).resolves.toEqual({ ref })
-    await expect(call('readSession', { sessionId: 'first' })).resolves.toEqual({ ref })
-    await expect(call('readSession', { sessionId: 'new-chat' })).resolves.toEqual({ ref: 'OPENCODE_API_KEY' })
+    await expect(readSession('first')).resolves.toEqual({ ref })
+    await expect(readSession('new-chat')).resolves.toEqual({ ref: 'OPENCODE_API_KEY' })
     expect(view()).toMatchObject({ value: initial.value, revision: initial.revision })
   })
 

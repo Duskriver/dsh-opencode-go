@@ -47,12 +47,6 @@ export class GoAccountsService extends TypertRemoteService {
     return this.options.manager.readPool()
   }
 
-  readSession(sessionId: string): GoSessionAccount {
-    this.requireOwner()
-    const { ref, notice } = this.options.manager.sessionAccount(sessionId)
-    return { ref, ...(notice ? { notice } : {}) }
-  }
-
   followSession(sessionId: string, signal: AbortSignal): AsyncIterable<GoSessionAccount> {
     this.requireOwner()
     return sessionStream(this.options.manager, sessionId, AbortSignal.any([signal, this.lifetime.signal]))
