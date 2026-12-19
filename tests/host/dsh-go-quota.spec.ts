@@ -64,7 +64,8 @@ async function fixture(overrides: Partial<OpencodeGoConfig> = {}, clock: () => n
     eligibleRefs: [REF_A, REF_B], configuredCount: 2, ready: true,
   })
   const current = { ...baseConfig(), ...overrides }
-  context.provide('settings', { describe: () => [{ ns: 'opencode-go', revision: 7, value: current }], mutate } as never)
+  let revision = 7
+  context.provide('settings', { describe: () => [{ ns: 'opencode-go', revision, value: current }], mutate } as never)
   context.provide('dshGo', { panel, strip })
   context.provide('opencodeGoUsage', { readAccount })
   context.provide('opencodeGoModels', { read: readModels })
@@ -78,6 +79,7 @@ async function fixture(overrides: Partial<OpencodeGoConfig> = {}, clock: () => n
   await vi.waitFor(() => expect(strip).toHaveBeenCalledOnce())
   return {
     context, current, panels,
+    setRevision: (next: number) => { revision = next },
     consolePanel: panels.get('go-console'),
     accountsPanel: panels.get('go-accounts'),
     strip: strip.mock.calls[0][1],
@@ -1243,5 +1245,101 @@ describe('DSH Go native console', () => {
     })
     expect(missingAccountResult.patch.form.key).toBe('')
     emptySub.close()
+  })
+
+  it('rolls back settings-network form fields and proxyCredentialHint when save fails', async () => {
+    const secretProxy = 'http://alice:super-secret@127.0.0.1:7890/'
+    const { consolePanel, mutate } = await fixture({ proxyURL: secretProxy })
+    const { close } = await consoleData(consolePanel)
+
+    mutate.mockRejectedValueOnce(new Error('SETTINGS_CONFLICT'))
+    const failedClear = await consolePanel.actions['settings-network']({}, {
+      locale: 'zh-CN',
+      value: { values: { 'data.form.settings.baseURL': 'https://unsaved.example/v1', 'data.form.settings.proxyURL': '' } },
+    })
+    expect(failedClear).toMatchObject({
+      toast: '设置保存失败，请稍后重试',
+      patch: {
+        proxyCredentialHint: expect.stringContaining('认证凭据'),
+        form: { settings: { baseURL: DEFAULT_CONFIG.baseURL, proxyURL: 'http://127.0.0.1:7890/' } },
+      },
+    })
+    expect(JSON.stringify(failedClear)).not.toMatch(/alice|super-secret|unsaved\.example/)
+    close()
+
+    const direct = await fixture({ proxyURL: '' })
+    const directSub = await consoleData(direct.consolePanel)
+    direct.mutate.mockRejectedValueOnce(new Error('SETTINGS_CONFLICT'))
+    const failedSet = await direct.consolePanel.actions['settings-network']({}, {
+      locale: 'en-US',
+      value: { values: { 'data.form.settings.baseURL': 'https://unsaved.example/v1', 'data.form.settings.proxyURL': 'http://bob:pw@127.0.0.1:8080' } },
+    })
+    expect(failedSet).toMatchObject({
+      toast: 'Could not save settings; try again',
+      patch: {
+        proxyCredentialHint: '',
+        form: { settings: { baseURL: DEFAULT_CONFIG.baseURL, proxyURL: '' } },
+      },
+    })
+    expect(JSON.stringify(failedSet)).not.toMatch(/bob|pw|127\.0\.0\.1:8080|unsaved\.example/)
+    directSub.close()
+  })
+
+  it('reads the fresh settings revision after awaiting readModels in models-auto-enable', async () => {
+    const { consolePanel, current, readModels, mutate, setRevision } = await fixture()
+    const { emit, close } = await consoleData(consolePanel)
+    await vi.waitFor(() => expect(emit.mock.lastCall?.[0].modelOptions).toHaveLength(3))
+
+    const gate = Promise.withResolvers<GoModelCatalog>()
+    readModels.mockReturnValueOnce(gate.promise)
+    const pending = consolePanel.actions['models-auto-enable']({}, { value: { value: false }, locale: 'zh-CN' })
+    setRevision(8)
+    current.modelVisibility = { 'gpt-5-codex': false, 'go-a': false }
+    gate.resolve(catalog)
+
+    const result = await pending
+    expect(result).toEqual({ toast: '设置已保存' })
+    expect(mutate).toHaveBeenCalledWith('opencode-go', [
+      { op: 'set', path: ['autoEnableNewModels'], value: false },
+      { op: 'set', path: ['knownModelIds'], value: ['claude-sonnet-4-5'] },
+    ], 8)
+    close()
+  })
+
+  it('skips quota reads, keeps safe focusedAccount bindings, and offers view refresh when removing the last account', async () => {
+    const { consolePanel, accountsPanel, current, execute, readAccount } = await fixture({
+      accounts: [baseConfig().accounts![0]],
+      apiKeyEnv: REF_A,
+    })
+    const { emit, close } = await consoleData(consolePanel)
+    await vi.waitFor(() => expect(readAccount).toHaveBeenCalledOnce())
+    readAccount.mockClear()
+
+    // Non-empty accounts tab exposes refresh-view so a 1->0 removal can refresh into empty state.
+    expect(JSON.stringify(accountsPanel.view({}, v2))).toContain('refresh-view')
+
+    execute.mockImplementationOnce(async () => {
+      current.accounts = []
+      return 'applied'
+    })
+    const pending = consolePanel.actions['remove-account']({}, { value: { confirmed: true }, locale: 'zh-CN' }) as {
+      result: () => Promise<unknown>
+    }
+    const effects = await pending.result()
+    expect(readAccount).not.toHaveBeenCalled()
+    expect(JSON.stringify(effects)).not.toContain('"type":"refresh"')
+    expect(JSON.stringify(effects)).toContain('刷新界面')
+
+    const latest = emit.mock.lastCall?.[0]
+    expect(latest.focusedAccount).toEqual({
+      state: 'unknown',
+      stateLabel: expect.stringMatching(/\S/),
+      stateTone: 'muted',
+      poolLabel: expect.stringMatching(/\S/),
+      poolTone: 'muted',
+      note: expect.stringMatching(/\S/),
+      removeHint: expect.stringMatching(/\S/),
+    })
+    close()
   })
 })

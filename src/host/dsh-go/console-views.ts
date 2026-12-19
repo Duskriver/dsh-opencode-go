@@ -46,8 +46,17 @@ export function accountData(
   const totalSessions = (pool.loads ?? []).reduce((sum, entry) => sum + (entry?.sessions ?? 0), 0)
   const poolLoadValue = `${totalInFlight} · ${totalSessions}`
   if (!focused) {
+    const details: ConsoleData['focusedAccount'] = {
+      state: 'unknown',
+      stateLabel: '—',
+      stateTone: 'muted',
+      poolLabel: '—',
+      poolTone: 'muted',
+      note: t.accountsEmptyHint,
+      removeHint: t.noAccounts,
+    }
     return {
-      rows, activeRow, focused, details: null, accountList: [] as AccountListItem[],
+      rows, activeRow, focused, details, accountList: [] as AccountListItem[],
       eligibleRefs, readyCount, poolSummaryTag, poolSummaryTone, poolReadyValue, poolLoadValue,
     }
   }
@@ -410,6 +419,7 @@ const accountsTab = (
       ]),
       card(accountDetail(t, session)),
       addAccountForm(t, false),
+      { type: 'actions', items: [{ label: t.refreshView, action: 'refresh-view', icon: 'refresh' }] },
     ])],
   }
 }

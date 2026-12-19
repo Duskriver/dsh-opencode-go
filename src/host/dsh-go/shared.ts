@@ -90,7 +90,7 @@ export interface ConsoleData {
   focusedAccountTitle: string
   accountsSummary: string
   accountRows: AccountRow[]
-  focusedAccount: AccountDetails | null
+  focusedAccount: AccountDetails
   focusedEnabled: boolean
   autoEnableNewModels: boolean
   modelFilter: ModelFilter
@@ -375,7 +375,7 @@ export const COPY = {
     addFailed: '添加账号失败，请检查名称与 Key 后重试',
     switched: '已切换账号', switchFailed: '切换失败，请重试',
     switchDisabled: '该账号已停用，请先启用后再用于本会话',
-    removed: '当前账号已删除', removeFailed: '删除账号失败，请刷新后重试',
+    removed: '当前账号已删除', removedRefresh: '当前账号已删除，点「刷新界面」查看空状态', removeFailed: '删除账号失败，请刷新后重试',
     toggled: '模型开关已更新', toggleFailed: '模型更新失败',
     allUpdated: '已更新当前筛选的模型', refreshStarted: '正在刷新…',
     quotaTab: '额度', modelsTab: '模型', settingsTab: '设置',
@@ -509,7 +509,7 @@ export const COPY = {
     addFailed: 'Could not add the account; check the name and key',
     switched: 'Account switched', switchFailed: 'Switch failed; try again',
     switchDisabled: 'This account is disabled; enable it before using it in this session',
-    removed: 'Current account removed', removeFailed: 'Could not remove the account. Refresh and try again.',
+    removed: 'Current account removed', removedRefresh: 'Current account removed; tap “Refresh view” to update', removeFailed: 'Could not remove the account. Refresh and try again.',
     toggled: 'Model updated', toggleFailed: 'Could not update the model',
     allUpdated: 'Updated the currently filtered models', refreshStarted: 'Refreshing…',
     quotaTab: 'Quota', modelsTab: 'Models', settingsTab: 'Settings',
