@@ -188,6 +188,62 @@ describe('gateway multiplier validation', () => {
     })
   })
 
+  it('evaluates utc_hours and utc_days accurately when computing upcomingDateChange', () => {
+    const before = Date.parse('2026-04-30T12:00:00Z') // Thursday
+
+    const splitDay = [
+      { when: { all: [{ date: { gte: '2026-05-01' } }, { utc_hours: { lt: '12:00' } }] }, factor: 1.5 },
+      { when: { all: [{ date: { gte: '2026-05-01' } }, { utc_hours: { gte: '12:00' } }] }, factor: 1.5 },
+    ]
+    expect(evaluateMultiplierBreakdown(splitDay, before).upcomingDateChange)
+      .toEqual({ date: '2026-05-01', factor: 1.5 })
+
+    const splitWeek = [
+      { when: { date: { gte: '2026-05-01' }, utc_days: { in: ['mon', 'tue', 'wed', 'thu', 'fri'] } }, factor: 2 },
+      { when: { date: { gte: '2026-05-01' }, utc_days: { in: ['sat', 'sun'] } }, factor: 0.5 },
+    ]
+    expect(evaluateMultiplierBreakdown(splitWeek, before).upcomingDateChange)
+      .toEqual({ date: '2026-05-01', factor: 2 })
+
+    const overlappingSameSlot = [
+      { when: { date: { gte: '2026-05-01' }, utc_hours: { gte: '08:00', lt: '16:00' } }, factor: 2 },
+      { when: { date: { gte: '2026-05-01' }, utc_hours: { gte: '10:00', lt: '18:00' } }, factor: 1.5 },
+    ]
+    expect(evaluateMultiplierBreakdown(overlappingSameSlot, before).upcomingDateChange)
+      .toEqual({ date: '2026-05-01', factor: 3 })
+
+    const overlappingDatedAndDay = [
+      { when: { date: { gte: '2026-05-01' } }, factor: 2 },
+      { when: { date: { gte: '2026-05-01' }, utc_days: { in: ['fri'] } }, factor: 1.5 },
+    ]
+    expect(evaluateMultiplierBreakdown(overlappingDatedAndDay, before).upcomingDateChange)
+      .toEqual({ date: '2026-05-01', factor: 3 })
+
+    const mondayOnlyFromFriday = [
+      { when: { date: { gte: '2026-05-01' }, utc_days: { in: ['mon'] } }, factor: 2 },
+    ]
+    expect(evaluateMultiplierBreakdown(mondayOnlyFromFriday, before).upcomingDateChange)
+      .toEqual({ date: '2026-05-04', factor: 2 })
+
+    const mondayExpiring = [
+      { when: { date: { gte: '2026-05-01', lt: '2026-05-10' }, utc_days: { in: ['mon'] } }, factor: 2 },
+    ]
+    expect(evaluateMultiplierBreakdown(mondayExpiring, Date.parse('2026-05-05T12:00:00Z')).upcomingDateChange)
+      .toEqual({ date: '2026-05-11', factor: 1 })
+
+    const impossibleWindow = [
+      { when: { date: { gte: '2026-05-01', lte: '2026-05-03' }, utc_days: { in: ['mon'] } }, factor: 2 },
+    ]
+    expect(evaluateMultiplierBreakdown(impossibleWindow, before).upcomingDateChange).toBeUndefined()
+
+    const withUndatedPeak = [
+      ...peakMultipliers,
+      { when: { date: { gte: '2026-05-01' }, utc_days: { in: ['mon', 'tue', 'wed', 'thu', 'fri'] } }, factor: 1.5 },
+    ]
+    expect(evaluateMultiplierBreakdown(withUndatedPeak, before).upcomingDateChange)
+      .toEqual({ date: '2026-05-01', factor: 1.5 })
+  })
+
   it('computes exact nextCatalogMultiplierTransitionMs for one-sided hours, 24:00, sub-minute bounds, and constant rules', () => {
     const assertTransition = (
       schedule: Parameters<typeof evaluateMultiplierBreakdown>[0],

@@ -172,15 +172,73 @@ function matchesDateConstraint(node: PricingCondition, utcDate: string): boolean
   return true
 }
 
-function dateFactorsAt(multipliers: readonly PriceMultiplier[], utcDate: string): { dated: number; recurring: number } {
-  let dated = 1
-  let recurring = 1
-  for (const rule of multipliers) {
-    if (!matchesDateConstraint(rule.when, utcDate)) continue
-    if (isRecurringMultiplierCondition(rule.when)) recurring *= rule.factor
-    else dated *= rule.factor
+function hasDateConstraint(node: PricingCondition): boolean {
+  if (node.date !== undefined) return true
+  if (node.all?.some(hasDateConstraint)) return true
+  if (node.any?.some(hasDateConstraint)) return true
+  return false
+}
+
+function dateFactorsAt(
+  datedRules: readonly PriceMultiplier[],
+  utcDay: string,
+  utcHour: string,
+  utcDate: string,
+): number {
+  let factor = 1
+  for (const rule of datedRules) {
+    if (matchesCondition(rule.when, utcDay, utcHour, utcDate)) factor *= rule.factor
   }
-  return { dated, recurring }
+  return factor
+}
+
+function findUpcomingDateChange(
+  multipliers: readonly PriceMultiplier[],
+  utcDate: string,
+): { date: string; factor: number } | undefined {
+  const datedRules = multipliers.filter(rule => hasDateConstraint(rule.when))
+  if (datedRules.length === 0) return undefined
+
+  const minutes = new Set<number>([0])
+  const boundaryDates = new Set<string>()
+  const flags = { hasDays: false, hasHours: false }
+  for (const rule of datedRules) collectRuleBoundaries(rule.when, minutes, boundaryDates, flags)
+
+  const futureBoundaries = [...boundaryDates].filter(date => date > utcDate)
+  if (futureBoundaries.length === 0) return undefined
+
+  const candidateDates = new Set<string>()
+  for (const date of futureBoundaries) {
+    if (!flags.hasDays) {
+      candidateDates.add(date)
+      continue
+    }
+    // A dated rule constrained by utc_days may first take effect up to 6 days after its date boundary.
+    for (let offsetDay = 0; offsetDay < 7; offsetDay++) {
+      candidateDates.add(addUtcDays(date, offsetDay))
+    }
+  }
+
+  const slotHours = [...minutes]
+    .filter(minute => minute >= 0 && minute < 1440)
+    .sort((a, b) => a - b)
+    .map(minute => `${String(Math.floor(minute / 60)).padStart(2, '0')}:${String(minute % 60).padStart(2, '0')}`)
+
+  for (const date of [...candidateDates].sort()) {
+    const dateMs = Date.parse(`${date}T00:00:00Z`)
+    if (!Number.isFinite(dateMs)) continue
+    const candidateDay = DAYS[new Date(dateMs).getUTCDay()]!
+    let changedFactor: number | undefined
+    for (const slotHour of slotHours) {
+      const baseline = dateFactorsAt(datedRules, candidateDay, slotHour, utcDate)
+      const next = dateFactorsAt(datedRules, candidateDay, slotHour, date)
+      if (next !== baseline && (changedFactor === undefined || next > changedFactor)) {
+        changedFactor = next
+      }
+    }
+    if (changedFactor !== undefined) return { date, factor: changedFactor }
+  }
+  return undefined
 }
 
 export function evaluateMultiplierBreakdown(
@@ -194,9 +252,7 @@ export function evaluateMultiplierBreakdown(
   let recurring = 1
   let dated = 1
   let maxRecurringPeak: number | undefined
-  const boundaryDates = new Set<string>()
   for (const rule of multipliers) {
-    collectDateBoundaries(rule.when, boundaryDates)
     const isRecurring = isRecurringMultiplierCondition(rule.when)
     const matched = matchesCondition(rule.when, utcDay, utcHour, utcDate)
     if (isRecurring) {
@@ -209,22 +265,7 @@ export function evaluateMultiplierBreakdown(
       dated *= rule.factor
     }
   }
-  let upcomingDateChange: { date: string; factor: number } | undefined
-  const futureDates = [...boundaryDates].filter(date => date > utcDate).sort()
-  if (futureDates.length > 0) {
-    const current = dateFactorsAt(multipliers, utcDate)
-    for (const date of futureDates) {
-      const next = dateFactorsAt(multipliers, date)
-      if (next.dated !== current.dated) {
-        upcomingDateChange = { date, factor: next.dated }
-        break
-      }
-      if (next.recurring !== current.recurring) {
-        upcomingDateChange = { date, factor: next.dated * next.recurring }
-        break
-      }
-    }
-  }
+  const upcomingDateChange = findUpcomingDateChange(multipliers, utcDate)
   return {
     total: recurring * dated,
     recurring,
