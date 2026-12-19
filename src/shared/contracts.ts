@@ -97,7 +97,7 @@ export const DEFAULT_RETRY_MAX_DELAY_MS = 30_000
 
 const DEFAULT_RETRY_JITTER_RATIO = 0.1
 
-const DEFAULT_RETRYABLE_CODES = ['EMPTY_RESPONSE', 'RATE_LIMIT', 'SERVER', 'TIMEOUT', 'TRANSPORT'] as const
+const DEFAULT_RETRYABLE_CODES = ['EMPTY_RESPONSE', 'INVALID_TOOL_ARGUMENTS', 'RATE_LIMIT', 'SERVER', 'TIMEOUT', 'TRANSPORT'] as const
 
 export function defaultGoRetryPolicy(): RetryPolicyConfig {
   return {

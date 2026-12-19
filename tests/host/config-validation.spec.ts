@@ -158,7 +158,7 @@ describe('retry policy configuration', () => {
     expect(DEFAULT_CONFIG.retryPolicy).toEqual({
       mode: 'normal',
       maxRetries: 5,
-      retryableCodes: ['EMPTY_RESPONSE', 'RATE_LIMIT', 'SERVER', 'TIMEOUT', 'TRANSPORT'],
+      retryableCodes: ['EMPTY_RESPONSE', 'INVALID_TOOL_ARGUMENTS', 'RATE_LIMIT', 'SERVER', 'TIMEOUT', 'TRANSPORT'],
       backoff: {
         initialDelayMs: 500,
         maxDelayMs: 30_000,

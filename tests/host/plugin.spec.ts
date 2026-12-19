@@ -1355,7 +1355,7 @@ describe("independent provider identity and durable continuation", () => {
     let livePolicy: OpencodeGo.OpencodeGoConfig['retryPolicy'] = {
       mode: 'normal',
       maxRetries: 5,
-      retryableCodes: ['EMPTY_RESPONSE', 'RATE_LIMIT', 'SERVER', 'TIMEOUT', 'TRANSPORT'],
+      retryableCodes: ['EMPTY_RESPONSE', 'INVALID_TOOL_ARGUMENTS', 'RATE_LIMIT', 'SERVER', 'TIMEOUT', 'TRANSPORT'],
       backoff: { initialDelayMs: 500, maxDelayMs: 30_000, jitterRatio: 0.1 },
     }
     const base = configOf('https://gateway.example/v1')

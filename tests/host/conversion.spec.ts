@@ -5,6 +5,7 @@ import {
   type ImageAttachmentRef,
 } from '@deepseek-ai/dsh-attachment'
 import {
+  BlockAssembler,
   createAssistantMessage,
   createMessage,
   createSystemMessage,
@@ -16,6 +17,7 @@ import {
 } from '@deepseek-ai/dsh-llm'
 import { AIError, Message, type StreamEvent, type Usage } from '@opencode/ai'
 import { mapUsage, toContext, toStreamChunks } from '../../src/host/llm/conversion.ts'
+import { defaultGoRetryPolicy } from '../../src/shared/contracts.ts'
 import type { ImageRequestContext } from '../../src/host/llm/images.ts'
 import { contentKey, contextBudget } from '../../src/host/llm/replay.ts'
 import { requestOf } from '../support/host.ts'
@@ -101,6 +103,77 @@ describe('OpenCode stream outcomes', () => {
       { index: 2, block: { type: 'tool-call', arguments: '{"x":1}' } },
     ])
     expect(result.at(-1)).toMatchObject({ reason: { kind: 'tool-calls' } })
+  })
+
+  it('fails with INVALID_TOOL_ARGUMENTS on tool-input-error without emitting tool-call block-end or replayState', async () => {
+    const result = await chunks(
+      { type: 'reasoning-start', id: 'r1' },
+      { type: 'reasoning-delta', id: 'r1', text: 'plan' },
+      { type: 'reasoning-end', id: 'r1' },
+      { type: 'tool-input-start', id: 'c1', name: 'bash' },
+      { type: 'tool-input-delta', id: 'c1', text: '{"cmd": "ls' },
+      { type: 'tool-input-error', id: 'c1', name: 'bash', raw: '{"cmd": "ls' },
+      {
+        type: 'finish',
+        reason: 'tool-calls',
+        usage: { inputTokens: 10, outputTokens: 5, totalTokens: 15 },
+        message: Message.assistant([{ type: 'reasoning', text: 'plan' }]),
+      },
+    )
+    expect(result.some(c => c.type === 'block-end' && c.block.type === 'tool-call')).toBe(false)
+    expect(result).toContainEqual({ type: 'usage', usage: { inputTokens: 10, outputTokens: 5, totalTokens: 15 } })
+    const finish = result.at(-1)
+    expect(finish).toMatchObject({
+      type: 'finish',
+      reason: {
+        kind: 'error',
+        failure: { code: 'INVALID_TOOL_ARGUMENTS', message: expect.stringContaining('bash') },
+      },
+    })
+    expect(finish).not.toHaveProperty('replayState')
+
+    const assembler = new BlockAssembler()
+    for (const chunk of result) assembler.push(chunk)
+    expect(assembler.finish).toMatchObject({
+      kind: 'error',
+      failure: { code: 'INVALID_TOOL_ARGUMENTS', message: expect.stringContaining('bash') },
+    })
+    expect(assembler.usage).toEqual({ inputTokens: 10, outputTokens: 5, totalTokens: 15 })
+    expect(assembler.replayState).toBeUndefined()
+  })
+
+  it('fails cleanly with INVALID_TOOL_ARGUMENTS on an orphan tool-input-error without tool-input-start', async () => {
+    const result = await chunks(
+      { type: 'tool-input-error', id: 'orphan-1', name: 'read_file', raw: '{bad' },
+      {
+        type: 'finish',
+        reason: 'tool-calls',
+        usage: { inputTokens: 4, outputTokens: 2, totalTokens: 6 },
+        message: Message.assistant([]),
+      },
+    )
+    expect(result.some(c => c.type === 'block-end' && c.block.type === 'tool-call')).toBe(false)
+    expect(result).toContainEqual({ type: 'usage', usage: { inputTokens: 4, outputTokens: 2, totalTokens: 6 } })
+    const finish = result.at(-1)
+    expect(finish).toMatchObject({
+      type: 'finish',
+      reason: {
+        kind: 'error',
+        failure: { code: 'INVALID_TOOL_ARGUMENTS', message: expect.stringContaining('read_file') },
+      },
+    })
+    expect(finish).not.toHaveProperty('replayState')
+
+    const assembler = new BlockAssembler()
+    for (const chunk of result) assembler.push(chunk)
+    expect(assembler.finish).toMatchObject({
+      kind: 'error',
+      failure: { code: 'INVALID_TOOL_ARGUMENTS' },
+    })
+  })
+
+  it('includes INVALID_TOOL_ARGUMENTS in defaultGoRetryPolicy retryableCodes', () => {
+    expect(defaultGoRetryPolicy().retryableCodes).toContain('INVALID_TOOL_ARGUMENTS')
   })
 })
 

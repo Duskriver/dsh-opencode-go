@@ -303,6 +303,7 @@ export async function* toStreamChunks(
     return part
   }
   let next = 0
+  let invalidToolName: string | undefined
   try {
     for await (const event of events) {
       switch (event.type) {
@@ -342,25 +343,43 @@ export async function* toStreamChunks(
           yield { type: 'tool-call-delta', index: part.index, id: brandString<ToolCallId>(event.id), argumentsDelta: event.text }
           break
         }
-        case 'tool-call':
-        case 'tool-input-error': {
+        case 'tool-call': {
           const part = active.get('tool-call' + event.id)
           active.delete('tool-call' + event.id)
           const index = part?.index ?? next++
           const id = brandString<ToolCallId>(event.id)
-          const args = event.type === 'tool-call' ? JSON.stringify(event.input) : event.raw
+          const args = JSON.stringify(event.input)
           if (!part) yield { type: 'block-start', index, blockType: 'tool-call' }
           if (!part?.text) yield { type: 'tool-call-delta', index, id, name: event.name, argumentsDelta: args }
           const block = output[index] = { type: 'tool-call', id, name: event.name, arguments: args }
           yield { type: 'block-end', index, block }
           break
         }
+        case 'tool-input-error': {
+          active.delete('tool-call' + event.id)
+          invalidToolName ??= event.name
+          break
+        }
         case 'finish': {
-          const reason = mapStopReason(event, model, contextWindow, reservedMaxTokens)
+          const reason: FinishReason = invalidToolName !== undefined
+            ? {
+                kind: 'error',
+                failure: {
+                  code: 'INVALID_TOOL_ARGUMENTS',
+                  message: `model "${model}" emitted invalid JSON arguments for tool "${invalidToolName}"`,
+                },
+              }
+            : mapStopReason(event, model, contextWindow, reservedMaxTokens)
           if (reason.kind === 'error') reason.failure = gatewayFailure(diagnostics, LlmError.fromFailure(reason.failure))
           const usage = event.usage && mapUsage(event.usage)
           if (usage && (reason.kind !== 'error' || hasPositiveUsage(usage))) yield { type: 'usage', usage }
-          yield { type: 'finish', reason, replayState: event.message && replayState(event.message, api, model, provider, segments, inputChars, output, usage) }
+          yield {
+            type: 'finish',
+            reason,
+            ...(invalidToolName === undefined && event.message && {
+              replayState: replayState(event.message, api, model, provider, segments, inputChars, output, usage),
+            }),
+          }
           return
         }
       }

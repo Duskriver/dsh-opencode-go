@@ -1289,7 +1289,7 @@ describe('typed ConfigForm immediate writes and advanced drafts', () => {
     const retryPolicy = {
       mode: 'normal',
       maxRetries: 8,
-      retryableCodes: ['EMPTY_RESPONSE', 'RATE_LIMIT', 'SERVER', 'TIMEOUT', 'TRANSPORT'],
+      retryableCodes: ['EMPTY_RESPONSE', 'INVALID_TOOL_ARGUMENTS', 'RATE_LIMIT', 'SERVER', 'TIMEOUT', 'TRANSPORT'],
       backoff: { initialDelayMs: 500, maxDelayMs: 45000, jitterRatio: 0.1 },
     }
     expect(host.mutate).toHaveBeenCalledExactlyOnceWith(
