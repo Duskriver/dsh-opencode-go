@@ -7,6 +7,7 @@ import { en } from '../../src/client/i18n/index.ts'
 import { OpencodeGoSectionController, type OpencodeGoSettings } from '../../src/client/settings/controller.ts'
 import { sectionController, bindSnapshotSelector, createConfigForm, defaultClientSettings, openBatchMenu, openFilterSortMenu, translator } from '../support/client.ts'
 import { accountHarness } from '../support/host.ts'
+import { reasoningMemory } from '../../src/client/models/reasoning-memory.ts'
 
 describe("model availability and picker visibility", () => {
 
@@ -51,6 +52,36 @@ describe("model availability and picker visibility", () => {
     await openModels()
     return mounted
   }
+
+  it('controls local effort preferences without writing model visibility', async () => {
+    reasoningMemory.remember('alpha', 'high')
+    const { host } = await mountOpen()
+    try {
+      const prefs = within(screen.getByRole('group', { name: en.modelPreferences }))
+      expect(prefs.getAllByRole('switch')).toHaveLength(2)
+      const toggle = prefs.getByRole('switch', { name: en.rememberEffort })
+      expect(toggle.getAttribute('aria-checked')).toBe('true')
+      fireEvent.click(toggle)
+      expect(reasoningMemory.enabled()).toBe(false)
+      fireEvent.click(screen.getByRole('button', { name: en.clearEffortMemory }))
+      expect(reasoningMemory.count()).toBe(1)
+      fireEvent.click(prefs.getByRole('button', { name: en.accountCancel }))
+      expect(reasoningMemory.count()).toBe(1)
+      fireEvent.click(prefs.getByRole('button', { name: en.clearEffortMemory }))
+      fireEvent.keyDown(document, { key: 'Escape' })
+      expect(prefs.queryByRole('button', { name: en.clearEffortConfirm })).toBeNull()
+      fireEvent.click(prefs.getByRole('button', { name: en.clearEffortMemory }))
+      fireEvent.click(prefs.getByRole('button', { name: en.clearEffortConfirm }))
+      expect(reasoningMemory.count()).toBe(0)
+      expect(prefs.getByText(en.effortMemoryEmpty)).toBeTruthy()
+      expect(prefs.getByRole<HTMLButtonElement>('button', { name: en.clearEffortMemory }).disabled).toBe(true)
+      expect(host.set).not.toHaveBeenCalled()
+    } finally {
+      cleanup()
+      reasoningMemory.setEnabled(true)
+      reasoningMemory.clear()
+    }
+  })
 
   it('shows a mixed-listing warning while keeping valid models usable', async () => {
     const warning = 'Model listing ignored 1 of 3 rows with invalid model ids; the listing may be incomplete'
@@ -382,6 +413,7 @@ describe("model availability and picker visibility", () => {
       expect(toggle('Old').disabled).toBe(true)
       await act(async () => { fireEvent.click(document.getElementById('opencode-go-tab-overview') as HTMLElement) })
       expect(screen.getByRole<HTMLButtonElement>('switch', { name: en.enabledLabel }).disabled).toBe(true)
+      await act(async () => { fireEvent.click(document.getElementById('opencode-go-tab-appearance') as HTMLElement) })
       expect(screen.getByRole<HTMLButtonElement>('switch', { name: en.sidebarEntryLabel }).disabled).toBe(true)
       await act(async () => { finish(false) })
       await openModels()
