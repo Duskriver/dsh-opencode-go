@@ -162,6 +162,7 @@ export function sectionStateOf(overrides: Partial<OpencodeGoSectionState> = {}):
     enabledFailed: false,
     usageDisplay: field('auto'),
     usagePillStyle: field('badge'),
+    usagePanelStyle: field('precision'),
     usagePillBorder: field('true'),
     appearanceTheme: field('native'),
     showSidebarQuota: field('false'),

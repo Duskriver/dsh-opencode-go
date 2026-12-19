@@ -84,7 +84,7 @@ function UsageTriggerSuffix({ monthly, monthShort, stale, staleLabel, fallback, 
       : null}
     {stale && staleLabel ? <span className={shared.stale}> · {staleLabel}</span> : null}
     {fallback && fallbackLabel ? <span className={shared.fallback}> · {fallbackLabel}</span> : null}
-    {accountName ? <><span className={sepClass}> · </span><span className={shared.account}>{accountName}</span></> : null}
+    {accountName ? <><span className={`${sepClass} ${shared.accountSep}`}> · </span><span className={shared.account}>{accountName}</span></> : null}
   </>
 }
 

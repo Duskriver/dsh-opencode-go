@@ -166,11 +166,27 @@ describe("settings page and catalog capacities", () => {
       fireEvent.click(toggle)
       expect(reading.edit).toHaveBeenCalledWith('showSidebarQuota', 'true')
       const group = screen.getByRole('radiogroup', { name: en.usagePillStyleLabel })
+      const normalToggle = within(group).getByRole('button', { name: en.appearanceSandboxNormalToggle })
+      const alertToggle = within(group).getByRole('button', { name: en.appearanceSandboxAlertToggle })
+      expect(normalToggle.getAttribute('aria-pressed')).toBe('true')
+      expect(alertToggle.getAttribute('aria-pressed')).toBe('false')
+      fireEvent.click(alertToggle)
+      expect(normalToggle.getAttribute('aria-pressed')).toBe('false')
+      expect(alertToggle.getAttribute('aria-pressed')).toBe('true')
+      fireEvent.click(normalToggle)
+      expect(normalToggle.getAttribute('aria-pressed')).toBe('true')
       expect(within(group).getAllByRole('radio')).toHaveLength(5)
       expect(within(group).getByRole<HTMLInputElement>('radio', { name: en.usagePillStyle_badge }).checked).toBe(true)
       for (const style of ['concentric', 'fill', 'bars', 'rings'] as const) {
         fireEvent.click(within(group).getByRole('radio', { name: en[`usagePillStyle_${style}`] }))
         expect(reading.edit).toHaveBeenLastCalledWith('usagePillStyle', style)
+      }
+      const panelGroup = screen.getByRole('radiogroup', { name: en.usagePanelStyleLabel })
+      expect(within(panelGroup).getAllByRole('radio')).toHaveLength(3)
+      expect(within(panelGroup).getByRole<HTMLInputElement>('radio', { name: en.usagePanelStyle_precision }).checked).toBe(true)
+      for (const style of ['tonal', 'segmented'] as const) {
+        fireEvent.click(within(panelGroup).getByRole('radio', { name: en[`usagePanelStyle_${style}`] }))
+        expect(reading.edit).toHaveBeenLastCalledWith('usagePanelStyle', style)
       }
       const borderToggle = screen.getByRole('switch', { name: en.usagePillBorderLabel })
       expect(borderToggle.getAttribute('aria-checked')).toBe('true')
@@ -1305,7 +1321,7 @@ describe("installed Host locale and theme services", () => {
     expect(screen.getByText(copy.configurationMissing)).toBeTruthy()
     expect(screen.getByRole('button', { name: copy.modelsRefresh })).toBeTruthy()
     expect(screen.getByRole('button', { name: `${copy.usageTitle}: ${copy.usageRollingShort} 0% · ${copy.usageWeekShort} 10% · Work` }).textContent)
-      .toBe(`${copy.usageRollingShort} 0% · ${copy.usageWeekShort} 10% · Work`)
+      .toBe(`${copy.usageRollingShort} 0% · ${copy.usageWeekShort} 10%`)
   }
 
   it.each([
@@ -1375,6 +1391,7 @@ describe('typed ConfigForm immediate writes and advanced drafts', () => {
   const immediateFields: ReadonlyArray<readonly [ImmediateTextField, string, string | boolean]> = [
     ['usageDisplay', 'always', 'always'],
     ['usagePillStyle', 'concentric', 'concentric'],
+    ['usagePanelStyle', 'tonal', 'tonal'],
     ['usagePillBorder', 'false', false],
     ['appearanceTheme', 'classic', 'classic'],
     ['showSidebarQuota', 'true', true],

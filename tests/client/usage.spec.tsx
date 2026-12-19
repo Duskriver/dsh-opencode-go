@@ -709,7 +709,9 @@ describe("conversation usage", () => {
     })
     expect(trigger()).toBeTruthy()
     expect(composerRead).toHaveBeenCalledOnce()
-    expect(trigger().textContent).toContain(accountSuffix('Primary'))
+    expect(trigger().textContent).toContain(percentageLabel(usage))
+    expect(trigger().title).toContain(accountSuffix('Primary'))
+    expect(trigger().querySelector(`.${css.account}`)).toBeNull()
     const board = screen.getByRole('group', { name: /OpenCode Go quota/i })
     expect(board.closest('[class*="sidebarFloatCard"]')).toBeTruthy()
   })
@@ -1426,7 +1428,7 @@ describe("conversation usage", () => {
     await act(async () => {
       fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: new RegExp(en.accountSwitchAction) }))
     })
-    const options = within(screen.getByRole('dialog')).getAllByRole('option')
+    const options = within(screen.getByRole('listbox', { name: en.accountSwitchTitle })).getAllByRole('option')
     expect(options[1]?.textContent).toContain('Backup')
     expect(options[1]?.textContent).toContain(`${en.usageRollingShort} 15%`)
     expect(options[1]?.textContent).toContain(`${en.usageWeekShort} 40%`)
@@ -1598,8 +1600,9 @@ describe("conversation usage", () => {
     expect(trigger().querySelectorAll(`.${css.unit}`)).toHaveLength(2)
     expect(trigger().querySelector(`.${triggerStyle.reading}`)?.hasAttribute('data-stale')).toBe(false)
     expect(trigger().querySelector(`.${css.stale}`)).toBeNull()
-    expect(trigger().querySelector(`.${css.account}`)?.textContent).toBe(en.accountDefault)
+    expect(trigger().querySelector(`.${css.account}`)).toBeNull()
     showDetails()
+    expect(within(openPanel()).getByText(en.accountDefault)).toBeTruthy()
     expect(screen.getByRole('progressbar', { name: en.usage_monthly }).getAttribute('value')).toBe('7')
     await tick()
     expect(read).toHaveBeenCalledTimes(2)
@@ -1682,9 +1685,10 @@ describe("conversation usage", () => {
     await act(async () => { render(<UsagePill settings={settings} directory={directory('dsh-opencode-go')} usageStore={testUsageStore(read)} t={t} />) })
     expect(trigger().textContent).toContain(en.usageUnavailable)
     expect(trigger().textContent).not.toContain(en.usageStaleShort)
-    expect(trigger().title).toBe(trigger().textContent)
-    expect(trigger().querySelector(`.${css.account}`)?.textContent).toBe(en.accountDefault)
+    expect(trigger().title).toBe(trigger().textContent + defaultAccountSuffix)
+    expect(trigger().querySelector(`.${css.account}`)).toBeNull()
     showDetails()
+    expect(within(openPanel()).getByText(en.accountDefault)).toBeTruthy()
     expect(screen.queryByRole('progressbar')).toBeNull()
     expect(screen.getByText(transientMessage)).toBeTruthy()
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: en.usageRetry })) })
@@ -1700,7 +1704,7 @@ describe("conversation usage", () => {
     await tick()
     expect(trigger().textContent).toContain(en.usageUnavailable)
     expect(trigger().textContent).not.toContain('%')
-    expect(trigger().title).toBe(trigger().textContent)
+    expect(trigger().title).toBe(trigger().textContent + defaultAccountSuffix)
     showDetails()
     expect(screen.getByRole('alert').textContent).toContain(en.usageRefreshFailed)
     expect(screen.getByRole('alert').textContent).toContain(en.usageUnavailable)
@@ -1731,17 +1735,19 @@ describe("conversation usage", () => {
     const read = vi.fn().mockImplementationOnce(() => new Promise<GoUsage>(() => {})).mockResolvedValue(updated)
     await act(async () => { render(<UsagePill settings={settings} directory={directory('dsh-opencode-go')} usageStore={testUsageStore(read)} t={t} />) })
     expect(read).toHaveBeenCalledTimes(1)
-    expect(trigger().textContent).toBe('…' + defaultAccountSuffix)
+    expect(trigger().textContent).toBe('…')
+    expect(trigger().title).toBe('…' + defaultAccountSuffix)
     await tick(29_000)
     expect(read).toHaveBeenCalledTimes(1)
     await tick(1_000)
     expect(read).toHaveBeenCalledTimes(1)
-    expect(trigger().textContent).toBe('…' + defaultAccountSuffix)
+    expect(trigger().textContent).toBe('…')
     expect(trigger().hasAttribute('data-stale')).toBe(true)
     expect(screen.queryByText(en.usageUnavailable)).toBeNull()
     await tick(30_000)
     expect(read).toHaveBeenCalledTimes(2)
-    expect(trigger().textContent).toBe(percentageLabel(updated) + defaultAccountSuffix)
+    expect(trigger().textContent).toBe(percentageLabel(updated))
+    expect(trigger().title).toBe(percentageLabel(updated) + defaultAccountSuffix)
     expect(trigger().hasAttribute('data-stale')).toBe(false)
   })
 
@@ -1751,12 +1757,12 @@ describe("conversation usage", () => {
       .mockResolvedValue(updated)
     await act(async () => { render(<UsagePill settings={settings} directory={directory('dsh-opencode-go')} usageStore={testUsageStore(read)} t={t} />) })
     expect(read).toHaveBeenCalledTimes(1)
-    expect(trigger().textContent).toBe(percentageLabel(usage) + defaultAccountSuffix)
+    expect(trigger().textContent).toBe(percentageLabel(usage))
     await tick(60_000)
     expect(read).toHaveBeenCalledTimes(2)
     await tick(30_000)
     expect(read).toHaveBeenCalledTimes(2)
-    expect(trigger().textContent).toBe(`${percentageLabel(usage)} · ${en.usageStaleShort}${defaultAccountSuffix}`)
+    expect(trigger().textContent).toBe(`${percentageLabel(usage)} · ${en.usageStaleShort}`)
     expect(trigger().title).toContain(en.usageStaleShort)
     expect(trigger().title).toContain(en.usageLastUpdated)
     expect(trigger().title).toMatch(/\d{1,2}:\d{2}/)
@@ -1769,7 +1775,7 @@ describe("conversation usage", () => {
     expect(screen.getByText(new RegExp(`^${en.usageLastUpdated}`))).toBeTruthy()
     await tick(30_000)
     expect(read).toHaveBeenCalledTimes(3)
-    expect(trigger().textContent).toBe(percentageLabel(updated) + defaultAccountSuffix)
+    expect(trigger().textContent).toBe(percentageLabel(updated))
     expect(trigger().title).toBe(percentageLabel(updated) + defaultAccountSuffix)
     expect(trigger().hasAttribute('data-stale')).toBe(false)
     expect(trigger().querySelector(`.${css.stale}`)).toBeNull()
@@ -1879,21 +1885,26 @@ describe("conversation usage", () => {
     expect(trigger().querySelector(`.${css.unit}`)).toBeNull()
   })
 
-  it('shows a single explicitly named environment account', async () => {
+  it('omits the account name on the composer pill for a single environment account while keeping it in title and popover', async () => {
     const host = usageSettings({ usageDisplay: 'always', apiKeyEnv: 'OPENCODE_API_KEY' })
     const read = vi.fn().mockResolvedValue(usage)
     await act(async () => { render(<UsagePill settings={host.form} directory={directory('dsh-opencode-go')} usageStore={testUsageStore(read)} t={t} />) })
-    expect(trigger().textContent).toBe(percentageLabel(usage) + defaultAccountSuffix)
-    expect(trigger().querySelector(`.${css.account}`)?.textContent).toBe(en.accountDefault)
+    expect(trigger().textContent).toBe(percentageLabel(usage))
+    expect(trigger().title).toBe(percentageLabel(usage) + defaultAccountSuffix)
+    expect(trigger().querySelector(`.${css.account}`)).toBeNull()
+    showDetails()
+    expect(within(openPanel()).getByText(en.accountDefault)).toBeTruthy()
   })
 
-  it('shows a single named account on the composer pill', async () => {
+  it('omits the account name on the composer pill for a single named account while keeping it in title and popover', async () => {
     const host = usageSettings({ usageDisplay: 'always', accounts: [twoAccounts[0]!], apiKeyEnv: 'ACCOUNT_A' })
     const read = vi.fn().mockResolvedValue(usage)
     await act(async () => { render(<UsagePill settings={host.form} directory={directory('dsh-opencode-go')} usageStore={testUsageStore(read)} t={t} />) })
-    expect(trigger().textContent).toBe(percentageLabel(usage) + accountSuffix('Primary'))
+    expect(trigger().textContent).toBe(percentageLabel(usage))
     expect(trigger().title).toContain('Primary')
-    expect(trigger().querySelector(`.${css.account}`)?.textContent).toBe('Primary')
+    expect(trigger().querySelector(`.${css.account}`)).toBeNull()
+    showDetails()
+    expect(within(openPanel()).getByText('Primary')).toBeTruthy()
   })
 
   it('omits the account name when the roster is explicitly empty', async () => {
@@ -1931,7 +1942,7 @@ describe("conversation usage", () => {
     expect(within(openPanel()).queryByRole('button', { name: new RegExp(en.accountSwitchAction) })).toBeNull()
   })
 
-  it('switches the spending account through the drill-down list and returns to the reading', async () => {
+  it('switches the spending account through the floating switcher popover while keeping quota bars visible', async () => {
     const host = writableSettings()
     const read = vi.fn().mockResolvedValue(usage)
     const selectAccount = vi.fn().mockResolvedValue(true)
@@ -1939,6 +1950,8 @@ describe("conversation usage", () => {
     fireEvent.click(trigger().querySelector(`.${css.compactIcon} svg`)!)
     fireEvent.click(switchButton())
     const list = screen.getByRole('listbox', { name: en.accountSwitchTitle })
+    expect(openPanel().contains(list)).toBe(false)
+    expect(within(openPanel()).getAllByRole('progressbar')).toHaveLength(3)
     const options = within(list).getAllByRole('option')
     expect(options.map(option => option.querySelector('.' + css.optionName)?.textContent)).toEqual(['Primary', 'Backup'])
     expect(options[0]!.querySelector('.' + css.optionQuota)?.textContent).toBe(percentageLabel(usage))
@@ -1949,23 +1962,24 @@ describe("conversation usage", () => {
     expect(selectAccount).toHaveBeenCalledWith('ACCOUNT_B')
     expect(screen.queryByRole('listbox')).toBeNull()
     expect(within(openPanel()).getAllByRole('progressbar')).toHaveLength(3)
-    expect(openPanel().contains(document.activeElement)).toBe(true)
+    expect(document.activeElement).toBe(switchButton())
   })
 
-  it('keeps the list open with the failure notice when the host refuses the switch', async () => {
+  it('keeps the floating switcher open with the failure notice when the host refuses the switch', async () => {
     const host = writableSettings()
     const selectAccount = vi.fn().mockRejectedValue(new Error('settings are read-only'))
     await act(async () => { render(<UsagePill settings={host.form} directory={directory('dsh-opencode-go')} usageStore={testUsageStore(vi.fn().mockResolvedValue(usage))} t={t} selectAccount={selectAccount} />) })
     showDetails()
     fireEvent.click(switchButton())
-    const options = within(screen.getByRole('listbox', { name: en.accountSwitchTitle })).getAllByRole('option')
+    const list = screen.getByRole('listbox', { name: en.accountSwitchTitle })
+    const options = within(list).getAllByRole('option')
     await act(async () => { fireEvent.click(options[1]!) })
     expect(screen.getByRole('alert').textContent).toBe(en.accountSwitchFailed)
     expect(screen.getByRole('listbox', { name: en.accountSwitchTitle })).toBeTruthy()
-    expect(openPanel().contains(document.activeElement)).toBe(true)
+    expect(list.contains(document.activeElement)).toBe(true)
   })
 
-  it('walks the account list with the arrow keys, Home and End, and restores the trigger on Escape', async () => {
+  it('walks the account list with the arrow keys, Home and End, and restores the account chip on Escape', async () => {
     const host = writableSettings()
     await act(async () => { render(<UsagePill settings={host.form} directory={directory('dsh-opencode-go')} usageStore={testUsageStore(vi.fn().mockResolvedValue(usage))} t={t} selectAccount={vi.fn()} />) })
     showDetails()
@@ -1989,8 +2003,11 @@ describe("conversation usage", () => {
     fireEvent.keyDown(list, { key: 'Escape' })
     expect(screen.queryByRole('listbox')).toBeNull()
     expect(openPanel()).toBeTruthy()
-    expect(openPanel().contains(document.activeElement)).toBe(true)
+    expect(document.activeElement).toBe(switchButton())
     expect(within(openPanel()).getAllByRole('progressbar')).toHaveLength(3)
+    fireEvent.keyDown(document, { key: 'Escape' })
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(document.activeElement).toBe(trigger())
   })
 
   it('moves focus into the panel and wires the trigger to it with aria-controls', async () => {
@@ -2036,21 +2053,56 @@ describe("conversation usage", () => {
     }
   })
 
-  it('focuses the current account when the drill-down opens and restores the trigger from its back button', async () => {
+  it('focuses the current account when the floating switcher opens and closes it on chip toggle or panel click', async () => {
     const host = writableSettings('ACCOUNT_B')
     await act(async () => { render(<UsagePill settings={host.form} directory={directory('dsh-opencode-go')} usageStore={testUsageStore(vi.fn().mockResolvedValue(usage))} t={t} selectAccount={vi.fn()} />) })
     showDetails()
     fireEvent.click(switchButton())
-    const options = within(openPanel()).getAllByRole('option')
+    const options = within(screen.getByRole('listbox', { name: en.accountSwitchTitle })).getAllByRole('option')
     const selected = options.find(option => option.getAttribute('aria-selected') === 'true')!
     expect(selected.querySelector('.' + css.optionName)?.textContent).toBe('Backup')
     expect(document.activeElement).toBe(selected)
     expect(selected.tabIndex).toBe(0)
     for (const option of options) if (option !== selected) expect(option.tabIndex).toBe(-1)
-    fireEvent.click(within(openPanel()).getByRole('button', { name: en.accountSwitchBack }))
+    fireEvent.click(switchButton())
     expect(screen.queryByRole('listbox')).toBeNull()
     expect(within(openPanel()).getAllByRole('progressbar')).toHaveLength(3)
-    expect(openPanel().contains(document.activeElement)).toBe(true)
+    expect(document.activeElement).toBe(switchButton())
+    fireEvent.click(switchButton())
+    expect(screen.getByRole('listbox', { name: en.accountSwitchTitle })).toBeTruthy()
+    fireEvent.mouseDown(openPanel().querySelector(`.${css.panelHead} strong`)!)
+    expect(screen.queryByRole('listbox')).toBeNull()
+    expect(openPanel()).toBeTruthy()
+  })
+
+  it.each(['precision', 'tonal', 'segmented'] as const)('renders quota popover style %s and matching floating account switcher', async usagePanelStyle => {
+    const host = writableSettings('ACCOUNT_A')
+    host.publish({ value: { ...host.form.getSnapshot().value, usageDisplay: 'always', usagePanelStyle, accounts: twoAccounts, apiKeyEnv: 'ACCOUNT_A' } })
+    const zeroUsage: GoUsage = {
+      ...usage,
+      rolling: { ...usageWindow, percent: 0, status: 'ok' },
+      weekly: { ...usageWindow, percent: 33, status: 'ok' },
+      monthly: { ...usageWindow, percent: 24, status: 'ok' },
+    }
+    await act(async () => { render(<UsagePill settings={host.form} directory={directory('dsh-opencode-go')} usageStore={testUsageStore(vi.fn().mockResolvedValue(zeroUsage))} t={t} selectAccount={vi.fn()} />) })
+    showDetails()
+    const dialog = openPanel()
+    expect(dialog.getAttribute('data-panel-style')).toBe(usagePanelStyle)
+    expect(within(dialog).getAllByRole('progressbar')).toHaveLength(3)
+    if (usagePanelStyle === 'precision') {
+      expect(dialog.querySelector(`.${css.zeroCap}`)).toBeTruthy()
+    } else if (usagePanelStyle === 'tonal') {
+      expect(dialog.querySelectorAll(`.${css.winDot}`)).toHaveLength(3)
+    } else {
+      expect(dialog.querySelectorAll(`.${css.segCell}`)).toHaveLength(60)
+    }
+    fireEvent.click(switchButton())
+    const pop = screen.getByRole('listbox', { name: en.accountSwitchTitle }).closest(`.${css.accountPopover}`)
+    expect(pop?.getAttribute('data-panel-style')).toBe(usagePanelStyle)
+    if (usagePanelStyle === 'tonal') {
+      expect(pop!.querySelectorAll(`.${css.optionAvatar}`)).toHaveLength(2)
+      expect(pop!.querySelectorAll(`.${css.optionMiniTrack}`).length).toBeGreaterThanOrEqual(2)
+    }
   })
 
   it('opens the shared analytics dialog from the expanded panel', async () => {
