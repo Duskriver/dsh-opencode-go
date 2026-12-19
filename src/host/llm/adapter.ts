@@ -317,7 +317,7 @@ export class OpencodeGoAdapter extends LlmAdapter {
     while (remaining.size) {
       // Other sessions may have reserved a fallback while this attempt was in progress.
       const ref = remaining.size < ordered.length
-        ? this.accountHealth.load.order([...remaining])[0]! : remaining.values().next().value!
+        ? this.accountHealth.order([...remaining], gateway)[0]! : remaining.values().next().value!
       remaining.delete(ref)
       let usage: UsageChunk | undefined
       let billed = false

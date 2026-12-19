@@ -872,6 +872,173 @@ describe("seamless account fallback", () => {
     expect(switched).not.toHaveBeenCalled()
 
   })
+
+  it('preserves health tiers and per-tier quota balancing during failover retries', async () => {
+    const gateway = await mockGateway({ status: 200, body: listingBody([request().model]) })
+    const three = [
+      ...accounts,
+      { id: 'c', name: 'Third', apiKeyEnv: 'ACCOUNT_C' },
+    ]
+    const four = [
+      ...three,
+      { id: 'd', name: 'Fourth', apiKeyEnv: 'ACCOUNT_D' },
+    ]
+    const health = new GoAccountHealth()
+    let activeConfig = configOf(gateway.url, { accounts: three, apiKeyEnv: 'ACCOUNT_A' })
+    const a = health.version('ACCOUNT_A')
+    const b = health.version('ACCOUNT_B')
+    health.publish('ACCOUNT_A', a, { key: 'k-a' })
+    health.publish('ACCOUNT_B', b, { key: 'k-b' })
+    // ACCOUNT_C remains unknown.
+
+    // Case 1: configured ACCOUNT_B has inFlight = 1, unknown ACCOUNT_C has inFlight = 0.
+    // After ACCOUNT_A fails, failover must prefer configured ACCOUNT_B over unknown ACCOUNT_C.
+    const releaseB = health.load.reserve('ACCOUNT_B')
+    const adapter = new OpencodeGoAdapter({
+      config: () => activeConfig,
+      accountRouter: testAccountRouter({ health, session: () => ({ ref: 'ACCOUNT_A', revision: 1 }) }),
+      resolveApiKey: async cfg => cfg.apiKeyEnv,
+    })
+    try {
+      gateway.pushCompletions({ status: 429, body: JSON.stringify({ error: { type: 'RateLimitError', message: 'denied' } }) })
+      gateway.pushCompletions({ events: textEvents })
+      expect((await drain(adapter.stream(request()))).at(-1)).toMatchObject({ reason: { kind: 'stop' } })
+      expect(gateway.headers.filter(h => h.authorization).map(h => h.authorization))
+        .toEqual(['Bearer ACCOUNT_A', 'Bearer ACCOUNT_B'])
+      releaseB()
+
+      // Case 2: configured ACCOUNT_B (95% quota) vs configured ACCOUNT_D (5% quota) alongside unknown ACCOUNT_C.
+      // After ACCOUNT_A fails, failover must pick 5% ACCOUNT_D over 95% ACCOUNT_B and unknown ACCOUNT_C.
+      activeConfig = configOf(gateway.url, { accounts: four, apiKeyEnv: 'ACCOUNT_A' })
+      health.publish('ACCOUNT_D', health.version('ACCOUNT_D'), { key: 'k-d' })
+      const now = Date.now()
+      const clock = vi.spyOn(Date, 'now').mockReturnValue(now + 60_000)
+      try {
+        const quota = (percent: number) => {
+          const window = { percent, status: 'ok' as const, resetsAt: new Date(now + 600_000).toISOString() }
+          return { rolling: window, weekly: window, monthly: window }
+        }
+        health.load.update('ACCOUNT_A', quota(10))
+        health.load.update('ACCOUNT_B', quota(95))
+        health.load.update('ACCOUNT_D', quota(5))
+        gateway.pushCompletions({ status: 429, body: JSON.stringify({ error: { type: 'RateLimitError', message: 'denied' } }) })
+        gateway.pushCompletions({ events: textEvents })
+        expect((await drain(adapter.stream(request()))).at(-1)).toMatchObject({ reason: { kind: 'stop' } })
+        expect(gateway.headers.filter(h => h.authorization).slice(2).map(h => h.authorization))
+          .toEqual(['Bearer ACCOUNT_A', 'Bearer ACCOUNT_D'])
+      } finally { clock.mockRestore() }
+    } finally {
+      releaseB()
+      await adapter.dispose()
+    }
+  })
+
+  it('partitions candidates by health tier before load ordering so unknown or cooling accounts do not break quota balancing', () => {
+    const four = [
+      ...accounts,
+      { id: 'c', name: 'Third', apiKeyEnv: 'ACCOUNT_C' },
+      { id: 'd', name: 'Fourth', apiKeyEnv: 'ACCOUNT_D' },
+    ]
+    const health = new GoAccountHealth()
+    const config = configOf('https://test.example/v1/', { accounts: four, apiKeyEnv: 'ACCOUNT_A' })
+    const gateway = accountGateway(config)
+    const now = Date.now()
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(now)
+    try {
+      const quota = (percent: number) => {
+        const window = { percent, status: 'ok' as const, resetsAt: new Date(now + 600_000).toISOString() }
+        return { rolling: window, weekly: window, monthly: window }
+      }
+      health.publish('ACCOUNT_A', health.version('ACCOUNT_A'), { key: 'k-a' })
+      health.publish('ACCOUNT_B', health.version('ACCOUNT_B'), { key: 'k-b' })
+      // ACCOUNT_C stays 'unknown' with no quota reading; ACCOUNT_D is cooling with no quota reading.
+      const d = health.version('ACCOUNT_D')
+      health.publish('ACCOUNT_D', d, { key: 'k-d' })
+      health.remember('ACCOUNT_D', d, gateway, 30_000, 'rate-limit', undefined, now)
+
+      health.load.update('ACCOUNT_A', quota(95))
+      health.load.update('ACCOUNT_B', quota(5))
+
+      expect(health.candidates(config, gateway)).toEqual(['ACCOUNT_B', 'ACCOUNT_A', 'ACCOUNT_C', 'ACCOUNT_D'])
+
+      // Within the same tier, partial quota readings still must not bias selection.
+      health.publish('ACCOUNT_C', health.version('ACCOUNT_C'), { key: 'k-c' })
+      expect(health.candidates(config, gateway)).toEqual(['ACCOUNT_A', 'ACCOUNT_B', 'ACCOUNT_C', 'ACCOUNT_D'])
+    } finally { clock.mockRestore() }
+  })
+
+  it('merges gateway cooldowns with 100% quota exhaustion in poolCooldown', () => {
+    const health = new GoAccountHealth()
+    const config = configOf('https://test.example/v1/', { accounts, apiKeyEnv: 'ACCOUNT_A' })
+    const gateway = accountGateway(config)
+    const now = Date.now()
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(now)
+    try {
+      const a = health.version('ACCOUNT_A')
+      health.publish('ACCOUNT_A', a, { key: 'k-a' })
+      // 5s rate-limit cooldown + 120s 100% quota exhaustion -> quota (120s) wins over short rate-limit (5s).
+      health.remember('ACCOUNT_A', a, gateway, 5_000, 'rate-limit', undefined, now)
+      const exhausted = { percent: 100, status: 'rate-limited' as const, resetsAt: new Date(now + 120_000).toISOString() }
+      health.load.update('ACCOUNT_A', { rolling: exhausted, weekly: exhausted, monthly: exhausted })
+      expect(health.poolCooldown('ACCOUNT_A', gateway, now)).toEqual({ until: now + 120_000, reason: 'quota' })
+
+      // Longer rate-limit (150s) + 120s quota exhaustion -> max until (150s) with higher severity ('quota').
+      health.remember('ACCOUNT_A', a, gateway, 150_000, 'rate-limit', undefined, now)
+      expect(health.poolCooldown('ACCOUNT_A', gateway, now)).toEqual({ until: now + 150_000, reason: 'quota' })
+
+      // Credential rejection keeps 'credential' severity over 'quota'.
+      health.remember('ACCOUNT_A', a, gateway, 60_000, 'credential', undefined, now)
+      expect(health.poolCooldown('ACCOUNT_A', gateway, now)).toEqual({ until: now + 150_000, reason: 'credential' })
+    } finally { clock.mockRestore() }
+  })
+
+  it('releases both credential and attempted fingerprints on invalidate() and forget() without breaking shared keys', () => {
+    const health = new GoAccountHealth()
+    const config = configOf('https://test.example/v1/', { accounts, apiKeyEnv: 'ACCOUNT_A' })
+    const gateway = accountGateway(config)
+
+    // 1) invalidate(): credentials has old-key (with cooldown), attemptedKeys has new-key (with cooldown).
+    const a1 = health.version('ACCOUNT_A')
+    health.publish('ACCOUNT_A', a1, { key: 'old-key' })
+    health.remember('ACCOUNT_A', a1, gateway, 60_000, 'credential')
+    health.noteAttemptKey('ACCOUNT_A', a1, credentialFingerprint('new-key'))
+    health.remember('ACCOUNT_A', a1, gateway, 30_000, 'rate-limit')
+    health.invalidate('ACCOUNT_A')
+    // Re-publishing old-key must NOT inherit the old 'credential' cooldown.
+    health.publish('ACCOUNT_A', health.version('ACCOUNT_A'), { key: 'old-key' })
+    expect(health.cooldown('ACCOUNT_A', gateway)).toBeUndefined()
+
+    // 2) forget(..., true): same divergence must release both fingerprints when unshared.
+    const a2 = health.version('ACCOUNT_A')
+    health.remember('ACCOUNT_A', a2, gateway, 60_000, 'credential')
+    health.noteAttemptKey('ACCOUNT_A', a2, credentialFingerprint('new-key'))
+    health.forget('ACCOUNT_A')
+    health.publish('ACCOUNT_A', health.version('ACCOUNT_A'), { key: 'old-key' })
+    expect(health.cooldown('ACCOUNT_A', gateway)).toBeUndefined()
+
+    // 3) Shared old-key on ACCOUNT_B must survive invalidate('ACCOUNT_A') and forget('ACCOUNT_A'),
+    //    while ACCOUNT_A's unshared attempted new-key cooldown is released.
+    health.publish('ACCOUNT_A', health.version('ACCOUNT_A'), { key: 'shared-old-key' })
+    health.publish('ACCOUNT_B', health.version('ACCOUNT_B'), { key: 'shared-old-key' })
+    const a3 = health.version('ACCOUNT_A')
+    health.remember('ACCOUNT_A', a3, gateway, 60_000, 'quota')
+    health.noteAttemptKey('ACCOUNT_A', a3, credentialFingerprint('unshared-new-key'))
+    health.remember('ACCOUNT_A', a3, gateway, 30_000, 'rate-limit')
+    health.invalidate('ACCOUNT_A')
+    expect(health.cooldown('ACCOUNT_B', gateway)).toMatchObject({ reason: 'quota' })
+    health.publish('ACCOUNT_A', health.version('ACCOUNT_A'), { key: 'unshared-new-key' })
+    expect(health.cooldown('ACCOUNT_A', gateway)).toBeUndefined()
+
+    // 4) forget(..., false) clears rejections for both credential and attempted fingerprints.
+    health.publish('ACCOUNT_A', health.version('ACCOUNT_A'), { key: 'clear-old-key' })
+    const a4 = health.version('ACCOUNT_A')
+    health.remember('ACCOUNT_A', a4, gateway, 60_000, 'credential')
+    health.noteAttemptKey('ACCOUNT_A', a4, credentialFingerprint('clear-new-key'))
+    health.remember('ACCOUNT_A', a4, gateway, 30_000, 'rate-limit')
+    health.forget('ACCOUNT_A', false)
+    expect(health.cooldown('ACCOUNT_A', gateway, Date.now(), credentialFingerprint('clear-old-key'))).toBeUndefined()
+    expect(health.cooldown('ACCOUNT_A', gateway, Date.now(), credentialFingerprint('clear-new-key'))).toBeUndefined()
+  })
 })
 
 describe('serialized account commands and session binding', () => {
