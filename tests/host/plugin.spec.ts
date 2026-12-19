@@ -998,6 +998,35 @@ describe('profile forms and live configuration', () => {
     expect(await ids()).toEqual(['b'])
   })
 
+  it('does not auto-enable configurationMissing or deprecated models when they become available while auto-enable is off', async () => {
+    const gateway = await mockGateway({
+      status: 200,
+      body: modelsDocument({
+        a: modelEntry(),
+        b: modelEntry({ api: {} }),
+        c: modelEntry({ status: 'deprecated' }),
+        d: modelEntry({ status: 'deprecated' }),
+      }),
+    })
+    const { ctx, view } = await profile(gateway.url, { modelVisibility: { d: true } })
+    const read = async () => parseGoModelCatalog(await invokeRemote(ctx, { namespace: 'opencodeGoModels', method: 'read', args: {} }))
+    const ids = async () => (await ctx.llm.listModels('dsh-opencode-go')).map(model => model.id)
+    await expect.poll(() => ctx.llm.listProviders()).toHaveLength(1)
+    const catalog = await read()
+    expect(await ids()).toEqual(['a', 'd'])
+    const { value, revision } = view()
+    await ctx.settings.mutate('opencode-go', autoEnableModelOps(catalog.models, value as OpencodeGoConfig, false), revision)
+    expect(view().user).toMatchObject({ autoEnableNewModels: false, knownModelIds: ['a', 'd'] })
+    gateway.setModelListing(200, modelsDocument({
+      a: modelEntry(),
+      b: modelEntry(),
+      c: modelEntry(),
+      d: modelEntry({ status: 'deprecated' }),
+    }))
+    await read()
+    expect(await ids()).toEqual(['a', 'd'])
+  })
+
   it('treats a model absent when auto-enable resumes as a future addition when it returns', async () => {
     const gateway = await mockGateway({ status: 200, body: listingBody(['a', 'b']) })
     const { ctx, view } = await profile(gateway.url, { autoEnableNewModels: false, knownModelIds: ['a'] })

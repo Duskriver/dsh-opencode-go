@@ -149,7 +149,7 @@ describe("model availability and picker visibility", () => {
       expect(host.mutate).toHaveBeenCalledTimes(1)
       expect(host.mutate).toHaveBeenCalledWith([
         { op: 'set', path: ['autoEnableNewModels'], value: false },
-        { op: 'set', path: ['knownModelIds'], value: ['alpha', 'beta', 'old', 'missing'] },
+        { op: 'set', path: ['knownModelIds'], value: ['alpha', 'old'] },
       ], 0)
       expect(auto().getAttribute('aria-checked')).toBe('false')
       fireEvent.change(search, { target: { value: '' } })
@@ -173,6 +173,36 @@ describe("model availability and picker visibility", () => {
       await flip('later')
       expect(checked('later')).toBe(true)
       expect(host.form.getSnapshot().user?.modelVisibility).toEqual({ later: true })
+    })
+
+    it('does not auto-enable unconfigured or deprecated models when they become usable while auto-enable is off', async () => {
+      const { read } = await mountOpen({
+        catalog: {
+          models: [
+            { id: 'alpha', name: 'Alpha' },
+            { id: 'missing', name: 'Missing', configurationMissing: true },
+            { id: 'old', name: 'Old', deprecated: true },
+          ],
+          stale: false,
+        },
+      })
+      const auto = () => screen.getByRole('switch', { name: en.autoEnableNewModels })
+      await act(async () => { fireEvent.click(auto()) })
+      expect(['Alpha', 'Missing', 'Old'].map(checked)).toEqual([true, false, false])
+
+      read.mockResolvedValueOnce({
+        ok: true,
+        value: {
+          models: [
+            { id: 'alpha', name: 'Alpha' },
+            { id: 'missing', name: 'Missing' },
+            { id: 'old', name: 'Old' },
+          ],
+          stale: false,
+        },
+      })
+      await refresh()
+      expect(['Alpha', 'Missing', 'Old'].map(checked)).toEqual([true, false, false])
     })
 
     it('refreshes before both transitions when the picker has discovered more models than the page', async () => {

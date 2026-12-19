@@ -107,7 +107,7 @@ export function isModelEnabled(
   return autoEnableNewModels !== false || knownModelIds?.includes(model.id) === true
 }
 
-// Snapshot the whole catalog without turning automatic defaults into manual overrides.
+// Snapshot currently enabled models without turning automatic defaults into manual overrides.
 export function autoEnableModelOps(
   models: readonly GoModel[],
   settings: ModelVisibilitySettings,
@@ -118,16 +118,23 @@ export function autoEnableModelOps(
   ]
   if (autoEnable === (settings.autoEnableNewModels !== false)) return ops
   if (!autoEnable) {
-    ops.push({ op: 'set', path: ['knownModelIds'], value: models.map(model => model.id) })
+    ops.push({
+      op: 'set',
+      path: ['knownModelIds'],
+      value: models.filter(model => isModelEnabled(model, settings)).map(model => model.id),
+    })
     return ops
   }
 
-  // Only defer additions still present when automatic enablement resumes.
+  // Only defer usable, non-deprecated additions still present when automatic enablement resumes.
   const known = new Set(settings.knownModelIds)
   const deferred = new Set(settings.deferredModelIds)
   const previousSize = deferred.size
-  for (const { id } of models) {
-    if (!known.has(id) && !Object.hasOwn(settings.modelVisibility ?? {}, id)) deferred.add(id)
+  for (const model of models) {
+    if (!model.configurationMissing && !model.deprecated && !known.has(model.id)
+      && !Object.hasOwn(settings.modelVisibility ?? {}, model.id)) {
+      deferred.add(model.id)
+    }
   }
   ops.push({ op: 'set', path: ['knownModelIds'], value: [] })
   if (deferred.size !== previousSize) {

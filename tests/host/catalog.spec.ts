@@ -660,6 +660,65 @@ describe('settings RPC and lifecycle', () => {
       op: 'set', path: ['deferredModelIds'], value: ['x', 'b'],
     })
   })
+  it('excludes unconfigured, deprecated, and manually hidden models from knownModelIds when disabling auto-enable', () => {
+    const initial = [
+      { id: 'a' },
+      { id: 'b', configurationMissing: true },
+      { id: 'c', deprecated: true },
+      { id: 'd', deprecated: true },
+      { id: 'e' },
+    ]
+    const settings = PlainConfig({
+      autoEnableNewModels: true,
+      modelVisibility: { b: true, d: true, e: false },
+    })
+    const ops = autoEnableModelOps(initial, settings, false)
+    expect(ops).toEqual([
+      { op: 'set', path: ['autoEnableNewModels'], value: false },
+      { op: 'set', path: ['knownModelIds'], value: ['a', 'd'] },
+    ])
+
+    const disabledSettings = PlainConfig({
+      ...settings,
+      autoEnableNewModels: false,
+      knownModelIds: ['a', 'd'],
+    })
+    expect(isModelEnabled({ id: 'a' }, disabledSettings)).toBe(true)
+    expect(isModelEnabled({ id: 'd', deprecated: true }, disabledSettings)).toBe(true)
+    expect(isModelEnabled({ id: 'e' }, disabledSettings)).toBe(false)
+    // When b becomes configured (without explicit override) or c becomes non-deprecated, they must stay disabled.
+    const cleanDisabled = PlainConfig({
+      autoEnableNewModels: false,
+      knownModelIds: (ops[1]!.value as string[]),
+      modelVisibility: { d: true, e: false },
+    })
+    expect(isModelEnabled({ id: 'b' }, cleanDisabled)).toBe(false)
+    expect(isModelEnabled({ id: 'c' }, cleanDisabled)).toBe(false)
+    expect(isModelEnabled({ id: 'a' }, cleanDisabled)).toBe(true)
+    expect(isModelEnabled({ id: 'd' }, cleanDisabled)).toBe(true)
+    expect(isModelEnabled({ id: 'e' }, cleanDisabled)).toBe(false)
+
+    // While b and c remain unconfigured/deprecated, re-enabling auto-enable must not pollute deferredModelIds.
+    const stillUnavailable = [
+      { id: 'a' },
+      { id: 'b', configurationMissing: true },
+      { id: 'c', deprecated: true },
+      { id: 'd', deprecated: true },
+      { id: 'e' },
+    ]
+    expect(autoEnableModelOps(stillUnavailable, cleanDisabled, true)).toEqual([
+      { op: 'set', path: ['autoEnableNewModels'], value: true },
+      { op: 'set', path: ['knownModelIds'], value: [] },
+    ])
+
+    // If b became configured and c became non-deprecated while auto-enable was off, resuming auto-enable defers them.
+    const nowAvailable = [{ id: 'a' }, { id: 'b' }, { id: 'c' }, { id: 'd' }, { id: 'e' }]
+    expect(autoEnableModelOps(nowAvailable, cleanDisabled, true)).toEqual([
+      { op: 'set', path: ['autoEnableNewModels'], value: true },
+      { op: 'set', path: ['knownModelIds'], value: [] },
+      { op: 'set', path: ['deferredModelIds'], value: ['b', 'c'] },
+    ])
+  })
   it('uses real UTC calendar dates for the seven-day badge and sorts deprecated models last', () => {
     const now = Date.parse('2026-11-02T23:59:59Z')
     expect(isNewModel({ id: 'a', releaseDate: '2026-10-27' }, now)).toBe(true)
