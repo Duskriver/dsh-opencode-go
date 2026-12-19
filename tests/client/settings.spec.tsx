@@ -1042,6 +1042,92 @@ describe("advanced settings reset", () => {
       expect(screen.getByRole<HTMLButtonElement>('button', { name: en.probeConnection }).disabled).toBe(false)
     } finally { controller.dispose() }
   })
+
+  it('probes DEFAULT_BASE_URL when clearing a saved custom baseURL before saving', async () => {
+    const t = translator()
+    const probe = vi.fn().mockResolvedValue({ ok: true, status: 200, latencyMs: 42, modelCount: 4 })
+    const host = createConfigForm<OpencodeGoSettings>()
+    acceptFormWrites(host)
+    const base: Partial<OpencodeGoSettings> = { baseURL: DEFAULT_BASE_URL, proxyURL: '' }
+    const user: Partial<OpencodeGoSettings> = { baseURL: 'https://custom.example/v1' }
+    host.publish({ status: 'ready', writable: true, value: { ...base, ...user }, base, user })
+    const controller = sectionController(host.form, { readModels: async () => ({ ok: true, value: { models: [], stale: false } }) })
+    try {
+      const injected = controller.inject()
+      render(<OpencodeGoSection {...injected} useOpencodeGo={bindSnapshotSelector(injected.hooks.opencodeGo)} t={t} probeConnection={probe} />)
+      await act(async () => { await Promise.resolve() })
+      fireEvent.click(screen.getByRole('tab', { name: en.settingsTabAdvanced }))
+      fireEvent.change(screen.getByLabelText(en.baseURLLabel), { target: { value: '' } })
+      await act(async () => { fireEvent.click(screen.getByRole('button', { name: en.probeConnection })) })
+      expect(probe).toHaveBeenCalledWith({ baseURL: DEFAULT_BASE_URL, proxyURL: '' })
+    } finally { controller.dispose() }
+  })
+
+  it('resets retryMaxRetries along with retryMode when resetting defaults under retryMode=always', async () => {
+    const t = translator()
+    const host = createConfigForm<OpencodeGoSettings>()
+    acceptFormWrites(host)
+    const base: Partial<OpencodeGoSettings> = {}
+    host.publish({ status: 'ready', writable: true, value: {}, base, user: {} })
+    const controller = sectionController(host.form, { readModels: async () => ({ ok: true, value: { models: [], stale: false } }) })
+    try {
+      const injected = controller.inject()
+      render(<OpencodeGoSection {...injected} useOpencodeGo={bindSnapshotSelector(injected.hooks.opencodeGo)} t={t} />)
+      await act(async () => { await Promise.resolve() })
+      fireEvent.click(screen.getByRole('tab', { name: en.settingsTabAdvanced }))
+      fireEvent.change(screen.getByLabelText(en.retryMaxRetriesLabel), { target: { value: '9' } })
+      fireEvent.click(screen.getByRole('radio', { name: en.retryMode_always }))
+      fireEvent.click(screen.getByRole('button', { name: en.advancedResetAll }))
+      expect(screen.getByRole('radio', { name: en.retryMode_normal }).getAttribute('aria-checked')).toBe('true')
+      expect(screen.getByLabelText<HTMLInputElement>(en.retryMaxRetriesLabel).value).toBe('5')
+      expect(screen.getByRole<HTMLButtonElement>('button', { name: en.advancedResetAll }).disabled).toBe(true)
+    } finally { controller.dispose() }
+  })
+
+  it('blocks concurrent writes and locks usageDisplay and model toggles while immediate writes are in flight', async () => {
+    const t = translator()
+    const host = createConfigForm<OpencodeGoSettings>()
+    const gate = Promise.withResolvers<boolean>()
+    host.set.mockReturnValueOnce(gate.promise)
+    host.publish({
+      status: 'ready', writable: true, revision: 2,
+      base: { usageDisplay: 'auto', appearanceTheme: 'native', usagePillBorder: true },
+      user: { appearanceTheme: 'classic', usagePillBorder: false },
+      value: { usageDisplay: 'auto', appearanceTheme: 'classic', usagePillBorder: false },
+    })
+    const controller = sectionController(host.form, {
+      readModels: async () => ({ ok: true, value: { models: [{ id: 'model-a', name: 'Model A' }], stale: false } }),
+    })
+    try {
+      const injected = controller.inject()
+      render(<OpencodeGoSection {...injected} useOpencodeGo={bindSnapshotSelector(injected.hooks.opencodeGo)} t={t} />)
+      await act(async () => { await Promise.resolve() })
+
+      // Start an immediate write (usageDisplay) and keep it pending.
+      fireEvent.click(screen.getByRole('tab', { name: en.settingsTabAppearance }))
+      const alwaysRadio = screen.getByRole<HTMLButtonElement>('radio', { name: en.usageDisplay_always })
+      fireEvent.click(alwaysRadio)
+      expect(alwaysRadio.disabled).toBe(true)
+
+      // Controller must block concurrent picker / staged saves while immediateSaving > 0.
+      injected.edit('refreshMinutes', '120')
+      await controller.save()
+      await controller.setEnabled(false)
+      await controller.setModelEnabled('model-a', false)
+      expect(host.mutate).not.toHaveBeenCalled()
+      expect(host.set).toHaveBeenCalledTimes(1)
+
+      // Model toggles on the Models tab must also be disabled while state.saving is true.
+      fireEvent.click(screen.getByRole('tab', { name: en.settingsTabModels }))
+      const modelSwitchLabel = t('modelVisibleLabel', { name: 'Model A' })
+      await vi.waitFor(() => expect(screen.getByRole('switch', { name: modelSwitchLabel })).toBeTruthy())
+      expect(screen.getByRole<HTMLButtonElement>('switch', { name: modelSwitchLabel }).disabled).toBe(true)
+
+      // Finish the pending immediate write; model switch becomes enabled again.
+      await act(async () => { gate.resolve(true); await Promise.resolve() })
+      expect(screen.getByRole<HTMLButtonElement>('switch', { name: modelSwitchLabel }).disabled).toBe(false)
+    } finally { controller.dispose() }
+  })
 })
 
 describe("installed Host locale and theme services", () => {
@@ -1429,6 +1515,7 @@ describe('typed ConfigForm immediate writes and advanced drafts', () => {
     host.publish({ base: { refreshMinutes: 60 }, user: { refreshMinutes: 15 } })
     actions.resetField('refreshMinutes')
     expect(host.mutate).not.toHaveBeenCalled()
+    await Promise.resolve()
     await controller.save()
     expect(host.mutate).toHaveBeenLastCalledWith([{ op: 'unset', path: ['refreshMinutes'] }], expect.any(Number))
   })
@@ -1637,12 +1724,14 @@ describe('typed ConfigForm immediate writes and advanced drafts', () => {
     host.publish({ base: { usageDisplay: 'auto', transport: 'http' }, user: value })
     actions.edit('usageDisplay', 'off')
     expect(host.set).toHaveBeenLastCalledWith('usageDisplay', 'off')
+    await Promise.resolve()
     actions.edit('transport', 'http')
     expect(host.set).toHaveBeenCalledTimes(1)
     await controller.save()
     expect(host.form.getSnapshot().value).toMatchObject({ apiKeyEnv: 'ACCOUNT_A', usageDisplay: 'off', transport: 'http' })
     actions.resetField('usageDisplay')
     expect(host.unset).toHaveBeenLastCalledWith('usageDisplay')
+    await Promise.resolve()
     actions.resetField('transport')
     await controller.save()
     expect(snapshot().usageDisplay.text).toBe('auto')

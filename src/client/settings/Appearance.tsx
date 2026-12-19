@@ -114,7 +114,7 @@ export function AppearanceSettings({ state, t, disabled, saving, onEdit, resetFi
           field={state.usageDisplay}
           options={USAGE_DISPLAY_MODES.map(value => ({ value, label: t(`usageDisplay_${value}`) }))}
           invalidLabel={t('invalidValue')}
-          disabled={disabled}
+          disabled={locked}
           onEdit={text => { onEdit('usageDisplay', text) }}
         />
         {composerOff ? <p className={css.causalNotice} role="status">{t('usageDisplayOffNote')}</p> : null}
