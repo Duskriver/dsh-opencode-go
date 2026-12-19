@@ -345,6 +345,10 @@ export class GoSessionUsageService extends TypertRemoteService {
   }
 
   async read(sessionId: string): Promise<SessionUsageReport> {
+    // Direct in-process host calls have no Remote invocation; any RPC caller must be the owner.
+    if (this.ctx.invocation !== undefined && this.ctx.invocation.peer.principal.kind !== 'owner') {
+      throw new RemoteError('gateway/bad-request', 'OpenCode Go usage updates require the host owner', {})
+    }
     if (typeof sessionId !== 'string' || sessionId.length === 0 || sessionId.length > 512) {
       throw new RemoteError('gateway/bad-request', 'Invalid OpenCode Go session id', {})
     }

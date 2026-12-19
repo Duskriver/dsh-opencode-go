@@ -16,6 +16,7 @@ import { autoEnableModelOps, DEFAULT_BASE_URL, isModelEnabled, isNewModel, sortM
 import { listingBody, mockGateway, textEvents } from '../support/gateway.ts'
 import { modelsDocument, modelEntry, peakMultipliers, pricedGoEntry, protocolEntry, zeroCost } from '../support/data.ts'
 import { configOf, context, mountRemotes, invokeRemote } from '../support/host.ts'
+import type { PeerScope } from '@deepseek-ai/dsh-typert-protocol'
 
 const catalog = (url: string, options: { fetcher?: typeof fetch; onRefresh?: () => void; onFallback?: ReturnType<typeof vi.fn>; onWarning?: ReturnType<typeof vi.fn>; onPricesReady?: () => void } = {}) =>
   new OpencodeGoCatalog(url, 60_000, options.onFallback, undefined, options.onRefresh, options.fetcher, options.onWarning, options.onPricesReady)
@@ -746,6 +747,45 @@ describe('settings RPC and lifecycle', () => {
       expect(transport.dispatcherFor('http://127.0.0.1:7890/')).toBe(liveDispatcher)
     } finally {
       await transport.dispose()
+    }
+  })
+  it('rejects non-owner RPC calls to probe without making any outbound HTTP requests, while allowing owner calls', async () => {
+    const gateway = await mockGateway({ status: 200, body: modelsDocument({ alpha: modelEntry() }) })
+    const ctx = context()
+    await mountRemotes(ctx)
+    const fetchSpy = vi.spyOn(globalThis, 'fetch')
+    await ctx.plugin(GoModelsService, {
+      catalog: () => catalog(gateway.url),
+      config: () => configOf(gateway.url),
+    })
+    const service = ctx.get('opencodeGoModels') as GoModelsService
+    vi.spyOn(ctx.remoteAccess, 'decide').mockReturnValue({ kind: 'allow' })
+    const guestPeer: PeerScope = {
+      id: 'models-guest' as PeerScope['id'], ctx, principal: { kind: 'guest' } as never,
+      signal: new AbortController().signal, interactions: 'none', dispose: () => ctx.fiber.dispose(),
+    }
+
+    try {
+      for (const input of [{ baseURL: gateway.url }, { baseURL: gateway.url, proxyURL: 'http://127.0.0.1:9999/' }]) {
+        await expect(ctx.typertGateway.invoke({
+          namespace: 'opencodeGoModels',
+          method: 'probe',
+          args: { input },
+          peer: guestPeer,
+        })).rejects.toMatchObject({ code: 'gateway/bad-request', message: expect.stringMatching(/owner/) })
+      }
+      expect(fetchSpy).not.toHaveBeenCalled()
+      expect(gateway.paths).toEqual([])
+      expect(gateway.modelListings).toBe(0)
+
+      await expect(invokeRemote(ctx, {
+        namespace: 'opencodeGoModels',
+        method: 'probe',
+        args: { input: { baseURL: gateway.url } },
+      })).resolves.toMatchObject({ ok: true, modelCount: 1 })
+      await expect(service.probe({ baseURL: gateway.url })).resolves.toMatchObject({ ok: true, modelCount: 1 })
+    } finally {
+      fetchSpy.mockRestore()
     }
   })
 })
