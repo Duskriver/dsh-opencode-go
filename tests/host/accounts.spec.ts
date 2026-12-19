@@ -14,7 +14,7 @@ import { Context } from '@deepseek-ai/cordis'
 import { Config, PlainConfig, type LiveConfig, type OpencodeGoConfig } from '../../src/host/config.ts'
 import { OpencodeGoAdapter } from '../../src/host/llm/adapter.ts'
 import { OpencodeGoRequestExecutor } from '../../src/host/llm/request.ts'
-import { createGoAccountRouter } from '../../src/host/accounts/index.ts'
+import { createGoAccountRouter, GoAccountManager } from '../../src/host/accounts/index.ts'
 import { accountFallback, gatewayKeyRejectionTtlMs, isGatewayKeyRejection } from '../../src/host/llm/failover.ts'
 import { accountGateway, credentialFingerprint, GoAccountHealth } from '../../src/host/accounts/health.ts'
 import { apply } from '../../src/index.ts'
@@ -1752,5 +1752,32 @@ describe('serialized account commands and session binding', () => {
 
     host.manager.selectSession('s1', backup.apiKeyEnv)
     expect(host.manager.readPool().loads.map(row => row.sessions)).toEqual([0, 0])
+  })
+
+  it('notifies unbound watchSession subscribers when only apiKeyEnv changes without settingsChanged while preserving bound sessions', () => {
+    let config = PlainConfig({ accounts: [primary, backup], apiKeyEnv: primary.apiKeyEnv })
+    const manager = new GoAccountManager(() => config, { warn: vi.fn() })
+    const unbound = vi.fn()
+    const bound = vi.fn()
+    const stopUnbound = manager.watchSession('unbound', unbound)
+    const stopBound = manager.watchSession('bound', bound)
+    try {
+      const initial = manager.bindPoolSession('bound')
+      expect(initial.ref).toBe(primary.apiKeyEnv)
+      expect(manager.sessionAccount('unbound')).toEqual({ ref: primary.apiKeyEnv, revision: 0 })
+
+      // Simulate external hot-reload changing only config.apiKeyEnv without calling settingsChanged().
+      config = { ...config, apiKeyEnv: backup.apiKeyEnv }
+      manager.capture()
+
+      expect(unbound).toHaveBeenCalledExactlyOnceWith({ ref: backup.apiKeyEnv })
+      expect(manager.sessionAccount('unbound')).toEqual({ ref: backup.apiKeyEnv, revision: 0 })
+      expect(manager.isSessionBound('bound')).toBe(true)
+      expect(manager.isSessionCurrent('bound', initial.revision)).toBe(true)
+      expect(manager.sessionAccount('bound')).toEqual({ ref: primary.apiKeyEnv, revision: initial.revision })
+    } finally {
+      stopUnbound()
+      stopBound()
+    }
   })
 })

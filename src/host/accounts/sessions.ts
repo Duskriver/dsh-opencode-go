@@ -31,7 +31,7 @@ interface SessionSelection extends GoSessionRoute {
 }
 
 function accountIdentity(config: OpencodeGoConfig): string {
-  return JSON.stringify([config.enabled, config.accounts, config.baseURL, config.proxyURL, config.transport])
+  return JSON.stringify([config.enabled, config.apiKeyEnv, config.accounts, config.baseURL, config.proxyURL, config.transport])
 }
 
 export class GoAccountManager {
