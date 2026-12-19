@@ -232,12 +232,16 @@ export function installRouteSync(ctx: Context, options: RouteOptions): () => voi
   })
   ctx.inject(['credentials'], (credentialsCtx) => {
     credentialsCtx.on('credentials/reference-updated', (ref) => {
-      if (accountsOf(current()).some(account => account.apiKeyEnv === ref)) {
+      const config = current()
+      if (accountsOf(config).some(account => account.apiKeyEnv === ref)) {
         adapter.closeAccount(ref)
-        health.invalidate(ref)
+        const enabled = enabledAccounts(config).some(account => account.apiKeyEnv === ref)
+        if (enabled) health.invalidate(ref)
+        else health.forget(ref)
         checkedRefs.delete(ref)
         accountManager.credentialChanged()
         syncRoute()
+        if (!enabled) ctx.emit('opencode-go/account-health-updated')
       }
     })
   })
