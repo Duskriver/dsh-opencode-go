@@ -1,6 +1,6 @@
 import { diagnosticURL } from './redaction.ts'
 import z from '@deepseek-ai/schemastery'
-import { installProfileMigrations, migrateGatewayBaseURL, removeRetiredSettings } from './migrations.ts'
+import { installProfileMigrations, isRecord, migrateGatewayBaseURL, removeRetiredSettings } from './migrations.ts'
 import { RetryPolicySchema, resolveRetryPolicy } from '@deepseek-ai/dsh-llm'
 import { SETTING_LIMITS, type NumericFieldLimit, type NumericSetting } from '../shared/setting-limits.ts'
 import {
@@ -154,10 +154,10 @@ export function installHostSettings(ctx: Context): void {
   ctx.on('internal/config', (fiber, next) => {
     const value = next()
     if (fiber !== ctx.fiber) return value
-    const raw = value as { apiKeyEnv?: unknown; baseURL?: unknown }
+    const raw = isRecord(value) ? value : {}
     if (typeof raw.apiKeyEnv === 'string') assertApiKeyEnv(raw.apiKeyEnv)
-    validateGoConfig(PlainConfig(value))
-    let migrated = removeRetiredSettings(value as Record<string, unknown>)
+    validateGoConfig(PlainConfig(raw))
+    let migrated = removeRetiredSettings(raw)
     if (typeof raw.baseURL === 'string') {
       const nextBase = migrateGatewayBaseURL(raw.baseURL)
       if (nextBase !== raw.baseURL) migrated = { ...migrated, baseURL: nextBase }

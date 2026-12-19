@@ -1,9 +1,20 @@
 import { describe, expect, it } from 'vitest'
 import { readFile } from 'node:fs/promises'
+import { Context } from '@deepseek-ai/cordis'
 import { removeRetiredSettings } from '../../src/host/migrations.ts'
 import { SETTING_LIMITS, type NumericFieldLimit, type NumericSetting } from '../../src/shared/setting-limits.ts'
-import { DEFAULT_CONFIG, PlainConfig, assertBaseURL, validateGoConfig } from '../../src/host/config.ts'
 import {
+  Config,
+  DEFAULT_CONFIG,
+  PlainConfig,
+  assertBaseURL,
+  installHostSettings,
+  readConfig,
+  validateGoConfig,
+  type LiveConfig,
+} from '../../src/host/config.ts'
+import {
+  DEFAULT_BASE_URL,
   DEFAULT_SIDEBAR_QUOTA_STYLE,
   DEFAULT_SHOW_COMPOSER_USAGE,
   SIDEBAR_QUOTA_STYLES,
@@ -184,6 +195,41 @@ describe('retry policy configuration', () => {
       { mode: 'always', backoff: { jitterRatio: 1.5 } },
     ] as const) {
       expect(() => validateGoConfig(config({ retryPolicy: bad as never }))).toThrow()
+    }
+  })
+})
+
+describe('installHostSettings internal/config hook', () => {
+  it('treats undefined, null, empty, and non-object configs as {} and returns Schemastery defaults', async () => {
+    const root = new Context()
+    const fiber = await root.plugin({
+      name: 'test-host-settings',
+      Config,
+      apply(ctx) {
+        installHostSettings(ctx)
+      },
+    })
+    const sibling = await root.plugin({
+      name: 'test-sibling',
+      apply() {},
+    })
+    try {
+      for (const candidate of [undefined, null, {}, [], 'bad', 42, true]) {
+        const resolved = fiber.resolveConfig(candidate) as LiveConfig
+        expect(readConfig(resolved)).toEqual(DEFAULT_CONFIG)
+      }
+      const migrated = fiber.resolveConfig({ baseURL: 'https://opencode.ai/zen/go/v1', goPlan: 'pro' }) as LiveConfig
+      expect(readConfig(migrated).baseURL).toBe(DEFAULT_BASE_URL)
+      expect(() => fiber.resolveConfig({ apiKeyEnv: 'bad env!' })).toThrow(/must be an environment variable name/)
+      expect(sibling.resolveConfig(undefined)).toBeUndefined()
+    } finally {
+      await root.fiber.dispose()
+    }
+  })
+
+  it('ignores non-record inputs in removeRetiredSettings without throwing', () => {
+    for (const value of [undefined, null, [], 'bad', 42]) {
+      expect(removeRetiredSettings(value as never)).toBe(value)
     }
   })
 })

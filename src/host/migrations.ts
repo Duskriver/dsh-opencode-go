@@ -8,7 +8,12 @@ export function migrateGatewayBaseURL(baseURL: string): string {
     ? DEFAULT_BASE_URL : baseURL
 }
 
+export function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
 export function removeRetiredSettings<T extends Record<string, unknown>>(raw: T): T {
+  if (!isRecord(raw)) return raw
   let clean = raw
   for (const key of [
     'autoSwitch', 'autoAssignSubagents', 'excludeDefaultFromSubagentPool',
@@ -20,7 +25,7 @@ export function removeRetiredSettings<T extends Record<string, unknown>>(raw: T)
     delete clean[key]
   }
   const entries = raw.accounts
-  const hasRetiredFields = (row: unknown) => row && typeof row === 'object'
+  const hasRetiredFields = (row: unknown) => isRecord(row)
     && (Object.hasOwn(row, 'participateInSubagentPool') || Object.hasOwn(row, 'plan'))
   if (Array.isArray(entries) && entries.some(hasRetiredFields)) {
     const accounts = entries.map(account => {
@@ -31,7 +36,7 @@ export function removeRetiredSettings<T extends Record<string, unknown>>(raw: T)
     clean = { ...clean, accounts }
   }
   const visibility = raw.modelVisibility
-  if (visibility && typeof visibility === 'object' && !Array.isArray(visibility)) {
+  if (isRecord(visibility)) {
     const entries = Object.entries(visibility)
     const active = entries.filter(([id]) => !id.startsWith('dsh-opencode-free/'))
     if (active.length !== entries.length) clean = { ...clean, modelVisibility: Object.fromEntries(active) }
