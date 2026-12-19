@@ -85,12 +85,14 @@ export class GoAccountCommands {
     await credentials.unset(id)
   }
 
-  private async restoreRemovedKey(connection: Connection, account: GoAccount, previous: string): Promise<void> {
+  private async restoreRemovedKey({ settings, credentials }: Connection, account: GoAccount, previous: string): Promise<void> {
     const id = credentialRef(account.apiKeyEnv)
-    if (this.connection !== connection || await connection.credentials.resolve(id)) return
-    const accounts = accountsOf(this.read(connection).value)
+    if (await credentials.resolve(id)) return
+    const row = accountSettingsRow(settings)
+    if (!row) return
+    const accounts = accountsOf(row.value as AccountSettings)
     if (accounts.some(entry => entry.id === account.id && entry.apiKeyEnv === account.apiKeyEnv)) {
-      await connection.credentials.set(id, previous)
+      await credentials.set(id, previous)
     }
   }
 

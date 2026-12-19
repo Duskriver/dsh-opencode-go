@@ -1031,6 +1031,58 @@ describe('serialized account commands and session binding', () => {
     expect(host.secrets.has(ACCOUNT_REF_PREFIX + 'A'.repeat(32))).toBe(false)
   })
 
+  it('restores an owned credential if the connection disconnects while removing it', async () => {
+    const host = accountHarness()
+    expect(await host.manager.execute(addition())).toBe('applied')
+    const ref = host.value().apiKeyEnv
+    const started = Promise.withResolvers<void>(), release = Promise.withResolvers<void>()
+    host.credentials.unset.mockImplementationOnce(async id => {
+      started.resolve(); await release.promise; host.secrets.delete(id)
+    })
+    const removing = host.manager.execute({ kind: 'remove', ref })
+    await started.promise
+    host.disconnect()
+    host.manager.connect(host.settings, host.credentials)
+    release.resolve()
+    expect(await removing).toBe('unknown')
+    expect(host.value().accounts?.map(account => account.apiKeyEnv)).toEqual([ref])
+    expect(host.secrets.get(ref)).toBe('synthetic-key-a')
+  })
+
+  it('restores an owned credential if settings.mutate fails after disconnecting during removal', async () => {
+    const host = accountHarness()
+    expect(await host.manager.execute(addition())).toBe('applied')
+    const ref = host.value().apiKeyEnv
+    const started = Promise.withResolvers<void>(), release = Promise.withResolvers<void>()
+    host.settings.mutate.mockImplementationOnce(async () => {
+      started.resolve(); await release.promise; throw new Error('SETTINGS_CONFLICT')
+    })
+    const removing = host.manager.execute({ kind: 'remove', ref })
+    await started.promise
+    host.disconnect()
+    release.resolve()
+    expect(await removing).toBe('unknown')
+    expect(host.value().accounts?.map(account => account.apiKeyEnv)).toEqual([ref])
+    expect(host.secrets.get(ref)).toBe('synthetic-key-a')
+  })
+
+  it('does not overwrite a newer key when rolling back a removal interrupted by disconnect', async () => {
+    const host = accountHarness()
+    expect(await host.manager.execute(addition())).toBe('applied')
+    const ref = host.value().apiKeyEnv
+    const started = Promise.withResolvers<void>(), release = Promise.withResolvers<void>()
+    host.credentials.unset.mockImplementationOnce(async id => {
+      started.resolve(); await release.promise; host.secrets.delete(id); host.secrets.set(id, 'replacement-key')
+    })
+    const removing = host.manager.execute({ kind: 'remove', ref })
+    await started.promise
+    host.disconnect()
+    host.manager.connect(host.settings, host.credentials)
+    release.resolve()
+    expect(await removing).toBe('unknown')
+    expect(host.secrets.get(ref)).toBe('replacement-key')
+  })
+
   it('preserves an account and selection edited while a new credential is being stored', async () => {
     const host = accountHarness()
     host.credentials.set.mockImplementationOnce(async (ref, key) => {
