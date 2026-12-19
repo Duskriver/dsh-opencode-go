@@ -18,6 +18,9 @@ import {
   DEFAULT_SIDEBAR_QUOTA_STYLE,
   DEFAULT_SHOW_COMPOSER_USAGE,
   SIDEBAR_QUOTA_STYLES,
+  DEFAULT_USAGE_PANEL_STYLE,
+  USAGE_PANEL_STYLES,
+  resolveUsagePanelStyle,
   DEFAULT_OPENCODE_GO_THEME,
   OPENCODE_GO_THEMES,
   PROFILE_ENTRY_ID,
@@ -32,12 +35,26 @@ describe('quota and composer appearance configuration', () => {
   it('defaults the new optional surfaces without changing existing toggles', () => {
     expect(SIDEBAR_QUOTA_STYLES).toEqual(['segmented', 'gauge', 'compact'])
     expect(DEFAULT_SIDEBAR_QUOTA_STYLE).toBe('segmented')
+    expect(USAGE_PANEL_STYLES).toEqual(['precision', 'tonal', 'segmented'])
+    expect(DEFAULT_USAGE_PANEL_STYLE).toBe('precision')
     expect(DEFAULT_SHOW_COMPOSER_USAGE).toBe(true)
-    expect(PlainConfig({})).toMatchObject({ sidebarQuotaStyle: 'segmented', showComposerUsage: true, showSidebarQuota: false })
+    expect(PlainConfig({})).toMatchObject({
+      sidebarQuotaStyle: 'segmented',
+      usagePanelStyle: 'precision',
+      showComposerUsage: true,
+      showSidebarQuota: false,
+    })
     for (const sidebarQuotaStyle of SIDEBAR_QUOTA_STYLES) {
       expect(PlainConfig({ sidebarQuotaStyle }).sidebarQuotaStyle).toBe(sidebarQuotaStyle)
     }
+    expect(resolveUsagePanelStyle(['tonal'])).toBe('precision')
+    expect(resolveUsagePanelStyle(Object.create(null))).toBe('precision')
+    for (const usagePanelStyle of USAGE_PANEL_STYLES) {
+      expect(resolveUsagePanelStyle(usagePanelStyle)).toBe(usagePanelStyle)
+      expect(PlainConfig({ usagePanelStyle }).usagePanelStyle).toBe(usagePanelStyle)
+    }
     expect(() => PlainConfig({ sidebarQuotaStyle: 'fancy' as never })).toThrow()
+    expect(() => PlainConfig({ usagePanelStyle: 'neon' as never })).toThrow()
     expect(() => PlainConfig({ showComposerUsage: 'true' as never })).toThrow()
   })
 })

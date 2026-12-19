@@ -62,6 +62,16 @@ export type UsagePillStyle = typeof USAGE_PILL_STYLES[number]
 
 export const DEFAULT_USAGE_PILL_STYLE: UsagePillStyle = 'badge'
 
+export const USAGE_PANEL_STYLES = ['precision', 'tonal', 'segmented'] as const
+
+export type UsagePanelStyle = typeof USAGE_PANEL_STYLES[number]
+
+export const DEFAULT_USAGE_PANEL_STYLE: UsagePanelStyle = 'precision'
+
+export function resolveUsagePanelStyle(value: unknown): UsagePanelStyle {
+  return USAGE_PANEL_STYLES.find(style => style === value) ?? DEFAULT_USAGE_PANEL_STYLE
+}
+
 export const DEFAULT_USAGE_PILL_BORDER = true
 
 export const DEFAULT_SHOW_MODEL_MULTIPLIER = true
@@ -178,6 +188,7 @@ export interface OpencodeGoConfig {
   sidebarQuotaStyle: SidebarQuotaStyle
   showModelMultiplier: boolean
   usagePillStyle: UsagePillStyle
+  usagePanelStyle: UsagePanelStyle
   usagePillBorder: boolean
   appearanceTheme: OpencodeGoTheme
   autoEnableNewModels?: boolean
