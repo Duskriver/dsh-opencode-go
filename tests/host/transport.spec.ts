@@ -773,8 +773,12 @@ describe("proxy dispatch", () => {
       expect(assertProxyURL(' http://localhost:7890 ')).toBe('http://localhost:7890/')
       expect(assertProxyURL('https://localhost')).toBe('https://localhost/')
       expect(assertProxyURL('socks5://user:password@localhost:1080')).toContain('socks5:')
+      expect(assertProxyURL('http://user:p%3Fss@127.0.0.1:7890')).toBe('http://user:p%3Fss@127.0.0.1:7890/')
+      expect(assertProxyURL('http://user:p%23ss@127.0.0.1:7890')).toBe('http://user:p%23ss@127.0.0.1:7890/')
       for (const value of ['localhost:7890', 'socks4://localhost', 'http://localhost:0', 'socks5://',
-        'http://user:private-password@localhost/path', 'http://localhost?x=1', 'http://localhost#x', 'http://%zz:password@localhost']) {
+        'http://user:private-password@localhost/path', 'http://localhost?x=1', 'http://localhost#x',
+        'http://127.0.0.1:7890?', 'http://127.0.0.1:7890#', 'http://127.0.0.1:7890?#',
+        'http://%zz:password@localhost']) {
         expect(() => assertProxyURL(value)).toThrow()
         try { assertProxyURL(value) } catch (error) { expect(String(error)).not.toContain('private-password') }
       }

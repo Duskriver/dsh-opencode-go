@@ -29,6 +29,7 @@ import {
   type OpencodeGoConfig,
   type OpencodeGoSettings,
   assertProxyURL,
+  hasQueryOrFragment,
 } from '../../shared/contracts.ts'
 
 export const IMMEDIATE_TEXT_FIELDS = ['usageDisplay', 'usagePillStyle', 'usagePillBorder', 'appearanceTheme', 'showSidebarQuota', 'showComposerUsage', 'sidebarQuotaStyle', 'showModelMultiplier'] as const
@@ -103,7 +104,7 @@ export function parseField(field: TextField, text: string, retryInitialDelayMs =
   if (field === 'baseURL') {
     try {
       const url = new URL(trimmed)
-      return ['http:', 'https:'].includes(url.protocol) && !url.username && !url.password && !url.search && !url.hash
+      return ['http:', 'https:'].includes(url.protocol) && !url.username && !url.password && !hasQueryOrFragment(url)
         ? { kind: 'set', value: trimmed } : undefined
     } catch { return undefined }
   }

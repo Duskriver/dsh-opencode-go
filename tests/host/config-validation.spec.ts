@@ -108,6 +108,11 @@ describe('gateway base URL validation', () => {
     ['ftp://gateway.example/v1', /must be http or https/],
     ['https://gateway.example/v1?tenant=1', /must not carry a query or fragment/],
     ['https://gateway.example/v1#frag', /must not carry a query or fragment/],
+    ['https://opencode.ai/zen/go/v1?', /must not carry a query or fragment/],
+    ['https://opencode.ai/inference/go/v1#', /must not carry a query or fragment/],
+    ['https://gateway.example/v1?', /must not carry a query or fragment/],
+    ['https://gateway.example/v1#', /must not carry a query or fragment/],
+    ['https://gateway.example/v1?#', /must not carry a query or fragment/],
   ])('keeps rejecting malformed %s', (address, expected) => {
     expect(() => assertBaseURL(address)).toThrow(expected)
   })

@@ -25,6 +25,7 @@ import {
   type OpencodeGoConfig,
   assertProxyURL,
   assertAccounts,
+  hasQueryOrFragment,
 } from '../shared/contracts.ts'
 import type { Context } from '@deepseek-ai/cordis'
 
@@ -126,7 +127,7 @@ export function assertBaseURL(raw: string): string {
   if (url.protocol !== 'https:' && url.protocol !== 'http:') {
     throw new Error(`llm-opencode-go: baseURL "${display}" must be http or https`)
   }
-  if (url.search.length > 0 || url.hash.length > 0) {
+  if (hasQueryOrFragment(url)) {
     throw new Error(`llm-opencode-go: baseURL "${display}" must not carry a query or fragment`)
   }
   const normalized = url.toString().replace(/\/+$/, '')

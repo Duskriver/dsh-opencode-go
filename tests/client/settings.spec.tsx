@@ -867,11 +867,17 @@ describe("settings page and catalog capacities", () => {
         openAdvanced()
         const input = () => screen.getByLabelText<HTMLInputElement>(en.proxyURLLabel)
         expect(input().value).toBe(base.proxyURL)
-        for (const value of ['127.0.0.1:7890', 'socks4://localhost:1080', 'http://localhost:7890/path']) {
+        for (const value of ['127.0.0.1:7890', 'socks4://localhost:1080', 'http://localhost:7890/path',
+          'http://127.0.0.1:7890?', 'http://127.0.0.1:7890#', 'http://127.0.0.1:7890?#']) {
           fireEvent.change(input(), { target: { value } })
           expect(input().getAttribute('aria-invalid')).toBe('true')
           expect(screen.getByText(en.proxyURLInvalid)).toBeTruthy()
           expect(screen.getByText<HTMLButtonElement>(en.save).disabled).toBe(true)
+        }
+        for (const encoded of ['http://user:p%3Fss@127.0.0.1:7890', 'http://user:p%23ss@127.0.0.1:7890']) {
+          fireEvent.change(input(), { target: { value: encoded } })
+          expect(input().getAttribute('aria-invalid')).not.toBe('true')
+          expect(screen.getByText<HTMLButtonElement>(en.save).disabled).toBe(false)
         }
         fireEvent.change(input(), { target: { value: 'socks5://localhost:1080' } })
         expect(host.set).not.toHaveBeenCalled()
@@ -1388,6 +1394,10 @@ describe('typed ConfigForm immediate writes and advanced drafts', () => {
     expect(host.set).toHaveBeenCalledTimes(2)
     expect(host.mutate).not.toHaveBeenCalled()
     expect(snapshot()).toMatchObject({ dirty: true, invalid: true, baseURL: { invalid: true } })
+    for (const trailing of ['https://opencode.ai/zen/go/v1?', 'https://opencode.ai/inference/go/v1#', 'https://gateway.example/v1?#']) {
+      actions.edit('baseURL', trailing)
+      expect(snapshot()).toMatchObject({ dirty: true, invalid: true, baseURL: { invalid: true } })
+    }
     await controller.save()
     expect(host.mutate).not.toHaveBeenCalled()
     actions.discard()

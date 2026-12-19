@@ -25,6 +25,14 @@ export const DEFAULT_REQUEST_PREPARATION_TIMEOUT_MS = 60_000
 
 export const DEFAULT_REQUEST_TIMEOUT_MS = 30 * 60_000
 
+/**
+ * Reports whether a parsed URL carries a query or fragment, including an empty
+ * trailing `?` or `#` where WHATWG `URL.search` and `URL.hash` are `""`.
+ */
+export function hasQueryOrFragment(url: URL): boolean {
+  return url.href.includes('?') || url.href.includes('#')
+}
+
 export function assertProxyURL(raw: string | undefined): string {
   const value = raw?.trim() ?? ''
   if (!value) return ''
@@ -34,7 +42,7 @@ export function assertProxyURL(raw: string | undefined): string {
   if (!['http:', 'https:', 'socks5:'].includes(url.protocol)) {
     throw new Error('OpenCode Go: proxy address must use http://, https:// or socks5://')
   }
-  if (!url.hostname || url.port === '0' || (url.pathname !== '' && url.pathname !== '/') || url.search || url.hash) {
+  if (!url.hostname || url.port === '0' || (url.pathname !== '' && url.pathname !== '/') || hasQueryOrFragment(url)) {
     throw new Error('OpenCode Go: proxy address must contain a host and optional port, without a path, query or fragment')
   }
   try { decodeURIComponent(url.username); decodeURIComponent(url.password) }
