@@ -8,7 +8,7 @@ import {
   type AnalyticsFailureReason,
 } from '../shared/contracts.ts'
 import {
-  accountKey, accountNetwork, accountTransport, InvalidAccountProxy, sameNetwork, temporaryStatus,
+  accountKey, accountNetwork, AccountResolutionTracker, accountTransport, InvalidAccountProxy, sameNetwork, temporaryStatus,
   type AccountConnection, type AccountNetwork,
 } from './account-access.ts'
 import { type ProxyTransport, readBoundedBody, readUsageError, transportFailure, waitWithSignal } from './transport.ts'
@@ -164,7 +164,10 @@ export class GoAnalyticsService extends TypertRemoteService {
   private readonly identities = new Map<string, Identity>()
   private readonly cache = new Map<string, Dataset>()
   private readonly pending = new Map<string, Pending>()
+  private readonly tracker = new AccountResolutionTracker()
+  private readonly lifetime = new AbortController()
   private readonly transport: ProxyTransport
+  private disposed = false
 
   constructor(ctx: Context, private readonly options: AnalyticsOptions) {
     super(ctx, 'opencodeGoAnalytics')
@@ -173,7 +176,11 @@ export class GoAnalyticsService extends TypertRemoteService {
     ctx.on('loader/volatile-update', () => this.invalidateChanged())
     ctx.on('settings/document-updated', ns => { if (ns === PROFILE_ENTRY_ID) this.invalidateChanged() })
     ctx.effect(() => () => {
-      for (const ref of this.identities.keys()) this.forget(ref)
+      this.disposed = true
+      this.lifetime.abort(this.cancelled())
+      for (const ref of [...this.identities.keys()]) this.forget(ref)
+      this.cache.clear()
+      this.pending.clear()
     })
   }
 
@@ -190,13 +197,14 @@ export class GoAnalyticsService extends TypertRemoteService {
     })
   }
 
-  private cancelled(source: string): RemoteError {
+  private cancelled(source?: string): RemoteError {
     return this.failure('network',
       'The official usage history request was superseded by an account, credential or connection change; retry it',
       true, source, false)
   }
 
   private forget(ref: string, expected?: Identity): void {
+    if (expected === undefined) this.tracker.invalidate(ref)
     const identity = this.identities.get(ref)
     if (!identity || (expected !== undefined && identity !== expected)) return
     this.identities.delete(ref)
@@ -212,7 +220,7 @@ export class GoAnalyticsService extends TypertRemoteService {
     const refs = this.options.accountRefs()
     let current
     try { current = this.network() } catch { /* An invalid endpoint also cancels old requests. */ }
-    for (const [ref, identity] of this.identities) {
+    for (const [ref, identity] of [...this.identities]) {
       if (!refs.includes(ref) || !sameNetwork(current, identity)) this.forget(ref)
     }
   }
@@ -235,14 +243,23 @@ export class GoAnalyticsService extends TypertRemoteService {
 
   private async identity(query: AnalyticsQuery, signal?: AbortSignal): Promise<Identity> {
     signal?.throwIfAborted()
+    if (this.disposed) throw this.cancelled()
     this.invalidateChanged()
-    if (!this.options.accountRefs().includes(query.accountRef)) throw this.failure('unknown-account', 'The selected OpenCode account no longer exists', false)
+    const ref = query.accountRef
+    if (!this.options.accountRefs().includes(ref)) throw this.failure('unknown-account', 'The selected OpenCode account no longer exists', false)
     const network = this.network()
-    const previous = this.identities.get(query.accountRef)
-    const credential = await accountKey(() => this.options.resolveApiKey(query.accountRef), signal)
+    const attempt = this.tracker.begin(ref)
+    const previous = this.identities.get(ref)
+    const resolveSignal = signal ? AbortSignal.any([signal, this.lifetime.signal]) : this.lifetime.signal
+    const credential = await accountKey(() => this.options.resolveApiKey(ref), resolveSignal)
     signal?.throwIfAborted()
+    if (this.disposed) throw this.cancelled()
     if ('missing' in credential) {
-      if (previous) this.forget(query.accountRef, previous)
+      if (!this.tracker.isEpochCurrent(ref, attempt)) throw this.cancelled(this.identities.get(ref)?.source)
+      if (this.tracker.isNewestPending(ref, attempt)) {
+        if (credential.missing) this.tracker.commit(ref, attempt.seq)
+        if (previous) this.forget(ref, previous)
+      }
       const { missing } = credential
       throw this.failure(missing ? 'missing-credential' : 'credential-unavailable',
         missing ? 'The selected OpenCode account has no API key' : 'Could not resolve the selected OpenCode account API key', !missing, undefined, false)
@@ -250,19 +267,25 @@ export class GoAnalyticsService extends TypertRemoteService {
     try { this.assertCurrentNetwork(network) }
     catch (error) {
       this.invalidateChanged()
-      if (previous) this.forget(query.accountRef, previous)
+      if (previous && this.tracker.isNewestPending(ref, attempt)) this.forget(ref, previous)
       throw error
     }
-    if (!this.options.accountRefs().includes(query.accountRef)) {
+    if (!this.options.accountRefs().includes(ref)) {
       this.invalidateChanged()
       throw this.failure('unknown-account', 'The selected OpenCode account no longer exists', false)
     }
+    if (!this.tracker.isEpochCurrent(ref, attempt)) throw this.cancelled(this.identities.get(ref)?.source)
     const { key } = credential
-    let identity = this.identities.get(query.accountRef)
+    let identity = this.identities.get(ref)
+    if (this.tracker.isSuperseded(ref, attempt)) {
+      if (identity && identity.key === key && sameNetwork(identity, network)) return identity
+      throw this.cancelled(identity?.source)
+    }
+    this.tracker.commit(ref, attempt.seq)
     if (identity?.key !== key || !sameNetwork(identity, network)) {
-      if (identity) this.forget(query.accountRef, identity)
-      identity = { accountRef: query.accountRef, ...network, key, source: randomUUID(), controller: new AbortController() }
-      this.identities.set(query.accountRef, identity)
+      if (identity) this.forget(ref, identity)
+      identity = { accountRef: ref, ...network, key, source: randomUUID(), controller: new AbortController() }
+      this.identities.set(ref, identity)
     }
     return identity
   }
@@ -291,7 +314,9 @@ export class GoAnalyticsService extends TypertRemoteService {
     const controller = new AbortController()
     const request = AbortSignal.any([controller.signal, identity.controller.signal])
     const promise = this.fetchDataset(identity, period, now, request).then(data => {
-      if (this.pending.get(key)?.promise === promise) this.cache.set(key, data)
+      if (!this.disposed && !identity.controller.signal.aborted && this.pending.get(key)?.promise === promise) {
+        this.cache.set(key, data)
+      }
       return data
     }).finally(() => {
       if (this.pending.get(key)?.promise === promise) this.pending.delete(key)
@@ -345,6 +370,7 @@ export class GoAnalyticsService extends TypertRemoteService {
       const csv = new TextDecoder('utf-8', { fatal: true }).decode(bytes)
       const rows = parseCsv(csv)
       signal.throwIfAborted()
+      if (this.disposed) throw this.cancelled(identity.source)
       return { rows, generatedAt: now, day: utcDay(now), source: identity.source }
     } catch (error) {
       caller.throwIfAborted()

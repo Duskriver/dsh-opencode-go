@@ -47,3 +47,42 @@ export async function accountKey(
 export function temporaryStatus(status: number): boolean {
   return status === 408 || status === 429 || status >= 500
 }
+
+/** Tracks per-account credential epochs and resolution order to reject stale resolutions. */
+export class AccountResolutionTracker {
+  private epoch = 0
+  private seq = 0
+  private readonly refEpochs = new Map<string, number>()
+  private readonly committedSeqs = new Map<string, number>()
+
+  begin(ref: string): { epoch: number; seq: number } {
+    const epoch = this.refEpochs.get(ref) ?? 0
+    if (!this.refEpochs.has(ref)) this.refEpochs.set(ref, epoch)
+    return { epoch, seq: ++this.seq }
+  }
+
+  hasRef(ref: string): boolean {
+    return this.refEpochs.has(ref)
+  }
+
+  invalidate(ref: string): void {
+    this.refEpochs.set(ref, ++this.epoch)
+  }
+
+  isEpochCurrent(ref: string, attempt: { epoch: number }): boolean {
+    return (this.refEpochs.get(ref) ?? 0) === attempt.epoch
+  }
+
+  isNewestPending(ref: string, attempt: { epoch: number; seq: number }): boolean {
+    return this.isEpochCurrent(ref, attempt) && (this.committedSeqs.get(ref) ?? 0) < attempt.seq
+  }
+
+  isSuperseded(ref: string, attempt: { epoch: number; seq: number }): boolean {
+    return !this.isEpochCurrent(ref, attempt) || (this.committedSeqs.get(ref) ?? 0) > attempt.seq
+  }
+
+  commit(ref: string, seq: number): void {
+    const current = this.committedSeqs.get(ref) ?? 0
+    if (seq > current) this.committedSeqs.set(ref, seq)
+  }
+}

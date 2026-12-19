@@ -527,6 +527,61 @@ describe('bounded and cancellable official history requests', () => {
       }
     }
   })
+
+  it.each([false, true])('does not let a late old-key resolution abort or pollute a rotated fetch (withEvent=%s)', async withEvent => {
+    const h = harness()
+    const slowOld = Promise.withResolvers<string>()
+    const fetchGate = Promise.withResolvers<Response>()
+    let resolveCount = 0
+    h.resolveApiKey.mockImplementation(() => {
+      resolveCount++
+      return resolveCount === 1 ? slowOld.promise : Promise.resolve('new-api-key')
+    })
+    let liveSignal: AbortSignal | undefined
+    h.fetcher.mockImplementationOnce((_url, init) => {
+      liveSignal = init?.signal ?? undefined
+      return fetchGate.promise
+    })
+
+    const call1 = h.service.read(QUERY)
+    await vi.waitFor(() => expect(h.resolveApiKey).toHaveBeenCalledTimes(1))
+    if (withEvent) h.ctx.emit('credentials/reference-updated', QUERY.accountRef)
+
+    const call2 = h.service.read(QUERY)
+    await vi.waitFor(() => expect(h.fetcher).toHaveBeenCalledTimes(1))
+    expect(new Headers(h.fetcher.mock.calls[0][1]?.headers).get('authorization')).toBe('Bearer new-api-key')
+
+    slowOld.resolve('old-api-key')
+    await expect(call1).rejects.toMatchObject({
+      code: 'opencode-go/analytics-unavailable',
+      details: { reason: 'network', retryable: true, retainPrevious: false },
+    })
+    expect(liveSignal?.aborted).toBe(false)
+    expect(h.fetcher).toHaveBeenCalledTimes(1)
+
+    fetchGate.resolve(response(csv([record({ requests: withEvent ? '11' : '13' })])))
+    const report2 = await call2
+    expect(report2.totals.requests).toBe(withEvent ? '11' : '13')
+    expect((await h.service.read(QUERY)).totals.requests).toBe(withEvent ? '11' : '13')
+    expect(h.fetcher).toHaveBeenCalledTimes(1)
+  })
+
+  it('cancels a pending credential resolution on plugin teardown without starting a fetch', async () => {
+    const h = harness()
+    const gate = Promise.withResolvers<string>()
+    h.resolveApiKey.mockReturnValueOnce(gate.promise)
+    const pending = h.service.read(QUERY)
+    await vi.waitFor(() => expect(h.resolveApiKey).toHaveBeenCalledTimes(1))
+
+    await h.ctx.fiber.dispose()
+    gate.resolve('late-api-key')
+
+    await expect(pending).rejects.toMatchObject({
+      code: 'opencode-go/analytics-unavailable',
+      details: { reason: 'network', retryable: true, retainPrevious: false },
+    })
+    expect(h.fetcher).not.toHaveBeenCalled()
+  })
 })
 
 describe('official analytics RPC contracts', () => {

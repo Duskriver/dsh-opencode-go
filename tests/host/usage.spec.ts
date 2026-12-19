@@ -3,7 +3,7 @@ import { createServer } from 'node:http'
 import { brotliCompressSync, deflateSync, gzipSync } from 'node:zlib'
 import { Context } from '@deepseek-ai/cordis'
 import { GoUsageService } from '../../src/host/usage.ts'
-import { parseGoUsage } from '../../src/shared/contracts.ts'
+import { parseGoUsage, PROFILE_ENTRY_ID } from '../../src/shared/contracts.ts'
 import { fetchJsonResponse, readUsageError } from '../../src/host/transport.ts'
 import { mountRemotes, invokeRemote } from '../support/host.ts'
 
@@ -70,6 +70,130 @@ describe("official quota RPC", () => {
       pending.resolve('fixture-key')
       await expect(read).rejects.toMatchObject({ code: 'opencode-go/usage-unavailable', details: { retainPrevious: false } })
       expect(fetcher).not.toHaveBeenCalled()
+    } finally { fetcher.mockRestore() }
+  })
+
+  it.each([false, true])('does not let a late old-key resolution abort or overwrite a rotated usage fetch (withEvent=%s)', async withEvent => {
+    const ctx = new Context()
+    cleanups.push(() => ctx.fiber.dispose())
+    const slowOld = Promise.withResolvers<string>()
+    const fetchGate = Promise.withResolvers<Response>()
+    let resolveCount = 0
+    const onUsage = vi.fn()
+    let liveSignal: AbortSignal | undefined
+    const fetcher = vi.spyOn(globalThis, 'fetch').mockImplementation((_url, init) => {
+      liveSignal = init?.signal ?? undefined
+      return fetchGate.promise
+    })
+    try {
+      const service = new GoUsageService(ctx, {
+        baseURL: () => 'https://gateway.invalid/v1',
+        accountRefs: () => ['ACCOUNT_A'],
+        resolveApiKey: () => (++resolveCount === 1 ? slowOld.promise : Promise.resolve('new-key')),
+        onUsage,
+      })
+
+      const call1 = service.readAccount('ACCOUNT_A')
+      await vi.waitFor(() => expect(resolveCount).toBe(1))
+      if (withEvent) ctx.emit('credentials/reference-updated', 'ACCOUNT_A')
+
+      const call2 = service.readAccount('ACCOUNT_A')
+      await vi.waitFor(() => expect(fetcher).toHaveBeenCalledTimes(1))
+      expect(new Headers(fetcher.mock.calls[0][1]?.headers).get('authorization')).toBe('Bearer new-key')
+
+      slowOld.resolve('old-key')
+      await expect(call1).rejects.toMatchObject({
+        code: 'opencode-go/usage-unavailable',
+        details: { retryable: true, retainPrevious: false },
+      })
+      expect(liveSignal?.aborted).toBe(false)
+      expect(fetcher).toHaveBeenCalledTimes(1)
+
+      fetchGate.resolve(Response.json({ usage }))
+      await expect(call2).resolves.toMatchObject({ rolling: usage.rolling, source: expect.any(String) })
+      expect(onUsage).toHaveBeenCalledTimes(1)
+      expect(onUsage).toHaveBeenCalledWith('ACCOUNT_A', 'new-key', 'https://gateway.invalid/v1', expect.any(Object))
+    } finally { fetcher.mockRestore() }
+  })
+
+  it.each(['credential', 'proxy', 'removed-account', 'settings', 'dispose'] as const)(
+    'aborts in-flight usage fetch and clears identity on %s invalidation',
+    async trigger => {
+      const ctx = new Context()
+      cleanups.push(() => ctx.fiber.dispose())
+      let proxyURL = ''
+      let refs = ['ACCOUNT_A']
+      const onUsage = vi.fn()
+      let capturedSignal: AbortSignal | undefined
+      const fetchGate = Promise.withResolvers<Response>()
+      const fetcher = vi.spyOn(globalThis, 'fetch').mockImplementation((_url, init) => {
+        capturedSignal = init?.signal ?? undefined
+        return new Promise<Response>((resolve, reject) => {
+          capturedSignal?.addEventListener('abort', () => reject(capturedSignal!.reason), { once: true })
+          void fetchGate.promise.then(resolve, reject)
+        })
+      })
+      try {
+        const service = new GoUsageService(ctx, {
+          baseURL: () => 'https://gateway.invalid/v1',
+          proxyURL: () => proxyURL,
+          accountRefs: () => refs,
+          resolveApiKey: async () => 'fixture-key',
+          onUsage,
+        })
+        const pending = service.readAccount('ACCOUNT_A')
+        await vi.waitFor(() => expect(fetcher).toHaveBeenCalledTimes(1))
+
+        if (trigger === 'credential') ctx.emit('credentials/reference-updated', 'ACCOUNT_A')
+        if (trigger === 'proxy') {
+          proxyURL = 'http://proxy.invalid:8080'
+          ctx.emit('loader/volatile-update', [['proxyURL']])
+        }
+        if (trigger === 'removed-account') {
+          refs = ['ACCOUNT_B']
+          ctx.emit('loader/volatile-update', [['accounts']])
+        }
+        if (trigger === 'settings') {
+          proxyURL = 'http://proxy.invalid:8080'
+          ctx.emit('settings/document-updated', PROFILE_ENTRY_ID)
+        }
+        if (trigger === 'dispose') await ctx.fiber.dispose()
+
+        await expect(pending).rejects.toMatchObject({
+          code: 'opencode-go/usage-unavailable',
+          details: { retryable: true, retainPrevious: false },
+        })
+        expect(capturedSignal?.aborted).toBe(true)
+        fetchGate.resolve(Response.json({ usage }))
+        expect(onUsage).not.toHaveBeenCalled()
+      } finally { fetcher.mockRestore() }
+    },
+  )
+
+  it('aborts in-flight default read() on credentials/reference-updated even without activeRef', async () => {
+    const ctx = new Context()
+    cleanups.push(() => ctx.fiber.dispose())
+    let capturedSignal: AbortSignal | undefined
+    const fetcher = vi.spyOn(globalThis, 'fetch').mockImplementation((_url, init) => {
+      capturedSignal = init?.signal ?? undefined
+      return new Promise<Response>((_resolve, reject) => {
+        capturedSignal?.addEventListener('abort', () => reject(capturedSignal!.reason), { once: true })
+      })
+    })
+    try {
+      const service = new GoUsageService(ctx, {
+        baseURL: () => 'https://gateway.invalid/v1',
+        resolveApiKey: async () => 'fixture-key',
+      })
+      const pending = service.read()
+      await vi.waitFor(() => expect(fetcher).toHaveBeenCalledTimes(1))
+
+      ctx.emit('credentials/reference-updated', 'OPENCODE_API_KEY')
+      await expect(pending).rejects.toMatchObject({
+        code: 'opencode-go/usage-unavailable',
+        details: { retryable: true, retainPrevious: false },
+      })
+      expect(capturedSignal?.aborted).toBe(true)
     } finally { fetcher.mockRestore() }
   })
 
