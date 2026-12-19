@@ -101,4 +101,8 @@ Headless 用户请参考[账号与默认模型配置示例](examples/headless.pa
 - **长对话减少重复上传**。支持续接的模型可以只发送新增内容。连接中断后，如果无法确认上一条消息是否已执行，插件会暂停自动重发，降低重复计费风险。
 - **系统指令分段更清楚**。修复了标题和后续指令挤在同一段的问题，保留原有段落间隔。
 
+## 延伸阅读
+
+- [上下文预算与回放用量](docs/context-budget.zh.md)：`max_tokens` 如何按回放 usage 估算与夹紧、修剪工具结果后的 400001 故障复盘与长会话排障（[English](docs/context-budget.en.md)）。
+
 [版本发布](https://github.com/Duskriver/dsh-opencode-go/releases) · [反馈问题](https://github.com/Duskriver/dsh-opencode-go/issues) · [MIT 许可证](LICENSE)

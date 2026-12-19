@@ -37,6 +37,8 @@
     "cordis.patch.yml",
     "README.en.md",
     "docs/state-sync.md",
+    "docs/context-budget.zh.md",
+    "docs/context-budget.en.md",
     "assets/readme/logo-light.png",
     "assets/readme/logo-dark.png",
     "examples"

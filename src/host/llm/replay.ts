@@ -63,8 +63,11 @@ export function contentChars(content: readonly ContentBlock[]): number {
   return chars
 }
 
-// A length change (e.g. compaction) invalidates the measured prefix. This is
-// only an estimate; replay signatures are checked separately by contentKey.
+// A length change (e.g. compaction or tool-result pruning) makes the recorded
+// contextChars stale, but the last measured usage still anchors the unchanged
+// messages before it. Price the character delta from the recorded anchor and
+// never go below the plain char-density floor. An edited assistant message
+// (contentKey mismatch) or a legacy record without contextChars is discarded.
 export function contextBudget(options: GenerateOptions) {
   let chars = (options.system?.length ?? 0) + (JSON.stringify(options.tools)?.length ?? 0)
   let measured = 0, measuredAt = 0
@@ -74,12 +77,15 @@ export function contextBudget(options: GenerateOptions) {
     const replay = message.source.replayState
     const response = record(replay) && record(replay.response) ? replay.response : undefined
     if (response?.kind !== 'opencode-ai' || response.version !== 1 || response.model !== options.model
-      || response.provider !== options.provider || response.contextChars !== chars || !record(response.usage)) continue
+      || response.provider !== options.provider || !record(response.usage)) continue
+    const anchoredAt = response.contextChars
+    if (typeof anchoredAt !== 'number' || !Number.isFinite(anchoredAt) || anchoredAt < 0
+      || response.contentKey !== contentKey(message.content)) continue
     const total = response.usage.totalTokens
     if (typeof total === 'number' && Number.isSafeInteger(total) && total > 0) {
       measured = total
-      measuredAt = chars
+      measuredAt = anchoredAt
     }
   }
-  return { chars, tokens: measured + Math.ceil((chars - measuredAt) / 4) }
+  return { chars, tokens: Math.max(measured + Math.ceil((chars - measuredAt) / 4), Math.ceil(chars / 4)) }
 }
