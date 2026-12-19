@@ -606,7 +606,11 @@ describe('settings RPC and lifecycle', () => {
     for (const broken of [{ ...price, input: -1 }, { ...price, output: '4' }, { ...price, cacheRead: Number.NaN }]) {
       expect(parseGoModelCatalog({ ...value, models: [{ id: 'same', price: broken }] }).models[0]?.price).toBeUndefined()
     }
-    for (const tiers of [[{ ...price.tiers[0], inputTokensAbove: 0 }], [{ ...price.tiers[0], cacheWrite: -1 }], 'free']) {
+    const zeroThresholdPrice = { ...price, tiers: [{ ...price.tiers[0], inputTokensAbove: 0 }] }
+    expect(parseGoModelCatalog({ ...value, models: [{ id: 'same', price: zeroThresholdPrice }] }).models[0]?.price)
+      .toEqual(zeroThresholdPrice)
+    for (const tiers of [[{ ...price.tiers[0], inputTokensAbove: -1 }], [{ ...price.tiers[0], inputTokensAbove: 1.5 }],
+      [{ ...price.tiers[0], inputTokensAbove: Number.NaN }], [{ ...price.tiers[0], cacheWrite: -1 }], 'free']) {
       expect(parseGoModelCatalog({ ...value, models: [{ id: 'same', price: { ...price, tiers } }] }).models[0]?.price)
         .toEqual({ input: 1, output: 4, cacheRead: 0.1, cacheWrite: 1.25, multipliers: true })
     }

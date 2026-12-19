@@ -405,11 +405,14 @@ export function readModelCost(value: unknown): ParsedCost | undefined {
         const row = object(value), when = object(row.when), context = object(when.context)
         const keys = Object.keys(context)
         if (Object.keys(when).length !== 1 || keys.length !== 1 || !['gt', 'gte'].includes(keys[0]!)) throw new Error('invalid context threshold')
-        const threshold = context[keys[0]!]
-        if (typeof threshold !== 'number' || !Number.isSafeInteger(threshold) || threshold <= 0) throw new Error('invalid context threshold')
+        const op = keys[0]!
+        const rawThreshold = context[op]
+        if (typeof rawThreshold !== 'number' || !Number.isSafeInteger(rawThreshold) || rawThreshold < 0) throw new Error('invalid context threshold')
+        const threshold = rawThreshold - (op === 'gte' ? 1 : 0)
+        if (threshold < 0) throw new Error('invalid context threshold')
         if (side === 'output' && row.cache !== undefined) throw new Error('invalid output cache')
         if (row.price === undefined && row.cache === undefined) throw new Error('empty context tariff')
-        return { threshold: threshold - (keys[0] === 'gte' ? 1 : 0),
+        return { threshold,
           rates: { ...(row.price === undefined ? {} : { [side]: rate(row.price) }), ...cache(row.cache) } }
       })
     }

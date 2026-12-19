@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { parseGoModelCatalog } from '../../src/shared/models.ts'
 import {
   evaluateMultiplierBreakdown,
   formatQuotaMultiplier,
@@ -47,10 +48,31 @@ describe('gateway text tariff validation', () => {
       { inputTokensAbove: 300000, input: 2, output: 8, cacheRead: 0.2, cacheWrite: 5 },
     ])
   })
-  it.each([null, {}, [{ when: { context: { gt: -1 } }, price: 0 }], [{ when: { context: { gt: 1.5 } }, price: 0 }],
+  it.each([null, {}, [{ when: { context: { gt: -1 } }, price: 0 }], [{ when: { context: { gte: 0 } }, price: 0 }],
+    [{ when: { context: { gt: 1.5 } }, price: 0 }],
     [{ when: { context: { gt: 1 }, unknown: {} }, price: 0 }], [{ when: { context: { gt: 1 } } }],
   ])('rejects malformed optional context overrides: %j', overrides => {
     expect(readModelCost({ text: { input: { price: 0, overrides }, output: { price: 0 } } })).toBeUndefined()
+  })
+  it.each([
+    [{ gte: 1 }, 0],
+    [{ gt: 0 }, 0],
+    [{ gte: 200_000 }, 199_999],
+  ] as const)('round-trips valid context threshold %j through parseGoModelCatalog without dropping tiers', (context, expectedAbove) => {
+    const parsed = readModelCost({
+      text: {
+        input: { price: 1, overrides: [{ when: { context }, price: 2 }] },
+        output: { price: 4 },
+      },
+    })
+    expect(parsed?.cost.tiers).toEqual([
+      { inputTokensAbove: expectedAbove, input: 2, output: 4, cacheRead: 0, cacheWrite: 0 },
+    ])
+    const catalog = parseGoModelCatalog({
+      models: [{ id: 'tiered', price: parsed!.cost }],
+      stale: false,
+    })
+    expect(catalog.models[0]?.price?.tiers).toEqual(parsed!.cost.tiers)
   })
 })
 

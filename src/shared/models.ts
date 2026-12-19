@@ -53,7 +53,7 @@ function parseGoModelPrice(value: unknown): GoModelPrice | undefined {
       const tierRates = PRICE_RATES.map(key => priceRate(tier[key]))
       const threshold = tier.inputTokensAbove
       if (tierRates.some(rate => rate === undefined)
-        || typeof threshold !== 'number' || !Number.isSafeInteger(threshold) || threshold <= 0) return price
+        || typeof threshold !== 'number' || !Number.isSafeInteger(threshold) || threshold < 0) return price
       tiers.push({ inputTokensAbove: threshold, input: tierRates[0]!, output: tierRates[1]!,
         cacheRead: tierRates[2]!, cacheWrite: tierRates[3]! })
     }
