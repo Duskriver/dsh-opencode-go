@@ -4,6 +4,7 @@ import LlmRuntime from '@deepseek-ai/dsh-llm'
 import {
   ReasoningEffortId,
   BlockAssembler,
+  createAssistantMessage,
   createUserMessage,
   MessageId,
   userAgent,
@@ -11,6 +12,7 @@ import {
   type StreamChunk,
 } from '@deepseek-ai/dsh-llm'
 import { OpencodeGoAdapter } from '../../src/host/llm/adapter.ts'
+import { contentKey } from '../../src/host/llm/replay.ts'
 import { DEFAULT_BASE_URL, discoverCatalogModels, discoverSettingsModels, OpencodeGoCatalog, PROVIDER_ID } from '../../src/host/llm/catalog.ts'
 import { PlainConfig } from '../../src/host/config.ts'
 import { type OpencodeGoConfig } from '../../src/shared/contracts.ts'
@@ -230,7 +232,7 @@ describe("requests and deadlines", () => {
     })
 
     it.each(['compaction', 'pruning', 'system', 'tools', 'response', 'legacy'] as const)(
-      'discards stale context usage after %s instead of clamping a short request to one token', async change => {
+      'bounds max_tokens after %s instead of clamping a short request to one token', async change => {
         const gateway = await mockGateway({ status: 200, body: modelsDocument({ 'deepseek-v4.1-flash': modelEntry({ limit: { context: 131072, output: 131072 } }) }) })
         gateway.pushCompletions({ events: [
           textEvents[0]!, textEvents[1]!,
@@ -274,11 +276,70 @@ describe("requests and deadlines", () => {
           const chunks = await drain(adapter.stream(next))
           const inputChars = (next.system?.length ?? 0) + JSON.stringify(next.tools).length
             + next.messages.reduce((sum, message) => sum + message.content[0].text.length, 0)
-          expect(gateway.bodies[1]).toMatchObject({ max_tokens: 131_072 - 4_096 - Math.ceil(inputChars / 4) })
+          // A prefix change leaves the previous response intact: keep its usage
+          // anchor and price the character delta instead of falling back to the
+          // raw density estimate. Edited responses and legacy records without
+          // contextChars still discard the stale measurement.
+          const response = previous.source.replayState.response
+          const anchored = change === 'compaction' || change === 'pruning' || change === 'system' || change === 'tools'
+          const tokens = anchored
+            ? Math.max(response.usage.totalTokens + Math.ceil((inputChars - response.contextChars) / 4), Math.ceil(inputChars / 4))
+            : Math.ceil(inputChars / 4)
+          const maxTokens = gateway.bodies[1]!.max_tokens as number
+          expect(maxTokens).toBe(131_072 - 4_096 - tokens)
+          expect(maxTokens).toBeGreaterThan(1)
           expect(chunks.at(-1)).toMatchObject({ type: 'finish', reason: { kind: 'stop' } })
         } finally { await adapter.dispose() }
       },
     )
+
+    it('clamps max_tokens from the replayed usage anchor after pruning a CJK-heavy context', async () => {
+      const contextWindow = 1_000_000
+      const gateway = await mockGateway({
+        status: 200,
+        body: modelsDocument({ 'deepseek-v4.1-flash': modelEntry({ limit: { context: contextWindow, output: 384_000 } }) }),
+      })
+      gateway.pushCompletions({ events: textEvents })
+      const adapter = new OpencodeGoAdapter({
+        config: () => configOf(gateway.url),
+        resolveApiKey: async () => 'test-key',
+      })
+      const user = (text: string) => createUserMessage({
+        content: [{ type: 'text', text }], source: { kind: 'plugin', plugin: 'test' },
+      })
+      const { model, provider } = requestOf()
+      const content = [{ type: 'text' as const, text: 'answer' }]
+      const previous = createAssistantMessage({
+        content,
+        source: {
+          model, provider,
+          replayState: {
+            response: {
+              kind: 'opencode-ai', version: 1, api: 'chat-completions', model, provider,
+              contentKey: contentKey(content),
+              usage: { input: 1_779, output: 1_487, cacheRead: 797_440, cacheWrite: 0, totalTokens: 800_706 },
+              contextChars: 1_942_408,
+            },
+            blocks: [{ type: 'text' }],
+          },
+        },
+      })
+      try {
+        // 2 chars for `[]` tools + 1,898,425 + 6 + 601 chars = 1_899_034 chars
+        // after the pruner shortened earlier context by 43_975 chars. The
+        // recorded anchor (1_942_408 chars, 800_706 tokens) no longer matches
+        // exactly; the plain `chars / 4` fallback would underestimate the
+        // prompt by 315_104 tokens and leave max_tokens at 384_000, pushing
+        // prompt + max_tokens past the upstream ~2^20 limit.
+        const chunks = await drain(adapter.stream(requestOf({
+          system: '',
+          tools: [],
+          messages: [user('u'.repeat(1_898_425)), previous, user('t'.repeat(601))],
+        })))
+        expect(gateway.bodies[0]).toMatchObject({ model: 'deepseek-v4.1-flash', max_tokens: 206_041 })
+        expect(chunks.at(-1)).toMatchObject({ type: 'finish', reason: { kind: 'stop' } })
+      } finally { await adapter.dispose() }
+    })
 
     it('keeps a model-only 400 as invalid request for a small context', async () => {
       const gateway = await mockGateway({ status: 200, body: listingBody(fullLiveListing()) })

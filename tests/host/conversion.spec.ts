@@ -414,3 +414,68 @@ describe('image attachments and durable offloading', () => {
     expect(await outcome).toBe(controller.signal.reason)
   })
 })
+
+describe('context budget replay anchors', () => {
+  const { model, provider } = requestOf()
+  const content = [{ type: 'text' as const, text: 'answer' }]
+  const usage = { input: 1_779, output: 1_487, cacheRead: 797_440, cacheWrite: 0, totalTokens: 800_706 }
+  const user = (length: number) => createUserMessage({
+    content: [{ type: 'text', text: 'u'.repeat(length) }], source: { kind: 'plugin', plugin: 'test' },
+  })
+  const assistant = (contextChars: number | undefined, text = 'answer') => createAssistantMessage({
+    content: [{ type: 'text', text }],
+    source: {
+      model, provider,
+      replayState: {
+        response: {
+          kind: 'opencode-ai', version: 1, api: 'chat-completions', model, provider,
+          contentKey: contentKey(content), usage,
+          ...(contextChars === undefined ? {} : { contextChars }),
+        },
+        blocks: [{ type: 'text' }],
+      },
+    },
+  })
+  const budget = (messages: GenerateOptions['messages']) => contextBudget(requestOf({ system: '', tools: [], messages }))
+
+  it('keeps the last measured usage when tool-result pruning shrinks earlier content', () => {
+    // Recorded anchor: 1_942_408 chars / 800_706 tokens. The pruner removes
+    // 43_975 chars and a 601-char tool result is appended: 1_899_034 chars.
+    // The plain chars/4 fallback (474_759) underestimates the prompt by
+    // 315_104 tokens; the anchor-projected estimate stays at 789_863 tokens.
+    const afterPrune = budget([user(1_898_425), assistant(1_942_408), user(601)])
+    expect(afterPrune).toEqual({ chars: 1_899_034, tokens: 789_863 })
+    // Two new user messages (+332 chars) before the next retry.
+    expect(budget([user(1_898_425), assistant(1_942_408), user(601), user(332)]))
+      .toEqual({ chars: 1_899_366, tokens: 789_946 })
+  })
+
+  it('keeps the original estimate when the recorded anchor still matches', () => {
+    expect(budget([user(1_942_400), assistant(1_942_408)])).toEqual({ chars: 1_942_408, tokens: 800_706 })
+  })
+
+  it.each([
+    ['an edited assistant response', () => [user(1_942_400), assistant(1_942_408, 'edited answer')] as GenerateOptions['messages']],
+    ['a legacy record without contextChars', () => [user(1_942_400), assistant(undefined)] as GenerateOptions['messages']],
+  ])('falls back to char density for %s', (_label, messages) => {
+    const result = budget(messages())
+    expect(result.tokens).toBe(Math.ceil(result.chars / 4))
+  })
+
+  it('does not let the anchor projection undercut the char-density floor', () => {
+    const low = createAssistantMessage({
+      content: [{ type: 'text', text: 'answer' }],
+      source: {
+        model, provider,
+        replayState: {
+          response: {
+            kind: 'opencode-ai', version: 1, api: 'chat-completions', model, provider,
+            contentKey: contentKey(content), usage: { ...usage, totalTokens: 1_000 }, contextChars: 1_942_408,
+          },
+          blocks: [{ type: 'text' }],
+        },
+      },
+    })
+    expect(budget([user(1_898_425), low, user(601)])).toEqual({ chars: 1_899_034, tokens: 474_759 })
+  })
+})

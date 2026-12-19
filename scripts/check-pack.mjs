@@ -21,6 +21,8 @@ const REQUIRED_FILES = [
   'README.md',
   'README.en.md',
   'docs/state-sync.md',
+  'docs/context-budget.zh.md',
+  'docs/context-budget.en.md',
   'cordis.patch.yml',
   'assets/icon.svg',
   'assets/icon.png',
