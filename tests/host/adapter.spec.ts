@@ -405,12 +405,17 @@ describe("requests and deadlines", () => {
       expect(gateway.paths.filter(path => path === '/chat/completions')).toHaveLength(1)
     })
 
-    it('rejects a synthetic off value even for a model with a toggle', async () => {
+    it('accepts off for a toggle model and rejects synthetic off without a toggle', async () => {
       const gateway = await mockGateway({ status: 200, body: listingBody(fullLiveListing()) })
+      gateway.pushCompletions({ events: textEvents })
       const adapter = await adapterFor(gateway.url)
-      await expect(drain(adapter.stream(requestOf({ model: 'deepseek-v4-pro', reasoningEffort: ReasoningEffortId('off') }))))
+      await drain(adapter.stream(requestOf({ model: 'deepseek-v4-pro', reasoningEffort: ReasoningEffortId('off') })))
+      expect(gateway.bodies[0]).toMatchObject({ thinking: { type: 'disabled' } })
+      expect(gateway.bodies[0]).not.toHaveProperty('reasoning_effort')
+
+      await expect(drain(adapter.stream(requestOf({ model: 'kimi-k3', reasoningEffort: ReasoningEffortId('off') }))))
         .rejects.toMatchObject({ code: 'UNSUPPORTED_REASONING_EFFORT' })
-      expect(gateway.bodies).toHaveLength(0)
+      expect(gateway.bodies).toHaveLength(1)
     })
 
     it.each(['stream', 'prepare'] as const)('forwards GenerateOptions.stop to Chat Completions through %s', async operation => {

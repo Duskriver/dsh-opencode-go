@@ -151,6 +151,20 @@ describe('gateway directory parsing', () => {
     const result = model('future', modelEntry({ api: protocolEntry('chat-completions', { capabilities: { reasoning: { supported: false } } }) }))
     expect(result.efforts).toEqual([])
   })
+  it('recognizes reasoning.toggle on non-deepseek chat-completions families and exposes off', () => {
+    const flashFast = model('deepseek-v4.1-flash-fast', modelEntry({
+      family: 'deepseek-flash-fast',
+      capabilities: { reasoning: { supported: true, toggle: true, effort: ['low', 'high', 'max'] } },
+    }))
+    const longcat = model('longcat-2.5', modelEntry({
+      family: 'longcat',
+      capabilities: { reasoning: { supported: true, toggle: true } },
+    }))
+    expect(flashFast.efforts).toEqual(['off', 'low', 'high', 'max'])
+    expect(flashFast.disableThinking).toBe(true)
+    expect(longcat.efforts).toEqual(['off'])
+    expect(longcat.disableThinking).toBe(true)
+  })
   it('marks absent or invalid prices unpriced in Go', () => {
     const body = modelsDocument({ absent: modelEntry({ cost: undefined }), invalid: modelEntry({ cost: { text: { input: { price: -1 }, output: { price: 0 } } } }), valid: modelEntry() })
     const go = readModelDirectory(body, url)

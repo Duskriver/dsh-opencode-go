@@ -75,6 +75,14 @@ async function gateway(protocol = 'chat-completions', settings: SocketSettings =
       res.end(JSON.stringify(modelsDocument({
         deepseek: modelEntry({ family: 'deepseek', api: apiEntry, ...(limit && { limit }) }),
         'deepseek-v4.1-flash': modelEntry({ family: 'deepseek' }),
+        'deepseek-v4.1-flash-fast': modelEntry({
+          family: 'deepseek-flash-fast',
+          capabilities: { reasoning: { supported: true, toggle: true, effort: ['low', 'high', 'max'] } },
+        }),
+        'longcat-2.5': modelEntry({
+          family: 'longcat',
+          capabilities: { reasoning: { supported: true, toggle: true } },
+        }),
       })))
       return
     }
@@ -378,6 +386,27 @@ describe('Go WebSocket transport', () => {
     expect(g.history[0]).toMatchObject({ method: 'ws', body: { reasoning: { effort: 'none' } } })
     expect(g.history[1]?.body).toMatchObject({ thinking: { type: 'disabled' } })
     expect(g.history[1]?.body).not.toHaveProperty('reasoning_effort')
+  })
+
+  it.each([
+    { model: 'longcat-2.5', nextEffort: undefined as string | undefined },
+    { model: 'deepseek-v4.1-flash-fast', nextEffort: 'high' },
+  ])('routes $model with effort off over HTTP chat-completions instead of WS /responses', async ({ model, nextEffort }) => {
+    const g = await gateway()
+    await g.answer({ model, reasoningEffort: ReasoningEffortId('off') })
+    expect(g.handshakes).toHaveLength(0)
+    expect(g.history).toHaveLength(1)
+    expect(g.history[0]).toMatchObject({
+      method: '/inference/go/openai/v1/chat/completions',
+      body: { model, thinking: { type: 'disabled' } },
+    })
+    expect(g.history[0]?.body).not.toHaveProperty('reasoning_effort')
+    expect(JSON.parse(g.timings[0]!)).toMatchObject({ transport: 'http', outcome: 'stop' })
+
+    await g.answer({ model, ...(nextEffort ? { reasoningEffort: ReasoningEffortId(nextEffort) } : {}) })
+    expect(g.handshakes).toHaveLength(1)
+    expect(g.history[1]).toMatchObject({ method: 'ws', body: { model } })
+    if (nextEffort) expect(g.history[1]?.body).toMatchObject({ reasoning: { effort: nextEffort } })
   })
 
   it('keeps the same raw effort across a WebSocket rejection and Chat HTTP fallback', async () => {

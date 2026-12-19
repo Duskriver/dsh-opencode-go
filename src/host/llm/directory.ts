@@ -23,6 +23,7 @@ export interface DirectoryModel {
   price?: GoModelPrice
   efforts: readonly string[]
   disableThinking?: boolean
+  reasoningToggle?: boolean
   titleThinkingBudget?: number
   temperature?: boolean
   reasoningField?: string
@@ -76,10 +77,10 @@ function readEndpoint(data: Record<string, unknown>, baseURL: string) {
     : []
   // The official Flash route supports disabled thinking even when the listing omits its toggle.
   const flash = baseURL === DEFAULT_BASE_URL && data.id === 'deepseek-v4.1-flash'
+  const chatToggle = api === 'chat-completions' && reasoning.toggle === true && !efforts.includes('none')
   const messagesToggle = api === 'messages' && reasoning.toggle === true
-  const disableThinking = reasoning.supported === true && (messagesToggle
-    || api === 'chat-completions' && (flash || data.family === 'deepseek' && reasoning.toggle === true))
-  if ((flash || messagesToggle) && disableThinking && !efforts.includes('off')) efforts.unshift('off')
+  const disableThinking = reasoning.supported === true && (messagesToggle || chatToggle || api === 'chat-completions' && flash)
+  if (disableThinking && !efforts.includes('off')) efforts.unshift('off')
   const { min, max } = record(reasoning.budget)
   const mandatoryBudget = reasoning.supported === true && reasoning.toggle !== true && !efforts.length
     && (api === 'messages' || api === 'generate-content' || api === 'chat-completions' && data.family === 'qwen')
@@ -89,6 +90,7 @@ function readEndpoint(data: Record<string, unknown>, baseURL: string) {
   const field = record(endpoint.compatibility).reasoning_field ?? record(data.compatibility).reasoning_field
   return { api, endpoint, efforts,
     ...disableThinking ? { disableThinking } : {},
+    ...disableThinking && chatToggle ? { reasoningToggle: true } : {},
     ...mandatoryBudget ? { titleThinkingBudget: min } : {},
     ...typeof temperature === 'boolean' ? { temperature } : {},
     ...api === 'chat-completions' && typeof field === 'string' && field ? { reasoningField: field } : {},
