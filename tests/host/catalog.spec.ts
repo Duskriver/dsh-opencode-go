@@ -14,7 +14,7 @@ import { ProxyTransport } from '../../src/host/transport.ts'
 import { PlainConfig, validateGoConfig } from '../../src/host/config.ts'
 import { autoEnableModelOps, DEFAULT_BASE_URL, isModelEnabled, isNewModel, sortModels, parseGoModelCatalog } from '../../src/shared/contracts.ts'
 import { listingBody, mockGateway, textEvents } from '../support/gateway.ts'
-import { modelsDocument, modelEntry, peakMultipliers, protocolEntry, zeroCost } from '../support/data.ts'
+import { modelsDocument, modelEntry, peakMultipliers, pricedGoEntry, protocolEntry, zeroCost } from '../support/data.ts'
 import { configOf, context, mountRemotes, invokeRemote } from '../support/host.ts'
 
 const catalog = (url: string, options: { fetcher?: typeof fetch; onRefresh?: () => void; onFallback?: ReturnType<typeof vi.fn>; onWarning?: ReturnType<typeof vi.fn>; onPricesReady?: () => void } = {}) =>
@@ -517,6 +517,66 @@ describe('directory transport and manager', () => {
     release.resolve(Response.json(listingBody(['late'])))
     await old.snapshot(true)
     expect(onRefresh).not.toHaveBeenCalled()
+  })
+  it('reuses the catalog and updates TTL when only refreshMinutes changes, while recreating on endpoint or proxy changes', async () => {
+    const gateway = await mockGateway({ status: 200, body: modelsDocument({ priced: pricedGoEntry() }) })
+    const transport = new ProxyTransport()
+    try {
+      const manager = new GoCatalogManager({ transport })
+      const config = configOf(gateway.url, { refreshMinutes: 60 })
+      const instance = manager.forConfig(config)
+      const first = await instance.snapshot()
+      const expectedPrice = { input: 0.66, output: 1.98, cacheRead: 0.022, cacheWrite: 0, multipliers: true }
+      expect(first.models.get('priced')?.price).toEqual(expectedPrice)
+      expect(gateway.modelListings).toBe(1)
+
+      // Advance 5 minutes: snapshot is still fresh under 60-minute TTL.
+      vi.setSystemTime(Date.now() + 5 * 60_000)
+      expect(await instance.snapshot()).toBe(first)
+      expect(gateway.modelListings).toBe(1)
+
+      // Shortening refreshMinutes reuses the instance, preserves peek() + pricing, and invalidates TTL for next snapshot().
+      gateway.setModelListing(200, modelsDocument({ priced: pricedGoEntry(), added: modelEntry() }))
+      const reused = manager.forConfig({ ...config, refreshMinutes: 1 })
+      expect(reused).toBe(instance)
+      expect(reused.peek()).toBe(first)
+      expect(reused.peek()?.models.get('priced')?.price).toEqual(expectedPrice)
+
+      const refreshed = await reused.snapshot()
+      expect(gateway.modelListings).toBe(2)
+      expect(refreshed.models.has('added')).toBe(true)
+
+      // Increasing refreshMinutes preserves freshness across an interval that would have expired under the old setting.
+      vi.setSystemTime(Date.now() + 2 * 60_000)
+      const extended = manager.forConfig({ ...config, refreshMinutes: 60 })
+      expect(extended).toBe(instance)
+      expect(await extended.snapshot()).toBe(refreshed)
+      expect(gateway.modelListings).toBe(2)
+
+      // Changing refreshMinutes mid-flight preserves the pending refresh instead of discarding it.
+      const release = Promise.withResolvers<Response>()
+      const pendingGateway = await mockGateway({ status: 200, body: modelsDocument({ alpha: pricedGoEntry() }) })
+      let fetches = 0
+      const pendingTransport = {
+        forProxy: () => async () => ++fetches === 1 ? release.promise : Response.json(modelsDocument({ beta: modelEntry() })),
+      } as unknown as ProxyTransport
+      const pendingManager = new GoCatalogManager({ transport: pendingTransport })
+      const pendingCfg = configOf(pendingGateway.url, { refreshMinutes: 60 })
+      const pendingCatalog = pendingManager.forConfig(pendingCfg)
+      const inFlight = pendingCatalog.snapshot(true)
+      const stillSame = pendingManager.forConfig({ ...pendingCfg, refreshMinutes: 1 })
+      expect(stillSame).toBe(pendingCatalog)
+      release.resolve(Response.json(modelsDocument({ alpha: pricedGoEntry() })))
+      expect((await inFlight).models.has('alpha')).toBe(true)
+      expect(stillSame.peek()?.models.has('alpha')).toBe(true)
+      expect(fetches).toBe(1)
+
+      // Changing baseURL or proxyURL still creates a brand-new OpencodeGoCatalog instance.
+      expect(manager.forConfig({ ...config, baseURL: 'https://other.example/v1' })).not.toBe(instance)
+      expect(manager.forConfig({ ...config, proxyURL: 'http://127.0.0.1:7890' })).not.toBe(instance)
+    } finally {
+      await transport.dispose()
+    }
   })
 })
 

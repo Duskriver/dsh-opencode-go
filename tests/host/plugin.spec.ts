@@ -18,6 +18,7 @@ import * as OpencodeGo from '../../src/index.ts'
 import { apply } from '../../src/index.ts'
 import { autoEnableModelOps, parseGoModelCatalog } from '../../src/shared/contracts.ts'
 import { configOf, context, mountRemotes, invokeRemote, requestOf } from '../support/host.ts'
+import { createSession, mountSessions } from '../support/sessions.ts'
 import { closeMockGateways, listingBody, mockGateway, textEvents, fullLiveListing } from '../support/gateway.ts'
 import SettingsForms from '@deepseek-ai/dsh-settings'
 import { readFile, mkdtemp, rm, writeFile } from 'node:fs/promises'
@@ -1031,6 +1032,31 @@ describe('profile forms and live configuration', () => {
     expect(updated).toHaveBeenCalledWith('dsh-opencode-go')
     expect(await ids()).toEqual(['approved'])
     expect(entry.fiber).toBe(fiber)
+  })
+
+  it('keeps catalog pricing intact for session USD cost calculation when refreshMinutes changes', async () => {
+    const gateway = await mockGateway({ status: 200, body: modelsDocument({ 'deepseek-v4.1-flash': pricedGoEntry() }) })
+    const { ctx } = await profile(gateway.url, { refreshMinutes: 60 })
+    await mountSessions(ctx)
+    await expect.poll(() => ctx.llm.listProviders()).toHaveLength(1)
+    expect((await ctx.llm.listModels('dsh-opencode-go')).map(model => model.id)).toEqual(['deepseek-v4.1-flash'])
+    const session = await createSession(ctx, SessionId('usage-refresh-minutes'))
+    session.append('assistant/message', {
+      turn: 1,
+      message: { source: { kind: 'model', provider: 'dsh-opencode-go', model: 'deepseek-v4.1-flash' } },
+      usage: { inputTokens: 1000, outputTokens: 500, cacheReadTokens: 2000, cacheWriteTokens: 0 },
+    } as never, { surfaceOp: 'append' })
+    const readUsage = () => invokeRemote(ctx, {
+      namespace: 'opencodeGoSessionUsage', method: 'read', args: { sessionId: session.id },
+    }) as Promise<{ costComplete: boolean; costMicroCents?: number }>
+    const before = await readUsage()
+    expect(before.costComplete).toBe(true)
+    expect(before.costMicroCents).toBeGreaterThan(0)
+
+    await ctx.settings.update('opencode-go', { refreshMinutes: 15 })
+    const after = await readUsage()
+    expect(after.costComplete).toBe(true)
+    expect(after.costMicroCents).toBe(before.costMicroCents)
   })
 
   it('upgrades a previous profile and persists transport without remounting or enabling a legacy route', async () => {

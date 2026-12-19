@@ -86,7 +86,7 @@ export class OpencodeGoCatalog {
 
   constructor(
     private readonly baseURL: string,
-    private readonly refreshMs: number,
+    private refreshMs: number,
     private readonly onFallback: (detail: { url: string; error: unknown; kept: number }) => void = () => {},
     private readonly onOmitted: (ids: readonly string[]) => void = () => {},
     private readonly onRefresh: () => void = () => {},
@@ -101,6 +101,22 @@ export class OpencodeGoCatalog {
 
   peek(): CatalogSnapshot | undefined {
     return this.served
+  }
+
+  /** Update the cache TTL without discarding the served snapshot or any in-flight refresh. */
+  setRefreshMinutes(minutes: number): void {
+    const nextMs = minutes * 60_000
+    if (this.refreshMs === nextMs) return
+    this.refreshMs = nextMs
+    if (this.served !== undefined && this.served !== this.startupCache) {
+      this.refreshAtMs = this.nextRefreshAtMs(this.served.fetchedAtMs)
+    }
+  }
+
+  private nextRefreshAtMs(fetchedAtMs: number): number {
+    return fetchedAtMs + (this.failures === 0
+      ? this.refreshMs
+      : Math.min(this.refreshMs, 5000 * 2 ** (this.failures - 1), 60_000))
   }
 
   async snapshot(force = false, signal?: AbortSignal): Promise<CatalogSnapshot> {
@@ -165,7 +181,7 @@ export class OpencodeGoCatalog {
     }
     const pricesUpdated = snapshot.live && this.cached?.body !== previousBody
     this.served = snapshot
-    this.refreshAtMs = snapshot.fetchedAtMs + (this.failures === 0 ? this.refreshMs : Math.min(this.refreshMs, 5000 * 2 ** (this.failures - 1), 60_000))
+    this.refreshAtMs = this.nextRefreshAtMs(snapshot.fetchedAtMs)
     try {
       if (pricesUpdated) this.onPricesReady?.()
       if (snapshot.warning && snapshot.live) this.onWarning?.(snapshot.warning)
@@ -246,13 +262,15 @@ export class GoCatalogManager {
 
   forConfig(config: OpencodeGoConfig): OpencodeGoCatalog {
     const baseURL = assertBaseURL(config.baseURL)
-    const key = JSON.stringify([baseURL, config.refreshMinutes, assertProxyURL(config.proxyURL)])
+    const key = JSON.stringify([baseURL, assertProxyURL(config.proxyURL)])
     if (this.current?.key !== key) {
       const catalog = new OpencodeGoCatalog(baseURL, config.refreshMinutes * 60_000, this.options.onFallback, this.options.onOmitted,
         () => { if (this.current?.catalog === catalog) this.options.onRefresh?.() },
         this.options.transport.forProxy(config.proxyURL), this.options.onWarning,
         () => { if (this.current?.catalog === catalog) this.options.onPricesReady?.() })
       this.current = { key, catalog }
+    } else {
+      this.current.catalog.setRefreshMinutes(config.refreshMinutes)
     }
     return this.current.catalog
   }
