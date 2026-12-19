@@ -7,7 +7,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { AI, AIError } from '@opencode/ai'
 import { model as chat } from '@opencode/ai/providers/openai-compatible'
 import { toStreamChunks } from '../../src/host/llm/conversion.ts'
-import { diagnosticURL } from '../../src/host/redaction.ts'
+import { diagnosticURL, redact } from '../../src/host/redaction.ts'
 import {
   bareHostConnector,
   fetchJsonResponse,
@@ -414,6 +414,16 @@ describe("bounded HTTP", () => {
     it('strips credentials, query strings and fragments from diagnostic URLs', () => {
       expect(diagnosticURL('https://user:password@example.invalid/v1/models?key=secret#private'))
         .toBe('https://example.invalid/v1/models')
+      expect(diagnosticURL('wss://user:secret@gw.example/v1/ws?sig=tok123#frag'))
+        .toBe('wss://gw.example/v1/ws')
+      expect(diagnosticURL('ws://user:secret@gw.example:8080/v1/ws?sig=tok123#frag'))
+        .toBe('ws://gw.example:8080/v1/ws')
+      expect(diagnosticURL('socks5h://user:pass@proxy.invalid:1080?x=1#frag'))
+        .toBe('socks5h://proxy.invalid:1080')
+      expect(diagnosticURL('socks4://user@proxy.invalid:1080?x=1'))
+        .toBe('socks4://proxy.invalid:1080')
+      expect(diagnosticURL('socks4a://user@proxy.invalid:1080?x=1'))
+        .toBe('socks4a://proxy.invalid:1080')
     })
   })
 })
@@ -685,6 +695,42 @@ it('redacts mixed-case URI and form encodings and JSON-escaped URL parameters', 
   const detail = gatewayFailure({ ...diagnostics, apiKey }, httpError(403, message, 'Authentication', message)).message
   expect(detail).not.toMatch(/fixture|hidden-/)
   expect(detail).toContain('https://edge.invalid/v1')
+})
+
+it('redacts ws, wss, and socks URLs and preserves trailing prose punctuation', () => {
+  const message = [
+    'Failed at (wss://user:secret@gw.example/v1/ws?sig=tok123).',
+    'Fallback ws://wsuser:wssecret@gw.example:8080/ws?token=ws-tok,',
+    'proxy [socks5h://puser:ppass@proxy.invalid:1080?x=1];',
+    'alt socks4://s4user@proxy.invalid:1080?y=2.',
+    'and socks4a://s4auser@proxy.invalid:1080?z=3',
+    'ipv6 [wss://[::1]:8443/ws?sig=v6secret]',
+  ].join(' ')
+  const redacted = redact(message, { apiKey: 'fixture-key' })
+  expect(redacted).toContain('(wss://gw.example/v1/ws).')
+  expect(redacted).toContain('ws://gw.example:8080/ws,')
+  expect(redacted).toContain('[socks5h://proxy.invalid:1080];')
+  expect(redacted).toContain('socks4://proxy.invalid:1080.')
+  expect(redacted).toContain('socks4a://proxy.invalid:1080')
+  expect(redacted).toContain('[wss://[::1]:8443/ws]')
+  expect(redacted).not.toMatch(/secret|tok123|wsuser|ws-tok|puser|ppass|x=1|s4user|y=2|s4auser|z=3|v6secret/)
+})
+
+it('redacts Bearer and Basic tokens containing colons without truncating at the colon', () => {
+  const message = [
+    'first Bearer tok:secret:123,',
+    'second (Bearer a:b:c).',
+    'third Basic user:secret;',
+    'fourth Basic dXNlcjpwYXNz',
+    'header Authorization: Bearer header:tok:val',
+  ].join(' ')
+  const redacted = redact(message, { apiKey: 'fixture-key' })
+  expect(redacted).toContain('first Bearer [REDACTED],')
+  expect(redacted).toContain('second (Bearer [REDACTED]).')
+  expect(redacted).toContain('third Basic [REDACTED];')
+  expect(redacted).toContain('fourth Basic [REDACTED]')
+  expect(redacted).toContain('Authorization: [REDACTED]')
+  expect(redacted).not.toMatch(/tok|secret|123|a:b:c|user|dXNlcjpwYXNz|header:tok:val/)
 })
 
 describe("proxy dispatch", () => {
