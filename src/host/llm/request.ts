@@ -71,7 +71,8 @@ export class OpencodeGoRequestExecutor {
     let transport = initialTransport(config, model, Boolean(options.sessionId?.trim() && !options.purpose))
     if (transport === 'websocket' && model.api === 'chat-completions'
       && (reservedMaxTokens !== undefined && reservedMaxTokens < RESPONSES_MIN_OUTPUT_TOKENS
-        || model.reasoningToggle && effort === 'off')) {
+        || model.reasoningToggle && effort === 'off'
+        || Boolean(options.stop?.length))) {
       transport = 'http'
     }
     const usesResponses = transport === 'websocket' || model.api === 'responses' || model.api === 'compatible-responses'

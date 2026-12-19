@@ -857,4 +857,27 @@ describe('WebSocket lifecycle and policy', () => {
     expect(g.history[0]?.body).toMatchObject({ max_tokens: 8 })
     expect(g.history[0]?.body).not.toHaveProperty('max_output_tokens')
   })
+
+  it('routes non-empty stop on chat-completions over HTTP with stop forwarded and does not open WS', async () => {
+    const g = await gateway('chat-completions')
+    await g.answer({ model: 'deepseek-v4.1-flash', stop: ['END'] })
+    expect(g.handshakes).toHaveLength(0)
+    expect(g.history).toHaveLength(1)
+    expect(g.history[0]?.method).toBe('/inference/go/openai/v1/chat/completions')
+    expect(g.history[0]?.body).toMatchObject({ model: 'deepseek-v4.1-flash', stop: ['END'] })
+    expect(JSON.parse(g.timings[0]!)).toMatchObject({ transport: 'http', outcome: 'stop' })
+
+    await g.answer({ model: 'deepseek-v4.1-flash', stop: [] })
+    await g.answer({ model: 'deepseek-v4.1-flash' })
+    expect(g.handshakes).toHaveLength(1)
+    expect(g.history.slice(1).map(row => row.method)).toEqual(['ws', 'ws'])
+  })
+
+  it('keeps native responses models on WebSocket even when stop is provided', async () => {
+    const g = await gateway('responses')
+    await g.answer({ stop: ['END'] })
+    expect(g.handshakes).toHaveLength(1)
+    expect(g.history).toHaveLength(1)
+    expect(g.history[0]?.method).toBe('ws')
+  })
 })
