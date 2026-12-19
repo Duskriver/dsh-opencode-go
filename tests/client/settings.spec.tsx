@@ -1,6 +1,7 @@
 import { usageRemote } from '../../src/shared/rpc.ts'
 import { sessionTransport } from '../support/session-stream.ts'
 import { createGoRemotes } from '../../src/client/remotes.ts'
+import { reasoningMemory } from '../../src/client/models/reasoning-memory.ts'
 import { apply, inject as clientInject } from '../../src/client/index.ts'
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi, beforeEach } from 'vitest'
@@ -231,33 +232,36 @@ describe("settings page and catalog capacities", () => {
       expect(choices.every(choice => (choice as HTMLButtonElement).disabled)).toBe(true)
     })
 
-    it('opts the sidebar entry in from the overview and nowhere else', () => {
+    it('groups the sidebar entry with sidebar appearance and separates the model picker', () => {
       const reading = actions()
       renderSection(stateOf(), reading, { foldedModels: true })
-      const overview = document.getElementById('opencode-go-panel-overview') as HTMLElement
-      const heading = within(overview).getByText(en.sidebarEntryLabel, { selector: 'h3' })
-      const control = within(overview).getByRole<HTMLButtonElement>('switch', { name: en.sidebarEntryLabel })
+      expect(screen.queryByRole('switch', { name: en.sidebarEntryLabel })).toBeNull()
+      selectTab('appearance')
+      const panel = screen.getByRole('tabpanel')
+      const heading = within(panel).getByText(en.sidebarEntryLabel)
+      const control = within(panel).getByRole<HTMLButtonElement>('switch', { name: en.sidebarEntryLabel })
       expect(heading.compareDocumentPosition(control) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
       expect(control.getAttribute('aria-checked')).toBe('true')
       expect(control.title).toBe('')
-      expect(overview.textContent).toContain(en.sidebarEntrySummary)
-      expect(within(control.closest('section') as HTMLElement).queryByRole('button')).toBeNull()
+      expect(panel.textContent).toContain(en.sidebarEntrySummary)
+      expect(within(panel).getByText(en.appearanceGroupWorkspace).compareDocumentPosition(heading) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+      expect(within(panel).getByText(en.appearanceGroupPicker)).toBeTruthy()
 
       fireEvent.click(control)
       expect(reading.setSidebarEntry).toHaveBeenCalledExactlyOnceWith(false)
       expect(reading.save).not.toHaveBeenCalled()
 
-      for (const tab of ['models', 'appearance', 'advanced'] as const) {
+      for (const tab of ['models', 'overview', 'advanced'] as const) {
         selectTab(tab)
         expect(screen.queryByRole('switch', { name: en.sidebarEntryLabel })).toBeNull()
       }
     })
 
-    it('reports a failed sidebar-entry write from the overview card', () => {
+    it('reports a failed sidebar-entry write under appearance', () => {
       renderSection(stateOf({ sidebarEntry: false, sidebarEntryFailed: true }), {}, { foldedModels: true })
-      const overview = document.getElementById('opencode-go-panel-overview') as HTMLElement
-      expect(within(overview).getByRole<HTMLButtonElement>('switch', { name: en.sidebarEntryLabel }).getAttribute('aria-checked')).toBe('false')
-      expect(within(overview).getByRole('alert').textContent).toBe(en.sidebarEntryFailed)
+      selectTab('appearance')
+      expect(screen.getByRole<HTMLButtonElement>('switch', { name: en.sidebarEntryLabel }).getAttribute('aria-checked')).toBe('false')
+      expect(screen.getByRole('alert').textContent).toBe(en.sidebarEntryFailed)
     })
 
     it('locks the sidebar-entry switch for a read-only document and in-flight writes', () => {
@@ -270,6 +274,7 @@ describe("settings page and catalog capacities", () => {
       for (const [state, disabled] of cases) {
         cleanup()
         renderSection(state, {}, { foldedModels: true })
+        selectTab('appearance')
         expect(screen.getByRole<HTMLButtonElement>('switch', { name: en.sidebarEntryLabel }).disabled).toBe(disabled)
       }
     })
@@ -1710,7 +1715,7 @@ describe('client registration and remote lifecycle', () => {
       groups: [], failures: [], status: 'ready', error: null })
     const window = { status: 'ok', percent: 10, resetsAt: '2026-12-01T00:00:00Z' }
     const read = vi.fn(async () => ({ ok: true, value: { rolling: window, weekly: window, monthly: window } }))
-    Object.assign(harness.ctx, { modelDirectories: { directoryFor: () => ({ store: directory }) } })
+    Object.assign(harness.ctx, { sessions: { subagentAddress: () => undefined }, modelDirectories: { directoryFor: () => ({ store: directory }) } })
     Object.assign(harness.ctx.remote, { opencodeGoUsage: { read, readAccount: read } })
     apply(harness.ctx as never)
     const entries = harness.slotsRegister.mock.calls as unknown as Array<[{ id: string; inject: (session: string) => UsagePillProps }]>
@@ -1741,6 +1746,48 @@ describe('client registration and remote lifecycle', () => {
     expect(harness.settings.listenerCount()).toBe(0)
   })
 
+  it('attaches to main chats even with quota hidden, skips subagents and releases on unmount', async () => {
+    const harness = clientHarness()
+    const provider = 'dsh-opencode-go'
+    const current = { provider, model: 'alpha' }
+    const models = [{ id: 'alpha', name: 'Alpha', reasoning: { efforts: [{ id: 'high', name: 'High' }] } }]
+    const directory = {
+      store: createSnapshotStore<ModelDirectoryState>({
+        current, groups: [{ id: provider, name: 'Go', models }], routable: true,
+        status: 'ready', error: null, failures: [], pending: null,
+      }),
+      select: vi.fn(async () => ({ ok: true, value: undefined })),
+    }
+    const original = directory.select
+    Object.assign(harness.ctx, {
+      sessions: { subagentAddress: (id: string) => id === 'child' ? { mode: 'continuable' } : undefined },
+      modelDirectories: { directoryFor: () => directory },
+    })
+    harness.settings.publish({ status: 'ready', writable: true, value: {
+      usageDisplay: 'off', showSidebarQuota: false, showComposerUsage: false,
+    } })
+    apply(harness.ctx as never)
+    const entries = harness.slotsRegister.mock.calls as unknown as Array<[
+      { id: string; inject: (id: string) => UsagePillProps }, React.ComponentType<UsagePillProps>,
+    ]>
+    const [seat, Composer] = entries.find(([entry]) => entry.id === 'opencode-go-usage')!
+    try {
+      const child = render(<Composer {...seat.inject('child')} />)
+      expect(directory.select).toBe(original)
+      child.unmount()
+      const main = render(<Composer {...seat.inject('main')} />)
+      expect(directory.select).not.toBe(original)
+      await directory.select({ ...current, reasoningEffort: 'high' })
+      expect(reasoningMemory.get('alpha')).toBe('high')
+      main.unmount()
+      expect(directory.select).toBe(original)
+    } finally {
+      cleanup()
+      reasoningMemory.clear()
+      await harness.dispose()
+    }
+  })
+
   it('declares only the client services the browser half actually uses', async () => {
     const harness = conversationHarness()
     try {
@@ -1749,7 +1796,7 @@ describe('client registration and remote lifecycle', () => {
       expect(nested).toEqual([
         'configForms,remote.opencodeGoAccounts,remote.opencodeGoModels,remote.opencodeGoUsage',
         'layout',
-        'modelDirectories',
+        'modelDirectories,sessions',
         'remote.opencodeGoAnalytics',
         'remote.opencodeGoSessionUsage',
       ].sort())
@@ -1984,7 +2031,7 @@ describe('client registration and remote lifecycle', () => {
     const read = vi.fn(async () => ({ ok: true, value: { rolling: quota, weekly: quota, monthly: quota } }))
     const transport = sessionTransport()
     const { selectSession } = transport.accounts
-    Object.assign(harness.ctx, { modelDirectories: { directoryFor: () => ({ store: directory }) } })
+    Object.assign(harness.ctx, { sessions: { subagentAddress: () => undefined }, modelDirectories: { directoryFor: () => ({ store: directory }) } })
     Object.assign(harness.ctx.remote, { $stream: transport.$stream })
     Object.assign(harness.ctx.remote.opencodeGoAccounts, transport.accounts)
     Object.assign(harness.ctx.remote, { opencodeGoUsage: { read, readAccount: read } })

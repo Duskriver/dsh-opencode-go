@@ -68,7 +68,8 @@ export function SettingsContent({ tab, state, actions, locale, surface }: {
         />
     case 'appearance':
       return <AppearanceSettings state={state} t={t} disabled={disabled} saving={state.saving}
-        onEdit={edit} resetField={resetField} surface={surface} />
+        onEdit={edit} resetField={resetField} surface={surface}
+        setSidebarEntry={surface === 'settings' ? actions.setSidebarEntry : undefined} />
     case 'advanced':
       return <AdvancedSettings state={state} t={t} locale={locale} disabled={disabled} saving={state.saving}
         invalidLabel={t('invalidValue')} edit={edit} resetField={resetField} probeConnection={actions.probeConnection} surface={surface} />
@@ -158,22 +159,6 @@ function Loaded(props: SectionProps) {
           />
         </div>
         {state.enabledFailed ? <p className={css.failedNote} role="alert">{t('enabledFailed')}</p> : null}
-      </section>
-      <section className={css.card}>
-        <div className={css.overviewToggle}>
-          <div className={css.settingCopy}>
-            <h3 className={css.cardTitle}>{t('sidebarEntryLabel')}</h3>
-            <p className={css.settingDesc}>{t('sidebarEntrySummary')}</p>
-          </div>
-          <Switch
-            checked={state.sidebarEntry}
-            label={t('sidebarEntryLabel')}
-            disabled={disabled || state.saving || state.pickerSaving}
-            onChange={props.setSidebarEntry}
-          />
-        </div>
-        {state.sidebarEntryFailed
-          ? <p className={css.failedNote} role="alert">{t('sidebarEntryFailed')}</p> : null}
       </section>
       <SettingsContent tab="accounts" state={state} actions={props} locale={locale} surface="settings" />
       </div>

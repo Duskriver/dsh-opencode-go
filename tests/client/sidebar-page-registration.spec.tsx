@@ -103,6 +103,7 @@ function harness(options: { installSidebar?: boolean; sidebarEntry?: boolean; us
       },
     },
     slots: { inject: slotsInject, register: slotsRegister },
+    sessions: { subagentAddress: () => undefined },
     modelDirectories: { directoryFor: () => ({ store: directory }) },
   }
   const registration = (name: string): Registered | undefined =>
