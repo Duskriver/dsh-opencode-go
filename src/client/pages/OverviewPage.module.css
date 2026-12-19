@@ -189,7 +189,6 @@
 
 .switchRow { display: flex; align-items: flex-start; gap: 12px; }
 .switchText { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
-.switchTitleRow { display: inline-flex; align-items: center; gap: 6px; }
 .switchTitle { font-size: var(--go-fs-xs); font-weight: 550; line-height: 1.5; color: var(--go-text); }
 .switchHint { color: var(--go-muted-soft); font-size: var(--go-fs-xs); line-height: 1.5; }
 

@@ -40,7 +40,6 @@ it('follows snapshots with only the sidebar enabled, including notice removal, w
   await act(async () => host.publish('chat', { ref: 'ACCOUNT_B' }))
   expect(current()?.account).toEqual({ ref: 'ACCOUNT_B' })
   await act(async () => vi.advanceTimersByTimeAsync(30_000))
-  expect(host.accounts.readSession).not.toHaveBeenCalled()
   expect(host.accounts.followSession).toHaveBeenCalledOnce()
   expect(readUsage).not.toHaveBeenCalled()
   await act(async () => settings.publish({ value: { ...settings.form.getSnapshot().value!, showSidebarQuota: false } }))

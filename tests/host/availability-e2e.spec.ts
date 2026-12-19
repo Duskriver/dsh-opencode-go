@@ -278,8 +278,23 @@ async function mountLabHost(options: {
   const executeCommand = (command: Record<string, unknown>) =>
     invokeRemote(ctx, { namespace: 'opencodeGoAccounts', method: 'execute', args: { command } })
 
-  const readSession = (agent: Agent) =>
-    invokeRemote(ctx, { namespace: 'opencodeGoAccounts', method: 'readSession', args: { sessionId: agent.id } })
+  const readSession = async (agent: Agent) => {
+    const controller = new AbortController()
+    const peer = {
+      id: 'stream-owner' as never, ctx, principal: { kind: 'owner' as const },
+      signal: controller.signal, interactions: 'none' as const, dispose: () => ctx.fiber.dispose(),
+    }
+    const stream = (await ctx.typertGateway.stream({
+      namespace: 'opencodeGoAccounts', method: 'followSession', args: { sessionId: agent.id },
+      peer, signal: controller.signal,
+    }))[Symbol.asyncIterator]()
+    try {
+      return (await stream.next()).value
+    } finally {
+      controller.abort()
+      await stream.next().catch(() => {})
+    }
+  }
 
   const readPool = () =>
     invokeRemote(ctx, { namespace: 'opencodeGoAccounts', method: 'readPool', args: {} })

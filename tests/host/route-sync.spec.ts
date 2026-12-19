@@ -157,8 +157,6 @@ describe('credential probes and route lifetime', () => {
     backupProbe.resolve(kind === 'unavailable' ? undefined : { value: 'key-primary', source: 'test' })
 
     expect((await stream.next()).value).toEqual({ ref: 'TEST_PRIMARY' })
-    await expect(invokeRemote(ctx, { namespace: 'opencodeGoAccounts', method: 'readSession', args: { sessionId: 's1' } }))
-      .resolves.toEqual({ ref: 'TEST_PRIMARY' })
 
     // Also verify credentials/reference-updated triggers eviction after probe confirms unavailability/duplication.
     secrets.set('TEST_BACKUP', 'key-backup')
@@ -171,8 +169,6 @@ describe('credential probes and route lifetime', () => {
     else secrets.set('TEST_BACKUP', 'key-primary')
     ctx.emit('credentials/reference-updated', 'TEST_BACKUP')
     // Wait past any frame emitted by the pre-probe invalidation to ensure the post-probe eviction frame arrives.
-    await expect.poll(() => invokeRemote(ctx, { namespace: 'opencodeGoAccounts', method: 'readSession', args: { sessionId: 's1' } }))
-      .toEqual({ ref: 'TEST_PRIMARY' })
     const frames: unknown[] = []
     while (frames.at(-1) === undefined || (frames.at(-1) as { ref: string }).ref !== 'TEST_PRIMARY') {
       frames.push((await stream.next()).value)
