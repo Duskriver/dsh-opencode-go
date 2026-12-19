@@ -371,7 +371,10 @@ describe('DSH Go native console', () => {
       const replaceResult = await replacePending.result()
       expect(execute).not.toHaveBeenCalled()
       expect(replaceResult).toMatchObject({
-        patch: { accountsNotice: 'Could not replace the key' },
+        patch: {
+          accountsNotice: 'Could not replace the key',
+          form: { key: '' },
+        },
       })
     }
 
@@ -388,7 +391,10 @@ describe('DSH Go native console', () => {
       value: { values: { 'data.form.key': 'sk-valid-key' } },
     }) as { result: () => Promise<unknown> }
     expect(await thrownReplace.result()).toMatchObject({
-      patch: { accountsNotice: 'Could not replace the key' },
+      patch: {
+        accountsNotice: 'Could not replace the key',
+        form: { key: '' },
+      },
     })
     expect(emit.mock.lastCall?.[0].accountsNotice).toBe('Could not replace the key')
     close()
@@ -545,7 +551,13 @@ describe('DSH Go native console', () => {
     await vi.waitFor(() => expect(emit.mock.lastCall?.[0].quota[1].percent).toBe(11))
     if (withEvent) context.emit('credentials/reference-updated', REF_A)
     replacement.resolve('applied')
-    await pending
+    expect(await pending).toMatchObject({
+      patch: {
+        accountsNotice: 'Key updated',
+        form: { key: '' },
+      },
+      toast: 'Key updated',
+    })
     await vi.waitFor(() => expect(emit.mock.lastCall?.[0].quota[1].percent).toBe(84))
     expect(readAccount.mock.calls.filter(([ref]) => ref === REF_A)).toHaveLength(2)
     expect(JSON.stringify(emit.mock.calls)).not.toContain('replacement-secret')
@@ -1159,5 +1171,77 @@ describe('DSH Go native console', () => {
 
     expect(consolePanel.actions['open-plugin-settings']({}, { locale: 'zh-CN' })).toEqual({ open: 'plugins' })
     close()
+  })
+
+  it('clears form.key in replace-key on success, validation failure, missing account, and backend rejection', async () => {
+    const { consolePanel, execute } = await fixture()
+    const { emit, close } = await consoleData(consolePanel)
+
+    const successPending = consolePanel.actions['replace-key']({}, {
+      locale: 'en-US',
+      value: { values: { 'data.form.key': 'sk-replace-success' } },
+    }) as { result: () => Promise<any> }
+    const successResult = await successPending.result()
+    expect(execute).toHaveBeenCalledExactlyOnceWith({ kind: 'replace-key', ref: REF_A, key: 'sk-replace-success' })
+    expect(successResult).toMatchObject({
+      patch: {
+        accountsNotice: 'Key updated',
+        form: { key: '' },
+      },
+      toast: 'Key updated',
+    })
+    expect(successResult.patch.form.key).toBe('')
+    expect(emit.mock.lastCall?.[0].form.key).toBe('')
+
+    execute.mockClear()
+    for (const invalidValues of [{ 'data.form.key': '' }, {}, { 'data.form.key': 'x'.repeat(401) }]) {
+      const invalidPending = consolePanel.actions['replace-key']({}, {
+        locale: 'en-US',
+        value: { values: invalidValues },
+      }) as { result: () => Promise<any> }
+      const invalidResult = await invalidPending.result()
+      expect(execute).not.toHaveBeenCalled()
+      expect(invalidResult).toMatchObject({
+        patch: {
+          accountsNotice: 'Could not replace the key',
+          form: { key: '' },
+        },
+      })
+      expect(invalidResult.patch.form.key).toBe('')
+    }
+
+    for (const status of ['rejected', 'unknown'] as const) {
+      execute.mockResolvedValueOnce(status)
+      const rejectedPending = consolePanel.actions['replace-key']({}, {
+        locale: 'en-US',
+        value: { values: { 'data.form.key': 'sk-rejected-key' } },
+      }) as { result: () => Promise<any> }
+      const rejectedResult = await rejectedPending.result()
+      expect(rejectedResult).toMatchObject({
+        patch: {
+          accountsNotice: 'Could not replace the key',
+          form: { key: '' },
+        },
+      })
+      expect(rejectedResult.patch.form.key).toBe('')
+    }
+    close()
+
+    const empty = await fixture({ accounts: [] })
+    const emptySub = await consoleData(empty.consolePanel)
+    const missingAccountPending = empty.consolePanel.actions['replace-key']({}, {
+      locale: 'en-US',
+      value: { values: { 'data.form.key': 'sk-no-account' } },
+    }) as { result: () => Promise<any> }
+    const missingAccountResult = await missingAccountPending.result()
+    expect(empty.execute).not.toHaveBeenCalled()
+    expect(missingAccountResult).toMatchObject({
+      patch: {
+        accountsNotice: 'Could not replace the key',
+        form: { key: '' },
+      },
+    })
+    expect(missingAccountResult.patch.form.key).toBe('')
+    emptySub.close()
   })
 })

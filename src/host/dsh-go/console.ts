@@ -591,9 +591,13 @@ export function installDshGoConsole(ctx: Context, options: PanelOptions): void {
         return {
           pending: { label: locale === 'zh' ? '正在更新 Key…' : 'Updating key…', timeoutMs: 20_000 },
           result: async () => {
+            const failed = () => {
+              const { patch } = publishAccountNotice(scope, t.accountKeyReplaceFailed, 'red')
+              return { patch: { ...patch, form: { key: '' } } }
+            }
             const parsed = typeof key === 'string' ? normalizeApiKey(key) : { ok: false as const }
             if (!account || !parsed.ok || typeof key !== 'string' || key.length > 400) {
-              return publishAccountNotice(scope, t.accountKeyReplaceFailed, 'red')
+              return failed()
             }
             const previous = quotas.get(account.apiKeyEnv)
             let status: SettingsWriteResult
@@ -605,10 +609,10 @@ export function installDshGoConsole(ctx: Context, options: PanelOptions): void {
                 quotas.invalidate(ref => ref === account.apiKeyEnv)
                 refreshInterested()
               }
-              publishAccountNotice(scope, t.accountKeyReplaced, 'green')
-              return { toast: t.accountKeyReplaced }
+              const { patch } = publishAccountNotice(scope, t.accountKeyReplaced, 'green')
+              return { patch: { ...patch, form: { key: '' } }, toast: t.accountKeyReplaced }
             }
-            return publishAccountNotice(scope, t.accountKeyReplaceFailed, 'red')
+            return failed()
           },
         }
       },
