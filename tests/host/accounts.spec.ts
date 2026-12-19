@@ -1520,4 +1520,70 @@ describe('serialized account commands and session binding', () => {
     expect(host.value().apiKeyEnv).toBe('KEY_B')
     expect(host.value().accounts.map(a => a.apiKeyEnv)).toEqual(['KEY_A', 'KEY_B'])
   })
+
+  it.each(['unavailable', 'duplicate'] as const)('evicts an in-memory session binding and its load when the bound account becomes %s', async reason => {
+    const gateway = await mockGateway({ status: 200, body: listingBody(['deepseek-v4.1-flash']) })
+    const host = accountHarness(configOf(gateway.url, { accounts: [primary, backup], apiKeyEnv: primary.apiKeyEnv }))
+    const adapter = new OpencodeGoAdapter({
+      config: host.value, accountRouter: createGoAccountRouter(host.manager), resolveApiKey: async cfg => cfg.apiKeyEnv,
+    })
+    try {
+      host.health.publish(primary.apiKeyEnv, host.health.version(primary.apiKeyEnv), { key: 'k1' })
+      host.health.publish(backup.apiKeyEnv, host.health.version(backup.apiKeyEnv), { key: 'k2' })
+      const watched = vi.fn()
+      const releaseWatch = host.manager.watchSession('s1', watched)
+      host.manager.selectSession('s1', backup.apiKeyEnv)
+      const initial = host.manager.bindPoolSession('s1')
+      expect(initial.ref).toBe(backup.apiKeyEnv)
+      const releaseLoad = host.health.load.reserve(backup.apiKeyEnv, 's1')
+      releaseLoad()
+      expect(host.manager.readPool().loads.map(row => row.sessions)).toEqual([0, 1])
+
+      host.health.publish(
+        backup.apiKeyEnv,
+        host.health.version(backup.apiKeyEnv),
+        reason === 'unavailable' ? 'unavailable' : { key: 'k1' },
+      )
+
+      expect(host.manager.isSessionBound('s1')).toBe(false)
+      expect(host.manager.isSessionCurrent('s1', initial.revision)).toBe(false)
+      expect(host.manager.auxiliarySession('s1')).toEqual({ revision: 0 })
+      expect(host.manager.sessionAccount('s1')).toEqual({ ref: primary.apiKeyEnv, revision: 0 })
+      expect(host.manager.readPool().loads.map(row => row.sessions)).toEqual([0, 0])
+      expect(watched.mock.lastCall?.[0]).toEqual({ ref: primary.apiKeyEnv })
+
+      const rebound = host.manager.bindPoolSession('s1')
+      expect(rebound.ref).toBe(primary.apiKeyEnv)
+      expect(rebound.revision).toBeGreaterThan(initial.revision)
+
+      gateway.pushCompletions({ events: textEvents })
+      await drain(adapter.stream(requestOf({ sessionId: 's1' as GenerateOptions['sessionId'] })))
+      expect(gateway.headers.filter(h => h.authorization).map(h => h.authorization)).toEqual([`Bearer ${primary.apiKeyEnv}`])
+      expect(host.manager.sessionAccount('s1')).toEqual({ ref: primary.apiKeyEnv, revision: rebound.revision })
+      releaseWatch()
+    } finally { await adapter.dispose() }
+  })
+
+  it('falls back to a routable preview ref in sessionAccount when previewRefOf is unroutable', () => {
+    const host = accountHarness({ accounts: [primary, backup], apiKeyEnv: primary.apiKeyEnv })
+    host.health.publish(primary.apiKeyEnv, host.health.version(primary.apiKeyEnv), { key: 'k1' })
+    host.health.publish(backup.apiKeyEnv, host.health.version(backup.apiKeyEnv), { key: 'k2' })
+    const initial = host.manager.bindPoolSession('s1')
+    expect(initial.ref).toBe(primary.apiKeyEnv)
+    host.health.publish(primary.apiKeyEnv, host.health.version(primary.apiKeyEnv), 'unavailable')
+    expect(host.manager.sessionAccount('s1')).toEqual({ ref: backup.apiKeyEnv, revision: 0 })
+    expect(host.manager.sessionAccount('unbound')).toEqual({ ref: backup.apiKeyEnv, revision: 0 })
+  })
+
+  it('clears the previous account recent session load when selectSession switches accounts', () => {
+    const host = accountHarness({ accounts: [primary, backup], apiKeyEnv: primary.apiKeyEnv })
+    const bound = host.manager.bindPoolSession('s1')
+    expect(bound.ref).toBe(primary.apiKeyEnv)
+    const release = host.health.load.reserve(primary.apiKeyEnv, 's1')
+    release()
+    expect(host.manager.readPool().loads.map(row => row.sessions)).toEqual([1, 0])
+
+    host.manager.selectSession('s1', backup.apiKeyEnv)
+    expect(host.manager.readPool().loads.map(row => row.sessions)).toEqual([0, 0])
+  })
 })

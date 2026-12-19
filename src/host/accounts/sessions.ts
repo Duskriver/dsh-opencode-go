@@ -68,35 +68,51 @@ export class GoAccountManager {
 
   settingsChanged(): void { this.settingsGeneration++; this.capture() }
 
+  private evictSession(id: string): void {
+    this.health.load.removeSession(id)
+    this.affinity?.forget(id)
+    this.sessions.delete(id)
+  }
+
+  private usableBinding(config: OpencodeGoConfig, selection: SessionSelection): boolean {
+    const account = enabledAccounts(config).find(entry => entry.apiKeyEnv === selection.ref)
+    return account?.id === selection.accountId && this.health.canRoute(config, selection.ref)
+  }
+
   capture(): number {
     const config = this.config()
     const signature = JSON.stringify([accountIdentity(config), this.credentialGeneration, this.settingsGeneration])
-    if (signature !== this.signature) {
+    const changed = signature !== this.signature
+    const enabled = changed || this.sessions.size > 0 ? enabledAccounts(config) : undefined
+    const refs = enabled ? new Map(enabled.map(account => [account.apiKeyEnv, account.id])) : undefined
+    if (changed) {
       this.signature = signature
       this.generation++
       this.notice = undefined
       const gateway = accountGateway(config)
-      const enabled = enabledAccounts(config)
-      const refs = new Map(enabled.map(account => [account.apiKeyEnv, account.id]))
       for (const account of config.accounts) {
         if (account.enabled === false) this.affinity?.forgetAccount(gateway, account)
       }
       const previousGateway = this.lastGateway ?? gateway
       for (const [ref, previous] of this.lastEnabled) {
-        if (refs.get(ref) !== previous.id) this.affinity?.forgetAccount(previousGateway, previous)
+        if (refs!.get(ref) !== previous.id) this.affinity?.forgetAccount(previousGateway, previous)
       }
       this.lastGateway = gateway
-      this.lastEnabled = new Map(enabled.map(account => [account.apiKeyEnv, { id: account.id, apiKeyEnv: account.apiKeyEnv }]))
-      for (const [id, selection] of this.sessions) {
-        if (refs.get(selection.ref) !== selection.accountId) {
-          this.health.load.removeSession(id)
-          this.affinity?.forget(id)
-          this.sessions.delete(id)
-          continue
-        }
-        delete selection.notice
+      this.lastEnabled = new Map(enabled!.map(account => [account.apiKeyEnv, { id: account.id, apiKeyEnv: account.apiKeyEnv }]))
+    }
+    const evicted: string[] = []
+    for (const [id, selection] of this.sessions) {
+      if (refs!.get(selection.ref) !== selection.accountId || !this.health.canRoute(config, selection.ref)) {
+        this.evictSession(id)
+        evicted.push(id)
+        continue
       }
+      if (changed) delete selection.notice
+    }
+    if (changed) {
       for (const id of this.watchers.keys()) this.publishSession(id, config)
+    } else {
+      for (const id of evicted) this.publishSession(id, config)
     }
     return this.generation
   }
@@ -118,12 +134,20 @@ export class GoAccountManager {
   bindPoolSession(sessionId: string, config = this.config()): GoSessionRoute {
     this.capture()
     const bound = this.sessions.get(sessionId)
-    if (bound) return { ref: bound.ref, revision: bound.revision }
+    let evicted = false
+    if (bound) {
+      if (this.usableBinding(config, bound)) return { ref: bound.ref, revision: bound.revision }
+      this.evictSession(sessionId)
+      evicted = true
+    }
     const gateway = accountGateway(config)
     const candidates = this.health.candidates(config, gateway)
     const saved = this.affinity?.restore(sessionId, gateway, config.accounts)
     const ref = saved && candidates.includes(saved) ? saved : candidates[0]
-    if (!ref) return { revision: 0 }
+    if (!ref) {
+      if (evicted) this.publishSession(sessionId, config)
+      return { revision: 0 }
+    }
     const route = { ref, revision: ++this.sessionRevision }
     const accountId = config.accounts.find(a => a.apiKeyEnv === ref)!.id
     this.sessions.set(sessionId, { ...route, accountId, seq: -1 })
@@ -134,7 +158,7 @@ export class GoAccountManager {
   auxiliarySession(sessionId: string, config = this.config()): GoSessionRoute {
     this.capture()
     const bound = this.sessions.get(sessionId)
-    if (bound) return { ref: bound.ref, revision: bound.revision }
+    if (bound && this.usableBinding(config, bound)) return { ref: bound.ref, revision: bound.revision }
     const saved = this.affinity?.restore(sessionId, accountGateway(config), config.accounts)
     return saved && this.health.canRoute(config, saved) ? { ref: saved, revision: 0 } : { revision: 0 }
   }
@@ -175,9 +199,14 @@ export class GoAccountManager {
   }
 
   private sessionState(sessionId: string, config: OpencodeGoConfig): GoSessionAccount & { revision: number } {
-    const selected = this.sessions.get(sessionId)
+    const entry = this.sessions.get(sessionId)
+    const selected = entry && this.usableBinding(config, entry) ? entry : undefined
     const saved = !selected && this.affinity?.restore(sessionId, accountGateway(config), config.accounts)
-    const ref = selected?.ref ?? (saved && this.health.canRoute(config, saved) ? saved : previewRefOf(config))
+    const preview = previewRefOf(config)
+    const fallback = this.health.canRoute(config, preview)
+      ? preview
+      : enabledAccounts(config).find(account => this.health.canRoute(config, account.apiKeyEnv))?.apiKeyEnv ?? preview
+    const ref = selected?.ref ?? (saved && this.health.canRoute(config, saved) ? saved : fallback)
     return {
       ref,
       revision: selected?.revision ?? 0,
@@ -192,6 +221,7 @@ export class GoAccountManager {
       throw new RemoteError('gateway/bad-request', 'Unknown OpenCode Go account', {})
     }
     this.capture()
+    this.health.load.removeSession(sessionId)
     this.onSessionSwitch?.(sessionId)
     this.affinity?.save(sessionId, accountGateway(config), account)
     this.sessions.set(sessionId, { ref, accountId: account.id, revision: ++this.sessionRevision, seq: -1 })
