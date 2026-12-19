@@ -69,14 +69,12 @@ export function UsagePill({
   if (!visible || !accounts.length && config.value?.accounts?.length) return null
   return <HostSchemeProvider source={props.hostScheme}>
     <ComposerUsagePill
-      key={JSON.stringify([callingRef, config.value?.baseURL, config.value?.proxyURL, credentialRevision, accounts.map(a => [a.id, a.apiKeyEnv])])}
       usageStore={usageStore} usageRef={explicitRef}
       readAnalytics={props.readAnalytics}
       t={props.t}
       getLocale={props.getLocale}
       accounts={accounts}
       callingRef={callingRef}
-      writable={config.writable}
       selectAccount={props.selectAccount}
       sessionNotice={sessionAccount?.notice}
       pillStyle={config.value?.usagePillStyle ?? DEFAULT_USAGE_PILL_STYLE}
@@ -94,13 +92,12 @@ export function UsagePill({
 
 function ComposerUsagePill({
   usageStore, usageRef, readAnalytics, t, getLocale, accounts, callingRef,
-  sessionNotice, writable, selectAccount, onAnalyticsOpenChange, pillStyle, pillBorder, appearanceTheme,
+  sessionNotice, selectAccount, onAnalyticsOpenChange, pillStyle, pillBorder, appearanceTheme,
 }: Pick<QuotaSurfaceSharedProps, 'usageStore' | 'readAnalytics' | 't' | 'getLocale' | 'selectAccount'> & {
   usageRef?: string
   accounts: readonly GoAccount[]
   callingRef: string
   sessionNotice?: GoAccountSwitch
-  writable: boolean
   onAnalyticsOpenChange: (open: boolean) => void
   pillStyle: UsagePillStyle
   pillBorder: boolean
@@ -125,6 +122,8 @@ function ComposerUsagePill({
   const notice = sessionNotice ?? usage?.lastSwitch ?? failure?.lastSwitch
   const accountName = accounts.find(account => account.apiKeyEnv === callingRef)?.name || t('accountDefault')
   const accountsView = view === 'accounts' && accounts.length > 1
+
+  useEffect(() => { setSwitchFailed(false) }, [callingRef])
 
   useEffect(() => {
     if (!open) return
@@ -153,8 +152,7 @@ function ComposerUsagePill({
       if (event.ctrlKey || event.altKey || event.metaKey || event.shiftKey) return
       event.preventDefault()
       event.stopPropagation()
-      const target = event.target as HTMLElement | null
-      if (accountsView && target?.closest?.('[role="listbox"]')) {
+      if (accountsView) {
         setView('usage')
         return
       }
@@ -235,7 +233,7 @@ function ComposerUsagePill({
     }
   }, [open, accountsView])
 
-  const switchable = accounts.length > 1 && writable && selectAccount !== undefined
+  const switchable = accounts.length > 1 && selectAccount !== undefined
   const switchTo = (ref: string): void => {
     if (ref === callingRef) { setView('usage'); return }
     setSwitching(true)

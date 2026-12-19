@@ -1,5 +1,5 @@
 import { createSnapshotStore } from '@deepseek-ai/dsh-client-store'
-import { act, cleanup, render } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
 import type { ModelDirectoryState } from '@deepseek-ai/dsh-client-ui-model-selection/client'
 import type { OpencodeGoSettings } from '../../src/shared/contracts.ts'
@@ -126,5 +126,28 @@ it('does not let a late selection acknowledgement overwrite a newer Host snapsho
   expect(current()?.account).toEqual({ ref: 'ACCOUNT_A' })
   host.accounts.selectSession.mockResolvedValueOnce({ ok: true, value: { ref: 'ACCOUNT_A' } })
   await expect(sessions.select('one', 'ACCOUNT_B')).resolves.toBe(false)
+  view.unmount()
+})
+
+it('allows ConversationUsage session account selection when settings are read-only (writable: false)', async () => {
+  const { host, app, settings, readUsage } = composer()
+  readUsage.mockResolvedValue({
+    rolling: { status: 'ok', percent: 10, resetsAt: '2026-12-01T00:00:00Z' },
+    weekly: { status: 'ok', percent: 20, resetsAt: '2026-12-07T00:00:00Z' },
+    monthly: { status: 'ok', percent: 30, resetsAt: '2026-12-31T00:00:00Z' },
+  })
+  settings.publish({
+    status: 'ready', writable: false,
+    value: {
+      usageDisplay: 'always', showSidebarQuota: false, showComposerUsage: false,
+      accounts: [{ id: 'a', name: 'One', apiKeyEnv: 'ACCOUNT_A' }, { id: 'b', name: 'Two', apiKeyEnv: 'ACCOUNT_B' }],
+    },
+  })
+  const view = render(app('chat-ro'))
+  await act(async () => {})
+  fireEvent.click(screen.getByRole('button', { name: /usageTitle/ }))
+  fireEvent.click(screen.getByRole('button', { name: /accountSwitchAction/ }))
+  await act(async () => { fireEvent.click(screen.getByRole('option', { name: /Two/ })) })
+  expect(host.accounts.selectSession).toHaveBeenCalledExactlyOnceWith('chat-ro', 'ACCOUNT_B')
   view.unmount()
 })

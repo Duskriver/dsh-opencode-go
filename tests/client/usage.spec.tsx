@@ -2216,6 +2216,73 @@ describe("conversation usage", () => {
       Object.defineProperty(window, 'innerHeight', { value: innerHeight, configurable: true })
     }
   })
+
+  it('keeps the usage popover open and focused when switching accounts changes callingRef or credentialRevision bumps', async () => {
+    const host = writableSettings('ACCOUNT_A')
+    const usageStore = testUsageStore(vi.fn().mockResolvedValue(usage), vi.fn().mockResolvedValue(usage))
+    let currentSession = { ref: 'ACCOUNT_A' }
+    let view!: ReturnType<typeof render>
+    const selectAccount = vi.fn(async (ref: string) => {
+      currentSession = { ref }
+      view.rerender(<UsagePill settings={host.form} directory={directory('dsh-opencode-go')} usageStore={usageStore}
+        sessionId="chat-1" sessionAccount={currentSession} selectAccount={selectAccount} t={t} />)
+      return true
+    })
+    await act(async () => {
+      view = render(<UsagePill settings={host.form} directory={directory('dsh-opencode-go')} usageStore={usageStore}
+        sessionId="chat-1" sessionAccount={currentSession} selectAccount={selectAccount} t={t} />)
+    })
+    showDetails()
+    const initialDialog = openPanel()
+    fireEvent.click(switchButton())
+    const options = within(screen.getByRole('listbox', { name: en.accountSwitchTitle })).getAllByRole('option')
+    await act(async () => { fireEvent.click(options[1]!) })
+    expect(selectAccount).toHaveBeenCalledWith('ACCOUNT_B')
+    expect(openPanel()).toBe(initialDialog)
+    expect(screen.queryByRole('listbox')).toBeNull()
+    expect(openPanel().contains(document.activeElement)).toBe(true)
+
+    await act(async () => { usageStore.invalidate('ACCOUNT_B') })
+    expect(openPanel()).toBe(initialDialog)
+  })
+
+  it('prevents native Escape propagation from UsageAccountList to enclosing document bubble listeners', async () => {
+    const { UsageAccountList } = await import('../../src/client/usage/UsageAccountList.tsx')
+    const onBack = vi.fn()
+    const onOuterEscape = vi.fn()
+    const outerListener = (event: KeyboardEvent) => {
+      if (event.key === 'Escape' && !event.defaultPrevented) onOuterEscape()
+    }
+    document.addEventListener('keydown', outerListener)
+    try {
+      render(<UsageAccountList usageStore={testUsageStore(vi.fn().mockResolvedValue(usage))}
+        accounts={twoAccounts} activeRef="ACCOUNT_A" usage={usage}
+        switching={false} switchFailed={false} switchTo={vi.fn()} onBack={onBack} t={t} />)
+      const option = screen.getAllByRole('option')[0]!
+      const event = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })
+      option.dispatchEvent(event)
+      expect(event.defaultPrevented).toBe(true)
+      expect(onBack).toHaveBeenCalledOnce()
+      expect(onOuterEscape).not.toHaveBeenCalled()
+    } finally {
+      document.removeEventListener('keydown', outerListener)
+    }
+  })
+
+  it('allows switching session accounts in read-only settings deployments (writable: false)', async () => {
+    const host = usageSettings({ usageDisplay: 'always', accounts: twoAccounts, apiKeyEnv: 'ACCOUNT_A' })
+    expect(host.form.getSnapshot().writable).toBe(false)
+    const selectAccount = vi.fn().mockResolvedValue(true)
+    await act(async () => {
+      render(<UsagePill settings={host.form} directory={directory('dsh-opencode-go')}
+        usageStore={testUsageStore(vi.fn().mockResolvedValue(usage))} selectAccount={selectAccount} t={t} />)
+    })
+    showDetails()
+    fireEvent.click(switchButton())
+    const options = within(screen.getByRole('listbox', { name: en.accountSwitchTitle })).getAllByRole('option')
+    await act(async () => { fireEvent.click(options[1]!) })
+    expect(selectAccount).toHaveBeenCalledWith('ACCOUNT_B')
+  })
 })
 
 describe('Native and Classic presentation', () => {
