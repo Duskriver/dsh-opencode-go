@@ -563,6 +563,55 @@ describe("conversation usage", () => {
     expect(readAccountUsage).toHaveBeenCalledTimes(calls)
   })
 
+  it('calls describeCredentials only for the renderable sidebar instance when docked and overlay are both mounted', async () => {
+    const storage = new Map<string, string>()
+    const placement = createSidebarQuotaPlacement({
+      getItem: key => storage.get(key) ?? null,
+      setItem: (key, value) => { storage.set(key, value) },
+    })
+    placement.setOverlayReady(true)
+    const host = usageSettings({ showSidebarQuota: true, accounts: [twoAccounts[0]!], apiKeyEnv: 'ACCOUNT_A' })
+    const describeCredentials = vi.fn(async () => ({ ACCOUNT_A: { configured: true } }))
+    const props = {
+      settings: host.form,
+      usageStore: testUsageStore(vi.fn(), vi.fn(async () => ({ ...usage, source: 'ACCOUNT_A' }))),
+      describeCredentials,
+      t,
+    }
+    await act(async () => {
+      render(<>
+        <SidebarQuota {...props} placement={placement} wide />
+        <SidebarQuotaOverlay {...props} placement={placement} />
+      </>)
+    })
+    expect(describeCredentials).toHaveBeenCalledTimes(1)
+  })
+
+  it('preserves the active trend tab when switching conversations', async () => {
+    const host = usageSettings({ showSidebarQuota: true, sidebarQuotaStyle: 'segmented', accounts: twoAccounts, apiKeyEnv: 'ACCOUNT_A' })
+    const activeConversation = createSnapshotStore<{ id: string; account?: GoSessionAccount } | undefined>({
+      id: 'session-1',
+      account: { ref: 'ACCOUNT_A' },
+    })
+    const readAnalytics = vi.fn(async (query: AnalyticsQuery) => createAnalyticsReport(query))
+    await act(async () => {
+      render(<SidebarQuota wide settings={host.form} activeConversation={activeConversation}
+        usageStore={testUsageStore(vi.fn(), vi.fn(async ref => ({ ...usage, source: ref })))}
+        readAnalytics={readAnalytics} t={t} getLocale={() => 'en'} />)
+    })
+    await act(async () => {
+      fireEvent.click(within(sidebarQuota()).getByRole('tab', { name: en.sidebarQuotaTabTrend }))
+      await vi.advanceTimersByTimeAsync(0)
+    })
+    expect(within(sidebarQuota()).getByRole('tab', { name: en.sidebarQuotaTabTrend }).getAttribute('aria-selected')).toBe('true')
+    await act(async () => {
+      activeConversation.set({ id: 'session-2', account: { ref: 'ACCOUNT_B' } })
+      await vi.advanceTimersByTimeAsync(0)
+    })
+    expect(within(sidebarQuota()).getByRole('tab', { name: en.sidebarQuotaTabTrend }).getAttribute('aria-selected')).toBe('true')
+    expect(readAnalytics).toHaveBeenLastCalledWith({ accountRef: 'ACCOUNT_B', range: '7d', includeDays: true }, expect.any(AbortSignal))
+  })
+
   it('drags directly by the header, excludes controls and body, supports arrow keys and cancels cleanly', async () => {
     const storage = new Map<string, string>()
     const placement = createSidebarQuotaPlacement({

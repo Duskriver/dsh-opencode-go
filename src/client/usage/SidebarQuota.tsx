@@ -42,20 +42,37 @@ const noSubscription = () => () => {}
 function usePlacementFocusHandoff(
   focusToken: number,
   active: boolean,
+  ready: boolean,
   targetRef: RefObject<HTMLElement | null>,
 ): void {
   const lastToken = useRef(focusToken)
+  const deferred = useRef(false)
   useLayoutEffect(() => {
-    if (focusToken === lastToken.current) return
+    if (focusToken === lastToken.current && !deferred.current) return
+    if (!active) {
+      lastToken.current = focusToken
+      deferred.current = false
+      return
+    }
+    if (!ready) {
+      lastToken.current = focusToken
+      deferred.current = true
+      return
+    }
+    const wasDeferred = deferred.current
     lastToken.current = focusToken
-    if (!active) return
+    deferred.current = false
     const target = targetRef.current
     if (target === null) return
-    const timer = setTimeout(() => {
+    if (wasDeferred) {
       if (target.isConnected) target.focus()
+      return
+    }
+    const timer = setTimeout(() => {
+      if (targetRef.current?.isConnected) targetRef.current.focus()
     }, 0)
     return () => { clearTimeout(timer) }
-  }, [focusToken, active, targetRef])
+  }, [focusToken, active, ready, targetRef])
 }
 
 function SidebarQuotaBoard({
@@ -103,7 +120,7 @@ function SidebarQuotaBoard({
   const accounts = enabledAccounts(config.value ?? {})
   const defaultRef = previewRefOf(config.value ?? {})
   const credentialState = useSidebarCredentials(
-    visible, accounts, credentialRevision, describeCredentials, credentialRetry,
+    renderable, accounts, credentialRevision, describeCredentials, credentialRetry,
   )
   const configured = credentialState.status === 'ready'
     ? new Set(credentialState.configured) : undefined
@@ -157,8 +174,9 @@ function SidebarQuotaBoard({
   const retryCredentials = useCallback((): void => { setCredentialRetry(value => value + 1) }, [])
 
   const focusActive = surface === 'overlay' ? overlayFloating : !overlayFloating
+  const focusReady = credentialState.status !== 'loading'
   const focusTarget = surface === 'docked' && variant === 'sidebar-icon' ? iconRef : toggleRef
-  usePlacementFocusHandoff(placementSnapshot?.focusToken ?? 0, focusActive, focusTarget)
+  usePlacementFocusHandoff(placementSnapshot?.focusToken ?? 0, focusActive, focusReady, focusTarget)
 
   const toggleCollapsed = useCallback((): void => {
     const restoreFocus = document.activeElement === collapseRef.current
@@ -184,7 +202,7 @@ function SidebarQuotaBoard({
 
   const renderBoard = (chrome?: SidebarPlacementChrome) => credentialState.status === 'ready' && displayAccounts.length > 0 ? <>
     <SidebarQuotaCard
-      key={JSON.stringify([sessionId, config.value?.baseURL, config.value?.proxyURL, credentialRevision, displayAccounts.map(a => [a.id, a.apiKeyEnv])])}
+      key={JSON.stringify([config.value?.baseURL, config.value?.proxyURL, credentialRevision, displayAccounts.map(a => [a.id, a.apiKeyEnv])])}
       usageStore={usageStore}
       readAnalytics={props.readAnalytics}
       analyticsReady={props.analyticsReady}

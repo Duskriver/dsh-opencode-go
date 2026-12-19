@@ -2,6 +2,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
+import { createSnapshotStore } from '@deepseek-ai/dsh-client-store'
 import { UsagePage } from '../../src/client/pages/UsagePage.tsx'
 import { GoPage, SettingsPage } from '../../src/client/pages/Page.tsx'
 import { OverviewPage } from '../../src/client/pages/OverviewPage.tsx'
@@ -754,5 +755,69 @@ describe('console sub-pages', () => {
     })
     expect(document.querySelector('[data-variant="page"]')).not.toBeNull()
     expect(screen.queryByRole('dialog')).toBeNull()
+  })
+
+  it('tracks reactive analyticsReady in AboutPage UI and copied diagnostics', async () => {
+    const writeText = vi.fn(async () => {})
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } })
+    const analyticsReady = createSnapshotStore(false)
+    const props = pagePropsOf({
+      state: { accounts: accountsStateOf([ACCOUNT]) },
+      readers: { analyticsReady },
+    })
+    render(<AboutPage {...props} />)
+    expect(screen.getAllByText(en.aboutOff)).toHaveLength(1)
+    expect(screen.queryByText(en.aboutOk)).toBeNull()
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: en.aboutCopyDiagnostics }))
+    })
+    expect(String(writeText.mock.calls[0]?.[0] ?? '')).toContain('Console history: unavailable')
+
+    await act(async () => { analyticsReady.set(true) })
+    expect(screen.getAllByText(en.aboutOk)).toHaveLength(1)
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: en.aboutCopiedDiagnostics }))
+    })
+    expect(String(writeText.mock.calls[1]?.[0] ?? '')).toContain('Console history: available')
+  })
+
+  it('auto-loads the model catalog when OverviewPage opens while models are idle', () => {
+    const props = pagePropsOf({ state: { models: { status: 'idle' } } })
+    render(<OverviewPage {...props} />)
+    expect(props.actions.loadModels).toHaveBeenCalledTimes(1)
+  })
+
+  it('distinguishes credential read failure from loading on OverviewPage', () => {
+    render(<OverviewPage {...pagePropsOf({
+      state: { accounts: accountsStateOf([ACCOUNT], { failure: 'read' }) },
+    })} />)
+    expect(screen.queryByText(new RegExp(en.usageLoading))).toBeNull()
+    expect(screen.getByText(new RegExp(en.accountsStatusUnknown))).toBeTruthy()
+    expect(screen.getByText(en.usageUnavailable)).toBeTruthy()
+  })
+
+  it('suppresses misleading overviewNoReport when there are no accounts, the account is disabled, or service is disabled', () => {
+    const { unmount } = render(<OverviewPage {...pagePropsOf({ state: { accounts: accountsStateOf([]) } })} />)
+    expect(screen.queryByText(en.overviewNoReport)).toBeNull()
+    unmount()
+
+    const { unmount: unmountDisabled } = render(<OverviewPage {...pagePropsOf({
+      state: { accounts: accountsStateOf([{ ...ACCOUNT, enabled: false }]) },
+    })} />)
+    expect(screen.queryByText(en.overviewNoReport)).toBeNull()
+    unmountDisabled()
+
+    const { unmount: unmountOff } = render(<OverviewPage {...pagePropsOf({
+      state: { enabled: false, accounts: accountsStateOf([ACCOUNT]) },
+    })} />)
+    expect(screen.queryByText(en.overviewNoReport)).toBeNull()
+    unmountOff()
+
+    render(<OverviewPage {...pagePropsOf({
+      state: { accounts: accountsStateOf([ACCOUNT]) },
+      readers: { analyticsReady: createSnapshotStore(false) },
+    })} />)
+    expect(screen.queryByText(en.overviewNoReport)).toBeNull()
+    expect(screen.getByText(en.analyticsUnavailable)).toBeTruthy()
   })
 })
