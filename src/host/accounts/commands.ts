@@ -1,9 +1,10 @@
 import { credentialRef, normalizeApiKey, type CredentialProvider } from '@deepseek-ai/dsh-credentials'
 import {
   ACCOUNT_REF_PREFIX, MAX_ACCOUNTS, PROFILE_ENTRY_ID,
-  accountRefOf, accountsOf, parseAccountCommand,
+  accountRefOf, accountsOf, ownsAccountCredential, parseAccountCommand,
   type AccountCommand, type AccountSettings, type GoAccount, type SettingsWriteResult,
 } from '../../shared/contracts.ts'
+export { ownsAccountCredential }
 import type { GoAccountHealth } from './health.ts'
 
 export interface AccountSettingsWriter {
@@ -19,10 +20,6 @@ function accountSettingsRow(settings: AccountSettingsWriter) {
 export type AccountCredentials = Pick<CredentialProvider, 'describe' | 'resolve' | 'set' | 'unset'>
 
 type Connection = { settings: AccountSettingsWriter; credentials: AccountCredentials }
-
-export function ownsAccountCredential(account: GoAccount): boolean {
-  return /^[a-f0-9]{32}$/.test(account.id) && account.apiKeyEnv === ACCOUNT_REF_PREFIX + account.id.toUpperCase()
-}
 
 export class GoAccountCommands {
   private connection: Connection | undefined

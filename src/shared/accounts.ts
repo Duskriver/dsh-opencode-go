@@ -23,6 +23,10 @@ export function isValidAccountApiKey(raw: string): boolean {
   return value.length > 0 && LEGAL_API_KEY.test(value)
 }
 
+export function ownsAccountCredential(account: GoAccount): boolean {
+  return /^[a-f0-9]{32}$/.test(account.id) && account.apiKeyEnv === ACCOUNT_REF_PREFIX + account.id.toUpperCase()
+}
+
 export interface AccountSettings {
   apiKeyEnv?: string
   accounts?: readonly GoAccount[]

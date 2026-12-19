@@ -2,7 +2,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { useState } from 'react'
 import { Modal } from '@deepseek-ai/dsh-client-ui-primitives/client'
-import { accountsOf, type GoModel, type GoModelCatalog, type GoUsage, type AccountPoolStatus } from '../../src/shared/contracts.ts'
+import { ACCOUNT_REF_PREFIX, accountsOf, type GoModel, type GoModelCatalog, type GoUsage, type AccountPoolStatus } from '../../src/shared/contracts.ts'
 import { OpencodeGoSection } from '../../src/client/settings/Section.tsx'
 import { AccountsCard } from '../../src/client/settings/Accounts.tsx'
 import { en } from '../../src/client/i18n/index.ts'
@@ -1209,6 +1209,75 @@ describe("account pool cards and quota rows", () => {
     expect(await act(async () => fixture.actions.replaceAccountKey('ACCOUNT_A', '  sk-rotated-valid  '))).toBe(true)
     expect(fixture.execute).toHaveBeenCalledWith({ kind: 'replace-key', ref: 'ACCOUNT_A', key: '  sk-rotated-valid  ' })
     expect(fixture.secrets.get('ACCOUNT_A')).toBe('sk-rotated-valid')
+    fixture.controller.dispose()
+  })
+
+  it('reports write failure when removing an external account fails, and remove-key failure only for owned accounts', async () => {
+    const ownedId = '0123456789abcdef0123456789abcdef'
+    const ownedRef = ACCOUNT_REF_PREFIX + ownedId.toUpperCase()
+    const fixture = setup({
+      apiKeyEnv: 'ACCOUNT_A',
+      accounts: [
+        { id: 'a', name: 'External', apiKeyEnv: 'ACCOUNT_A' },
+        { id: ownedId, name: 'Owned', apiKeyEnv: ownedRef },
+      ],
+    })
+    fixture.secrets.set(ownedRef, 'secret-owned')
+    mountAccounts(fixture)
+    await screen.findByText(t('poolAvailability', { ready: 2, total: 2 }))
+
+    // External (unowned) account removal failure must NOT claim the stored key could not be deleted.
+    fixture.execute.mockResolvedValueOnce('rejected')
+    expect(await act(async () => fixture.actions.removeAccount('ACCOUNT_A'))).toBe(false)
+    expect(fixture.controller.accounts.state().failure).toBe('write')
+    expect(screen.getByRole('alert').textContent).toBe(en.accountsWriteFailed)
+
+    fixture.execute.mockResolvedValueOnce('unknown')
+    expect(await act(async () => fixture.actions.removeAccount('ACCOUNT_A'))).toBe(false)
+    expect(fixture.controller.accounts.state().failure).toBe('write')
+    expect(screen.getByRole('alert').textContent).toBe(en.accountsWriteFailed)
+
+    fixture.execute.mockRejectedValueOnce(new Error('network error'))
+    expect(await act(async () => fixture.actions.removeAccount('ACCOUNT_A'))).toBe(false)
+    expect(fixture.controller.accounts.state().failure).toBe('write')
+    expect(screen.getByRole('alert').textContent).toBe(en.accountsWriteFailed)
+
+    // Owned account removal failure keeps the remove-key error message.
+    fixture.execute.mockResolvedValueOnce('unknown')
+    expect(await act(async () => fixture.actions.removeAccount(ownedRef))).toBe(false)
+    expect(fixture.controller.accounts.state().failure).toBe('remove')
+    expect(screen.getByRole('alert').textContent).toBe(en.accountsRemoveKeyFailed)
+
+    fixture.controller.dispose()
+  })
+
+  it('surfaces a validation alert instead of silently ignoring whitespace-only add or replace-key input', async () => {
+    const fixture = setup()
+    mountAccounts(fixture)
+    await screen.findByText(t('poolAvailability', { ready: 2, total: 2 }))
+
+    // Add account with whitespace-only name via form UI
+    fireEvent.click(screen.getByRole('button', { name: en.accountAdd }))
+    fireEvent.change(screen.getByLabelText(en.accountName), { target: { value: '   ' } })
+    fireEvent.change(screen.getByLabelText(en.keyLabel), { target: { value: 'sk-valid-key' } })
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: en.accountConfirm })) })
+    expect(fixture.execute).not.toHaveBeenCalled()
+    expect(fixture.controller.accounts.state().failure).toBe('write')
+    expect(screen.getByRole('alert').textContent).toBe(en.accountsWriteFailed)
+
+    // Add account with whitespace-only key via action
+    expect(await act(async () => fixture.actions.addAccount('Work', '   '))).toBe(false)
+    expect(fixture.execute).not.toHaveBeenCalled()
+    expect(fixture.controller.accounts.state().failure).toBe('write')
+    expect(screen.getByRole('alert').textContent).toBe(en.accountsWriteFailed)
+
+    // Replace key with whitespace-only value via action
+    expect(await act(async () => fixture.actions.replaceAccountKey('ACCOUNT_A', '   '))).toBe(false)
+    expect(fixture.execute).not.toHaveBeenCalled()
+    expect(fixture.secrets.get('ACCOUNT_A')).toBe('secret-a')
+    expect(fixture.controller.accounts.state().failure).toBe('write')
+    expect(screen.getByRole('alert').textContent).toBe(en.accountsWriteFailed)
+
     fixture.controller.dispose()
   })
 

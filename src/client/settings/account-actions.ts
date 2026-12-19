@@ -21,6 +21,7 @@ export function createAccountActions(
   run: (command: AccountCommand) => Promise<boolean>,
   loadAccounts: () => void,
   refreshPool: () => void,
+  onInvalid?: () => void,
 ): GoAccountsActions {
   // Retry an ambiguous add under the same operation id without retaining the key.
   let addition: { name: string; id: string } | undefined
@@ -30,7 +31,10 @@ export function createAccountActions(
     resetAddition: () => { addition = undefined },
     addAccount: async (name, key) => {
       const label = name.trim()
-      if (!label || label.length > 80 || !key.trim()) return false
+      if (!label || label.length > 80 || !key.trim()) {
+        onInvalid?.()
+        return false
+      }
       if (addition?.name !== label) addition = { name: label, id: operationId() }
       const request = addition
       const accepted = await run({ kind: 'add', id: request.id, name, key })
