@@ -20,6 +20,7 @@ import {
   SIDEBAR_QUOTA_STYLES,
   DEFAULT_USAGE_PANEL_STYLE,
   USAGE_PANEL_STYLES,
+  resolveUsagePanelStyle,
   DEFAULT_OPENCODE_GO_THEME,
   OPENCODE_GO_THEMES,
   PROFILE_ENTRY_ID,
@@ -46,7 +47,10 @@ describe('quota and composer appearance configuration', () => {
     for (const sidebarQuotaStyle of SIDEBAR_QUOTA_STYLES) {
       expect(PlainConfig({ sidebarQuotaStyle }).sidebarQuotaStyle).toBe(sidebarQuotaStyle)
     }
+    expect(resolveUsagePanelStyle(['tonal'])).toBe('precision')
+    expect(resolveUsagePanelStyle(Object.create(null))).toBe('precision')
     for (const usagePanelStyle of USAGE_PANEL_STYLES) {
+      expect(resolveUsagePanelStyle(usagePanelStyle)).toBe(usagePanelStyle)
       expect(PlainConfig({ usagePanelStyle }).usagePanelStyle).toBe(usagePanelStyle)
     }
     expect(() => PlainConfig({ sidebarQuotaStyle: 'fancy' as never })).toThrow()

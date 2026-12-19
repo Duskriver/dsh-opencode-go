@@ -14,7 +14,7 @@ import {
   type QuotaSurfaceSharedProps,
 } from './usage-shared.tsx'
 
-const SEGMENT_COUNT = 20
+import { SEGMENT_COUNT } from './segments.ts'
 
 function tonalDotColor(key: typeof USAGE_WINDOWS[number], tone: 'normal' | 'high' | 'limited'): string {
   if (tone === 'limited') return 'var(--go-danger)'
@@ -76,9 +76,6 @@ export function UsageDetails({ usage, t, getLocale, panelStyle = DEFAULT_USAGE_P
             </span>
           </> : <span className={css.trackWrap}>
             <progress className={progressClass} aria-label={t(`usage_${key}`)} max={100} value={clamped} />
-            {panelStyle === 'precision' && clamped === 0 && win.status !== 'rate-limited'
-              ? <span className={[css.zeroCap, progressClass].join(' ')} aria-hidden="true" />
-              : null}
           </span>}
           {win.status === 'rate-limited' && panelStyle !== 'tonal'
             ? <div className={css.limitedText}>{t('usageLimited')}</div>

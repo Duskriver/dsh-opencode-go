@@ -647,10 +647,6 @@
   background: color-mix(in srgb, var(--go-muted) 78%, var(--go-accent));
 }
 
-.panelStyleTrack i[data-zero='true'] {
-  opacity: .65;
-}
-
 .panelStylePreview[data-style='tonal'] .panelStyleTrack i[data-tier='rolling'] {
   background: color-mix(in srgb, var(--go-accent) 82%, var(--go-surface));
 }
@@ -665,7 +661,8 @@
 
 .panelStyleSegs {
   display: grid;
-  grid-template-columns: repeat(16, minmax(0, 1fr));
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
   gap: 2px;
   height: 5px;
 }
@@ -816,8 +813,22 @@
 }
 
 @container (max-width: 520px) {
+  .panelStyleTop {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .modeSeg {
+    align-self: flex-start;
+  }
+  .segGroup {
+    flex-wrap: wrap;
+  }
+  .segItem {
+    flex: 1 1 auto;
+    padding-inline: 5px;
+  }
   .pillChipTrack {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
+    grid-template-columns: repeat(auto-fit, minmax(min(135px, 100%), 1fr));
   }
   .quotaStyleGrid {
     grid-template-columns: minmax(0, 1fr);

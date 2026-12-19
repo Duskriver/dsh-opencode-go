@@ -401,7 +401,7 @@ function ComposerUsagePill({
             <span>{t('analyticsOpen')}</span>
           </button> : null}
           {current
-            ? <span className={css.updated} title={`${t('usageLastUpdated')} ${panelDateTime(current.updatedAt, getLocale?.())}`}>{t('usageLastUpdated')} {panelClock(current.updatedAt, getLocale?.())}</span>
+            ? <span className={css.updated} title={`${t('usageLastUpdated')} ${panelDateTime(current.updatedAt, getLocale?.())}`}><span className={css.srOnly}>{t('usageLastUpdated')} </span>{panelClock(current.updatedAt, getLocale?.())}</span>
             : <span className={css.updated} />}
           {current && !failure && panelStyle === 'precision' ? <span className={css.actionsSep} aria-hidden="true" /> : null}
           {current && !failure ? <button type="button" className={css.refresh} disabled={refreshing}

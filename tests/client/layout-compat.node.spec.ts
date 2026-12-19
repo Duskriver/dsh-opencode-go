@@ -36,8 +36,9 @@ describe('DSH layout compatibility in built CSS modules', () => {
     expect(css).toMatch(new RegExp(`\\.${classes.account}\\{[^}]*max-width:80px`))
     expect(css).toContain(`.${classes.fullReading}{display:contents}`)
     expect(css).toContain(`.${classes.compactIcon}{display:none}`)
-    const medium = css.split('@container (width<=760px){')[1]!
-    expect(medium).toContain(`.${classes.account},.${classes.accountSep}{display:none}`)
+    const medium = css.split('@container (width<=960px){')[1]!
+    expect(medium).toContain(`.${classes.root} .${classes.account},.${classes.root} .${classes.accountSep},.${classes.root} .${classes.suffixSep}{display:none}`)
+    expect(css).toContain(`@container (width<=760px){.${classes.root} .${classes.unit}{display:none}`)
     const narrow = css.split('@container (width<=543px){')[1]!
     expect(narrow).toContain(`[data-composer-card] .${classes.fullReading}{display:none}`)
     expect(narrow).toContain(`[data-composer-card] .${classes.compactIcon}{display:inline-flex}`)

@@ -69,8 +69,7 @@ export type UsagePanelStyle = typeof USAGE_PANEL_STYLES[number]
 export const DEFAULT_USAGE_PANEL_STYLE: UsagePanelStyle = 'precision'
 
 export function resolveUsagePanelStyle(value: unknown): UsagePanelStyle {
-  return (USAGE_PANEL_STYLES as readonly string[]).includes(String(value))
-    ? value as UsagePanelStyle : DEFAULT_USAGE_PANEL_STYLE
+  return USAGE_PANEL_STYLES.find(style => style === value) ?? DEFAULT_USAGE_PANEL_STYLE
 }
 
 export const DEFAULT_USAGE_PILL_BORDER = true

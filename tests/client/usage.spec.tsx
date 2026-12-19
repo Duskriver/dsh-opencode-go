@@ -1620,7 +1620,7 @@ describe("conversation usage", () => {
       .mockResolvedValue(updated)
     await act(async () => { render(<UsagePill settings={settings} directory={store} usageStore={testUsageStore(read)} t={t} />) })
     showDetails()
-    const lastUpdated = () => screen.getByText(new RegExp(`^${en.usageLastUpdated}`)).textContent
+    const lastUpdated = () => screen.getByTitle(new RegExp(`^${en.usageLastUpdated}`)).textContent
     const firstUpdated = lastUpdated()
     await tick()
     expect(trigger().textContent).toContain(percentageLabel(usage))
@@ -2081,16 +2081,19 @@ describe("conversation usage", () => {
     const zeroUsage: GoUsage = {
       ...usage,
       rolling: { ...usageWindow, percent: 0, status: 'ok' },
-      weekly: { ...usageWindow, percent: 33, status: 'ok' },
-      monthly: { ...usageWindow, percent: 24, status: 'ok' },
+      weekly: { ...usageWindow, percent: 93, status: 'ok' },
+      monthly: { ...usageWindow, percent: 100, status: 'rate-limited' },
     }
     await act(async () => { render(<UsagePill settings={host.form} directory={directory('dsh-opencode-go')} usageStore={testUsageStore(vi.fn().mockResolvedValue(zeroUsage))} t={t} selectAccount={vi.fn()} />) })
     showDetails()
     const dialog = openPanel()
     expect(dialog.getAttribute('data-panel-style')).toBe(usagePanelStyle)
     expect(within(dialog).getAllByRole('progressbar')).toHaveLength(3)
+    expect(dialog.querySelector<HTMLProgressElement>(`progress.${css.high}`)?.value).toBe(93)
+    expect(dialog.querySelector<HTMLProgressElement>(`progress.${css.limited}`)?.value).toBe(100)
     if (usagePanelStyle === 'precision') {
-      expect(dialog.querySelector(`.${css.zeroCap}`)).toBeTruthy()
+      expect(dialog.querySelector(`.${css.trackWrap}`)?.childElementCount).toBe(1)
+      expect(dialog.querySelector('progress')?.value).toBe(0)
     } else if (usagePanelStyle === 'tonal') {
       expect(dialog.querySelectorAll(`.${css.winDot}`)).toHaveLength(3)
     } else {

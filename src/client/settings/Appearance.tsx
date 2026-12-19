@@ -1,3 +1,4 @@
+import { SEGMENT_COUNT } from '../usage/segments.ts'
 import { useState } from 'react'
 import shared from './Section.module.css'
 import css from './Appearance.module.css'
@@ -228,7 +229,7 @@ export function AppearanceSettings({ state, t, disabled, saving, onEdit, resetFi
               </div>
             </div>
             <div className={css.previewStage} style={themeStyle(tokens)}>
-              <PanelStylePreview style={selectedPanelStyle} tokens={tokens} />
+              <PanelStylePreview style={selectedPanelStyle} tokens={tokens} accountName={t('appearanceSandboxAccount')} />
             </div>
             {state.usagePanelStyle?.invalid
               ? <p id={`${panelStyleId}-error`} className={shared.rowInvalid} role="alert">{t('invalidValue')}</p> : null}
@@ -345,7 +346,8 @@ export function AppearanceSettings({ state, t, disabled, saving, onEdit, resetFi
   </div>
 }
 
-function PanelStylePreview({ style, tokens }: {
+function PanelStylePreview({ style, tokens, accountName }: {
+  accountName: string
   style: UsagePanelStyle
   tokens: GoThemeTokens
 }) {
@@ -354,16 +356,15 @@ function PanelStylePreview({ style, tokens }: {
     { key: 'weekly' as const, label: 'W', percent: 33 },
     { key: 'monthly' as const, label: 'M', percent: 24 },
   ]
-  const segCount = 16
   return <span className={css.panelPreviewWrap} style={themeStyle(tokens)} data-style={style} aria-hidden="true">
     <span className={css.panelStylePreview} data-style={style}>
       <span className={css.panelStyleHead}>
         <span className={css.panelStyleTitle}>OpenCode Go</span>
-        <span className={css.panelStyleChip}><i /><span>HXHndj</span></span>
+        <span className={css.panelStyleChip}><i /><span>{accountName}</span></span>
       </span>
       <span className={css.panelStyleBody}>
         {rows.map(row => {
-          const filled = row.percent === 0 ? 0 : Math.max(1, Math.round((row.percent / 100) * segCount))
+          const filled = row.percent === 0 ? 0 : Math.max(1, Math.round((row.percent / 100) * SEGMENT_COUNT))
           return <span key={row.key} className={css.panelStyleRow}>
             <span className={css.panelStyleMeta}>
               <span className={css.panelStyleLabel}>
@@ -374,11 +375,10 @@ function PanelStylePreview({ style, tokens }: {
             </span>
             {style === 'segmented'
               ? <span className={css.panelStyleSegs}>
-                {Array.from({ length: segCount }, (_, idx) => <i key={idx} data-active={idx < filled ? 'true' : undefined} />)}
+                {Array.from({ length: SEGMENT_COUNT }, (_, idx) => <i key={idx} data-active={idx < filled ? 'true' : undefined} />)}
               </span>
               : <span className={css.panelStyleTrack}>
-                <i data-tier={row.key} data-zero={row.percent === 0 && style === 'precision' ? 'true' : undefined}
-                  style={{ width: row.percent === 0 ? (style === 'precision' ? '4px' : '0%') : `${row.percent}%` }} />
+                <i data-tier={row.key} style={{ width: `${row.percent}%` }} />
               </span>}
           </span>
         })}
