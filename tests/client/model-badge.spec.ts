@@ -70,4 +70,31 @@ describe('DSH native catalog badge', () => {
     expect(after.text).toBe('8.40×')
     expect(during.lines).toContain(`From 2026-12-20: 1× (${after.text})`)
   })
+
+  it('renders active and upcoming factor: 0 promotions cleanly in en and zh without empty parentheses', () => {
+    const tZh = translator('zh')
+    const promo: GoModel = {
+      id: 'promo-zero',
+      name: 'Promo Zero',
+      price: { input: 0.66, output: 1.98, cacheRead: 0.022, cacheWrite: 0, multipliers: true },
+      goMonthlyUsage: 15,
+      pricingMultipliers: [{ when: { date: { gte: '2026-05-01', lt: '2026-05-08' } }, factor: 0 }],
+    }
+    const beforeMs = Date.parse('2026-04-30T12:00:00Z')
+    const duringMs = Date.parse('2026-05-02T12:00:00Z')
+
+    const beforeEn = resolveModelMultiplierBadge({ model: promo, t, locale: 'en', nowMs: beforeMs })!
+    const beforeZh = resolveModelMultiplierBadge({ model: promo, t: tZh, locale: 'zh', nowMs: beforeMs })!
+    expect(beforeEn.lines).toContain('From 2026-05-01: 0× (Free)')
+    expect(beforeZh.lines).toContain('自 2026-05-01 起 0×（免费）')
+
+    const duringEn = resolveModelMultiplierBadge({ model: promo, t, locale: 'en', nowMs: duringMs })!
+    const duringZh = resolveModelMultiplierBadge({ model: promo, t: tZh, locale: 'zh', nowMs: duringMs })!
+    expect(duringEn).toMatchObject({ kind: 'go', text: '0×', tone: 'normal' })
+    expect(duringEn.lines).toContain('Relative price 0× (fixed token weights)')
+    expect(duringEn.lines).toContain('From 2026-05-08: 1× (8.40×)')
+    expect(duringZh).toMatchObject({ kind: 'go', text: '0×', tone: 'normal' })
+    expect(duringZh.lines).toContain('相对价格系数 0×（按固定权重计算）')
+    expect(duringZh.lines).toContain('自 2026-05-08 起 1×（8.40×）')
+  })
 })

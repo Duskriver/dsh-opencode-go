@@ -418,11 +418,48 @@ describe('relative model price', () => {
   })
 
   it('formats quota multipliers with compact precision tiers', () => {
+    expect(formatQuotaMultiplier(0)).toBe('0×')
+    expect(formatQuotaMultiplier(-1)).toBe('')
     expect(formatQuotaMultiplier(0.004)).toBe('<0.01×')
     expect(formatQuotaMultiplier(0.304)).toBe('0.30×')
     expect(formatQuotaMultiplier(8.396)).toBe('8.40×')
     expect(formatQuotaMultiplier(9.996)).toBe('10.0×')
     expect(formatQuotaMultiplier(42.14)).toBe('42.1×')
     expect(formatQuotaMultiplier(99.96)).toBe('100×')
+  })
+
+  it('round-trips factor: 0 pricingMultipliers through parseGoModelCatalog and evaluates active and upcoming windows', () => {
+    const schedule = [{ when: { date: { gte: '2026-05-01', lt: '2026-05-08' } }, factor: 0 }]
+    const parsed = readModelCost({
+      text: { input: { price: 0.66, cache: { read: 0.022 } }, output: { price: 1.98 } },
+      multipliers: schedule,
+    })!
+    expect(parsed.free).toBe(false)
+    expect(parsed.multipliers).toEqual(schedule)
+
+    const catalog = parseGoModelCatalog({
+      models: [{
+        id: 'promo-zero',
+        price: parsed.cost,
+        goMonthlyUsage: 15,
+        pricingMultipliers: parsed.multipliers,
+      }],
+      stale: false,
+    })
+    const promo = catalog.models[0]!
+    expect(promo.pricingMultipliers).toEqual(schedule)
+
+    expect(modelPriceMultiplier(promo, Date.parse('2026-04-30T12:00:00Z'))).toMatchObject({
+      kind: 'go',
+      isPeak: false,
+      upcomingDateChange: { date: '2026-05-01', factor: 0 },
+    })
+    expect(modelPriceMultiplier(promo, Date.parse('2026-05-02T12:00:00Z'))).toMatchObject({
+      kind: 'go',
+      isPeak: false,
+      multiplier: 0,
+      base: 0,
+      upcomingDateChange: { date: '2026-05-08', factor: 1 },
+    })
   })
 })

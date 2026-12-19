@@ -31,6 +31,18 @@ describe('resolveModelCatalogBadge', () => {
     },
   )
 
+  it('shows a 0× badge during an active factor: 0 window', () => {
+    const promo: GoModel = {
+      id: 'promo-zero',
+      name: 'Promo Zero',
+      price: { input: 0.66, output: 1.98, cacheRead: 0.022, cacheWrite: 0, multipliers: true },
+      goMonthlyUsage: 15,
+      pricingMultipliers: [{ when: { date: { gte: '2026-05-01', lt: '2026-05-08' } }, factor: 0 }],
+    }
+    expect(resolveModelCatalogBadge({ model: promo, nowMs: Date.parse('2026-05-02T12:00:00Z') }))
+      .toEqual({ text: '0×', tone: 'neutral' })
+  })
+
   it('carries no badge for unpriced models, models without a Go allowance', () => {
     expect(resolveModelCatalogBadge({ model: { ...priced, goMonthlyUsage: undefined } })).toBeUndefined()
     expect(resolveModelCatalogBadge({ model: { id: 'bare' } })).toBeUndefined()

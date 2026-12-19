@@ -436,7 +436,8 @@ export function parseGoMonthlyUsage(value: unknown): number | undefined {
 }
 
 export function formatQuotaMultiplier(value: number): string {
-  if (!Number.isFinite(value) || value <= 0) return ''
+  if (!Number.isFinite(value) || value < 0) return ''
+  if (value === 0) return '0×'
   if (value < 0.01) return '<0.01×'
   if (value < 9.995) return `${value.toFixed(2)}×`
   if (value < 99.95) return `${value.toFixed(1)}×`

@@ -40,10 +40,11 @@ export function resolveModelMultiplierBadge(input: {
     ))
   }
   if (price.upcomingDateChange !== undefined) {
+    const upcomingRate = price.unadjusted * price.upcomingDateChange.factor
     lines.push(t('modelMultiplierDateChangeNote', {
       date: price.upcomingDateChange.date,
       factor: price.upcomingDateChange.factor,
-      rate: formatQuotaMultiplier(price.unadjusted * price.upcomingDateChange.factor),
+      rate: upcomingRate === 0 ? t('modelMultiplierFreeBadge') : formatQuotaMultiplier(upcomingRate),
     }))
   }
   const firstTier = model.price?.tiers?.[0]
