@@ -5,6 +5,7 @@ import {
   type ImageAttachmentRef,
 } from '@deepseek-ai/dsh-attachment'
 import {
+  BlockAssembler,
   createAssistantMessage,
   createMessage,
   createSystemMessage,
@@ -16,8 +17,9 @@ import {
 } from '@deepseek-ai/dsh-llm'
 import { AIError, Message, type StreamEvent, type Usage } from '@opencode/ai'
 import { mapUsage, toContext, toStreamChunks } from '../../src/host/llm/conversion.ts'
+import { defaultGoRetryPolicy } from '../../src/shared/contracts.ts'
 import type { ImageRequestContext } from '../../src/host/llm/images.ts'
-import { contextBudget } from '../../src/host/llm/replay.ts'
+import { contentKey, contextBudget } from '../../src/host/llm/replay.ts'
 import { requestOf } from '../support/host.ts'
 
 const convert = (options: ReturnType<typeof requestOf>, access?: ImageRequestContext) =>
@@ -58,6 +60,11 @@ describe('OpenCode stream outcomes', () => {
       .toEqual([{ type: 'finish', reason: { kind: 'error', failure: { code, message: expect.any(String) } }, replayState: expect.any(Object) }])
   })
 
+  it('maps stream finish reason content-filter to CONTENT_REFUSED', async () => {
+    expect(await chunks({ type: 'finish', reason: 'content-filter', usage: { totalTokens: 0 }, message: Message.assistant([]) }))
+      .toEqual([{ type: 'finish', reason: { kind: 'error', failure: { code: 'CONTENT_REFUSED', message: expect.any(String) } }, replayState: expect.any(Object) }])
+  })
+
   it.each(['text-delta', 'text-end', 'reasoning-delta', 'reasoning-end', 'tool-input-delta'])(
     'returns a protocol failure for an orphan %s without exposing its payload', async type => {
       const result = await chunks({ type, id: 'private-id', text: 'private-text' })
@@ -96,6 +103,77 @@ describe('OpenCode stream outcomes', () => {
       { index: 2, block: { type: 'tool-call', arguments: '{"x":1}' } },
     ])
     expect(result.at(-1)).toMatchObject({ reason: { kind: 'tool-calls' } })
+  })
+
+  it('fails with INVALID_TOOL_ARGUMENTS on tool-input-error without emitting tool-call block-end or replayState', async () => {
+    const result = await chunks(
+      { type: 'reasoning-start', id: 'r1' },
+      { type: 'reasoning-delta', id: 'r1', text: 'plan' },
+      { type: 'reasoning-end', id: 'r1' },
+      { type: 'tool-input-start', id: 'c1', name: 'bash' },
+      { type: 'tool-input-delta', id: 'c1', text: '{"cmd": "ls' },
+      { type: 'tool-input-error', id: 'c1', name: 'bash', raw: '{"cmd": "ls' },
+      {
+        type: 'finish',
+        reason: 'tool-calls',
+        usage: { inputTokens: 10, outputTokens: 5, totalTokens: 15 },
+        message: Message.assistant([{ type: 'reasoning', text: 'plan' }]),
+      },
+    )
+    expect(result.some(c => c.type === 'block-end' && c.block.type === 'tool-call')).toBe(false)
+    expect(result).toContainEqual({ type: 'usage', usage: { inputTokens: 10, outputTokens: 5, totalTokens: 15 } })
+    const finish = result.at(-1)
+    expect(finish).toMatchObject({
+      type: 'finish',
+      reason: {
+        kind: 'error',
+        failure: { code: 'INVALID_TOOL_ARGUMENTS', message: expect.stringContaining('bash') },
+      },
+    })
+    expect(finish).not.toHaveProperty('replayState')
+
+    const assembler = new BlockAssembler()
+    for (const chunk of result) assembler.push(chunk)
+    expect(assembler.finish).toMatchObject({
+      kind: 'error',
+      failure: { code: 'INVALID_TOOL_ARGUMENTS', message: expect.stringContaining('bash') },
+    })
+    expect(assembler.usage).toEqual({ inputTokens: 10, outputTokens: 5, totalTokens: 15 })
+    expect(assembler.replayState).toBeUndefined()
+  })
+
+  it('fails cleanly with INVALID_TOOL_ARGUMENTS on an orphan tool-input-error without tool-input-start', async () => {
+    const result = await chunks(
+      { type: 'tool-input-error', id: 'orphan-1', name: 'read_file', raw: '{bad' },
+      {
+        type: 'finish',
+        reason: 'tool-calls',
+        usage: { inputTokens: 4, outputTokens: 2, totalTokens: 6 },
+        message: Message.assistant([]),
+      },
+    )
+    expect(result.some(c => c.type === 'block-end' && c.block.type === 'tool-call')).toBe(false)
+    expect(result).toContainEqual({ type: 'usage', usage: { inputTokens: 4, outputTokens: 2, totalTokens: 6 } })
+    const finish = result.at(-1)
+    expect(finish).toMatchObject({
+      type: 'finish',
+      reason: {
+        kind: 'error',
+        failure: { code: 'INVALID_TOOL_ARGUMENTS', message: expect.stringContaining('read_file') },
+      },
+    })
+    expect(finish).not.toHaveProperty('replayState')
+
+    const assembler = new BlockAssembler()
+    for (const chunk of result) assembler.push(chunk)
+    expect(assembler.finish).toMatchObject({
+      kind: 'error',
+      failure: { code: 'INVALID_TOOL_ARGUMENTS' },
+    })
+  })
+
+  it('includes INVALID_TOOL_ARGUMENTS in defaultGoRetryPolicy retryableCodes', () => {
+    expect(defaultGoRetryPolicy().retryableCodes).toContain('INVALID_TOOL_ARGUMENTS')
   })
 })
 
@@ -201,6 +279,35 @@ describe('current history roles and durable replay', () => {
     const result = await toContext(requestOf({ messages: [previous] }), 'chat-completions', undefined, warn)
     expect(warn).toHaveBeenCalledOnce()
     expect(result.messages[0]?.content[1]).toMatchObject({ text: 'checking' })
+  })
+
+  it.each([
+    ['compatible-responses', 'openai'],
+    ['compatible-responses', 'openai-compatible'],
+    ['responses', 'openai'],
+    ['responses', 'openai-compatible'],
+  ] as const)('aligns %s replay native metadata from %s across transport keys', async (api, sourceKey) => {
+    const { model, provider } = requestOf()
+    const content = [
+      { type: 'reasoning' as const, text: 'think' },
+      { type: 'text' as const, text: 'checking' },
+      { type: 'tool-call' as const, id: callId, name: 'lookup', arguments: '{"path":"a.txt"}' },
+    ]
+    const blocks = [
+      { type: 'reasoning', native: { [sourceKey]: { itemId: 'rs_1', reasoningEncryptedContent: 'CIPHER_1' } } },
+      { type: 'text', native: { [sourceKey]: { itemId: 'msg_1', phase: 'final_answer' } } },
+      { type: 'tool-call', native: { [sourceKey]: { itemId: 'fc_1' } } },
+    ]
+    const previous = createAssistantMessage({
+      content,
+      source: { model, provider, replayState: { response: { kind: 'opencode-ai', version: 1, api, model, provider, contentKey: contentKey(content) }, blocks } },
+    })
+    const result = await toContext(requestOf({ messages: [previous] }), api)
+    expect(result.messages[0]?.content).toMatchObject([
+      { type: 'reasoning', native: { openai: blocks[0]!.native[sourceKey], 'openai-compatible': blocks[0]!.native[sourceKey] } },
+      { type: 'text', native: { openai: blocks[1]!.native[sourceKey], 'openai-compatible': blocks[1]!.native[sourceKey] } },
+      { type: 'tool-call', native: { openai: blocks[2]!.native[sourceKey], 'openai-compatible': blocks[2]!.native[sourceKey] } },
+    ])
   })
 
   it.each(['text', 'images'] as const)('rejects unsupported history and deferred tools before I/O on the %s path', async mode => {

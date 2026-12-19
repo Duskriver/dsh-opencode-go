@@ -1,8 +1,7 @@
 import { build } from 'esbuild'
 import { transform } from 'lightningcss'
-import { rollup } from 'rollup'
-import { dts } from 'rollup-plugin-dts'
-import ts from 'typescript'
+import { rolldown } from 'rolldown'
+import { dts } from 'rolldown-plugin-dts'
 import { readFile, mkdir, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { isAbsolute, join, relative, resolve, sep } from 'node:path'
@@ -48,30 +47,24 @@ async function compile(output) {
   await build({
     ...bundleOptions, keepNames: true, supported: { 'template-literal': false },
     entryPoints: { index: 'src/index.ts', 'image-worker': 'src/host/llm/image-worker.ts' }, outdir: output, splitting: true, chunkNames: 'chunk-[hash]',
-    external: hostExternals, format: 'esm', platform: 'node', target: 'node22',
+    external: hostExternals, format: 'esm', platform: 'node', target: 'node24',
   })
   // Keep each exported declaration self-contained without a private contracts entry.
   for (const entry of ['index', 'client/index']) {
-    const declarations = await rollup({
-      input: 'src/' + entry + '.ts',
+    const declarations = await rolldown({
+      input: './src/' + entry + '.ts',
       external: id => !id.startsWith('.') && !isAbsolute(id),
-      plugins: [dts({ respectExternal: true })],
+      plugins: [dts({ generator: 'tsgo', dtsOnly: true, typecheck: true })],
       onwarn(warning, warn) {
         if (warning.code === 'UNRESOLVED_IMPORT') throw new Error(warning.message)
         warn(warning)
       },
     })
     try {
-      const printer = ts.createPrinter({ removeComments: true, newLine: ts.NewLineKind.LineFeed })
       await declarations.write({
         file: join(output, 'types', entry + '.d.ts'),
         format: 'es',
-        plugins: [{
-          name: 'strip-declaration-comments',
-          renderChunk(code, chunk) {
-            return printer.printFile(ts.createSourceFile(chunk.fileName, code, ts.ScriptTarget.Latest))
-          },
-        }],
+        comments: false,
       })
     } finally {
       await declarations.close()

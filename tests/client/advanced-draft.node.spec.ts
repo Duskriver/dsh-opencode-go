@@ -39,3 +39,29 @@ it('checks the live backoff floor and preserves custom retry codes through indep
     } },
   ])
 })
+
+it('unsets proxyURL when cleared with an empty base and ignores whitespace-only no-ops', () => {
+  const customProxy: ConfigFormSnapshot<OpencodeGoSettings> = {
+    status: 'ready', writable: true, revision: 1,
+    base: { proxyURL: '' },
+    user: { proxyURL: 'http://127.0.0.1:7890' },
+    value: { proxyURL: 'http://127.0.0.1:7890' },
+  }
+  const cleared = editDraft(new Map(), 'proxyURL', { kind: 'text', text: '' })
+  const clearPlan = planDraft(customProxy, cleared)
+  expect(clearPlan.ops).toEqual([{ op: 'unset', path: ['proxyURL'] }])
+  expect(clearPlan.fields.proxyURL).toMatchObject({ text: '', invalid: false, overridden: false })
+  expect(clearPlan.dirty).toBe(true)
+
+  const emptyBase: ConfigFormSnapshot<OpencodeGoSettings> = {
+    status: 'ready', writable: true, revision: 1,
+    base: { proxyURL: '' },
+    user: {},
+    value: { proxyURL: '' },
+  }
+  const spaces = editDraft(new Map(), 'proxyURL', { kind: 'text', text: '   ' })
+  const spacePlan = planDraft(emptyBase, spaces)
+  expect(spacePlan.ops).toEqual([])
+  expect(spacePlan.fields.proxyURL).toMatchObject({ invalid: false, overridden: false })
+  expect(spacePlan.dirty).toBe(false)
+})

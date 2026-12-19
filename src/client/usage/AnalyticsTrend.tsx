@@ -1,4 +1,5 @@
-import { useCallback, useMemo, useRef, useState, type KeyboardEvent } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
+import { isBehindModal } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import {
   cacheHitRateOf,
   historyMoney,
@@ -39,6 +40,7 @@ export function AnalyticsTrend({
   const [hiddenParts, setHiddenParts] = useState<ReadonlySet<TokenPart>>(() => new Set())
   const [tooltipLeft, setTooltipLeft] = useState<number>(16)
   const buttons = useRef<(HTMLButtonElement | null)[]>([])
+  const trendRef = useRef<HTMLElement | null>(null)
   const chartBodyRef = useRef<HTMLDivElement | null>(null)
 
   const visibleParts = useMemo(() => TOKEN_PARTS.filter(part => !hiddenParts.has(part)), [hiddenParts])
@@ -118,6 +120,21 @@ export function AnalyticsTrend({
     buttons.current[next]?.focus()
   }
 
+  useEffect(() => {
+    if (pinned === null) return
+    const onKeyDown = (event: globalThis.KeyboardEvent): void => {
+      if (event.defaultPrevented || event.key !== 'Escape') return
+      if (event.ctrlKey || event.altKey || event.metaKey || event.shiftKey) return
+      if (isBehindModal(trendRef.current)) return
+      event.preventDefault()
+      event.stopPropagation()
+      setPinned(null)
+      setActive(null)
+    }
+    document.addEventListener('keydown', onKeyDown, { capture: true })
+    return () => { document.removeEventListener('keydown', onKeyDown, { capture: true }) }
+  }, [pinned])
+
   const keyboard = (event: KeyboardEvent, index: number): void => {
     if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
       event.preventDefault()
@@ -128,6 +145,7 @@ export function AnalyticsTrend({
       focusDay(event.key === 'Home' ? 0 : days.length - 1)
     }
     if (event.key === 'Escape' && (pinned !== null || active !== null)) {
+      event.preventDefault()
       event.stopPropagation()
       setPinned(null)
       setActive(null)
@@ -166,7 +184,18 @@ export function AnalyticsTrend({
     : ''
 
   return (
-    <section className={css.trend}>
+    <section
+      ref={trendRef}
+      className={css.trend}
+      onKeyDown={event => {
+        if (event.key === 'Escape' && !event.defaultPrevented && (pinned !== null || active !== null)) {
+          event.preventDefault()
+          event.stopPropagation()
+          setPinned(null)
+          setActive(null)
+        }
+      }}
+    >
       <div className={css.sectionHead}>
         <div className={css.sectionTitleGroup}>
           <h2>{t('analyticsByDay')}</h2>

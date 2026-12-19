@@ -296,4 +296,49 @@ describe('composer usage', () => {
     await act(async () => { await vi.advanceTimersByTimeAsync(250) })
     expect(screen.getByRole('dialog')).toBeTruthy()
   })
+
+  it('does not hijack focus to the selected tab when pinning via pointerdown inside a hover preview', async () => {
+    const host = settings({ accounts, apiKeyEnv: 'ACCOUNT_A', showComposerUsage: true, usageDisplay: 'off' })
+    const readAnalytics = vi.fn(async query => createAnalyticsReport({ ...query, range: '7d' }))
+    render(<ComposerUsage settings={host.form} sessionId="session-1" readSessionUsage={async () => report()}
+      readAnalytics={readAnalytics} usageStore={testUsageStore(vi.fn())} t={t} getLocale={() => 'en'}
+      describeCredentials={vi.fn(async () => ({ ACCOUNT_A: { configured: true } }))} />)
+    await advance(0)
+    const trigger = screen.getByRole('button', { name: new RegExp(en.composerUsageTitle) })
+    fireEvent.pointerEnter(trigger, { pointerType: 'mouse' })
+    await advance(250)
+    const dialog = screen.getByRole('dialog')
+    const refresh = within(dialog).getByRole('button', { name: en.composerUsageRefresh })
+    const sessionTab = within(dialog).getByRole('tab', { name: en.composerUsageSessionTab })
+    expect(document.activeElement).toBe(document.body)
+    await act(async () => { fireEvent.pointerDown(refresh) })
+    expect(document.activeElement).not.toBe(sessionTab)
+  })
+
+  it('distinguishes all-disabled accounts from unconfigured accounts', async () => {
+    const host = settings({
+      accounts: accounts.map(account => ({ ...account, enabled: false })),
+      showComposerUsage: true,
+      usageDisplay: 'off',
+    })
+    const openSettings = vi.fn(async () => true)
+    render(<ComposerUsage settings={host.form} sessionId="session-1" readSessionUsage={async () => report()}
+      usageStore={testUsageStore(vi.fn())} t={t} openSettings={openSettings}
+      describeCredentials={vi.fn(async () => ({}))} />)
+    await advance(0)
+    expect(screen.getByRole('button', { name: en.poolPaused })).toBeTruthy()
+    expect(screen.queryByText(en.composerUsageUnconfigured)).toBeNull()
+  })
+
+  it('does not open settings when clicked while credentials are still loading', async () => {
+    const host = settings({ accounts, apiKeyEnv: 'ACCOUNT_A', showComposerUsage: true, usageDisplay: 'off' })
+    const openSettings = vi.fn(async () => true)
+    const pending = new Promise<Readonly<Record<string, { configured?: boolean }>>>(() => {})
+    render(<ComposerUsage settings={host.form} sessionId="session-1" readSessionUsage={async () => report()}
+      usageStore={testUsageStore(vi.fn())} t={t} openSettings={openSettings}
+      describeCredentials={vi.fn(() => pending)} />)
+    const loading = screen.getByRole('button', { name: en.sidebarCredentialChecking })
+    fireEvent.click(loading)
+    expect(openSettings).not.toHaveBeenCalled()
+  })
 })

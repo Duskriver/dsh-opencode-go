@@ -74,6 +74,7 @@ interface Attempt {
 interface Connection {
   session: string
   account: string
+  network: string
   lifetime: AbortController
   active?: Attempt
   draining?: boolean
@@ -343,6 +344,10 @@ function digest(values: unknown[]): string {
   return createHash('sha256').update(JSON.stringify(values)).digest('hex')
 }
 
+function networkKey(config: OpencodeGoConfig): string {
+  return digest([config.enabled, config.baseURL, config.proxyURL, config.transport])
+}
+
 export function ambiguousDelivery(transport: 'WebSocket' | 'HTTP' = 'WebSocket'): LlmError {
   return LlmError.fromFailure({
     code: 'AMBIGUOUS_DELIVERY', message: `${transport} delivery uncertain. Check this turn before retrying.`,
@@ -353,7 +358,6 @@ export class Inference {
   private readonly connections = new Map<string, Connection>()
   private readonly pool: WebSocket.Pool
   private readonly client: ReturnType<typeof AI.make>
-  private network?: string
   private disposed = false
 
   constructor(transport: ProxyTransport, settings: SocketSettings = {}) {
@@ -425,13 +429,11 @@ export class Inference {
   }
 
   sync(config: OpencodeGoConfig): void {
-    const network = digest([config.enabled, config.baseURL, config.proxyURL, config.transport, config.apiKeyEnv])
-    if (this.network !== network) this.clear()
-    this.network = network
+    const network = networkKey(config)
     const accounts = new Map(accountsOf(config).map(account => [account.apiKeyEnv, account]))
     for (const [key, entry] of this.connections) {
       const account = accounts.get(entry.account)
-      if (!account) this.close(key)
+      if (entry.network !== network || !account) this.close(key)
       else if (account.enabled === false) {
         if (entry.active) entry.draining = true
         else this.close(key)
@@ -500,7 +502,9 @@ export class Inference {
     for (const [other, entry] of this.connections) {
       if (other !== key && entry.session === sessionId && !entry.active) this.close(other)
     }
-    const entry: Connection = this.connections.get(key) ?? { session: sessionId, account, lifetime: new AbortController() }
+    const entry: Connection = this.connections.get(key) ?? {
+      session: sessionId, account, network: networkKey(config), lifetime: new AbortController(),
+    }
     const attempt: Attempt = { request: req, observed: false }
     entry.active = attempt
     this.connections.set(key, entry)

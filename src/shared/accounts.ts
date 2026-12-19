@@ -15,6 +15,18 @@ export const DEFAULT_ACCOUNT_REF = 'OPENCODE_API_KEY'
 
 export const ACCOUNT_REF_PATTERN = /^[A-Za-z_][A-Za-z0-9_]*$/
 
+// Matches @deepseek-ai/dsh-credentials normalizeApiKey without pulling host packages into client bundles.
+const LEGAL_API_KEY = /^[\x21-\x7E]+$/
+
+export function isValidAccountApiKey(raw: string): boolean {
+  const value = raw.trim()
+  return value.length > 0 && LEGAL_API_KEY.test(value)
+}
+
+export function ownsAccountCredential(account: GoAccount): boolean {
+  return /^[a-f0-9]{32}$/.test(account.id) && account.apiKeyEnv === ACCOUNT_REF_PREFIX + account.id.toUpperCase()
+}
+
 export interface AccountSettings {
   apiKeyEnv?: string
   accounts?: readonly GoAccount[]
@@ -99,7 +111,10 @@ export function parseAccountCommand(value: unknown): AccountCommand {
     || fields[row.kind]!.some(key => !Object.hasOwn(row, key))) throw new Error('Invalid account command')
   if ('ref' in row && (typeof row.ref !== 'string' || !ACCOUNT_REF_PATTERN.test(row.ref))) throw new Error('Invalid account reference')
   if ('name' in row && (typeof row.name !== 'string' || !row.name.trim() || row.name.trim().length > 80)) throw new Error('Invalid account name')
-  if ('key' in row && (typeof row.key !== 'string' || !row.key.trim())) throw new Error('Missing account credential')
+  if ('key' in row) {
+    if (typeof row.key !== 'string' || !row.key.trim()) throw new Error('Missing account credential')
+    if (!LEGAL_API_KEY.test(row.key.trim())) throw new Error('Invalid account credential')
+  }
   if (row.kind === 'add' && (typeof row.id !== 'string' || !/^[a-f0-9]{32}$/.test(row.id))) throw new Error('Invalid account operation ID')
   if (fields[row.kind]!.includes('value') && typeof row.value !== 'boolean') throw new Error('Invalid account enabled flag')
   return { ...row } as AccountCommand

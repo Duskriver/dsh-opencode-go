@@ -14,7 +14,7 @@ import { Context } from '@deepseek-ai/cordis'
 import { Config, PlainConfig, type LiveConfig, type OpencodeGoConfig } from '../../src/host/config.ts'
 import { OpencodeGoAdapter } from '../../src/host/llm/adapter.ts'
 import { OpencodeGoRequestExecutor } from '../../src/host/llm/request.ts'
-import { createGoAccountRouter } from '../../src/host/accounts/index.ts'
+import { createGoAccountRouter, GoAccountManager } from '../../src/host/accounts/index.ts'
 import { accountFallback, gatewayKeyRejectionTtlMs, isGatewayKeyRejection } from '../../src/host/llm/failover.ts'
 import { accountGateway, credentialFingerprint, GoAccountHealth } from '../../src/host/accounts/health.ts'
 import { apply } from '../../src/index.ts'
@@ -872,6 +872,173 @@ describe("seamless account fallback", () => {
     expect(switched).not.toHaveBeenCalled()
 
   })
+
+  it('preserves health tiers and per-tier quota balancing during failover retries', async () => {
+    const gateway = await mockGateway({ status: 200, body: listingBody([request().model]) })
+    const three = [
+      ...accounts,
+      { id: 'c', name: 'Third', apiKeyEnv: 'ACCOUNT_C' },
+    ]
+    const four = [
+      ...three,
+      { id: 'd', name: 'Fourth', apiKeyEnv: 'ACCOUNT_D' },
+    ]
+    const health = new GoAccountHealth()
+    let activeConfig = configOf(gateway.url, { accounts: three, apiKeyEnv: 'ACCOUNT_A' })
+    const a = health.version('ACCOUNT_A')
+    const b = health.version('ACCOUNT_B')
+    health.publish('ACCOUNT_A', a, { key: 'k-a' })
+    health.publish('ACCOUNT_B', b, { key: 'k-b' })
+    // ACCOUNT_C remains unknown.
+
+    // Case 1: configured ACCOUNT_B has inFlight = 1, unknown ACCOUNT_C has inFlight = 0.
+    // After ACCOUNT_A fails, failover must prefer configured ACCOUNT_B over unknown ACCOUNT_C.
+    const releaseB = health.load.reserve('ACCOUNT_B')
+    const adapter = new OpencodeGoAdapter({
+      config: () => activeConfig,
+      accountRouter: testAccountRouter({ health, session: () => ({ ref: 'ACCOUNT_A', revision: 1 }) }),
+      resolveApiKey: async cfg => cfg.apiKeyEnv,
+    })
+    try {
+      gateway.pushCompletions({ status: 429, body: JSON.stringify({ error: { type: 'RateLimitError', message: 'denied' } }) })
+      gateway.pushCompletions({ events: textEvents })
+      expect((await drain(adapter.stream(request()))).at(-1)).toMatchObject({ reason: { kind: 'stop' } })
+      expect(gateway.headers.filter(h => h.authorization).map(h => h.authorization))
+        .toEqual(['Bearer ACCOUNT_A', 'Bearer ACCOUNT_B'])
+      releaseB()
+
+      // Case 2: configured ACCOUNT_B (95% quota) vs configured ACCOUNT_D (5% quota) alongside unknown ACCOUNT_C.
+      // After ACCOUNT_A fails, failover must pick 5% ACCOUNT_D over 95% ACCOUNT_B and unknown ACCOUNT_C.
+      activeConfig = configOf(gateway.url, { accounts: four, apiKeyEnv: 'ACCOUNT_A' })
+      health.publish('ACCOUNT_D', health.version('ACCOUNT_D'), { key: 'k-d' })
+      const now = Date.now()
+      const clock = vi.spyOn(Date, 'now').mockReturnValue(now + 60_000)
+      try {
+        const quota = (percent: number) => {
+          const window = { percent, status: 'ok' as const, resetsAt: new Date(now + 600_000).toISOString() }
+          return { rolling: window, weekly: window, monthly: window }
+        }
+        health.load.update('ACCOUNT_A', quota(10))
+        health.load.update('ACCOUNT_B', quota(95))
+        health.load.update('ACCOUNT_D', quota(5))
+        gateway.pushCompletions({ status: 429, body: JSON.stringify({ error: { type: 'RateLimitError', message: 'denied' } }) })
+        gateway.pushCompletions({ events: textEvents })
+        expect((await drain(adapter.stream(request()))).at(-1)).toMatchObject({ reason: { kind: 'stop' } })
+        expect(gateway.headers.filter(h => h.authorization).slice(2).map(h => h.authorization))
+          .toEqual(['Bearer ACCOUNT_A', 'Bearer ACCOUNT_D'])
+      } finally { clock.mockRestore() }
+    } finally {
+      releaseB()
+      await adapter.dispose()
+    }
+  })
+
+  it('partitions candidates by health tier before load ordering so unknown or cooling accounts do not break quota balancing', () => {
+    const four = [
+      ...accounts,
+      { id: 'c', name: 'Third', apiKeyEnv: 'ACCOUNT_C' },
+      { id: 'd', name: 'Fourth', apiKeyEnv: 'ACCOUNT_D' },
+    ]
+    const health = new GoAccountHealth()
+    const config = configOf('https://test.example/v1/', { accounts: four, apiKeyEnv: 'ACCOUNT_A' })
+    const gateway = accountGateway(config)
+    const now = Date.now()
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(now)
+    try {
+      const quota = (percent: number) => {
+        const window = { percent, status: 'ok' as const, resetsAt: new Date(now + 600_000).toISOString() }
+        return { rolling: window, weekly: window, monthly: window }
+      }
+      health.publish('ACCOUNT_A', health.version('ACCOUNT_A'), { key: 'k-a' })
+      health.publish('ACCOUNT_B', health.version('ACCOUNT_B'), { key: 'k-b' })
+      // ACCOUNT_C stays 'unknown' with no quota reading; ACCOUNT_D is cooling with no quota reading.
+      const d = health.version('ACCOUNT_D')
+      health.publish('ACCOUNT_D', d, { key: 'k-d' })
+      health.remember('ACCOUNT_D', d, gateway, 30_000, 'rate-limit', undefined, now)
+
+      health.load.update('ACCOUNT_A', quota(95))
+      health.load.update('ACCOUNT_B', quota(5))
+
+      expect(health.candidates(config, gateway)).toEqual(['ACCOUNT_B', 'ACCOUNT_A', 'ACCOUNT_C', 'ACCOUNT_D'])
+
+      // Within the same tier, partial quota readings still must not bias selection.
+      health.publish('ACCOUNT_C', health.version('ACCOUNT_C'), { key: 'k-c' })
+      expect(health.candidates(config, gateway)).toEqual(['ACCOUNT_A', 'ACCOUNT_B', 'ACCOUNT_C', 'ACCOUNT_D'])
+    } finally { clock.mockRestore() }
+  })
+
+  it('merges gateway cooldowns with 100% quota exhaustion in poolCooldown', () => {
+    const health = new GoAccountHealth()
+    const config = configOf('https://test.example/v1/', { accounts, apiKeyEnv: 'ACCOUNT_A' })
+    const gateway = accountGateway(config)
+    const now = Date.now()
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(now)
+    try {
+      const a = health.version('ACCOUNT_A')
+      health.publish('ACCOUNT_A', a, { key: 'k-a' })
+      // 5s rate-limit cooldown + 120s 100% quota exhaustion -> quota (120s) wins over short rate-limit (5s).
+      health.remember('ACCOUNT_A', a, gateway, 5_000, 'rate-limit', undefined, now)
+      const exhausted = { percent: 100, status: 'rate-limited' as const, resetsAt: new Date(now + 120_000).toISOString() }
+      health.load.update('ACCOUNT_A', { rolling: exhausted, weekly: exhausted, monthly: exhausted })
+      expect(health.poolCooldown('ACCOUNT_A', gateway, now)).toEqual({ until: now + 120_000, reason: 'quota' })
+
+      // Longer rate-limit (150s) + 120s quota exhaustion -> max until (150s) with higher severity ('quota').
+      health.remember('ACCOUNT_A', a, gateway, 150_000, 'rate-limit', undefined, now)
+      expect(health.poolCooldown('ACCOUNT_A', gateway, now)).toEqual({ until: now + 150_000, reason: 'quota' })
+
+      // Credential rejection keeps 'credential' severity over 'quota'.
+      health.remember('ACCOUNT_A', a, gateway, 60_000, 'credential', undefined, now)
+      expect(health.poolCooldown('ACCOUNT_A', gateway, now)).toEqual({ until: now + 150_000, reason: 'credential' })
+    } finally { clock.mockRestore() }
+  })
+
+  it('releases both credential and attempted fingerprints on invalidate() and forget() without breaking shared keys', () => {
+    const health = new GoAccountHealth()
+    const config = configOf('https://test.example/v1/', { accounts, apiKeyEnv: 'ACCOUNT_A' })
+    const gateway = accountGateway(config)
+
+    // 1) invalidate(): credentials has old-key (with cooldown), attemptedKeys has new-key (with cooldown).
+    const a1 = health.version('ACCOUNT_A')
+    health.publish('ACCOUNT_A', a1, { key: 'old-key' })
+    health.remember('ACCOUNT_A', a1, gateway, 60_000, 'credential')
+    health.noteAttemptKey('ACCOUNT_A', a1, credentialFingerprint('new-key'))
+    health.remember('ACCOUNT_A', a1, gateway, 30_000, 'rate-limit')
+    health.invalidate('ACCOUNT_A')
+    // Re-publishing old-key must NOT inherit the old 'credential' cooldown.
+    health.publish('ACCOUNT_A', health.version('ACCOUNT_A'), { key: 'old-key' })
+    expect(health.cooldown('ACCOUNT_A', gateway)).toBeUndefined()
+
+    // 2) forget(..., true): same divergence must release both fingerprints when unshared.
+    const a2 = health.version('ACCOUNT_A')
+    health.remember('ACCOUNT_A', a2, gateway, 60_000, 'credential')
+    health.noteAttemptKey('ACCOUNT_A', a2, credentialFingerprint('new-key'))
+    health.forget('ACCOUNT_A')
+    health.publish('ACCOUNT_A', health.version('ACCOUNT_A'), { key: 'old-key' })
+    expect(health.cooldown('ACCOUNT_A', gateway)).toBeUndefined()
+
+    // 3) Shared old-key on ACCOUNT_B must survive invalidate('ACCOUNT_A') and forget('ACCOUNT_A'),
+    //    while ACCOUNT_A's unshared attempted new-key cooldown is released.
+    health.publish('ACCOUNT_A', health.version('ACCOUNT_A'), { key: 'shared-old-key' })
+    health.publish('ACCOUNT_B', health.version('ACCOUNT_B'), { key: 'shared-old-key' })
+    const a3 = health.version('ACCOUNT_A')
+    health.remember('ACCOUNT_A', a3, gateway, 60_000, 'quota')
+    health.noteAttemptKey('ACCOUNT_A', a3, credentialFingerprint('unshared-new-key'))
+    health.remember('ACCOUNT_A', a3, gateway, 30_000, 'rate-limit')
+    health.invalidate('ACCOUNT_A')
+    expect(health.cooldown('ACCOUNT_B', gateway)).toMatchObject({ reason: 'quota' })
+    health.publish('ACCOUNT_A', health.version('ACCOUNT_A'), { key: 'unshared-new-key' })
+    expect(health.cooldown('ACCOUNT_A', gateway)).toBeUndefined()
+
+    // 4) forget(..., false) clears rejections for both credential and attempted fingerprints.
+    health.publish('ACCOUNT_A', health.version('ACCOUNT_A'), { key: 'clear-old-key' })
+    const a4 = health.version('ACCOUNT_A')
+    health.remember('ACCOUNT_A', a4, gateway, 60_000, 'credential')
+    health.noteAttemptKey('ACCOUNT_A', a4, credentialFingerprint('clear-new-key'))
+    health.remember('ACCOUNT_A', a4, gateway, 30_000, 'rate-limit')
+    health.forget('ACCOUNT_A', false)
+    expect(health.cooldown('ACCOUNT_A', gateway, Date.now(), credentialFingerprint('clear-old-key'))).toBeUndefined()
+    expect(health.cooldown('ACCOUNT_A', gateway, Date.now(), credentialFingerprint('clear-new-key'))).toBeUndefined()
+  })
 })
 
 describe('serialized account commands and session binding', () => {
@@ -1029,6 +1196,58 @@ describe('serialized account commands and session binding', () => {
     expect(await Promise.all([first, queued, next])).toEqual(['unknown', 'rejected', 'applied'])
     expect(host.value().accounts?.map(account => account.id)).toEqual(['c'.repeat(32)])
     expect(host.secrets.has(ACCOUNT_REF_PREFIX + 'A'.repeat(32))).toBe(false)
+  })
+
+  it('restores an owned credential if the connection disconnects while removing it', async () => {
+    const host = accountHarness()
+    expect(await host.manager.execute(addition())).toBe('applied')
+    const ref = host.value().apiKeyEnv
+    const started = Promise.withResolvers<void>(), release = Promise.withResolvers<void>()
+    host.credentials.unset.mockImplementationOnce(async id => {
+      started.resolve(); await release.promise; host.secrets.delete(id)
+    })
+    const removing = host.manager.execute({ kind: 'remove', ref })
+    await started.promise
+    host.disconnect()
+    host.manager.connect(host.settings, host.credentials)
+    release.resolve()
+    expect(await removing).toBe('unknown')
+    expect(host.value().accounts?.map(account => account.apiKeyEnv)).toEqual([ref])
+    expect(host.secrets.get(ref)).toBe('synthetic-key-a')
+  })
+
+  it('restores an owned credential if settings.mutate fails after disconnecting during removal', async () => {
+    const host = accountHarness()
+    expect(await host.manager.execute(addition())).toBe('applied')
+    const ref = host.value().apiKeyEnv
+    const started = Promise.withResolvers<void>(), release = Promise.withResolvers<void>()
+    host.settings.mutate.mockImplementationOnce(async () => {
+      started.resolve(); await release.promise; throw new Error('SETTINGS_CONFLICT')
+    })
+    const removing = host.manager.execute({ kind: 'remove', ref })
+    await started.promise
+    host.disconnect()
+    release.resolve()
+    expect(await removing).toBe('unknown')
+    expect(host.value().accounts?.map(account => account.apiKeyEnv)).toEqual([ref])
+    expect(host.secrets.get(ref)).toBe('synthetic-key-a')
+  })
+
+  it('does not overwrite a newer key when rolling back a removal interrupted by disconnect', async () => {
+    const host = accountHarness()
+    expect(await host.manager.execute(addition())).toBe('applied')
+    const ref = host.value().apiKeyEnv
+    const started = Promise.withResolvers<void>(), release = Promise.withResolvers<void>()
+    host.credentials.unset.mockImplementationOnce(async id => {
+      started.resolve(); await release.promise; host.secrets.delete(id); host.secrets.set(id, 'replacement-key')
+    })
+    const removing = host.manager.execute({ kind: 'remove', ref })
+    await started.promise
+    host.disconnect()
+    host.manager.connect(host.settings, host.credentials)
+    release.resolve()
+    expect(await removing).toBe('unknown')
+    expect(host.secrets.get(ref)).toBe('replacement-key')
   })
 
   it('preserves an account and selection edited while a new credential is being stored', async () => {
@@ -1197,15 +1416,45 @@ describe('serialized account commands and session binding', () => {
     expect(host.health.pool(host.value())).toMatchObject({ configuredCount: 2 })
   })
 
-  it('publishes an illegal stored key as unavailable instead of configured', async () => {
+  it.each([
+    'Bearer sk-go-12345',
+    'bad key',
+    'bad\nkey',
+    'bad\tkey',
+    'sk-\x00key',
+    'sk-中文',
+  ])('rejects illegal API key %j in add and replace-key before touching credentials or settings', badKey => {
+    expect(() => parseAccountCommand({ kind: 'add', id: 'd'.repeat(32), name: 'Illegal', key: badKey })).toThrow()
+    expect(() => parseAccountCommand({ kind: 'replace-key', ref: primary.apiKeyEnv, key: badKey })).toThrow()
+
     const host = accountHarness({ accounts: [primary], apiKeyEnv: primary.apiKeyEnv })
-    expect(await host.manager.execute({ kind: 'replace-key', ref: primary.apiKeyEnv, key: 'bad key' })).toBe('applied')
-    expect(host.health.credentialState(primary.apiKeyEnv)).toBe('unavailable')
-    expect(host.health.pool(host.value()).accounts).toEqual([{ ref: primary.apiKeyEnv, state: 'unavailable' }])
+    host.secrets.set(primary.apiKeyEnv, 'valid-existing-key')
+    host.health.publish(primary.apiKeyEnv, host.health.version(primary.apiKeyEnv), { key: 'valid-existing-key' })
+
+    expect(() => host.manager.execute({ kind: 'replace-key', ref: primary.apiKeyEnv, key: badKey })).toThrow()
+    expect(host.credentials.set).not.toHaveBeenCalled()
+    expect(host.settings.mutate).not.toHaveBeenCalled()
+    expect(host.secrets.get(primary.apiKeyEnv)).toBe('valid-existing-key')
+    expect(host.health.credentialState(primary.apiKeyEnv)).toBe('configured')
+
     const id = 'd'.repeat(32)
+    expect(() => host.manager.execute({ kind: 'add', id, name: 'Illegal', key: badKey })).toThrow()
+    expect(host.credentials.set).not.toHaveBeenCalled()
+    expect(host.settings.mutate).not.toHaveBeenCalled()
+    expect(host.value().accounts).toEqual([primary])
+  })
+
+  it('accepts and trims legitimate API keys with leading or trailing whitespace', async () => {
+    const host = accountHarness({ accounts: [primary], apiKeyEnv: primary.apiKeyEnv })
+    expect(await host.manager.execute({ kind: 'replace-key', ref: primary.apiKeyEnv, key: '  sk-go-rotated-1  ' })).toBe('applied')
+    expect(host.secrets.get(primary.apiKeyEnv)).toBe('sk-go-rotated-1')
+    expect(host.health.credentialState(primary.apiKeyEnv)).toBe('configured')
+
+    const id = 'e'.repeat(32)
     const ref = ACCOUNT_REF_PREFIX + id.toUpperCase()
-    expect(await host.manager.execute({ kind: 'add', id, name: 'Illegal', key: 'bad\nkey' })).toBe('applied')
-    expect(host.health.credentialState(ref)).toBe('unavailable')
+    expect(await host.manager.execute({ kind: 'add', id, name: 'Trimmed', key: '\tsk-go-added-2\n' })).toBe('applied')
+    expect(host.secrets.get(ref)).toBe('sk-go-added-2')
+    expect(host.health.credentialState(ref)).toBe('configured')
   })
 
   it('keeps bindings through key rotation but fences a replacement reusing the same reference', () => {
@@ -1437,5 +1686,98 @@ describe('serialized account commands and session binding', () => {
     expect(await host.manager.execute({ kind: 'remove', ref: 'KEY_C' })).toBe('applied')
     expect(host.value().apiKeyEnv).toBe('KEY_B')
     expect(host.value().accounts.map(a => a.apiKeyEnv)).toEqual(['KEY_A', 'KEY_B'])
+  })
+
+  it.each(['unavailable', 'duplicate'] as const)('evicts an in-memory session binding and its load when the bound account becomes %s', async reason => {
+    const gateway = await mockGateway({ status: 200, body: listingBody(['deepseek-v4.1-flash']) })
+    const host = accountHarness(configOf(gateway.url, { accounts: [primary, backup], apiKeyEnv: primary.apiKeyEnv }))
+    const adapter = new OpencodeGoAdapter({
+      config: host.value, accountRouter: createGoAccountRouter(host.manager), resolveApiKey: async cfg => cfg.apiKeyEnv,
+    })
+    try {
+      host.health.publish(primary.apiKeyEnv, host.health.version(primary.apiKeyEnv), { key: 'k1' })
+      host.health.publish(backup.apiKeyEnv, host.health.version(backup.apiKeyEnv), { key: 'k2' })
+      const watched = vi.fn()
+      const releaseWatch = host.manager.watchSession('s1', watched)
+      host.manager.selectSession('s1', backup.apiKeyEnv)
+      const initial = host.manager.bindPoolSession('s1')
+      expect(initial.ref).toBe(backup.apiKeyEnv)
+      const releaseLoad = host.health.load.reserve(backup.apiKeyEnv, 's1')
+      releaseLoad()
+      expect(host.manager.readPool().loads.map(row => row.sessions)).toEqual([0, 1])
+
+      host.health.publish(
+        backup.apiKeyEnv,
+        host.health.version(backup.apiKeyEnv),
+        reason === 'unavailable' ? 'unavailable' : { key: 'k1' },
+      )
+
+      expect(host.manager.isSessionBound('s1')).toBe(false)
+      expect(host.manager.isSessionCurrent('s1', initial.revision)).toBe(false)
+      expect(host.manager.auxiliarySession('s1')).toEqual({ revision: 0 })
+      expect(host.manager.sessionAccount('s1')).toEqual({ ref: primary.apiKeyEnv, revision: 0 })
+      expect(host.manager.readPool().loads.map(row => row.sessions)).toEqual([0, 0])
+      expect(watched.mock.lastCall?.[0]).toEqual({ ref: primary.apiKeyEnv })
+
+      const rebound = host.manager.bindPoolSession('s1')
+      expect(rebound.ref).toBe(primary.apiKeyEnv)
+      expect(rebound.revision).toBeGreaterThan(initial.revision)
+
+      gateway.pushCompletions({ events: textEvents })
+      await drain(adapter.stream(requestOf({ sessionId: 's1' as GenerateOptions['sessionId'] })))
+      expect(gateway.headers.filter(h => h.authorization).map(h => h.authorization)).toEqual([`Bearer ${primary.apiKeyEnv}`])
+      expect(host.manager.sessionAccount('s1')).toEqual({ ref: primary.apiKeyEnv, revision: rebound.revision })
+      releaseWatch()
+    } finally { await adapter.dispose() }
+  })
+
+  it('falls back to a routable preview ref in sessionAccount when previewRefOf is unroutable', () => {
+    const host = accountHarness({ accounts: [primary, backup], apiKeyEnv: primary.apiKeyEnv })
+    host.health.publish(primary.apiKeyEnv, host.health.version(primary.apiKeyEnv), { key: 'k1' })
+    host.health.publish(backup.apiKeyEnv, host.health.version(backup.apiKeyEnv), { key: 'k2' })
+    const initial = host.manager.bindPoolSession('s1')
+    expect(initial.ref).toBe(primary.apiKeyEnv)
+    host.health.publish(primary.apiKeyEnv, host.health.version(primary.apiKeyEnv), 'unavailable')
+    expect(host.manager.sessionAccount('s1')).toEqual({ ref: backup.apiKeyEnv, revision: 0 })
+    expect(host.manager.sessionAccount('unbound')).toEqual({ ref: backup.apiKeyEnv, revision: 0 })
+  })
+
+  it('clears the previous account recent session load when selectSession switches accounts', () => {
+    const host = accountHarness({ accounts: [primary, backup], apiKeyEnv: primary.apiKeyEnv })
+    const bound = host.manager.bindPoolSession('s1')
+    expect(bound.ref).toBe(primary.apiKeyEnv)
+    const release = host.health.load.reserve(primary.apiKeyEnv, 's1')
+    release()
+    expect(host.manager.readPool().loads.map(row => row.sessions)).toEqual([1, 0])
+
+    host.manager.selectSession('s1', backup.apiKeyEnv)
+    expect(host.manager.readPool().loads.map(row => row.sessions)).toEqual([0, 0])
+  })
+
+  it('notifies unbound watchSession subscribers when only apiKeyEnv changes without settingsChanged while preserving bound sessions', () => {
+    let config = PlainConfig({ accounts: [primary, backup], apiKeyEnv: primary.apiKeyEnv })
+    const manager = new GoAccountManager(() => config, { warn: vi.fn() })
+    const unbound = vi.fn()
+    const bound = vi.fn()
+    const stopUnbound = manager.watchSession('unbound', unbound)
+    const stopBound = manager.watchSession('bound', bound)
+    try {
+      const initial = manager.bindPoolSession('bound')
+      expect(initial.ref).toBe(primary.apiKeyEnv)
+      expect(manager.sessionAccount('unbound')).toEqual({ ref: primary.apiKeyEnv, revision: 0 })
+
+      // Simulate external hot-reload changing only config.apiKeyEnv without calling settingsChanged().
+      config = { ...config, apiKeyEnv: backup.apiKeyEnv }
+      manager.capture()
+
+      expect(unbound).toHaveBeenCalledExactlyOnceWith({ ref: backup.apiKeyEnv })
+      expect(manager.sessionAccount('unbound')).toEqual({ ref: backup.apiKeyEnv, revision: 0 })
+      expect(manager.isSessionBound('bound')).toBe(true)
+      expect(manager.isSessionCurrent('bound', initial.revision)).toBe(true)
+      expect(manager.sessionAccount('bound')).toEqual({ ref: primary.apiKeyEnv, revision: initial.revision })
+    } finally {
+      stopUnbound()
+      stopBound()
+    }
   })
 })

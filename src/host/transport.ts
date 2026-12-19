@@ -1,5 +1,5 @@
 import { redact } from './redaction.ts'
-import { ProxyAgent, Socks5ProxyAgent, buildConnector, type Dispatcher } from 'undici'
+import { Dispatcher1Wrapper, ProxyAgent, Socks5ProxyAgent, buildConnector, type Dispatcher } from 'undici'
 import { assertProxyURL } from '../shared/contracts.ts'
 import { setTimeout as delay } from 'node:timers/promises'
 import { Readable, Writable } from 'node:stream'
@@ -42,7 +42,11 @@ export class ProxyTransport {
     if (!address) { this.retire(); return undefined }
     if (this.current?.address !== address) {
       const url = new URL(address)
-      const dispatcher = url.protocol === 'socks5:' ? new Socks5ProxyAgent(url, { connect: socksProxyConnector }) : new ProxyAgent(address)
+      const agent = url.protocol === 'socks5:'
+        ? new Socks5ProxyAgent(url, { connect: socksProxyConnector })
+        : new ProxyAgent({ uri: address, proxyTunnel: true })
+      // Adapt Node 24 fetch handlers and share the HTTP/1.1 tunnel with WebSocket upgrades.
+      const dispatcher = new Dispatcher1Wrapper(agent)
       this.retire()
       this.current = { address, dispatcher }
     }

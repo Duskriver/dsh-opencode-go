@@ -1,7 +1,8 @@
 import { windowTone, worstTone } from '../../shared/formatters.ts'
 import { GoRowIcon } from '../GoMark.tsx'
 import css from './UsagePill.module.css'
-import { useCallback, useEffect, useId, useRef, useState, useSyncExternalStore } from 'react'
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { createPortal } from 'react-dom'
 import type { SnapshotStore } from '@deepseek-ai/dsh-client-store'
 import type { ModelDirectoryState } from '@deepseek-ai/dsh-client-ui-model-selection/client'
 import {
@@ -68,14 +69,12 @@ export function UsagePill({
   if (!visible || !accounts.length && config.value?.accounts?.length) return null
   return <HostSchemeProvider source={props.hostScheme}>
     <ComposerUsagePill
-      key={JSON.stringify([callingRef, config.value?.baseURL, config.value?.proxyURL, credentialRevision, accounts.map(a => [a.id, a.apiKeyEnv])])}
       usageStore={usageStore} usageRef={explicitRef}
       readAnalytics={props.readAnalytics}
       t={props.t}
       getLocale={props.getLocale}
       accounts={accounts}
       callingRef={callingRef}
-      writable={config.writable}
       selectAccount={props.selectAccount}
       sessionNotice={sessionAccount?.notice}
       pillStyle={config.value?.usagePillStyle ?? DEFAULT_USAGE_PILL_STYLE}
@@ -93,13 +92,12 @@ export function UsagePill({
 
 function ComposerUsagePill({
   usageStore, usageRef, readAnalytics, t, getLocale, accounts, callingRef,
-  sessionNotice, writable, selectAccount, onAnalyticsOpenChange, pillStyle, pillBorder, appearanceTheme,
+  sessionNotice, selectAccount, onAnalyticsOpenChange, pillStyle, pillBorder, appearanceTheme,
 }: Pick<QuotaSurfaceSharedProps, 'usageStore' | 'readAnalytics' | 't' | 'getLocale' | 'selectAccount'> & {
   usageRef?: string
   accounts: readonly GoAccount[]
   callingRef: string
   sessionNotice?: GoAccountSwitch
-  writable: boolean
   onAnalyticsOpenChange: (open: boolean) => void
   pillStyle: UsagePillStyle
   pillBorder: boolean
@@ -110,7 +108,10 @@ function ComposerUsagePill({
   const [switching, setSwitching] = useState(false)
   const [switchFailed, setSwitchFailed] = useState(false)
   const [view, setView] = useState<'usage' | 'accounts'>('usage')
-  const [panelShiftX, setPanelShiftX] = useState(0)
+  const [position, setPosition] = useState<{ left: number; top?: number; bottom?: number; maxHeight?: number }>({
+    left: 12,
+    bottom: 12,
+  })
   const tokens = useGoThemeTokens(appearanceTheme)
   const root = useRef<HTMLSpanElement>(null)
   const triggerRef = useRef<HTMLButtonElement>(null)
@@ -122,26 +123,54 @@ function ComposerUsagePill({
   const accountName = accounts.find(account => account.apiKeyEnv === callingRef)?.name || t('accountDefault')
   const accountsView = view === 'accounts' && accounts.length > 1
 
+  useEffect(() => { setSwitchFailed(false) }, [callingRef])
+
   useEffect(() => {
     if (!open) return
-    const click = (event: MouseEvent) => {
-      if (root.current?.contains(event.target as Node)) return
+    let pointerDismissed = false
+    const isInside = (target: Node | null): boolean => Boolean(
+      target && (root.current?.contains(target) || panelRef.current?.contains(target)),
+    )
+    const dismissOutside = (event: MouseEvent | PointerEvent) => {
+      if (pointerDismissed) return
       const target = event.target as HTMLElement | null
+      if (isInside(target)) return
+      pointerDismissed = true
       const clickedFocusable = target?.closest?.(
         'a[href], button:not([disabled]), input:not([disabled]), textarea:not([disabled]), select:not([disabled]), [contenteditable="true"], [contenteditable=""], [tabindex]:not([tabindex="-1"])',
       ) != null
       setOpen(false)
       if (!clickedFocusable) focusTrigger()
     }
+    const onFocusIn = (event: FocusEvent) => {
+      const target = event.target as Node | null
+      if (!target || isInside(target)) return
+      setOpen(false)
+    }
     const key = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape') return
+      if (event.defaultPrevented || event.key !== 'Escape') return
+      if (event.ctrlKey || event.altKey || event.metaKey || event.shiftKey) return
+      event.preventDefault()
+      event.stopPropagation()
+      if (accountsView) {
+        setView('usage')
+        return
+      }
+      pointerDismissed = true
       setOpen(false)
       focusTrigger()
     }
-    document.addEventListener('mousedown', click)
-    document.addEventListener('keydown', key)
-    return () => { document.removeEventListener('mousedown', click); document.removeEventListener('keydown', key) }
-  }, [open, focusTrigger])
+    document.addEventListener('pointerdown', dismissOutside)
+    document.addEventListener('mousedown', dismissOutside)
+    document.addEventListener('focusin', onFocusIn)
+    document.addEventListener('keydown', key, { capture: true })
+    return () => {
+      document.removeEventListener('pointerdown', dismissOutside)
+      document.removeEventListener('mousedown', dismissOutside)
+      document.removeEventListener('focusin', onFocusIn)
+      document.removeEventListener('keydown', key, { capture: true })
+    }
+  }, [open, accountsView, focusTrigger])
 
   useEffect(() => {
     const panel = panelRef.current
@@ -151,33 +180,60 @@ function ComposerUsagePill({
     }
   }, [open, accountsView])
 
-  useEffect(() => {
-    if (!open) { setPanelShiftX(0); return }
-    const clamp = (): void => {
+  useLayoutEffect(() => {
+    if (!open) return
+    const place = (): void => {
+      const trigger = triggerRef.current
       const panel = panelRef.current
-      if (!panel || typeof window === 'undefined') return
-      const applied = panel.style.transform
-      if (applied) panel.style.transform = 'none'
-      const rect = panel.getBoundingClientRect()
-      if (applied) panel.style.transform = applied
-      if (rect.width === 0) return
+      if (!trigger || typeof window === 'undefined') return
+      const rootEl = root.current
+      if (rootEl && getComputedStyle(rootEl).display === 'none') {
+        setOpen(false)
+        return
+      }
+      const rect = trigger.getBoundingClientRect()
       const margin = 12
-      let shift = 0
-      if (rect.left < margin) shift = margin - rect.left
-      else if (rect.right > window.innerWidth - margin) shift = (window.innerWidth - margin) - rect.right
-      setPanelShiftX(previous => (Math.abs(previous - shift) < 1 ? previous : Math.round(shift)))
+      const gap = 9
+      const panelRect = panel?.getBoundingClientRect()
+      const width = panelRect && panelRect.width > 0
+        ? panelRect.width
+        : Math.min(352, Math.max(0, window.innerWidth - margin * 2))
+      const left = Math.round(Math.max(margin, Math.min(window.innerWidth - width - margin, rect.right - width)))
+      const above = rect.top - gap - margin
+      const below = window.innerHeight - rect.bottom - gap - margin
+      const panelHeight = panelRect?.height ?? 0
+      const flip = panelHeight > 0 ? (panelHeight > above && below > above) : (above < 240 && below > above)
+      const maxHeight = Math.max(0, Math.min(Math.round(window.innerHeight * 0.72), Math.round(flip ? below : above)))
+      const anchor = flip
+        ? { top: Math.round(Math.max(margin, rect.bottom + gap)) }
+        : { bottom: Math.round(Math.max(margin, window.innerHeight - rect.top + gap)) }
+      setPosition(previous => (
+        previous.left === left
+        && previous.top === anchor.top
+        && previous.bottom === anchor.bottom
+        && previous.maxHeight === maxHeight
+          ? previous
+          : { left, ...anchor, maxHeight }
+      ))
     }
-    clamp()
-    const observer = typeof ResizeObserver === 'function' ? new ResizeObserver(clamp) : undefined
+    place()
+    const observer = typeof ResizeObserver === 'function' ? new ResizeObserver(place) : undefined
     if (triggerRef.current) observer?.observe(triggerRef.current)
-    window.addEventListener('resize', clamp)
+    if (panelRef.current) observer?.observe(panelRef.current)
+    window.addEventListener('resize', place)
+    const onScroll = (event: Event) => {
+      if (event.target instanceof Node && panelRef.current?.contains(event.target)) return
+      place()
+    }
+    window.addEventListener('scroll', onScroll, true)
     return () => {
       observer?.disconnect()
-      window.removeEventListener('resize', clamp)
+      window.removeEventListener('resize', place)
+      window.removeEventListener('scroll', onScroll, true)
     }
   }, [open, accountsView])
 
-  const switchable = accounts.length > 1 && writable && selectAccount !== undefined
+  const switchable = accounts.length > 1 && selectAccount !== undefined
   const switchTo = (ref: string): void => {
     if (ref === callingRef) { setView('usage'); return }
     setSwitching(true)
@@ -203,31 +259,9 @@ function ComposerUsagePill({
     {accounts.length > 0 ? <>{' · '}<span className={css.account}>{accountName}</span></> : null}
   </>
 
-  return <span className={css.root} ref={root} style={themeStyle(tokens)}>
-    <button type="button" ref={triggerRef}
-      className={[css.trigger, !pillBorder ? css.borderless : undefined].filter(Boolean).join(' ')}
-      data-pill-style={pillStyle} data-pill-border={String(pillBorder)}
-      aria-expanded={open} aria-controls={panelId} aria-haspopup="dialog"
-      data-fallback={notice ? '' : undefined} data-stale={failure || stale ? '' : undefined}
-      aria-label={`${t('usageTitle')}: ${label}`} title={label}
-      onClick={() => {
-        if (open) { setOpen(false); focusTrigger() } else { setView('usage'); setOpen(true) }
-      }}>
-      <span className={css.compactIcon} aria-hidden="true"
-        data-level={failure ? 'limited' : worstTone(usage?.rolling, usage?.weekly, usage?.monthly)}>
-        <GoRowIcon size={16} />
-      </span>
-      <span className={css.fullReading}>
-        {usage ? <UsageTriggerContent style={pillStyle} rolling={usage.rolling} weekly={usage.weekly} monthly={usage.monthly}
-          rollingShort={t('usageRollingShort')} weekShort={t('usageWeekShort')} monthShort={t('usageMonthShort')}
-          accountName={accounts.length > 0 ? accountName : undefined}
-          stale={Boolean(failure || stale)} staleLabel={t('usageStaleShort')}
-          fallback={Boolean(notice)} fallbackLabel={t('usageFallbackShort')} />
-          : unavailableSegments}
-      </span>
-    </button>
-    {open && <div className={css.panel} id={panelId} ref={panelRef} role="dialog"
-      style={panelShiftX !== 0 ? { transform: `translateX(${panelShiftX}px)` } : undefined}
+  const panel = open && typeof document !== 'undefined' ? createPortal(
+    <div className={css.panel} id={panelId} ref={panelRef} role="dialog"
+      style={{ ...themeStyle(tokens), ...position }}
       aria-label={t('usageTitle')} aria-busy={refreshing} tabIndex={-1}>
       <div className={css.material} aria-hidden="true" />
       <div className={css.body}>
@@ -281,6 +315,33 @@ function ComposerUsagePill({
           </div> : null}
         </>}
       </div>
-    </div>}
+    </div>,
+    document.body,
+  ) : null
+
+  return <span className={css.root} ref={root} style={themeStyle(tokens)}>
+    <button type="button" ref={triggerRef}
+      className={[css.trigger, !pillBorder ? css.borderless : undefined].filter(Boolean).join(' ')}
+      data-pill-style={pillStyle} data-pill-border={String(pillBorder)}
+      aria-expanded={open} aria-controls={panelId} aria-haspopup="dialog"
+      data-fallback={notice ? '' : undefined} data-stale={failure || stale ? '' : undefined}
+      aria-label={`${t('usageTitle')}: ${label}`} title={label}
+      onClick={() => {
+        if (open) { setOpen(false); focusTrigger() } else { setView('usage'); setOpen(true) }
+      }}>
+      <span className={css.compactIcon} aria-hidden="true"
+        data-level={failure ? 'limited' : worstTone(usage?.rolling, usage?.weekly, usage?.monthly)}>
+        <GoRowIcon size={16} />
+      </span>
+      <span className={css.fullReading}>
+        {usage ? <UsageTriggerContent style={pillStyle} rolling={usage.rolling} weekly={usage.weekly} monthly={usage.monthly}
+          rollingShort={t('usageRollingShort')} weekShort={t('usageWeekShort')} monthShort={t('usageMonthShort')}
+          accountName={accounts.length > 0 ? accountName : undefined}
+          stale={Boolean(failure || stale)} staleLabel={t('usageStaleShort')}
+          fallback={Boolean(notice)} fallbackLabel={t('usageFallbackShort')} />
+          : unavailableSegments}
+      </span>
+    </button>
+    {panel}
   </span>
 }

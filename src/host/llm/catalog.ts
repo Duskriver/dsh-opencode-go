@@ -13,10 +13,10 @@ import { createReadStream } from 'node:fs'
 import { stat } from 'node:fs/promises'
 import { cachePath, writeCacheFile } from '../cache-file.ts'
 import { diagnosticURL } from '../redaction.ts'
-import { fetchJsonResponse, transportFailure, waitWithSignal, type ProxyTransport } from '../transport.ts'
+import { fetchJsonResponse, ProxyTransport, transportFailure, waitWithSignal } from '../transport.ts'
 import { assertBaseURL } from '../config.ts'
 import type { Context } from '@deepseek-ai/cordis'
-import { TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
+import { RemoteError, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
 import { readModelDirectory, type DirectoryModel, type ModelDirectory } from './directory.ts'
 
 export const MODEL_LISTING_MAX_BYTES = 16 * 1024 * 1024
@@ -86,7 +86,7 @@ export class OpencodeGoCatalog {
 
   constructor(
     private readonly baseURL: string,
-    private readonly refreshMs: number,
+    private refreshMs: number,
     private readonly onFallback: (detail: { url: string; error: unknown; kept: number }) => void = () => {},
     private readonly onOmitted: (ids: readonly string[]) => void = () => {},
     private readonly onRefresh: () => void = () => {},
@@ -101,6 +101,22 @@ export class OpencodeGoCatalog {
 
   peek(): CatalogSnapshot | undefined {
     return this.served
+  }
+
+  /** Update the cache TTL without discarding the served snapshot or any in-flight refresh. */
+  setRefreshMinutes(minutes: number): void {
+    const nextMs = minutes * 60_000
+    if (this.refreshMs === nextMs) return
+    this.refreshMs = nextMs
+    if (this.served !== undefined && this.served !== this.startupCache) {
+      this.refreshAtMs = this.nextRefreshAtMs(this.served.fetchedAtMs)
+    }
+  }
+
+  private nextRefreshAtMs(fetchedAtMs: number): number {
+    return fetchedAtMs + (this.failures === 0
+      ? this.refreshMs
+      : Math.min(this.refreshMs, 5000 * 2 ** (this.failures - 1), 60_000))
   }
 
   async snapshot(force = false, signal?: AbortSignal): Promise<CatalogSnapshot> {
@@ -165,7 +181,7 @@ export class OpencodeGoCatalog {
     }
     const pricesUpdated = snapshot.live && this.cached?.body !== previousBody
     this.served = snapshot
-    this.refreshAtMs = snapshot.fetchedAtMs + (this.failures === 0 ? this.refreshMs : Math.min(this.refreshMs, 5000 * 2 ** (this.failures - 1), 60_000))
+    this.refreshAtMs = this.nextRefreshAtMs(snapshot.fetchedAtMs)
     try {
       if (pricesUpdated) this.onPricesReady?.()
       if (snapshot.warning && snapshot.live) this.onWarning?.(snapshot.warning)
@@ -246,13 +262,15 @@ export class GoCatalogManager {
 
   forConfig(config: OpencodeGoConfig): OpencodeGoCatalog {
     const baseURL = assertBaseURL(config.baseURL)
-    const key = JSON.stringify([baseURL, config.refreshMinutes, assertProxyURL(config.proxyURL)])
+    const key = JSON.stringify([baseURL, assertProxyURL(config.proxyURL)])
     if (this.current?.key !== key) {
       const catalog = new OpencodeGoCatalog(baseURL, config.refreshMinutes * 60_000, this.options.onFallback, this.options.onOmitted,
         () => { if (this.current?.catalog === catalog) this.options.onRefresh?.() },
         this.options.transport.forProxy(config.proxyURL), this.options.onWarning,
         () => { if (this.current?.catalog === catalog) this.options.onPricesReady?.() })
       this.current = { key, catalog }
+    } else {
+      this.current.catalog.setRefreshMinutes(config.refreshMinutes)
     }
     return this.current.catalog
   }
@@ -321,17 +339,30 @@ export class GoModelsService extends TypertRemoteService {
   }
 
   async probe(input: ConnectionProbeInput = {}): Promise<ProbeEndpointResult> {
+    this.requireOwner()
     const live = this.options.config?.()
     const rawProxy = input.proxyURL !== undefined ? input.proxyURL.trim() : (live?.proxyURL ?? '')
-    let fetcher: typeof globalThis.fetch | undefined
+    let proxy: string
     try {
-      const proxy = assertProxyURL(rawProxy)
-      fetcher = this.options.transport?.forProxy(proxy)
+      proxy = assertProxyURL(rawProxy)
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error)
       return { ok: false, latencyMs: 0, error: message.slice(0, 1024) }
     }
     const baseURL = input.baseURL?.trim() || live?.baseURL || DEFAULT_BASE_URL
-    return probeGatewayEndpoint(baseURL, fetcher)
+    if (!proxy) return probeGatewayEndpoint(baseURL)
+    const probeTransport = new ProxyTransport()
+    try {
+      return await probeGatewayEndpoint(baseURL, probeTransport.forProxy(proxy))
+    } finally {
+      await probeTransport.dispose()
+    }
+  }
+
+  private requireOwner(): void {
+    // Direct in-process host calls have no Remote invocation; any RPC caller must be the owner.
+    if (this.ctx.invocation !== undefined && this.ctx.invocation.peer.principal.kind !== 'owner') {
+      throw new RemoteError('gateway/bad-request', 'OpenCode Go gateway probing requires the host owner', {})
+    }
   }
 }

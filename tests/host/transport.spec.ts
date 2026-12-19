@@ -7,7 +7,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { AI, AIError } from '@opencode/ai'
 import { model as chat } from '@opencode/ai/providers/openai-compatible'
 import { toStreamChunks } from '../../src/host/llm/conversion.ts'
-import { diagnosticURL } from '../../src/host/redaction.ts'
+import { diagnosticURL, redact } from '../../src/host/redaction.ts'
 import {
   bareHostConnector,
   fetchJsonResponse,
@@ -414,6 +414,16 @@ describe("bounded HTTP", () => {
     it('strips credentials, query strings and fragments from diagnostic URLs', () => {
       expect(diagnosticURL('https://user:password@example.invalid/v1/models?key=secret#private'))
         .toBe('https://example.invalid/v1/models')
+      expect(diagnosticURL('wss://user:secret@gw.example/v1/ws?sig=tok123#frag'))
+        .toBe('wss://gw.example/v1/ws')
+      expect(diagnosticURL('ws://user:secret@gw.example:8080/v1/ws?sig=tok123#frag'))
+        .toBe('ws://gw.example:8080/v1/ws')
+      expect(diagnosticURL('socks5h://user:pass@proxy.invalid:1080?x=1#frag'))
+        .toBe('socks5h://proxy.invalid:1080')
+      expect(diagnosticURL('socks4://user@proxy.invalid:1080?x=1'))
+        .toBe('socks4://proxy.invalid:1080')
+      expect(diagnosticURL('socks4a://user@proxy.invalid:1080?x=1'))
+        .toBe('socks4a://proxy.invalid:1080')
     })
   })
 })
@@ -471,7 +481,7 @@ describe('gateway evidence', () => {
   })
 })
 
-type ErrorTag = 'Authentication' | 'QuotaExceeded' | 'InvalidRequest' | 'Provider' | 'ContextOverflow' | 'InvalidOutput'
+type ErrorTag = 'Authentication' | 'QuotaExceeded' | 'InvalidRequest' | 'Provider' | 'ContextOverflow' | 'InvalidOutput' | 'ContentFilter'
 function httpError(status: number, body: unknown, tag: ErrorTag = 'InvalidRequest', message = 'error') {
   const context = { message, body: JSON.stringify(body), http: { status, headers: {}, url: 'https://gateway.invalid' } }
   const reason = tag === 'Provider' ? new AIError.Provider({ ...context, problem: 'internal' }) : new AIError[tag](context)
@@ -573,6 +583,95 @@ describe("HTTP classification", () => {
     expect(gatewayFailure({ ...diagnostics, estimatedContextTokens: 95_000, reservedMaxTokens: 10_000, contextWindow: 100_000 },
       httpError(status, body)).code).toBe(expected)
   })
+
+  it('classifies mid-stream RateLimit overload without HTTP or on HTTP 200 as SERVER without status 200', () => {
+    const body = '{"error":{"type":"overloaded_error","message":"The inference service is overloaded"}}'
+    const noHttp = gatewayFailure(diagnostics, new AIError({
+      reason: new AIError.RateLimit({ message: 'overloaded', body }),
+    }))
+    expect(noHttp.code).toBe('SERVER')
+    expect(noHttp.status).toBeUndefined()
+
+    const sse200 = gatewayFailure(diagnostics, new AIError({
+      reason: new AIError.RateLimit({
+        message: 'overloaded',
+        body,
+        http: { status: 200, headers: {}, url: 'https://gateway.invalid' },
+      }),
+    }))
+    expect(sse200.code).toBe('SERVER')
+    expect(sse200.status).toBeUndefined()
+    expect(sse200.message).not.toContain('[HTTP 200')
+  })
+
+  it('preserves providerRetryAfterMs on mid-stream RateLimit without HTTP', () => {
+    const failure = gatewayFailure(diagnostics, new AIError({
+      reason: new AIError.RateLimit({ message: 'Too many requests', retryAfterMs: 12_000 }),
+    }))
+    expect(failure.code).toBe('RATE_LIMIT')
+    expect(failure.providerRetryAfterMs).toBe(12_000)
+  })
+
+  it('classifies mid-stream RateLimit GoUsageLimitError on HTTP 200 as QUOTA', () => {
+    const failure = gatewayFailure(diagnostics, new AIError({
+      reason: new AIError.RateLimit({
+        message: 'Monthly limit reached',
+        body: '{"error":{"type":"GoUsageLimitError","message":"Monthly limit reached"}}',
+        http: { status: 200, headers: {}, url: 'https://gateway.invalid' },
+      }),
+    }))
+    expect(failure.code).toBe('QUOTA')
+    expect(failure.status).toBeUndefined()
+  })
+
+  it('classifies mid-stream Authentication without HTTP or body using reason.message', () => {
+    const failure = gatewayFailure(diagnostics, new AIError({
+      reason: new AIError.Authentication({ message: 'Invalid API key provided' }),
+    }))
+    expect(failure.code).toBe('INVALID_CREDENTIAL')
+  })
+
+  it('classifies mid-stream InvalidRequest context overflow on HTTP 200 as CONTEXT_WINDOW_EXCEEDED', () => {
+    const failure = gatewayFailure(diagnostics, new AIError({
+      reason: new AIError.InvalidRequest({
+        message: 'context length exceeded',
+        body: '{"error":{"message":"context length exceeded"}}',
+        http: { status: 200, headers: {}, url: 'https://gateway.invalid' },
+      }),
+    }))
+    expect(failure.code).toBe('CONTEXT_WINDOW_EXCEEDED')
+    expect(failure.status).toBeUndefined()
+  })
+
+  it('classifies HTTP 500 ContentFilter (sensitive_words_detected) as CONTENT_REFUSED rather than SERVER', () => {
+    const failure = gatewayFailure(
+      diagnostics,
+      httpError(500, { error: { code: 'sensitive_words_detected', message: 'Sensitive words detected' } }, 'ContentFilter'),
+    )
+    expect(failure.code).toBe('CONTENT_REFUSED')
+    expect(failure.status).toBe(500)
+  })
+
+  it.each([400, 422])('classifies HTTP %s ContentFilter as CONTENT_REFUSED without a /compact hint', status => {
+    const failure = gatewayFailure(
+      diagnostics,
+      httpError(status, { error: { code: 'content_policy_violation', message: 'Blocked by safety policy' } }, 'ContentFilter'),
+    )
+    expect(failure.code).toBe('CONTENT_REFUSED')
+    expect(failure.status).toBe(status)
+    expect(failure.message).not.toContain('/compact')
+  })
+
+  it('classifies status-0 / no-HTTP ContentFilter as CONTENT_REFUSED', () => {
+    const failure = gatewayFailure(diagnostics, new AIError({
+      reason: new AIError.ContentFilter({
+        message: 'Content blocked by safety filter',
+        code: 'content_policy_violation',
+      }),
+    }))
+    expect(failure.code).toBe('CONTENT_REFUSED')
+    expect(failure.status).toBeUndefined()
+  })
 })
 
 it('scrubs credential variants and arbitrary URL parameters from gateway messages', () => {
@@ -596,6 +695,42 @@ it('redacts mixed-case URI and form encodings and JSON-escaped URL parameters', 
   const detail = gatewayFailure({ ...diagnostics, apiKey }, httpError(403, message, 'Authentication', message)).message
   expect(detail).not.toMatch(/fixture|hidden-/)
   expect(detail).toContain('https://edge.invalid/v1')
+})
+
+it('redacts ws, wss, and socks URLs and preserves trailing prose punctuation', () => {
+  const message = [
+    'Failed at (wss://user:secret@gw.example/v1/ws?sig=tok123).',
+    'Fallback ws://wsuser:wssecret@gw.example:8080/ws?token=ws-tok,',
+    'proxy [socks5h://puser:ppass@proxy.invalid:1080?x=1];',
+    'alt socks4://s4user@proxy.invalid:1080?y=2.',
+    'and socks4a://s4auser@proxy.invalid:1080?z=3',
+    'ipv6 [wss://[::1]:8443/ws?sig=v6secret]',
+  ].join(' ')
+  const redacted = redact(message, { apiKey: 'fixture-key' })
+  expect(redacted).toContain('(wss://gw.example/v1/ws).')
+  expect(redacted).toContain('ws://gw.example:8080/ws,')
+  expect(redacted).toContain('[socks5h://proxy.invalid:1080];')
+  expect(redacted).toContain('socks4://proxy.invalid:1080.')
+  expect(redacted).toContain('socks4a://proxy.invalid:1080')
+  expect(redacted).toContain('[wss://[::1]:8443/ws]')
+  expect(redacted).not.toMatch(/secret|tok123|wsuser|ws-tok|puser|ppass|x=1|s4user|y=2|s4auser|z=3|v6secret/)
+})
+
+it('redacts Bearer and Basic tokens containing colons without truncating at the colon', () => {
+  const message = [
+    'first Bearer tok:secret:123,',
+    'second (Bearer a:b:c).',
+    'third Basic user:secret;',
+    'fourth Basic dXNlcjpwYXNz',
+    'header Authorization: Bearer header:tok:val',
+  ].join(' ')
+  const redacted = redact(message, { apiKey: 'fixture-key' })
+  expect(redacted).toContain('first Bearer [REDACTED],')
+  expect(redacted).toContain('second (Bearer [REDACTED]).')
+  expect(redacted).toContain('third Basic [REDACTED];')
+  expect(redacted).toContain('fourth Basic [REDACTED]')
+  expect(redacted).toContain('Authorization: [REDACTED]')
+  expect(redacted).not.toMatch(/tok|secret|123|a:b:c|user|dXNlcjpwYXNz|header:tok:val/)
 })
 
 describe("proxy dispatch", () => {
@@ -638,8 +773,12 @@ describe("proxy dispatch", () => {
       expect(assertProxyURL(' http://localhost:7890 ')).toBe('http://localhost:7890/')
       expect(assertProxyURL('https://localhost')).toBe('https://localhost/')
       expect(assertProxyURL('socks5://user:password@localhost:1080')).toContain('socks5:')
+      expect(assertProxyURL('http://user:p%3Fss@127.0.0.1:7890')).toBe('http://user:p%3Fss@127.0.0.1:7890/')
+      expect(assertProxyURL('http://user:p%23ss@127.0.0.1:7890')).toBe('http://user:p%23ss@127.0.0.1:7890/')
       for (const value of ['localhost:7890', 'socks4://localhost', 'http://localhost:0', 'socks5://',
-        'http://user:private-password@localhost/path', 'http://localhost?x=1', 'http://localhost#x', 'http://%zz:password@localhost']) {
+        'http://user:private-password@localhost/path', 'http://localhost?x=1', 'http://localhost#x',
+        'http://127.0.0.1:7890?', 'http://127.0.0.1:7890#', 'http://127.0.0.1:7890?#',
+        'http://%zz:password@localhost']) {
         expect(() => assertProxyURL(value)).toThrow()
         try { assertProxyURL(value) } catch (error) { expect(String(error)).not.toContain('private-password') }
       }

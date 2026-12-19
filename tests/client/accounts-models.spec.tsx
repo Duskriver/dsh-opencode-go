@@ -1,6 +1,8 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { accountsOf, type GoModel, type GoModelCatalog, type GoUsage, type AccountPoolStatus } from '../../src/shared/contracts.ts'
+import { useState } from 'react'
+import { Modal } from '@deepseek-ai/dsh-client-ui-primitives/client'
+import { ACCOUNT_REF_PREFIX, accountsOf, type GoModel, type GoModelCatalog, type GoUsage, type AccountPoolStatus } from '../../src/shared/contracts.ts'
 import { OpencodeGoSection } from '../../src/client/settings/Section.tsx'
 import { AccountsCard } from '../../src/client/settings/Accounts.tsx'
 import { en } from '../../src/client/i18n/index.ts'
@@ -178,7 +180,7 @@ describe("model availability and picker visibility", () => {
       expect(host.mutate).toHaveBeenCalledTimes(1)
       expect(host.mutate).toHaveBeenCalledWith([
         { op: 'set', path: ['autoEnableNewModels'], value: false },
-        { op: 'set', path: ['knownModelIds'], value: ['alpha', 'beta', 'old', 'missing'] },
+        { op: 'set', path: ['knownModelIds'], value: ['alpha', 'old'] },
       ], 0)
       expect(auto().getAttribute('aria-checked')).toBe('false')
       fireEvent.change(search, { target: { value: '' } })
@@ -202,6 +204,36 @@ describe("model availability and picker visibility", () => {
       await flip('later')
       expect(checked('later')).toBe(true)
       expect(host.form.getSnapshot().user?.modelVisibility).toEqual({ later: true })
+    })
+
+    it('does not auto-enable unconfigured or deprecated models when they become usable while auto-enable is off', async () => {
+      const { read } = await mountOpen({
+        catalog: {
+          models: [
+            { id: 'alpha', name: 'Alpha' },
+            { id: 'missing', name: 'Missing', configurationMissing: true },
+            { id: 'old', name: 'Old', deprecated: true },
+          ],
+          stale: false,
+        },
+      })
+      const auto = () => screen.getByRole('switch', { name: en.autoEnableNewModels })
+      await act(async () => { fireEvent.click(auto()) })
+      expect(['Alpha', 'Missing', 'Old'].map(checked)).toEqual([true, false, false])
+
+      read.mockResolvedValueOnce({
+        ok: true,
+        value: {
+          models: [
+            { id: 'alpha', name: 'Alpha' },
+            { id: 'missing', name: 'Missing' },
+            { id: 'old', name: 'Old' },
+          ],
+          stale: false,
+        },
+      })
+      await refresh()
+      expect(['Alpha', 'Missing', 'Old'].map(checked)).toEqual([true, false, false])
     })
 
     it('refreshes before both transitions when the picker has discovered more models than the page', async () => {
@@ -1189,6 +1221,143 @@ describe("account pool cards and quota rows", () => {
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: en.accountConfirm })) })
     expect(addAccount).toHaveBeenCalledWith('Team Plus', 'sk-team-plus')
     fixture.controller.dispose()
+  })
+
+  it('rejects illegal API keys in client account actions before RPC and surfaces the write failure', async () => {
+    const fixture = setup()
+    mountAccounts(fixture)
+    await screen.findByText(t('poolAvailability', { ready: 2, total: 2 }))
+
+    expect(await act(async () => fixture.actions.addAccount('Work', 'Bearer sk-go-12345'))).toBe(false)
+    expect(fixture.execute).not.toHaveBeenCalled()
+    expect(fixture.controller.accounts.state().failure).toBe('write')
+    expect(screen.getByRole('alert').textContent).toBe(en.accountsWriteFailed)
+
+    expect(await act(async () => fixture.actions.replaceAccountKey('ACCOUNT_A', 'bad\nkey'))).toBe(false)
+    expect(fixture.execute).not.toHaveBeenCalled()
+    expect(fixture.secrets.get('ACCOUNT_A')).toBe('secret-a')
+    expect(fixture.controller.accounts.state().failure).toBe('write')
+
+    expect(await act(async () => fixture.actions.replaceAccountKey('ACCOUNT_A', '  sk-rotated-valid  '))).toBe(true)
+    expect(fixture.execute).toHaveBeenCalledWith({ kind: 'replace-key', ref: 'ACCOUNT_A', key: '  sk-rotated-valid  ' })
+    expect(fixture.secrets.get('ACCOUNT_A')).toBe('sk-rotated-valid')
+    fixture.controller.dispose()
+  })
+
+  it('reports write failure when removing an external account fails, and remove-key failure only for owned accounts', async () => {
+    const ownedId = '0123456789abcdef0123456789abcdef'
+    const ownedRef = ACCOUNT_REF_PREFIX + ownedId.toUpperCase()
+    const fixture = setup({
+      apiKeyEnv: 'ACCOUNT_A',
+      accounts: [
+        { id: 'a', name: 'External', apiKeyEnv: 'ACCOUNT_A' },
+        { id: ownedId, name: 'Owned', apiKeyEnv: ownedRef },
+      ],
+    })
+    fixture.secrets.set(ownedRef, 'secret-owned')
+    mountAccounts(fixture)
+    await screen.findByText(t('poolAvailability', { ready: 2, total: 2 }))
+
+    // External (unowned) account removal failure must NOT claim the stored key could not be deleted.
+    fixture.execute.mockResolvedValueOnce('rejected')
+    expect(await act(async () => fixture.actions.removeAccount('ACCOUNT_A'))).toBe(false)
+    expect(fixture.controller.accounts.state().failure).toBe('write')
+    expect(screen.getByRole('alert').textContent).toBe(en.accountsWriteFailed)
+
+    fixture.execute.mockResolvedValueOnce('unknown')
+    expect(await act(async () => fixture.actions.removeAccount('ACCOUNT_A'))).toBe(false)
+    expect(fixture.controller.accounts.state().failure).toBe('write')
+    expect(screen.getByRole('alert').textContent).toBe(en.accountsWriteFailed)
+
+    fixture.execute.mockRejectedValueOnce(new Error('network error'))
+    expect(await act(async () => fixture.actions.removeAccount('ACCOUNT_A'))).toBe(false)
+    expect(fixture.controller.accounts.state().failure).toBe('write')
+    expect(screen.getByRole('alert').textContent).toBe(en.accountsWriteFailed)
+
+    // Owned account removal failure keeps the remove-key error message.
+    fixture.execute.mockResolvedValueOnce('unknown')
+    expect(await act(async () => fixture.actions.removeAccount(ownedRef))).toBe(false)
+    expect(fixture.controller.accounts.state().failure).toBe('remove')
+    expect(screen.getByRole('alert').textContent).toBe(en.accountsRemoveKeyFailed)
+
+    fixture.controller.dispose()
+  })
+
+  it('surfaces a validation alert instead of silently ignoring whitespace-only add or replace-key input', async () => {
+    const fixture = setup()
+    mountAccounts(fixture)
+    await screen.findByText(t('poolAvailability', { ready: 2, total: 2 }))
+
+    // Add account with whitespace-only name via form UI
+    fireEvent.click(screen.getByRole('button', { name: en.accountAdd }))
+    fireEvent.change(screen.getByLabelText(en.accountName), { target: { value: '   ' } })
+    fireEvent.change(screen.getByLabelText(en.keyLabel), { target: { value: 'sk-valid-key' } })
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: en.accountConfirm })) })
+    expect(fixture.execute).not.toHaveBeenCalled()
+    expect(fixture.controller.accounts.state().failure).toBe('write')
+    expect(screen.getByRole('alert').textContent).toBe(en.accountsWriteFailed)
+
+    // Add account with whitespace-only key via action
+    expect(await act(async () => fixture.actions.addAccount('Work', '   '))).toBe(false)
+    expect(fixture.execute).not.toHaveBeenCalled()
+    expect(fixture.controller.accounts.state().failure).toBe('write')
+    expect(screen.getByRole('alert').textContent).toBe(en.accountsWriteFailed)
+
+    // Replace key with whitespace-only value via action
+    expect(await act(async () => fixture.actions.replaceAccountKey('ACCOUNT_A', '   '))).toBe(false)
+    expect(fixture.execute).not.toHaveBeenCalled()
+    expect(fixture.secrets.get('ACCOUNT_A')).toBe('secret-a')
+    expect(fixture.controller.accounts.state().failure).toBe('write')
+    expect(screen.getByRole('alert').textContent).toBe(en.accountsWriteFailed)
+
+    fixture.controller.dispose()
+  })
+
+  it('closes Filter & Sort and Batch popovers on Escape without closing an enclosing Modal', async () => {
+    const host = createConfigForm<OpencodeGoSettings>()
+    host.publish({ status: 'ready', writable: true, value: { ...defaultClientSettings }, base: {}, user: {} })
+    const read = vi.fn(async () => ({ ok: true as const, value: { models, stale: false } }))
+    const controller = sectionController(host.form, { readModels: read })
+    controllers.push(controller)
+    const face = controller.inject()
+    const onCloseModal = vi.fn()
+
+    function SettingsModalWrapper() {
+      const [open, setOpen] = useState(true)
+      return (
+        <Modal open={open} closeLabel="Close" title="Settings" onClose={() => { onCloseModal(); setOpen(false) }}>
+          <OpencodeGoSection {...face} t={t} useOpencodeGo={bindSnapshotSelector(face.hooks.opencodeGo)} />
+        </Modal>
+      )
+    }
+
+    render(<SettingsModalWrapper />)
+    await act(async () => { await Promise.resolve() })
+    await act(async () => { fireEvent.click(document.getElementById('opencode-go-tab-models') as HTMLElement) })
+
+    // 1. Filter & Sort popover Escape closes only the popover and restores focus to its trigger.
+    openFilterSortMenu()
+    const filterTrigger = screen.getByRole('button', { name: en.modelsFilterSortLabel })
+    expect(screen.getByRole('group', { name: en.modelsFilterSortLabel })).toBeTruthy()
+    fireEvent.keyDown(document, { key: 'Escape' })
+    expect(screen.queryByRole('group', { name: en.modelsFilterSortLabel })).toBeNull()
+    expect(document.activeElement).toBe(filterTrigger)
+    expect(onCloseModal).not.toHaveBeenCalled()
+    expect(screen.getByRole('dialog', { name: 'Settings' })).toBeTruthy()
+
+    // 2. Batch popover Escape closes only the popover and restores focus to its trigger.
+    openBatchMenu()
+    const batchTrigger = screen.getByRole('button', { name: en.modelsBatchMenuLabel })
+    expect(screen.getByRole('group', { name: en.modelsBatchMenuLabel })).toBeTruthy()
+    fireEvent.keyDown(document, { key: 'Escape' })
+    expect(screen.queryByRole('group', { name: en.modelsBatchMenuLabel })).toBeNull()
+    expect(document.activeElement).toBe(batchTrigger)
+    expect(onCloseModal).not.toHaveBeenCalled()
+    expect(screen.getByRole('dialog', { name: 'Settings' })).toBeTruthy()
+
+    // 3. Pressing Escape with no popover open closes the enclosing Modal.
+    fireEvent.keyDown(document, { key: 'Escape' })
+    expect(onCloseModal).toHaveBeenCalledTimes(1)
   })
 
 })

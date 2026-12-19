@@ -64,7 +64,8 @@ async function fixture(overrides: Partial<OpencodeGoConfig> = {}, clock: () => n
     eligibleRefs: [REF_A, REF_B], configuredCount: 2, ready: true,
   })
   const current = { ...baseConfig(), ...overrides }
-  context.provide('settings', { describe: () => [{ ns: 'opencode-go', revision: 7, value: current }], mutate } as never)
+  let revision = 7
+  context.provide('settings', { describe: () => [{ ns: 'opencode-go', revision, value: current }], mutate } as never)
   context.provide('dshGo', { panel, strip })
   context.provide('opencodeGoUsage', { readAccount })
   context.provide('opencodeGoModels', { read: readModels })
@@ -78,6 +79,7 @@ async function fixture(overrides: Partial<OpencodeGoConfig> = {}, clock: () => n
   await vi.waitFor(() => expect(strip).toHaveBeenCalledOnce())
   return {
     context, current, panels,
+    setRevision: (next: number) => { revision = next },
     consolePanel: panels.get('go-console'),
     accountsPanel: panels.get('go-accounts'),
     strip: strip.mock.calls[0][1],
@@ -346,6 +348,60 @@ describe('DSH Go native console', () => {
     close()
   })
 
+  it('rejects illegal keys in add-account and replace-key without calling execute or throwing', async () => {
+    const { consolePanel, execute } = await fixture()
+    const { emit, close } = await consoleData(consolePanel)
+
+    for (const badKey of ['Bearer sk-go-12345', 'bad\nkey', 'sk-中文', 'sk-\x00']) {
+      const addPending = consolePanel.actions['add-account']({}, {
+        locale: 'en-US',
+        value: { values: { 'data.form.add.name': 'new', 'data.form.add.key': badKey } },
+      }) as { result: () => Promise<unknown> }
+      const addResult = await addPending.result()
+      expect(execute).not.toHaveBeenCalled()
+      expect(addResult).toMatchObject({
+        patch: {
+          accountsNotice: 'Could not add the account; check the name and key',
+          form: { add: { key: '' } },
+        },
+      })
+
+      const replacePending = consolePanel.actions['replace-key']({}, {
+        locale: 'en-US',
+        value: { values: { 'data.form.key': badKey } },
+      }) as { result: () => Promise<unknown> }
+      const replaceResult = await replacePending.result()
+      expect(execute).not.toHaveBeenCalled()
+      expect(replaceResult).toMatchObject({
+        patch: {
+          accountsNotice: 'Could not replace the key',
+          form: { key: '' },
+        },
+      })
+    }
+
+    const paddedAdd = consolePanel.actions['add-account']({}, {
+      locale: 'en-US',
+      value: { values: { 'data.form.add.name': 'padded', 'data.form.add.key': '  sk-valid-padded  ' } },
+    }) as { result: () => Promise<unknown> }
+    await paddedAdd.result()
+    expect(execute).toHaveBeenCalledWith(expect.objectContaining({ kind: 'add', name: 'padded', key: 'sk-valid-padded' }))
+
+    execute.mockRejectedValueOnce(new Error('Invalid account credential'))
+    const thrownReplace = consolePanel.actions['replace-key']({}, {
+      locale: 'en-US',
+      value: { values: { 'data.form.key': 'sk-valid-key' } },
+    }) as { result: () => Promise<unknown> }
+    expect(await thrownReplace.result()).toMatchObject({
+      patch: {
+        accountsNotice: 'Could not replace the key',
+        form: { key: '' },
+      },
+    })
+    expect(emit.mock.lastCall?.[0].accountsNotice).toBe('Could not replace the key')
+    close()
+  })
+
   it('counts a single verified account while another credential is pending', async () => {
     const { consolePanel, readPool } = await fixture()
     readPool.mockReturnValue({
@@ -497,7 +553,13 @@ describe('DSH Go native console', () => {
     await vi.waitFor(() => expect(emit.mock.lastCall?.[0].quota[1].percent).toBe(11))
     if (withEvent) context.emit('credentials/reference-updated', REF_A)
     replacement.resolve('applied')
-    await pending
+    expect(await pending).toMatchObject({
+      patch: {
+        accountsNotice: 'Key updated',
+        form: { key: '' },
+      },
+      toast: 'Key updated',
+    })
     await vi.waitFor(() => expect(emit.mock.lastCall?.[0].quota[1].percent).toBe(84))
     expect(readAccount.mock.calls.filter(([ref]) => ref === REF_A)).toHaveLength(2)
     expect(JSON.stringify(emit.mock.calls)).not.toContain('replacement-secret')
@@ -841,8 +903,40 @@ describe('DSH Go native console', () => {
       locale: 'zh-CN',
       value: { values: { 'data.form.add.name': 'second', 'data.form.add.key': 'secret-key-2' } },
     }) as { result: () => Promise<unknown> }
-    expect(JSON.stringify(await addSecond.result())).toContain('可在下拉中选择')
+    expect(JSON.stringify(await addSecond.result())).toContain('可在账号列表中选择')
     singleData.close()
+  })
+
+  it('keeps switchDisabled toast within 40 chars and avoids stale dropdown copy', async () => {
+    const { COPY } = await import('../../src/host/dsh-go/shared.ts')
+    expect(COPY.en.switchDisabled.length).toBeLessThanOrEqual(40)
+    expect(COPY.zh.switchDisabled.length).toBeLessThanOrEqual(40)
+    expect(COPY.zh.addedRefreshMulti).not.toContain('下拉')
+    expect(COPY.zh.addedSelect).not.toContain('下拉')
+    expect(COPY.en.addedRefreshMulti).not.toMatch(/dropdown/i)
+    expect(COPY.en.addedSelect).not.toMatch(/dropdown/i)
+  })
+
+  it('clears state.rename once config catches up so subsequent external renames appear in form.rename', async () => {
+    const { PROFILE_ENTRY_ID } = await import('../../src/shared/contracts.ts')
+    const { consolePanel, current, execute, context } = await fixture()
+    const { emit: dataEmit, close } = await consoleData(consolePanel, { sessionId: 's1' })
+    execute.mockImplementationOnce(async (cmd: { kind: string; name?: string }) => {
+      if (cmd.kind === 'rename' && cmd.name) {
+        current.accounts![0].name = cmd.name
+      }
+      return 'applied'
+    })
+    consolePanel.actions['focus-account']({ sessionId: 's1' }, { value: { id: ID_A }, locale: 'zh-CN' })
+    await consolePanel.actions['rename-account']({ sessionId: 's1' }, {
+      value: { values: { 'data.form.rename': 'renamed-local' } },
+      locale: 'zh-CN',
+    })
+    expect(dataEmit.mock.lastCall?.[0].form.rename).toBe('renamed-local')
+    current.accounts![0].name = 'renamed-external'
+    context.emit('settings/document-updated', PROFILE_ENTRY_ID)
+    await vi.waitFor(() => expect(dataEmit.mock.lastCall?.[0].form.rename).toBe('renamed-external'))
+    close()
   })
 
   it('distinguishes quota, credential, and rate-limit cooldown labels in both zh and en', async () => {
@@ -1110,6 +1204,174 @@ describe('DSH Go native console', () => {
     ], 7)
 
     expect(consolePanel.actions['open-plugin-settings']({}, { locale: 'zh-CN' })).toEqual({ open: 'plugins' })
+    close()
+  })
+
+  it('clears form.key in replace-key on success, validation failure, missing account, and backend rejection', async () => {
+    const { consolePanel, execute } = await fixture()
+    const { emit, close } = await consoleData(consolePanel)
+
+    const successPending = consolePanel.actions['replace-key']({}, {
+      locale: 'en-US',
+      value: { values: { 'data.form.key': 'sk-replace-success' } },
+    }) as { result: () => Promise<any> }
+    const successResult = await successPending.result()
+    expect(execute).toHaveBeenCalledExactlyOnceWith({ kind: 'replace-key', ref: REF_A, key: 'sk-replace-success' })
+    expect(successResult).toMatchObject({
+      patch: {
+        accountsNotice: 'Key updated',
+        form: { key: '' },
+      },
+      toast: 'Key updated',
+    })
+    expect(successResult.patch.form.key).toBe('')
+    expect(emit.mock.lastCall?.[0].form.key).toBe('')
+
+    execute.mockClear()
+    for (const invalidValues of [{ 'data.form.key': '' }, {}, { 'data.form.key': 'x'.repeat(401) }]) {
+      const invalidPending = consolePanel.actions['replace-key']({}, {
+        locale: 'en-US',
+        value: { values: invalidValues },
+      }) as { result: () => Promise<any> }
+      const invalidResult = await invalidPending.result()
+      expect(execute).not.toHaveBeenCalled()
+      expect(invalidResult).toMatchObject({
+        patch: {
+          accountsNotice: 'Could not replace the key',
+          form: { key: '' },
+        },
+      })
+      expect(invalidResult.patch.form.key).toBe('')
+    }
+
+    for (const status of ['rejected', 'unknown'] as const) {
+      execute.mockResolvedValueOnce(status)
+      const rejectedPending = consolePanel.actions['replace-key']({}, {
+        locale: 'en-US',
+        value: { values: { 'data.form.key': 'sk-rejected-key' } },
+      }) as { result: () => Promise<any> }
+      const rejectedResult = await rejectedPending.result()
+      expect(rejectedResult).toMatchObject({
+        patch: {
+          accountsNotice: 'Could not replace the key',
+          form: { key: '' },
+        },
+      })
+      expect(rejectedResult.patch.form.key).toBe('')
+    }
+    close()
+
+    const empty = await fixture({ accounts: [] })
+    const emptySub = await consoleData(empty.consolePanel)
+    const missingAccountPending = empty.consolePanel.actions['replace-key']({}, {
+      locale: 'en-US',
+      value: { values: { 'data.form.key': 'sk-no-account' } },
+    }) as { result: () => Promise<any> }
+    const missingAccountResult = await missingAccountPending.result()
+    expect(empty.execute).not.toHaveBeenCalled()
+    expect(missingAccountResult).toMatchObject({
+      patch: {
+        accountsNotice: 'Could not replace the key',
+        form: { key: '' },
+      },
+    })
+    expect(missingAccountResult.patch.form.key).toBe('')
+    emptySub.close()
+  })
+
+  it('rolls back settings-network form fields and proxyCredentialHint when save fails', async () => {
+    const secretProxy = 'http://alice:super-secret@127.0.0.1:7890/'
+    const { consolePanel, mutate } = await fixture({ proxyURL: secretProxy })
+    const { close } = await consoleData(consolePanel)
+
+    mutate.mockRejectedValueOnce(new Error('SETTINGS_CONFLICT'))
+    const failedClear = await consolePanel.actions['settings-network']({}, {
+      locale: 'zh-CN',
+      value: { values: { 'data.form.settings.baseURL': 'https://unsaved.example/v1', 'data.form.settings.proxyURL': '' } },
+    })
+    expect(failedClear).toMatchObject({
+      toast: '设置保存失败，请稍后重试',
+      patch: {
+        proxyCredentialHint: expect.stringContaining('认证凭据'),
+        form: { settings: { baseURL: DEFAULT_CONFIG.baseURL, proxyURL: 'http://127.0.0.1:7890/' } },
+      },
+    })
+    expect(JSON.stringify(failedClear)).not.toMatch(/alice|super-secret|unsaved\.example/)
+    close()
+
+    const direct = await fixture({ proxyURL: '' })
+    const directSub = await consoleData(direct.consolePanel)
+    direct.mutate.mockRejectedValueOnce(new Error('SETTINGS_CONFLICT'))
+    const failedSet = await direct.consolePanel.actions['settings-network']({}, {
+      locale: 'en-US',
+      value: { values: { 'data.form.settings.baseURL': 'https://unsaved.example/v1', 'data.form.settings.proxyURL': 'http://bob:pw@127.0.0.1:8080' } },
+    })
+    expect(failedSet).toMatchObject({
+      toast: 'Could not save settings; try again',
+      patch: {
+        proxyCredentialHint: '',
+        form: { settings: { baseURL: DEFAULT_CONFIG.baseURL, proxyURL: '' } },
+      },
+    })
+    expect(JSON.stringify(failedSet)).not.toMatch(/bob|pw|127\.0\.0\.1:8080|unsaved\.example/)
+    directSub.close()
+  })
+
+  it('reads the fresh settings revision after awaiting readModels in models-auto-enable', async () => {
+    const { consolePanel, current, readModels, mutate, setRevision } = await fixture()
+    const { emit, close } = await consoleData(consolePanel)
+    await vi.waitFor(() => expect(emit.mock.lastCall?.[0].modelOptions).toHaveLength(3))
+
+    const gate = Promise.withResolvers<GoModelCatalog>()
+    readModels.mockReturnValueOnce(gate.promise)
+    const pending = consolePanel.actions['models-auto-enable']({}, { value: { value: false }, locale: 'zh-CN' })
+    setRevision(8)
+    current.modelVisibility = { 'gpt-5-codex': false, 'go-a': false }
+    gate.resolve(catalog)
+
+    const result = await pending
+    expect(result).toEqual({ toast: '设置已保存' })
+    expect(mutate).toHaveBeenCalledWith('opencode-go', [
+      { op: 'set', path: ['autoEnableNewModels'], value: false },
+      { op: 'set', path: ['knownModelIds'], value: ['claude-sonnet-4-5'] },
+    ], 8)
+    close()
+  })
+
+  it('skips quota reads, keeps safe focusedAccount bindings, and offers view refresh when removing the last account', async () => {
+    const { consolePanel, accountsPanel, current, execute, readAccount } = await fixture({
+      accounts: [baseConfig().accounts![0]],
+      apiKeyEnv: REF_A,
+    })
+    const { emit, close } = await consoleData(consolePanel)
+    await vi.waitFor(() => expect(readAccount).toHaveBeenCalledOnce())
+    readAccount.mockClear()
+
+    // Non-empty accounts tab exposes refresh-view so a 1->0 removal can refresh into empty state.
+    expect(JSON.stringify(accountsPanel.view({}, v2))).toContain('refresh-view')
+
+    execute.mockImplementationOnce(async () => {
+      current.accounts = []
+      return 'applied'
+    })
+    const pending = consolePanel.actions['remove-account']({}, { value: { confirmed: true }, locale: 'zh-CN' }) as {
+      result: () => Promise<unknown>
+    }
+    const effects = await pending.result()
+    expect(readAccount).not.toHaveBeenCalled()
+    expect(JSON.stringify(effects)).not.toContain('"type":"refresh"')
+    expect(JSON.stringify(effects)).toContain('刷新界面')
+
+    const latest = emit.mock.lastCall?.[0]
+    expect(latest.focusedAccount).toEqual({
+      state: 'unknown',
+      stateLabel: expect.stringMatching(/\S/),
+      stateTone: 'muted',
+      poolLabel: expect.stringMatching(/\S/),
+      poolTone: 'muted',
+      note: expect.stringMatching(/\S/),
+      removeHint: expect.stringMatching(/\S/),
+    })
     close()
   })
 })

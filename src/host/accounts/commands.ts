@@ -1,9 +1,10 @@
 import { credentialRef, normalizeApiKey, type CredentialProvider } from '@deepseek-ai/dsh-credentials'
 import {
   ACCOUNT_REF_PREFIX, MAX_ACCOUNTS, PROFILE_ENTRY_ID,
-  accountRefOf, accountsOf, parseAccountCommand,
+  accountRefOf, accountsOf, ownsAccountCredential, parseAccountCommand,
   type AccountCommand, type AccountSettings, type GoAccount, type SettingsWriteResult,
 } from '../../shared/contracts.ts'
+export { ownsAccountCredential }
 import type { GoAccountHealth } from './health.ts'
 
 export interface AccountSettingsWriter {
@@ -19,10 +20,6 @@ function accountSettingsRow(settings: AccountSettingsWriter) {
 export type AccountCredentials = Pick<CredentialProvider, 'describe' | 'resolve' | 'set' | 'unset'>
 
 type Connection = { settings: AccountSettingsWriter; credentials: AccountCredentials }
-
-export function ownsAccountCredential(account: GoAccount): boolean {
-  return /^[a-f0-9]{32}$/.test(account.id) && account.apiKeyEnv === ACCOUNT_REF_PREFIX + account.id.toUpperCase()
-}
 
 export class GoAccountCommands {
   private connection: Connection | undefined
@@ -85,12 +82,14 @@ export class GoAccountCommands {
     await credentials.unset(id)
   }
 
-  private async restoreRemovedKey(connection: Connection, account: GoAccount, previous: string): Promise<void> {
+  private async restoreRemovedKey({ settings, credentials }: Connection, account: GoAccount, previous: string): Promise<void> {
     const id = credentialRef(account.apiKeyEnv)
-    if (this.connection !== connection || await connection.credentials.resolve(id)) return
-    const accounts = accountsOf(this.read(connection).value)
+    if (await credentials.resolve(id)) return
+    const row = accountSettingsRow(settings)
+    if (!row) return
+    const accounts = accountsOf(row.value as AccountSettings)
     if (accounts.some(entry => entry.id === account.id && entry.apiKeyEnv === account.apiKeyEnv)) {
-      await connection.credentials.set(id, previous)
+      await credentials.set(id, previous)
     }
   }
 
@@ -107,6 +106,8 @@ export class GoAccountCommands {
       return 'applied'
     }
     if (command.kind === 'add') {
+      const parsed = normalizeApiKey(command.key)
+      if (!parsed.ok) return 'rejected'
       const ref = ACCOUNT_REF_PREFIX + command.id.toUpperCase()
       if (value.accounts?.some(account => account.id === command.id && account.apiKeyEnv === ref)) return 'applied'
       const accounts = accountsOf(value)
@@ -115,7 +116,7 @@ export class GoAccountCommands {
       if (conflicts(accounts)) return 'rejected'
       const target = await credentials.describe(credentialRef(ref))
       if (target.configured || !target.writable || conflicts(accountsOf(this.read(connection).value))) return 'rejected'
-      await credentials.set(credentialRef(ref), command.key.trim())
+      await credentials.set(credentialRef(ref), parsed.value)
       try {
         row = this.read(connection)
         value = row.value
@@ -134,10 +135,10 @@ export class GoAccountCommands {
           accounts: next,
           apiKeyEnv: retained.length ? accountRefOf(value) : ref,
         })
-        this.publishCredential(ref, command.key)
+        this.publishCredential(ref, parsed.value)
         return result
       } catch (error) {
-        await this.discardUnusedKey(connection, ref, command.key.trim()).catch(() => {
+        await this.discardUnusedKey(connection, ref, parsed.value).catch(() => {
           this.logger.warn('llm-opencode-go: could not clean up an unused account credential')
         })
         throw error
@@ -151,11 +152,13 @@ export class GoAccountCommands {
       })
     }
     if (command.kind === 'replace-key') {
+      const parsed = normalizeApiKey(command.key)
+      if (!parsed.ok) return 'rejected'
       const info = await credentials.describe(credentialRef(command.ref))
       if (!info.writable) return 'rejected'
       if (!accountsOf(this.read(connection).value).some(entry => entry.id === account.id && entry.apiKeyEnv === command.ref)) return 'rejected'
-      await credentials.set(credentialRef(command.ref), command.key.trim())
-      this.publishCredential(command.ref, command.key)
+      await credentials.set(credentialRef(command.ref), parsed.value)
+      this.publishCredential(command.ref, parsed.value)
       return 'applied'
     }
     if (command.kind === 'remove') {

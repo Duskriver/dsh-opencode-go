@@ -24,7 +24,7 @@ const anthropicEvents = (id: string) => [
 
 describe('reasoning declarations', () => {
   it.each([
-    { supported: true }, { supported: true, toggle: true }, { supported: true, budget: { min: 1024 } },
+    { supported: true }, { supported: false, toggle: true }, { supported: true, budget: { min: 1024 } },
     { supported: false, effort: ['low'] },
   ])('does not synthesize levels for %j', reasoning => {
     expect(parsed(modelEntry({ family: 'deepseek', capabilities: { reasoning } })).efforts).toEqual([])
@@ -33,10 +33,61 @@ describe('reasoning declarations', () => {
     const reasoning = { supported: true, effort: ['none', 'future', null, 'low', '', 'future'], budget: {}, toggle: true }
     expect(parsed(modelEntry({ capabilities: { reasoning } })).efforts).toEqual(['none', 'future', 'low'])
   })
+  it('exposes off for any chat-completions model with reasoning.toggle === true unless none is declared', () => {
+    const flashFast = parsed(modelEntry({
+      family: 'deepseek-flash-fast',
+      capabilities: { reasoning: { supported: true, toggle: true, effort: ['low', 'high', 'max'] } },
+    }))
+    const longcat = parsed(modelEntry({
+      family: 'longcat',
+      capabilities: { reasoning: { supported: true, toggle: true } },
+    }))
+    expect(flashFast.efforts).toEqual(['off', 'low', 'high', 'max'])
+    expect(longcat.efforts).toEqual(['off'])
+  })
 })
 
 describe('reasoning through Harness and SDK', () => {
   afterEach(closeMockGateways)
+
+  it.each([
+    { id: 'deepseek-v4.1-flash-fast', family: 'deepseek-flash-fast', levels: ['low', 'high', 'max'] },
+    { id: 'longcat-2.5', family: 'longcat', levels: [] as string[] },
+  ])('sends thinking disabled for %s with effort off and session-title on chat-completions', async ({ id, family, levels }) => {
+    const gateway = await mockGateway({ status: 200, body: modelsDocument({ [id]: modelEntry({
+      family,
+      capabilities: { reasoning: { supported: true, toggle: true, ...(levels.length ? { effort: levels } : {}) } },
+    }) }) })
+    const adapter = new OpencodeGoAdapter({ config: () => configOf(gateway.url), resolveApiKey: async () => 'key' })
+    try {
+      const info = await adapter.resolveModel('dsh-opencode-go', id)
+      expect(info.reasoning?.efforts.map(level => level.id)).toEqual(['off', ...levels])
+
+      gateway.pushCompletions({ events: textEvents })
+      const offChunks = await drain(adapter.stream(requestOf({ model: id, reasoningEffort: ReasoningEffortId('off') })))
+      expect(offChunks.at(-1)).toMatchObject({ type: 'finish', reason: { kind: 'stop' } })
+      expect(gateway.paths.at(-1)).toBe('/chat/completions')
+      expect(gateway.bodies.at(-1)).toMatchObject({ thinking: { type: 'disabled' } })
+      expect(gateway.bodies.at(-1)).not.toHaveProperty('reasoning_effort')
+
+      gateway.pushCompletions({ events: textEvents })
+      const titleChunks = await drain(adapter.stream(requestOf({ model: id, purpose: 'session-title', maxTokens: 64 })))
+      expect(titleChunks.at(-1)).toMatchObject({ type: 'finish', reason: { kind: 'stop' } })
+      expect(gateway.paths.at(-1)).toBe('/chat/completions')
+      expect(gateway.bodies.at(-1)).toMatchObject({ max_tokens: 64, thinking: { type: 'disabled' } })
+      expect(gateway.bodies.at(-1)).not.toHaveProperty('reasoning_effort')
+
+      if (levels.length) {
+        gateway.pushCompletions({ events: textEvents })
+        await drain(adapter.stream(requestOf({ model: id, reasoningEffort: ReasoningEffortId('high') })))
+        expect(gateway.bodies.at(-1)).toHaveProperty('reasoning_effort', 'high')
+        expect(gateway.bodies.at(-1)).not.toHaveProperty('thinking')
+      } else {
+        await expect(drain(adapter.stream(requestOf({ model: id, reasoningEffort: ReasoningEffortId('high') }))))
+          .rejects.toMatchObject({ code: 'UNSUPPORTED_REASONING_EFFORT' })
+      }
+    } finally { await adapter.dispose() }
+  })
 
   it.each(['claude-haiku-5-5', 'qwen4-max', 'minimax-m3'])('uses the native Messages switch for %s without leaking effort defaults', async model => {
     const levels = model === 'minimax-m3' ? [] : ['low', 'high', 'xhigh']
@@ -410,6 +461,40 @@ describe('declared Responses routing', () => {
       } finally { await adapter.dispose() }
     },
   )
+
+  it.each(['responses', 'compatible-responses'])('clamps near-full context output budget to the 16-token Responses minimum on %s', async protocol => {
+    const model = 'near-full-responses'
+    const gateway = await mockGateway({ status: 200, body: modelsDocument({ [model]: modelEntry({
+      api: protocolEntry(protocol), limit: { context: 4096, output: 131072 },
+    }) }) })
+    const adapter = new OpencodeGoAdapter({ config: () => configOf(gateway.url), resolveApiKey: async () => 'fixture-key' })
+    try {
+      gateway.pushCompletions({ events: responsesEvents() })
+      const ok = await drain(adapter.stream(request({ model })))
+      expect(ok.at(-1)).toMatchObject({ type: 'finish', reason: { kind: 'stop' } })
+      expect(gateway.bodies[0]).toMatchObject({ max_output_tokens: 16 })
+
+      gateway.pushCompletions({ status: 400, body: JSON.stringify({
+        error: { code: 'context_length_exceeded', message: 'Your input exceeds the context window of this model.' },
+      }) })
+      const overflow = await drain(adapter.stream(request({ model })))
+      expect(gateway.bodies[1]).toMatchObject({ max_output_tokens: 16 })
+      expect(overflow.at(-1)).toMatchObject({ type: 'finish', reason: { kind: 'error', failure: { code: 'CONTEXT_WINDOW_EXCEEDED' } } })
+    } finally { await adapter.dispose() }
+  })
+
+  it.each(['responses', 'compatible-responses'])('rejects a non-title cap below the Responses protocol minimum before generation on %s', async protocol => {
+    const model = 'tiny-responses'
+    const gateway = await mockGateway({ status: 200, body: modelsDocument({ [model]: modelEntry({
+      api: protocolEntry(protocol),
+    }) }) })
+    const adapter = new OpencodeGoAdapter({ config: () => configOf(gateway.url), resolveApiKey: async () => 'fixture-key' })
+    try {
+      await expect(drain(adapter.stream(request({ model, maxTokens: 8 }))))
+        .rejects.toMatchObject({ code: 'INVALID_REQUEST' })
+      expect(gateway.bodies).toHaveLength(0)
+    } finally { await adapter.dispose() }
+  })
 })
 describe("Google transport and replay", () => {
   const id = 'gemini-4-argon'

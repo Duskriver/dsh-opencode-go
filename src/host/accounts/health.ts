@@ -58,10 +58,12 @@ export class GoAccountHealth {
     for (const ref of this.versions.keys()) {
       if (this.versions.size <= MAX_TRACKED_REFS) break
       if (this.roster.has(ref) || ref === preserve) continue
+      const stale = this.fingerprints(ref)
       this.versions.delete(ref)
       this.credentials.delete(ref)
       this.attemptedKeys.delete(ref)
       this.unboundRejections.delete(ref)
+      for (const fp of stale) this.release(fp)
     }
   }
 
@@ -69,10 +71,10 @@ export class GoAccountHealth {
     this.load.invalidate(ref)
     this.versions.set(ref, ++this.epoch)
     this.unboundRejections.delete(ref)
-    const previous = this.fingerprint(ref)
+    const previous = this.fingerprints(ref)
     if (this.credentials.get(ref)?.state === 'configured') this.credentials.set(ref, { state: 'configured' })
     this.attemptedKeys.delete(ref)
-    if (previous !== undefined) this.release(previous)
+    for (const fp of previous) this.release(fp)
     this.pruneVersions(ref)
   }
 
@@ -80,14 +82,13 @@ export class GoAccountHealth {
     this.load.invalidate(ref)
     this.versions.set(ref, ++this.epoch)
     this.unboundRejections.delete(ref)
+    const previous = this.fingerprints(ref)
     if (credentialChanged) {
-      const previous = this.fingerprint(ref)
       this.credentials.delete(ref)
       this.attemptedKeys.delete(ref)
-      if (previous !== undefined) this.release(previous)
+      for (const fp of previous) this.release(fp)
     } else {
-      const current = this.fingerprint(ref)
-      if (current !== undefined) this.rejections.delete(current)
+      for (const fp of previous) this.rejections.delete(fp)
     }
     this.pruneVersions(ref)
   }
@@ -134,6 +135,15 @@ export class GoAccountHealth {
     if (attempted !== undefined) return attempted
     const credential = this.credentials.get(ref)
     return credential?.state === 'configured' ? credential.fingerprint : undefined
+  }
+
+  private fingerprints(ref: string): string[] {
+    const seen = new Set<string>()
+    const attempted = this.attemptedKeys.get(ref)
+    if (attempted !== undefined) seen.add(attempted)
+    const credential = this.credentials.get(ref)
+    if (credential?.state === 'configured' && credential.fingerprint !== undefined) seen.add(credential.fingerprint)
+    return [...seen]
   }
 
   private adopt(ref: string, fingerprint: string): void {
@@ -208,15 +218,23 @@ export class GoAccountHealth {
 
   // Unknown credentials are verified by the request executor, after known working keys.
   candidates(settings: AccountSettings, gateway: string): string[] {
-    const now = Date.now()
     const refs = accountsOf(settings).map(account => account.apiKeyEnv).filter(ref => this.canRoute(settings, ref))
-    const tier = (ref: string) => this.poolCooldown(ref, gateway, now) ? 2 : this.credentialState(ref) === 'unknown' ? 1 : 0
-    return this.load.order(refs, now).sort((a, b) => tier(a) - tier(b))
+    return this.order(refs, gateway)
+  }
+
+  order(refs: readonly string[], gateway: string, now = Date.now()): string[] {
+    const tiers: [string[], string[], string[]] = [[], [], []]
+    for (const ref of refs) {
+      const tier = this.poolCooldown(ref, gateway, now) ? 2 : this.credentialState(ref) === 'unknown' ? 1 : 0
+      tiers[tier]!.push(ref)
+    }
+    return tiers.flatMap(group => group.length ? this.load.order(group, now) : [])
   }
 
   poolCooldown(ref: string, gateway: string, now = Date.now(), fingerprint?: string): GoCooldown | undefined {
+    const current = this.cooldown(ref, gateway, now, fingerprint)
     const until = this.load.exhausted(ref, now)
-    return this.cooldown(ref, gateway, now, fingerprint) ?? (until ? { until, reason: 'quota' } : undefined)
+    return until === undefined ? current : mergeCooldown(current, { until, reason: 'quota' })
   }
 
   cooldown(ref: string, gateway: string, now = Date.now(), fingerprint = this.fingerprint(ref)): GoCooldown | undefined {

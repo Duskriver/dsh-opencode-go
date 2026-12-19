@@ -7,6 +7,7 @@ import { useAnalyticsReady } from '../usage/analytics-data.ts'
 import { cacheHitRateOf, historyMoney, historyNumber } from '../../shared/formatters.ts'
 import { dayText, formatDateTime } from '../format.ts'
 import { poolSummary } from '../settings/pool-summary.ts'
+import { useLoadModels } from '../settings/Section.tsx'
 import type { PageViewProps } from './types.ts'
 
 function Kpi({ label, value, foot, title }: {
@@ -66,6 +67,7 @@ export function OverviewPage({ state, actions, locale, go }: PageViewProps): Rea
     }).finally(() => { if (!stopped) setReportLoading(false) })
     return () => { stopped = true; controller.abort() }
   }, [accountRef, analyticsReady, reportKey, canRead])
+  useLoadModels(state, actions.loadModels)
   const loadAccounts = useRef(actions.loadAccounts)
   loadAccounts.current = actions.loadAccounts
   useEffect(() => { loadAccounts.current() }, [])
@@ -80,10 +82,16 @@ export function OverviewPage({ state, actions, locale, go }: PageViewProps): Rea
   const usage = active?.enabled === false ? undefined : reading?.usage
   const usageUpdatedAt = reading?.updatedAt ?? 0
   const refreshQuota = () => actions.loadAccounts()
-  const usageNote = active?.enabled === false ? t('poolOff') : !usageStore || quota?.failure || active?.failed ? t('usageUnavailable') : t('usageLoading')
+  const usageNote = active?.enabled === false ? t('poolOff')
+    : !usageStore || quota?.failure || active?.failed || state.accounts.failure === 'read' ? t('usageUnavailable')
+      : t('usageLoading')
   const today = report?.totals
   const cacheRate = today === undefined ? 0 : cacheHitRateOf(today)
-  const reportNote = reportLoading ? t('overviewLoading') : reportFailed ? t('analyticsFailed') : t('overviewNoReport')
+  const showReportNote = report === null && active !== undefined && canRead && state.enabled
+  const reportNote = reportLoading ? t('overviewLoading')
+    : reportFailed ? t('analyticsFailed')
+      : readAnalytics !== undefined && !analyticsReady ? t('analyticsUnavailable')
+        : t('overviewNoReport')
   const modelEntries = state.models.status === 'ready' ? state.models.entries : undefined
   const enabledModels = modelEntries?.filter(model => isModelEnabled(model, state)).length ?? 0
   return <div>
@@ -104,7 +112,7 @@ export function OverviewPage({ state, actions, locale, go }: PageViewProps): Rea
         value={today === undefined ? '—' : historyMoney(today.costMicroCents, locale)}
         foot={today === undefined ? undefined : t('overviewSpendFoot')} />
     </section>
-    {report === null ? <p className={css.note} role={reportLoading ? 'status' : undefined}>{reportNote}</p> : null}
+    {showReportNote ? <p className={css.note} role={reportLoading ? 'status' : undefined}>{reportNote}</p> : null}
     <div className={css.mainGrid}>
       <section className={css.card}>
         <div className={css.cardHead}>
@@ -142,8 +150,10 @@ export function OverviewPage({ state, actions, locale, go }: PageViewProps): Rea
                 <span className={css.accountName} title={currentName}>{currentName}</span>
               </div>
               <span className={css.accountMeta}>
-                {pool.availability} · {t(active.configured === undefined ? 'usageLoading'
-                  : active.configured ? 'keyConfigured' : 'keyMissing')}
+                {pool.availability} · {t(active.configured === true ? 'keyConfigured'
+                  : active.configured === false ? 'keyMissing'
+                    : state.accounts.failure === 'read' || active.failed ? 'accountsStatusUnknown'
+                      : 'usageLoading')}
               </span>
             </div>
           </div>

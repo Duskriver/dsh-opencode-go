@@ -487,6 +487,101 @@ describe('bounded and cancellable official history requests', () => {
     expect((await h.service.read(QUERY)).totals.requests).toBe('7')
     expect(h.fetcher).toHaveBeenCalledTimes(1)
   })
+
+  it('does not emit unhandledRejection when caller aborts across microtask offsets after credential resolution', async () => {
+    for (let ticks = 0; ticks <= 6; ticks++) {
+      const unhandled: unknown[] = []
+      const onUnhandled = (reason: unknown) => { unhandled.push(reason) }
+      process.on('unhandledRejection', onUnhandled)
+      try {
+        const h = harness()
+        const keyGate = Promise.withResolvers<string>()
+        h.resolveApiKey.mockImplementationOnce(() => keyGate.promise)
+        let fetchSignal: AbortSignal | undefined
+        let abortedAttempt = true
+        h.fetcher.mockImplementation((_url, init) => {
+          if (!abortedAttempt) return Promise.resolve(response())
+          fetchSignal = init?.signal ?? undefined
+          if (fetchSignal?.aborted) return Promise.reject(fetchSignal.reason)
+          return new Promise<Response>((_resolve, reject) => {
+            fetchSignal?.addEventListener('abort', () => reject(fetchSignal!.reason), { once: true })
+          })
+        })
+        const ac = new AbortController()
+        const abortReason = new Error(`caller aborted at ${ticks}`)
+        const pendingRead = h.service.read(QUERY, ac.signal)
+        await vi.waitFor(() => expect(h.resolveApiKey).toHaveBeenCalledTimes(1))
+        keyGate.resolve('fixture-api-key')
+        for (let i = 0; i < ticks; i++) await Promise.resolve()
+        ac.abort(abortReason)
+        await expect(pendingRead).rejects.toBe(abortReason)
+        await new Promise(resolve => setTimeout(resolve, 0))
+        expect(unhandled).toEqual([])
+        if (fetchSignal) expect(fetchSignal.aborted).toBe(true)
+        const pending = (h.service as unknown as { pending: Map<string, unknown> }).pending
+        expect(pending.size).toBe(0)
+        abortedAttempt = false
+        expect((await h.service.read(QUERY)).totals.requests).toBe('3')
+      } finally {
+        process.off('unhandledRejection', onUnhandled)
+      }
+    }
+  })
+
+  it.each([false, true])('does not let a late old-key resolution abort or pollute a rotated fetch (withEvent=%s)', async withEvent => {
+    const h = harness()
+    const slowOld = Promise.withResolvers<string>()
+    const fetchGate = Promise.withResolvers<Response>()
+    let resolveCount = 0
+    h.resolveApiKey.mockImplementation(() => {
+      resolveCount++
+      return resolveCount === 1 ? slowOld.promise : Promise.resolve('new-api-key')
+    })
+    let liveSignal: AbortSignal | undefined
+    h.fetcher.mockImplementationOnce((_url, init) => {
+      liveSignal = init?.signal ?? undefined
+      return fetchGate.promise
+    })
+
+    const call1 = h.service.read(QUERY)
+    await vi.waitFor(() => expect(h.resolveApiKey).toHaveBeenCalledTimes(1))
+    if (withEvent) h.ctx.emit('credentials/reference-updated', QUERY.accountRef)
+
+    const call2 = h.service.read(QUERY)
+    await vi.waitFor(() => expect(h.fetcher).toHaveBeenCalledTimes(1))
+    expect(new Headers(h.fetcher.mock.calls[0][1]?.headers).get('authorization')).toBe('Bearer new-api-key')
+
+    slowOld.resolve('old-api-key')
+    await expect(call1).rejects.toMatchObject({
+      code: 'opencode-go/analytics-unavailable',
+      details: { reason: 'network', retryable: true, retainPrevious: false },
+    })
+    expect(liveSignal?.aborted).toBe(false)
+    expect(h.fetcher).toHaveBeenCalledTimes(1)
+
+    fetchGate.resolve(response(csv([record({ requests: withEvent ? '11' : '13' })])))
+    const report2 = await call2
+    expect(report2.totals.requests).toBe(withEvent ? '11' : '13')
+    expect((await h.service.read(QUERY)).totals.requests).toBe(withEvent ? '11' : '13')
+    expect(h.fetcher).toHaveBeenCalledTimes(1)
+  })
+
+  it('cancels a pending credential resolution on plugin teardown without starting a fetch', async () => {
+    const h = harness()
+    const gate = Promise.withResolvers<string>()
+    h.resolveApiKey.mockReturnValueOnce(gate.promise)
+    const pending = h.service.read(QUERY)
+    await vi.waitFor(() => expect(h.resolveApiKey).toHaveBeenCalledTimes(1))
+
+    await h.ctx.fiber.dispose()
+    gate.resolve('late-api-key')
+
+    await expect(pending).rejects.toMatchObject({
+      code: 'opencode-go/analytics-unavailable',
+      details: { reason: 'network', retryable: true, retainPrevious: false },
+    })
+    expect(h.fetcher).not.toHaveBeenCalled()
+  })
 })
 
 describe('official analytics RPC contracts', () => {

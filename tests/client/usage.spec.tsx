@@ -563,6 +563,55 @@ describe("conversation usage", () => {
     expect(readAccountUsage).toHaveBeenCalledTimes(calls)
   })
 
+  it('calls describeCredentials only for the renderable sidebar instance when docked and overlay are both mounted', async () => {
+    const storage = new Map<string, string>()
+    const placement = createSidebarQuotaPlacement({
+      getItem: key => storage.get(key) ?? null,
+      setItem: (key, value) => { storage.set(key, value) },
+    })
+    placement.setOverlayReady(true)
+    const host = usageSettings({ showSidebarQuota: true, accounts: [twoAccounts[0]!], apiKeyEnv: 'ACCOUNT_A' })
+    const describeCredentials = vi.fn(async () => ({ ACCOUNT_A: { configured: true } }))
+    const props = {
+      settings: host.form,
+      usageStore: testUsageStore(vi.fn(), vi.fn(async () => ({ ...usage, source: 'ACCOUNT_A' }))),
+      describeCredentials,
+      t,
+    }
+    await act(async () => {
+      render(<>
+        <SidebarQuota {...props} placement={placement} wide />
+        <SidebarQuotaOverlay {...props} placement={placement} />
+      </>)
+    })
+    expect(describeCredentials).toHaveBeenCalledTimes(1)
+  })
+
+  it('preserves the active trend tab when switching conversations', async () => {
+    const host = usageSettings({ showSidebarQuota: true, sidebarQuotaStyle: 'segmented', accounts: twoAccounts, apiKeyEnv: 'ACCOUNT_A' })
+    const activeConversation = createSnapshotStore<{ id: string; account?: GoSessionAccount } | undefined>({
+      id: 'session-1',
+      account: { ref: 'ACCOUNT_A' },
+    })
+    const readAnalytics = vi.fn(async (query: AnalyticsQuery) => createAnalyticsReport(query))
+    await act(async () => {
+      render(<SidebarQuota wide settings={host.form} activeConversation={activeConversation}
+        usageStore={testUsageStore(vi.fn(), vi.fn(async ref => ({ ...usage, source: ref })))}
+        readAnalytics={readAnalytics} t={t} getLocale={() => 'en'} />)
+    })
+    await act(async () => {
+      fireEvent.click(within(sidebarQuota()).getByRole('tab', { name: en.sidebarQuotaTabTrend }))
+      await vi.advanceTimersByTimeAsync(0)
+    })
+    expect(within(sidebarQuota()).getByRole('tab', { name: en.sidebarQuotaTabTrend }).getAttribute('aria-selected')).toBe('true')
+    await act(async () => {
+      activeConversation.set({ id: 'session-2', account: { ref: 'ACCOUNT_B' } })
+      await vi.advanceTimersByTimeAsync(0)
+    })
+    expect(within(sidebarQuota()).getByRole('tab', { name: en.sidebarQuotaTabTrend }).getAttribute('aria-selected')).toBe('true')
+    expect(readAnalytics).toHaveBeenLastCalledWith({ accountRef: 'ACCOUNT_B', range: '7d', includeDays: true }, expect.any(AbortSignal))
+  })
+
   it('drags directly by the header, excludes controls and body, supports arrow keys and cancels cleanly', async () => {
     const storage = new Map<string, string>()
     const placement = createSidebarQuotaPlacement({
@@ -812,6 +861,8 @@ describe("conversation usage", () => {
     expect(readAccountUsage).toHaveBeenCalledTimes(callsBeforeCollapse)
     expect(JSON.parse(storage.get('dsh-opencode-go:sidebar-quota-placement:v1')!)).toMatchObject({ collapsed: true })
 
+    // Synthetic pointer events do not register an active pointer in jsdom.
+    Object.assign(pill, { setPointerCapture: vi.fn(), releasePointerCapture: vi.fn() })
     fireEvent.pointerDown(pill, { pointerId: 31, button: 0, clientX: 100, clientY: 100 })
     fireEvent.pointerMove(pill, { pointerId: 31, clientX: 180, clientY: 140 })
     fireEvent.pointerUp(pill, { pointerId: 31, clientX: 180, clientY: 140 })
@@ -2140,6 +2191,147 @@ describe("conversation usage", () => {
     showDetails()
     expect(openPanel()).toBeTruthy()
   })
+
+  it('portals the usage popover to document.body with fixed clamping, inside/outside click handling, and capture Escape', async () => {
+    const host = writableSettings()
+    const onEnclosingModalEscape = vi.fn()
+    const enclosingListener = (event: KeyboardEvent) => {
+      if (event.key === 'Escape' && !event.defaultPrevented) onEnclosingModalEscape()
+    }
+    document.addEventListener('keydown', enclosingListener)
+    const originalRect = HTMLElement.prototype.getBoundingClientRect
+    const innerWidth = window.innerWidth
+    const innerHeight = window.innerHeight
+    let triggerRect = rectOf(820, 700, 140, 28)
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      if (this.getAttribute('aria-haspopup') === 'dialog') return triggerRect
+      if (this.getAttribute('role') === 'dialog') return rectOf(0, 0, 352, 260)
+      return originalRect.call(this)
+    })
+    try {
+      await act(async () => {
+        render(
+          <div data-testid="composer-seat" style={{ overflow: 'hidden', willChange: 'transform', position: 'relative' }}>
+            <UsagePill settings={host.form} directory={directory('dsh-opencode-go')}
+              usageStore={testUsageStore(vi.fn().mockResolvedValue(usage))} t={t} selectAccount={vi.fn()} />
+          </div>,
+        )
+      })
+      const seat = screen.getByTestId('composer-seat')
+      showDetails()
+      const dialog = openPanel()
+      expect(dialog.parentElement).toBe(document.body)
+      expect(seat.contains(dialog)).toBe(false)
+      expect(dialog.style.left).toBe('608px')
+      expect(dialog.style.bottom).toBe('77px')
+
+      // Moving the trigger near the left edge and resizing repositions & clamps inside the viewport.
+      triggerRect = rectOf(10, 40, 140, 28)
+      act(() => { fireEvent(window, new Event('resize')) })
+      expect(dialog.style.left).toBe('12px')
+      expect(dialog.style.top).toBe('77px')
+
+      // Inside pointerdown/mousedown on the portaled panel must keep it open.
+      fireEvent.pointerDown(within(dialog).getByText(en.usageTitle))
+      fireEvent.mouseDown(within(dialog).getByText(en.usageTitle))
+      expect(openPanel()).toBe(dialog)
+
+      // Capture-phase Escape closes the popover and stops propagation before an enclosing modal's bubble listener.
+      fireEvent.keyDown(dialog, { key: 'Escape' })
+      expect(screen.queryByRole('dialog')).toBeNull()
+      expect(onEnclosingModalEscape).not.toHaveBeenCalled()
+      expect(document.activeElement).toBe(trigger())
+
+      // Outside pointerdown closes the portaled popover, and focusin outside closes without pulling focus back.
+      showDetails()
+      expect(openPanel()).toBeTruthy()
+      fireEvent.pointerDown(document.body)
+      expect(screen.queryByRole('dialog')).toBeNull()
+
+      const externalInput = document.createElement('input')
+      document.body.appendChild(externalInput)
+      try {
+        showDetails()
+        expect(openPanel()).toBeTruthy()
+        act(() => { externalInput.focus(); fireEvent.focusIn(externalInput) })
+        expect(screen.queryByRole('dialog')).toBeNull()
+        expect(document.activeElement).toBe(externalInput)
+      } finally {
+        externalInput.remove()
+      }
+    } finally {
+      document.removeEventListener('keydown', enclosingListener)
+      Object.defineProperty(window, 'innerWidth', { value: innerWidth, configurable: true })
+      Object.defineProperty(window, 'innerHeight', { value: innerHeight, configurable: true })
+    }
+  })
+
+  it('keeps the usage popover open and focused when switching accounts changes callingRef or credentialRevision bumps', async () => {
+    const host = writableSettings('ACCOUNT_A')
+    const usageStore = testUsageStore(vi.fn().mockResolvedValue(usage), vi.fn().mockResolvedValue(usage))
+    let currentSession = { ref: 'ACCOUNT_A' }
+    let view!: ReturnType<typeof render>
+    const selectAccount = vi.fn(async (ref: string) => {
+      currentSession = { ref }
+      view.rerender(<UsagePill settings={host.form} directory={directory('dsh-opencode-go')} usageStore={usageStore}
+        sessionId="chat-1" sessionAccount={currentSession} selectAccount={selectAccount} t={t} />)
+      return true
+    })
+    await act(async () => {
+      view = render(<UsagePill settings={host.form} directory={directory('dsh-opencode-go')} usageStore={usageStore}
+        sessionId="chat-1" sessionAccount={currentSession} selectAccount={selectAccount} t={t} />)
+    })
+    showDetails()
+    const initialDialog = openPanel()
+    fireEvent.click(switchButton())
+    const options = within(screen.getByRole('listbox', { name: en.accountSwitchTitle })).getAllByRole('option')
+    await act(async () => { fireEvent.click(options[1]!) })
+    expect(selectAccount).toHaveBeenCalledWith('ACCOUNT_B')
+    expect(openPanel()).toBe(initialDialog)
+    expect(screen.queryByRole('listbox')).toBeNull()
+    expect(openPanel().contains(document.activeElement)).toBe(true)
+
+    await act(async () => { usageStore.invalidate('ACCOUNT_B') })
+    expect(openPanel()).toBe(initialDialog)
+  })
+
+  it('prevents native Escape propagation from UsageAccountList to enclosing document bubble listeners', async () => {
+    const { UsageAccountList } = await import('../../src/client/usage/UsageAccountList.tsx')
+    const onBack = vi.fn()
+    const onOuterEscape = vi.fn()
+    const outerListener = (event: KeyboardEvent) => {
+      if (event.key === 'Escape' && !event.defaultPrevented) onOuterEscape()
+    }
+    document.addEventListener('keydown', outerListener)
+    try {
+      render(<UsageAccountList usageStore={testUsageStore(vi.fn().mockResolvedValue(usage))}
+        accounts={twoAccounts} activeRef="ACCOUNT_A" usage={usage}
+        switching={false} switchFailed={false} switchTo={vi.fn()} onBack={onBack} t={t} />)
+      const option = screen.getAllByRole('option')[0]!
+      const event = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })
+      option.dispatchEvent(event)
+      expect(event.defaultPrevented).toBe(true)
+      expect(onBack).toHaveBeenCalledOnce()
+      expect(onOuterEscape).not.toHaveBeenCalled()
+    } finally {
+      document.removeEventListener('keydown', outerListener)
+    }
+  })
+
+  it('allows switching session accounts in read-only settings deployments (writable: false)', async () => {
+    const host = usageSettings({ usageDisplay: 'always', accounts: twoAccounts, apiKeyEnv: 'ACCOUNT_A' })
+    expect(host.form.getSnapshot().writable).toBe(false)
+    const selectAccount = vi.fn().mockResolvedValue(true)
+    await act(async () => {
+      render(<UsagePill settings={host.form} directory={directory('dsh-opencode-go')}
+        usageStore={testUsageStore(vi.fn().mockResolvedValue(usage))} selectAccount={selectAccount} t={t} />)
+    })
+    showDetails()
+    fireEvent.click(switchButton())
+    const options = within(screen.getByRole('listbox', { name: en.accountSwitchTitle })).getAllByRole('option')
+    await act(async () => { fireEvent.click(options[1]!) })
+    expect(selectAccount).toHaveBeenCalledWith('ACCOUNT_B')
+  })
 })
 
 describe('Native and Classic presentation', () => {
@@ -2206,5 +2398,54 @@ describe('Native and Classic presentation', () => {
     await act(async () => theme.setScheme('dark'))
     expect(probe.getAttribute('data-bg')).toBe(GO_THEME_TOKENS.classic.dark.bg)
     expect(probe.getAttribute('data-accent')).toBe(GO_THEME_TOKENS.classic.dark.accent)
+  })
+})
+
+describe('SidebarQuotaCard countdown and pluralization copy', () => {
+  afterEach(() => { cleanup(); vi.useRealTimers(); vi.restoreAllMocks() })
+
+  it('avoids "resets in now" for due monthly cycle resets and singularizes "1 day" forecast copy', async () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(Date.parse('2026-11-10T00:00:00Z'))
+    localStorage.setItem('dsh-opencode-go.sidebar-quota-monthly-baseline', JSON.stringify({
+      primary: {
+        windowKey: '2026-11-10T00:00:00Z',
+        firstSeenAt: Date.parse('2026-11-08T00:00:00Z'),
+        firstPercent: 10,
+      },
+    }))
+    const dueUsage: GoUsage = {
+      source: 'primary',
+      rolling: { status: 'ok', percent: 20, resetsAt: '2026-11-10T00:00:00Z' },
+      weekly: { status: 'ok', percent: 40, resetsAt: '2026-11-15T00:00:00Z' },
+      monthly: { status: 'ok', percent: 90, resetsAt: '2026-11-10T00:00:00Z' },
+    }
+    const store = testUsageStore(vi.fn(), async () => dueUsage)
+    const { SidebarQuotaCard } = await import('../../src/client/usage/SidebarQuotaCard.tsx')
+    const rootRef = { current: null }
+    const iconRef = { current: null }
+    render(<SidebarQuotaCard
+      usageStore={store}
+      quotaStyle="gauge"
+      t={(k, p) => {
+        let s = (en as Record<string, string>)[k] ?? k
+        if (p) for (const [name, value] of Object.entries(p)) s = s.replaceAll(`{${name}}`, String(value))
+        return s
+      }}
+      getLocale={() => 'en'}
+      accounts={[{ id: 'primary', name: 'Primary', apiKeyEnv: 'OPENCODE_API_KEY' }]}
+      activeRef="OPENCODE_API_KEY"
+      callingRef="OPENCODE_API_KEY"
+      analyticsOpen={false}
+      onAnalyticsOpenChange={() => {}}
+      variant="sidebar"
+      appearanceTheme="native"
+      iconRef={iconRef}
+      rootRef={rootRef}
+    />)
+    await act(async () => { await Promise.resolve(); await Promise.resolve() })
+    expect(document.body.textContent).not.toContain('resets in now')
+    expect(document.body.textContent).toContain('This cycle · resets now')
+    expect(document.body.textContent).not.toContain('1 days')
   })
 })

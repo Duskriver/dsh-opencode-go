@@ -18,6 +18,7 @@ import * as OpencodeGo from '../../src/index.ts'
 import { apply } from '../../src/index.ts'
 import { autoEnableModelOps, parseGoModelCatalog } from '../../src/shared/contracts.ts'
 import { configOf, context, mountRemotes, invokeRemote, requestOf } from '../support/host.ts'
+import { createSession, mountSessions } from '../support/sessions.ts'
 import { closeMockGateways, listingBody, mockGateway, textEvents, fullLiveListing } from '../support/gateway.ts'
 import SettingsForms from '@deepseek-ai/dsh-settings'
 import { readFile, mkdtemp, rm, writeFile } from 'node:fs/promises'
@@ -997,6 +998,35 @@ describe('profile forms and live configuration', () => {
     expect(await ids()).toEqual(['b'])
   })
 
+  it('does not auto-enable configurationMissing or deprecated models when they become available while auto-enable is off', async () => {
+    const gateway = await mockGateway({
+      status: 200,
+      body: modelsDocument({
+        a: modelEntry(),
+        b: modelEntry({ api: {} }),
+        c: modelEntry({ status: 'deprecated' }),
+        d: modelEntry({ status: 'deprecated' }),
+      }),
+    })
+    const { ctx, view } = await profile(gateway.url, { modelVisibility: { d: true } })
+    const read = async () => parseGoModelCatalog(await invokeRemote(ctx, { namespace: 'opencodeGoModels', method: 'read', args: {} }))
+    const ids = async () => (await ctx.llm.listModels('dsh-opencode-go')).map(model => model.id)
+    await expect.poll(() => ctx.llm.listProviders()).toHaveLength(1)
+    const catalog = await read()
+    expect(await ids()).toEqual(['a', 'd'])
+    const { value, revision } = view()
+    await ctx.settings.mutate('opencode-go', autoEnableModelOps(catalog.models, value as OpencodeGoConfig, false), revision)
+    expect(view().user).toMatchObject({ autoEnableNewModels: false, knownModelIds: ['a', 'd'] })
+    gateway.setModelListing(200, modelsDocument({
+      a: modelEntry(),
+      b: modelEntry(),
+      c: modelEntry(),
+      d: modelEntry({ status: 'deprecated' }),
+    }))
+    await read()
+    expect(await ids()).toEqual(['a', 'd'])
+  })
+
   it('treats a model absent when auto-enable resumes as a future addition when it returns', async () => {
     const gateway = await mockGateway({ status: 200, body: listingBody(['a', 'b']) })
     const { ctx, view } = await profile(gateway.url, { autoEnableNewModels: false, knownModelIds: ['a'] })
@@ -1031,6 +1061,31 @@ describe('profile forms and live configuration', () => {
     expect(updated).toHaveBeenCalledWith('dsh-opencode-go')
     expect(await ids()).toEqual(['approved'])
     expect(entry.fiber).toBe(fiber)
+  })
+
+  it('keeps catalog pricing intact for session USD cost calculation when refreshMinutes changes', async () => {
+    const gateway = await mockGateway({ status: 200, body: modelsDocument({ 'deepseek-v4.1-flash': pricedGoEntry() }) })
+    const { ctx } = await profile(gateway.url, { refreshMinutes: 60 })
+    await mountSessions(ctx)
+    await expect.poll(() => ctx.llm.listProviders()).toHaveLength(1)
+    expect((await ctx.llm.listModels('dsh-opencode-go')).map(model => model.id)).toEqual(['deepseek-v4.1-flash'])
+    const session = await createSession(ctx, SessionId('usage-refresh-minutes'))
+    session.append('assistant/message', {
+      turn: 1,
+      message: { source: { kind: 'model', provider: 'dsh-opencode-go', model: 'deepseek-v4.1-flash' } },
+      usage: { inputTokens: 1000, outputTokens: 500, cacheReadTokens: 2000, cacheWriteTokens: 0 },
+    } as never, { surfaceOp: 'append' })
+    const readUsage = () => invokeRemote(ctx, {
+      namespace: 'opencodeGoSessionUsage', method: 'read', args: { sessionId: session.id },
+    }) as Promise<{ costComplete: boolean; costMicroCents?: number }>
+    const before = await readUsage()
+    expect(before.costComplete).toBe(true)
+    expect(before.costMicroCents).toBeGreaterThan(0)
+
+    await ctx.settings.update('opencode-go', { refreshMinutes: 15 })
+    const after = await readUsage()
+    expect(after.costComplete).toBe(true)
+    expect(after.costMicroCents).toBe(before.costMicroCents)
   })
 
   it('upgrades a previous profile and persists transport without remounting or enabling a legacy route', async () => {
@@ -1126,6 +1181,11 @@ describe('profile forms and live configuration', () => {
     expect(view().value).toMatchObject({ apiKeyEnv: 'OPENCODE_API_KEY' })
     expect(entry.fiber).toBe(fiber)
     await expect(command({ kind: 'remove', ref: 'invalid reference' })).rejects.toMatchObject({ code: 'gateway/input-invalid' })
+    await expect(command({ kind: 'add', id: 'b'.repeat(32), name: 'Bad', key: 'Bearer sk-go-12345' })).rejects.toMatchObject({ code: 'gateway/input-invalid' })
+    await expect(command({ kind: 'replace-key', ref: 'OPENCODE_API_KEY', key: 'bad\nkey' })).rejects.toMatchObject({ code: 'gateway/input-invalid' })
+    expect(secrets.get('OPENCODE_API_KEY')).toBe('profile-key')
+    expect(await command({ kind: 'replace-key', ref: 'OPENCODE_API_KEY', key: '  trimmed-fixture-key  ' })).toBe('applied')
+    expect(secrets.get('OPENCODE_API_KEY')).toBe('trimmed-fixture-key')
   })
 
   it('reads and switches a session account through the real owner RPC without rewriting the profile', async () => {
@@ -1188,11 +1248,17 @@ describe('profile forms and live configuration', () => {
 
   it('declares the current host baseline and retains both published entry exports', async () => {
     const pkg = JSON.parse(await readFile(new URL('../../package.json', import.meta.url), 'utf8'))
+    for (const version of ['24.22.3', '26.13.1', '26.15.1']) {
+      expect(satisfies(version, pkg.engines.node), `node@${version}`).toBe(true)
+    }
+    for (const version of ['22.19.0', '24.22.2', '25.0.0', '26.13.0']) {
+      expect(satisfies(version, pkg.engines.node), `node@${version}`).toBe(false)
+    }
     const ranges = { dsh: pkg.engines.dsh, ...pkg.peerDependencies }
     for (const [name, range] of Object.entries<string>(ranges)) {
       if (name !== 'dsh' && !name.startsWith('@deepseek-ai/dsh-')) continue
       for (const includePrerelease of [true, false]) {
-        for (const version of ['0.3.0-rc.1', '0.3.0-rc.2', '0.3.0', '0.3.1']) {
+        for (const version of ['0.3.0-rc.1', '0.3.0-rc.2', '0.3.0-rc.3', '0.3.0-rc.4', '0.3.0', '0.3.1']) {
           expect(satisfies(version, range, { includePrerelease }), `${name}@${version}`).toBe(true)
         }
         for (const version of ['0.2.2-rc.1', '0.2.2', '0.3.0-rc.0', '0.4.0-rc.1', '0.4.0']) {
@@ -1349,7 +1415,7 @@ describe("independent provider identity and durable continuation", () => {
     let livePolicy: OpencodeGo.OpencodeGoConfig['retryPolicy'] = {
       mode: 'normal',
       maxRetries: 5,
-      retryableCodes: ['EMPTY_RESPONSE', 'RATE_LIMIT', 'SERVER', 'TIMEOUT', 'TRANSPORT'],
+      retryableCodes: ['EMPTY_RESPONSE', 'INVALID_TOOL_ARGUMENTS', 'RATE_LIMIT', 'SERVER', 'TIMEOUT', 'TRANSPORT'],
       backoff: { initialDelayMs: 500, maxDelayMs: 30_000, jitterRatio: 0.1 },
     }
     const base = configOf('https://gateway.example/v1')

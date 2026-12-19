@@ -120,7 +120,7 @@ export class OpencodeGoSectionController {
   }
 
   private publish(): void { if (!this.disposed && !this.syncing) this.store.set(this.projection()) }
-  private blocked(): boolean { return this.saving || this.pickerSaving }
+  private blocked(): boolean { return this.saving || this.pickerSaving || this.immediateSaving > 0 }
   private projection(): OpencodeGoSectionState {
     const snapshot = this.scope.getSnapshot()
     const plan = planDraft(snapshot, this.drafts)
@@ -164,7 +164,7 @@ export class OpencodeGoSectionController {
   }
 
   private async writeImmediate(field: ImmediateTextField, write: FieldWrite): Promise<void> {
-    if (!this.scope.getSnapshot().writable) return
+    if (this.saving || this.pickerSaving || this.accounts.busy || !this.scope.getSnapshot().writable) return
     this.immediateSaving++
     if (this.writeFailed === field) this.writeFailed = undefined
     this.publish()

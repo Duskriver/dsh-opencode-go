@@ -239,6 +239,7 @@ function ComposerUsageContent({
   const enabled = config.status === 'ready' && config.value?.enabled !== false
     && (config.value?.showComposerUsage ?? DEFAULT_SHOW_COMPOSER_USAGE)
   const accounts = enabledAccounts(config.value ?? {})
+  const allDisabled = accounts.length === 0 && (config.value?.accounts?.length ?? 0) > 0
   const defaultRef = previewRefOf(config.value ?? {})
   const desiredRef = sessionAccount && accounts.some(account => account.apiKeyEnv === sessionAccount.ref)
     ? sessionAccount.ref : defaultRef
@@ -258,6 +259,7 @@ function ComposerUsageContent({
   const [details, setDetails] = useState(false)
   const open = enabled && configured && (pinned || preview)
   const hoverTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+  const focusPanelOnPin = useRef(false)
   const cancelHover = () => clearTimeout(hoverTimer.current)
   const restoringFocus = useRef(false)
   const focusTrigger = () => {
@@ -371,6 +373,7 @@ function ComposerUsageContent({
 
   const close = (restoreFocus = false): void => {
     cancelHover()
+    focusPanelOnPin.current = false
     setPinned(false)
     setPreview(false)
     if (restoreFocus) focusTrigger()
@@ -413,7 +416,12 @@ function ComposerUsageContent({
 
   useEffect(() => {
     if (!open) return
-    if (pinned && !panelRef.current?.contains(document.activeElement)) panelRef.current?.querySelector<HTMLElement>('[aria-selected="true"]')?.focus({ preventScroll: true })
+    if (pinned && focusPanelOnPin.current) {
+      focusPanelOnPin.current = false
+      if (!panelRef.current?.contains(document.activeElement)) {
+        panelRef.current?.querySelector<HTMLElement>('[aria-selected="true"]')?.focus({ preventScroll: true })
+      }
+    }
     const key = (event: KeyboardEvent) => {
       if (event.key !== 'Escape') return
       event.preventDefault()
@@ -436,17 +444,22 @@ function ComposerUsageContent({
   if (!enabled) return null
 
   if (!configured) {
-    const label = credentialState.status === 'loading' ? props.t('sidebarCredentialChecking')
-      : credentialState.status === 'failed' ? props.t('sidebarCredentialRetry') : props.t('composerUsageUnconfigured')
+    const isLoading = credentialState.status === 'loading'
+    const label = isLoading ? props.t('sidebarCredentialChecking')
+      : credentialState.status === 'failed' ? props.t('sidebarCredentialRetry')
+        : allDisabled ? props.t('poolPaused')
+          : props.t('composerUsageUnconfigured')
     return <span className={css.root} ref={rootRef} style={themeStyle(tokens)}>
       <button type="button" className={css.trigger} aria-label={label} title={label}
+        aria-busy={isLoading ? true : undefined}
+        disabled={isLoading}
         onClick={() => {
+          if (isLoading) return
           if (credentialState.status === 'failed') setCredentialRetry(value => value + 1)
           else void props.openSettings?.()
         }}>
         <GoRowIcon size={15} className={css.logo} />
-        <span className={css.label}>{credentialState.status === 'unconfigured'
-          ? props.t('composerUsageUnconfigured') : label}</span>
+        <span className={css.label}>{label}</span>
       </button>
     </span>
   }
@@ -459,7 +472,7 @@ function ComposerUsageContent({
   const refreshing = tab === 'today' ? todayLoading : sessionLoading
   const panel = open && typeof document !== 'undefined' ? createPortal(
     <div ref={panelRef} onPointerEnter={cancelHover} onPointerLeave={leave}
-      onPointerDown={() => { cancelHover(); setPinned(true) }} id={panelId} className={css.panel} role="dialog" aria-label={props.t('composerUsageTitle')}
+      onPointerDown={() => { cancelHover(); focusPanelOnPin.current = false; setPinned(true) }} id={panelId} className={css.panel} role="dialog" aria-label={props.t('composerUsageTitle')}
       tabIndex={-1} style={{ ...themeStyle(tokens), ...position }}>
       <div className={css.panelHead}>
         <span className={css.panelBrand}><GoRowIcon size={17} className={css.logo} /><strong>{props.t('composerUsageTitle')}</strong></span>
@@ -534,10 +547,15 @@ function ComposerUsageContent({
         if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
           event.preventDefault()
           cancelHover()
+          focusPanelOnPin.current = true
           setPinned(true)
         }
       }}
-      onClick={() => { cancelHover(); if (pinned) close(true); else setPinned(true) }}>
+      onClick={() => {
+        cancelHover()
+        if (pinned) close(true)
+        else { focusPanelOnPin.current = true; setPinned(true) }
+      }}>
       <GoRowIcon size={15} className={css.logo} />
       <span className={css.label}>{props.t('composerUsageLabel')}</span>
       {currentReport

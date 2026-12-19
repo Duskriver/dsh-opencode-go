@@ -125,6 +125,40 @@ describe('session usage summary', () => {
     expect(second.totals.tokens).toBe(3515)
   })
 
+  it('rejects non-owner RPC calls to read without reading session data, while allowing owner RPC and direct host calls', async () => {
+    const ctx = context()
+    await mountRemotes(ctx)
+    const session = {
+      seq: 1,
+      readEvents: vi.fn(async () => [base(0)]),
+      snapshotEvents: vi.fn(() => [base(0)]),
+      isOwnSeq: () => true,
+    }
+    const sessionsGetter = vi.fn(() => ({ get: () => session }) as never)
+    await ctx.plugin(GoSessionUsageService, {
+      sessions: sessionsGetter,
+      priceOf: () => ({ price: { input: 1, output: 4, cacheRead: 0.1, cacheWrite: 1.25 } }),
+    })
+    const service = ctx.get('opencodeGoSessionUsage') as GoSessionUsageService
+    vi.spyOn(ctx.remoteAccess, 'decide').mockReturnValue({ kind: 'allow' })
+    const guestPeer: PeerScope = {
+      id: 'usage-guest' as PeerScope['id'], ctx, principal: { kind: 'guest' } as never,
+      signal: new AbortController().signal, interactions: 'none', dispose: () => ctx.fiber.dispose(),
+    }
+
+    await expect(ctx.typertGateway.invoke({
+      namespace: 'opencodeGoSessionUsage', method: 'read', args: { sessionId: 's1' }, peer: guestPeer,
+    })).rejects.toMatchObject({ code: 'gateway/bad-request', message: expect.stringMatching(/owner/) })
+    expect(sessionsGetter).not.toHaveBeenCalled()
+    expect(session.readEvents).not.toHaveBeenCalled()
+    expect(session.snapshotEvents).not.toHaveBeenCalled()
+
+    await expect(invokeRemote(ctx, {
+      namespace: 'opencodeGoSessionUsage', method: 'read', args: { sessionId: 's1' },
+    })).resolves.toMatchObject({ requests: 1 })
+    await expect(service.read('s1')).resolves.toMatchObject({ requests: 1 })
+  })
+
   it('ignores inherited or non-assistant event types', () => {
     const result = summarizeSessionUsage('s1', [
       { seq: 0, type: 'user/message', time: 1, data: {} },

@@ -29,6 +29,7 @@ import {
   type OpencodeGoConfig,
   type OpencodeGoSettings,
   assertProxyURL,
+  hasQueryOrFragment,
 } from '../../shared/contracts.ts'
 
 export const IMMEDIATE_TEXT_FIELDS = ['usageDisplay', 'usagePillStyle', 'usagePillBorder', 'appearanceTheme', 'showSidebarQuota', 'showComposerUsage', 'sidebarQuotaStyle', 'showModelMultiplier'] as const
@@ -103,7 +104,7 @@ export function parseField(field: TextField, text: string, retryInitialDelayMs =
   if (field === 'baseURL') {
     try {
       const url = new URL(trimmed)
-      return ['http:', 'https:'].includes(url.protocol) && !url.username && !url.password && !url.search && !url.hash
+      return ['http:', 'https:'].includes(url.protocol) && !url.username && !url.password && !hasQueryOrFragment(url)
         ? { kind: 'set', value: trimmed } : undefined
     } catch { return undefined }
   }
@@ -228,18 +229,23 @@ export function planDraft(snapshot: Snapshot, drafts: Drafts) {
     }
     const draft = isImmediateTextField(field) ? undefined : drafts.get(field)
     const current = formatField(field, snapshot.value?.[field])
+    const baseText = formatField(field, (snapshot.base as OpencodeGoSettings | undefined)?.[field])
     const text = draft?.kind === 'text' ? draft.text : draft?.kind === 'clear'
-      ? formatField(field, (snapshot.base as OpencodeGoSettings | undefined)?.[field]) : current
+      ? baseText : current
     const stored = overridden(snapshot, field)
-    const changed = draft?.kind === 'text' && current !== text
-    const write = draft?.kind === 'clear' ? draft : draft ? parseField(field, text) : undefined
+    const rawWrite = draft?.kind === 'clear' ? draft : draft ? parseField(field, text) : undefined
+    const clearProxyToEmptyBase = field === 'proxyURL' && draft?.kind === 'text'
+      && rawWrite?.kind === 'set' && rawWrite.value === '' && baseText === ''
+    const write = clearProxyToEmptyBase ? { kind: 'clear' as const } : rawWrite
+    const changed = draft?.kind === 'text' && !clearProxyToEmptyBase
+      && (field === 'proxyURL' && write?.kind === 'set' ? write.value !== current : current !== text)
     const bad = !!draft && !write
     fields[field] = {
       text, invalid: bad,
-      overridden: draft?.kind === 'clear' ? false : changed ? write?.kind === 'set' : stored,
+      overridden: draft?.kind === 'clear' || clearProxyToEmptyBase ? false : changed ? write?.kind === 'set' : stored,
     }
     if (bad) invalid = true
-    if (write && (changed || draft?.kind === 'clear' && stored)) writes.set(field, write)
+    if (write && (changed || (draft?.kind === 'clear' || clearProxyToEmptyBase) && stored)) writes.set(field, write)
   }
 
   // Preserve edit order. A single CAS writes the staged fields and the combined policy.

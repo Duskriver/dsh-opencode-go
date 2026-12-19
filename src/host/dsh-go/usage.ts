@@ -173,7 +173,7 @@ function errorText(reason: UsageError, locale: Locale): string {
     case 'network': return t.usageErrorNetwork
     case 'timeout': return t.usageErrorTimeout
     case 'invalid-response': return t.usageErrorInvalid
-    case 'unsupported-gateway': return t.usageErrorUpstream
+    case 'unsupported-gateway': return t.usageErrorUnsupported
     default: return t.usageErrorUnknown
   }
 }
@@ -238,7 +238,7 @@ export function installDshGoUsage(ctx: Context, options: PanelOptions): void {
       const loading = !missing && (!!cached?.pending || (!report && !error))
       const empty = !missing && !loading && !error && (!report || report.totals.requests === '0')
       const accountOptions: SelectOption[] = accounts.map(account => {
-        const name = account.name?.trim() || t.defaultAccount
+        const name = cleanAccountName(account.name ?? '') || t.defaultAccount
         return {
           label: account.enabled === false ? `${name} (${t.poolDisabled})` : name,
           value: account.id,
@@ -285,7 +285,7 @@ export function installDshGoUsage(ctx: Context, options: PanelOptions): void {
         noticeStyle: noticeStyle(noticeColor),
         accountId: selected ? selected.id : '',
         accountOptions,
-        accountLabel: selected?.name?.trim() || t.defaultAccount,
+        accountLabel: cleanAccountName(selected?.name ?? '') || t.defaultAccount,
         range: state.range,
         rangeOptions,
         totals,

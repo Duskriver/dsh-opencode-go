@@ -145,8 +145,8 @@ export function AdvancedSettings({ state, t, locale, disabled, saving, invalidLa
     setProbeError(null)
     try {
       const result = await probeConnection({
-        baseURL: state.baseURL.text,
-        proxyURL: state.proxyURL.text,
+        baseURL: state.baseURL.text.trim() || DEFAULT_BASE_URL,
+        proxyURL: state.proxyURL.text.trim(),
       })
       if (epoch !== probeEpoch.current) return
       setProbeResult(result)
@@ -259,8 +259,11 @@ export function AdvancedSettings({ state, t, locale, disabled, saving, invalidLa
         <button type="button" className={shared.reset}
           disabled={disabled || saving || !canReset}
           onClick={() => {
+            const resetAlwaysRetry = state.retryMode.text === 'always' && (state.retryMode.overridden || state.retryMode.invalid)
             for (const field of STAGED_TEXT_FIELDS) {
-              if (state[field].overridden || state[field].invalid) resetField(field)
+              if (state[field].overridden || state[field].invalid || (field === 'retryMaxRetries' && resetAlwaysRetry)) {
+                resetField(field)
+              }
             }
           }}>
           {t('advancedResetAll')}

@@ -379,4 +379,25 @@ describe('DSH Go usage history panel', () => {
     expect(copied[1]).toEqual({ type: 'toast', text: '已复制用量摘要' })
     close()
   })
+
+  it('cleans control characters from account names and reports unsupported-gateway separately from outages', async () => {
+    const { panel } = await fixture({
+      accounts: [
+        { id: ID_A, name: 'work\u0007\nname', apiKeyEnv: REF_A },
+        { id: ID_B, name: 'home\tlab', apiKeyEnv: REF_B },
+      ],
+      read: async () => {
+        throw new RemoteError('opencode-go/analytics-unavailable', 'custom gateway', {
+          retryable: false, retainPrevious: false, reason: 'unsupported-gateway',
+        })
+      },
+    })
+    const { emit, close } = await dataOf(panel, { sessionId: 's1' })
+    const data = emit.mock.lastCall?.[0]
+    expect(data.accountOptions.map((o: { label: string }) => o.label)).toEqual(['work name', 'home lab'])
+    expect(data.accountLabel).toBe('home lab')
+    expect(data.error).not.toBe('官方控制台暂时不可用，请稍后重试')
+    expect(data.error).toContain('官方网关')
+    close()
+  })
 })

@@ -50,7 +50,7 @@ export function createConversationUsage(sessions: ReturnType<typeof createSessio
 
     const select = async (ref: string): Promise<boolean> => {
       const current = settings.getSnapshot()
-      if (!current.writable || !enabledAccounts(current.value ?? {}).some(account => account.apiKeyEnv === ref)) return false
+      if (!enabledAccounts(current.value ?? {}).some(account => account.apiKeyEnv === ref)) return false
       const request = ++version.current
       try { return await sessions.select(sessionId, ref) && request === version.current }
       catch { return false }

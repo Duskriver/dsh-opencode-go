@@ -4,6 +4,7 @@ import { Button, Tag, writeClipboard } from '@deepseek-ai/dsh-client-ui-primitiv
 import { CLIENT_BUILD_INFO } from '../build-info.ts'
 import { GoRowIcon } from '../GoMark.tsx'
 import { formatDateTime } from '../format.ts'
+import { useAnalyticsReady } from '../usage/analytics-data.ts'
 import type { PageViewProps } from './types.ts'
 
 const REPO_URL = 'https://github.com/Duskriver/dsh-opencode-go'
@@ -84,7 +85,8 @@ export function AboutPage({ state, actions, locale }: PageViewProps): ReactNode 
   const copyTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
   useEffect(() => () => { if (copyTimer.current !== undefined) clearTimeout(copyTimer.current) }, [])
   const total = state.accounts.entries.length
-  const history = actions.readers?.readAnalytics !== undefined
+  const analyticsReady = useAnalyticsReady(actions.readers?.analyticsReady)
+  const history = actions.readers?.readAnalytics !== undefined && analyticsReady
   const refreshedAt = state.accounts.entries.reduce((latest, entry) => Math.max(latest, entry.updatedAt ?? 0), 0)
   const refreshed = refreshedAt > 0
     ? formatDateTime(refreshedAt, locale, { hour: '2-digit', minute: '2-digit', second: '2-digit' })

@@ -96,7 +96,7 @@ export function OverviewBand({
             <small>
               {days > 1
                 ? `${t('analyticsDailyAverage')} ${historyMoney(String(BigInt(c.costMicroCents) / BigInt(days)), locale)}`
-                : `${report.byModel.length} ${t('analyticsModels')}`}
+                : `${report.byModel.length} ${t(report.byModel.length === 1 ? 'analyticsModelOne' : 'analyticsModels')}`}
             </small>
           </div>
 
@@ -118,7 +118,13 @@ export function OverviewBand({
             <strong>{historyNumber(c.requests, locale)}</strong>
             <small>
               {days > 1
-                ? `${t('analyticsDailyAverage')} ${historyNumber(String(BigInt(c.requests) / BigInt(days)), locale)} / ${t('analyticsPerDay')}`
+                ? (() => {
+                    const total = BigInt(c.requests)
+                    const avg = total > 0n && total < BigInt(days)
+                      ? (Number(total) / days).toFixed(1)
+                      : historyNumber(String(total / BigInt(days)), locale)
+                    return `${t('analyticsDailyAverage')} ${avg}`
+                  })()
                 : `${t('analyticsAvgPerReq')} ${historyNumber(String(BigInt(c.requests) > 0n ? totalTokens / BigInt(c.requests) : 0n), locale, true)}`}
             </small>
           </div>

@@ -14,8 +14,9 @@ import { ProxyTransport } from '../../src/host/transport.ts'
 import { PlainConfig, validateGoConfig } from '../../src/host/config.ts'
 import { autoEnableModelOps, DEFAULT_BASE_URL, isModelEnabled, isNewModel, sortModels, parseGoModelCatalog } from '../../src/shared/contracts.ts'
 import { listingBody, mockGateway, textEvents } from '../support/gateway.ts'
-import { modelsDocument, modelEntry, peakMultipliers, protocolEntry, zeroCost } from '../support/data.ts'
+import { modelsDocument, modelEntry, peakMultipliers, pricedGoEntry, protocolEntry, zeroCost } from '../support/data.ts'
 import { configOf, context, mountRemotes, invokeRemote } from '../support/host.ts'
+import type { PeerScope } from '@deepseek-ai/dsh-typert-protocol'
 
 const catalog = (url: string, options: { fetcher?: typeof fetch; onRefresh?: () => void; onFallback?: ReturnType<typeof vi.fn>; onWarning?: ReturnType<typeof vi.fn>; onPricesReady?: () => void } = {}) =>
   new OpencodeGoCatalog(url, 60_000, options.onFallback, undefined, options.onRefresh, options.fetcher, options.onWarning, options.onPricesReady)
@@ -73,6 +74,21 @@ describe('gateway directory parsing', () => {
     }, status: 'deprecated', release_date: '2026-11-01' }) }), url)
     expect(result.details.get('mime')).toEqual({ deprecated: true, releaseDate: '2026-11-01', inputModalities: ['text', 'image', 'audio', 'video', 'pdf'] })
     expect(result.models.get('mime')?.input).toEqual(['text', 'image'])
+    expect(result.models.get('mime')?.imageMediaTypes).toBeUndefined()
+  })
+  it('preserves explicit image/* MIME types on DirectoryModel and leaves generic image unrestricted', () => {
+    const result = readModelDirectory(modelsDocument({
+      grok: modelEntry({ modalities: { input: ['text', 'image/jpeg', 'image/png', 'image/webp'] } }),
+      normalized: modelEntry({ modalities: { input: ['text', ' image/JPG ', 'image/PNG', 'image/jpeg'] } }),
+      generic: modelEntry({ modalities: { input: ['text', 'image'] } }),
+      wildcard: modelEntry({ modalities: { input: ['text', 'image/*'] } }),
+      textOnly: modelEntry({ modalities: { input: ['text'] } }),
+    }), url)
+    expect(result.models.get('grok')?.imageMediaTypes).toEqual(['image/jpeg', 'image/png', 'image/webp'])
+    expect(result.models.get('normalized')?.imageMediaTypes).toEqual(['image/jpeg', 'image/png'])
+    expect(result.models.get('generic')?.imageMediaTypes).toBeUndefined()
+    expect(result.models.get('wildcard')?.imageMediaTypes).toBeUndefined()
+    expect(result.models.get('textOnly')?.imageMediaTypes).toBeUndefined()
   })
   it('reads only the positive numeric Go allowance and ignores other monthly entries', () => {
     const result = readModelDirectory(modelsDocument({
@@ -135,6 +151,20 @@ describe('gateway directory parsing', () => {
   it('honors a protocol capability override of reasoning support', () => {
     const result = model('future', modelEntry({ api: protocolEntry('chat-completions', { capabilities: { reasoning: { supported: false } } }) }))
     expect(result.efforts).toEqual([])
+  })
+  it('recognizes reasoning.toggle on non-deepseek chat-completions families and exposes off', () => {
+    const flashFast = model('deepseek-v4.1-flash-fast', modelEntry({
+      family: 'deepseek-flash-fast',
+      capabilities: { reasoning: { supported: true, toggle: true, effort: ['low', 'high', 'max'] } },
+    }))
+    const longcat = model('longcat-2.5', modelEntry({
+      family: 'longcat',
+      capabilities: { reasoning: { supported: true, toggle: true } },
+    }))
+    expect(flashFast.efforts).toEqual(['off', 'low', 'high', 'max'])
+    expect(flashFast.disableThinking).toBe(true)
+    expect(longcat.efforts).toEqual(['off'])
+    expect(longcat.disableThinking).toBe(true)
   })
   it('marks absent or invalid prices unpriced in Go', () => {
     const body = modelsDocument({ absent: modelEntry({ cost: undefined }), invalid: modelEntry({ cost: { text: { input: { price: -1 }, output: { price: 0 } } } }), valid: modelEntry() })
@@ -489,6 +519,66 @@ describe('directory transport and manager', () => {
     await old.snapshot(true)
     expect(onRefresh).not.toHaveBeenCalled()
   })
+  it('reuses the catalog and updates TTL when only refreshMinutes changes, while recreating on endpoint or proxy changes', async () => {
+    const gateway = await mockGateway({ status: 200, body: modelsDocument({ priced: pricedGoEntry() }) })
+    const transport = new ProxyTransport()
+    try {
+      const manager = new GoCatalogManager({ transport })
+      const config = configOf(gateway.url, { refreshMinutes: 60 })
+      const instance = manager.forConfig(config)
+      const first = await instance.snapshot()
+      const expectedPrice = { input: 0.66, output: 1.98, cacheRead: 0.022, cacheWrite: 0, multipliers: true }
+      expect(first.models.get('priced')?.price).toEqual(expectedPrice)
+      expect(gateway.modelListings).toBe(1)
+
+      // Advance 5 minutes: snapshot is still fresh under 60-minute TTL.
+      vi.setSystemTime(Date.now() + 5 * 60_000)
+      expect(await instance.snapshot()).toBe(first)
+      expect(gateway.modelListings).toBe(1)
+
+      // Shortening refreshMinutes reuses the instance, preserves peek() + pricing, and invalidates TTL for next snapshot().
+      gateway.setModelListing(200, modelsDocument({ priced: pricedGoEntry(), added: modelEntry() }))
+      const reused = manager.forConfig({ ...config, refreshMinutes: 1 })
+      expect(reused).toBe(instance)
+      expect(reused.peek()).toBe(first)
+      expect(reused.peek()?.models.get('priced')?.price).toEqual(expectedPrice)
+
+      const refreshed = await reused.snapshot()
+      expect(gateway.modelListings).toBe(2)
+      expect(refreshed.models.has('added')).toBe(true)
+
+      // Increasing refreshMinutes preserves freshness across an interval that would have expired under the old setting.
+      vi.setSystemTime(Date.now() + 2 * 60_000)
+      const extended = manager.forConfig({ ...config, refreshMinutes: 60 })
+      expect(extended).toBe(instance)
+      expect(await extended.snapshot()).toBe(refreshed)
+      expect(gateway.modelListings).toBe(2)
+
+      // Changing refreshMinutes mid-flight preserves the pending refresh instead of discarding it.
+      const release = Promise.withResolvers<Response>()
+      const pendingGateway = await mockGateway({ status: 200, body: modelsDocument({ alpha: pricedGoEntry() }) })
+      let fetches = 0
+      const pendingTransport = {
+        forProxy: () => async () => ++fetches === 1 ? release.promise : Response.json(modelsDocument({ beta: modelEntry() })),
+      } as unknown as ProxyTransport
+      const pendingManager = new GoCatalogManager({ transport: pendingTransport })
+      const pendingCfg = configOf(pendingGateway.url, { refreshMinutes: 60 })
+      const pendingCatalog = pendingManager.forConfig(pendingCfg)
+      const inFlight = pendingCatalog.snapshot(true)
+      const stillSame = pendingManager.forConfig({ ...pendingCfg, refreshMinutes: 1 })
+      expect(stillSame).toBe(pendingCatalog)
+      release.resolve(Response.json(modelsDocument({ alpha: pricedGoEntry() })))
+      expect((await inFlight).models.has('alpha')).toBe(true)
+      expect(stillSame.peek()?.models.has('alpha')).toBe(true)
+      expect(fetches).toBe(1)
+
+      // Changing baseURL or proxyURL still creates a brand-new OpencodeGoCatalog instance.
+      expect(manager.forConfig({ ...config, baseURL: 'https://other.example/v1' })).not.toBe(instance)
+      expect(manager.forConfig({ ...config, proxyURL: 'http://127.0.0.1:7890' })).not.toBe(instance)
+    } finally {
+      await transport.dispose()
+    }
+  })
 })
 
 describe('settings RPC and lifecycle', () => {
@@ -516,7 +606,11 @@ describe('settings RPC and lifecycle', () => {
     for (const broken of [{ ...price, input: -1 }, { ...price, output: '4' }, { ...price, cacheRead: Number.NaN }]) {
       expect(parseGoModelCatalog({ ...value, models: [{ id: 'same', price: broken }] }).models[0]?.price).toBeUndefined()
     }
-    for (const tiers of [[{ ...price.tiers[0], inputTokensAbove: 0 }], [{ ...price.tiers[0], cacheWrite: -1 }], 'free']) {
+    const zeroThresholdPrice = { ...price, tiers: [{ ...price.tiers[0], inputTokensAbove: 0 }] }
+    expect(parseGoModelCatalog({ ...value, models: [{ id: 'same', price: zeroThresholdPrice }] }).models[0]?.price)
+      .toEqual(zeroThresholdPrice)
+    for (const tiers of [[{ ...price.tiers[0], inputTokensAbove: -1 }], [{ ...price.tiers[0], inputTokensAbove: 1.5 }],
+      [{ ...price.tiers[0], inputTokensAbove: Number.NaN }], [{ ...price.tiers[0], cacheWrite: -1 }], 'free']) {
       expect(parseGoModelCatalog({ ...value, models: [{ id: 'same', price: { ...price, tiers } }] }).models[0]?.price)
         .toEqual({ input: 1, output: 4, cacheRead: 0.1, cacheWrite: 1.25, multipliers: true })
     }
@@ -569,6 +663,65 @@ describe('settings RPC and lifecycle', () => {
     expect(autoEnableModelOps([{ id: 'b' }], settings, true)).toContainEqual({
       op: 'set', path: ['deferredModelIds'], value: ['x', 'b'],
     })
+  })
+  it('excludes unconfigured, deprecated, and manually hidden models from knownModelIds when disabling auto-enable', () => {
+    const initial = [
+      { id: 'a' },
+      { id: 'b', configurationMissing: true },
+      { id: 'c', deprecated: true },
+      { id: 'd', deprecated: true },
+      { id: 'e' },
+    ]
+    const settings = PlainConfig({
+      autoEnableNewModels: true,
+      modelVisibility: { b: true, d: true, e: false },
+    })
+    const ops = autoEnableModelOps(initial, settings, false)
+    expect(ops).toEqual([
+      { op: 'set', path: ['autoEnableNewModels'], value: false },
+      { op: 'set', path: ['knownModelIds'], value: ['a', 'd'] },
+    ])
+
+    const disabledSettings = PlainConfig({
+      ...settings,
+      autoEnableNewModels: false,
+      knownModelIds: ['a', 'd'],
+    })
+    expect(isModelEnabled({ id: 'a' }, disabledSettings)).toBe(true)
+    expect(isModelEnabled({ id: 'd', deprecated: true }, disabledSettings)).toBe(true)
+    expect(isModelEnabled({ id: 'e' }, disabledSettings)).toBe(false)
+    // When b becomes configured (without explicit override) or c becomes non-deprecated, they must stay disabled.
+    const cleanDisabled = PlainConfig({
+      autoEnableNewModels: false,
+      knownModelIds: (ops[1]!.value as string[]),
+      modelVisibility: { d: true, e: false },
+    })
+    expect(isModelEnabled({ id: 'b' }, cleanDisabled)).toBe(false)
+    expect(isModelEnabled({ id: 'c' }, cleanDisabled)).toBe(false)
+    expect(isModelEnabled({ id: 'a' }, cleanDisabled)).toBe(true)
+    expect(isModelEnabled({ id: 'd' }, cleanDisabled)).toBe(true)
+    expect(isModelEnabled({ id: 'e' }, cleanDisabled)).toBe(false)
+
+    // While b and c remain unconfigured/deprecated, re-enabling auto-enable must not pollute deferredModelIds.
+    const stillUnavailable = [
+      { id: 'a' },
+      { id: 'b', configurationMissing: true },
+      { id: 'c', deprecated: true },
+      { id: 'd', deprecated: true },
+      { id: 'e' },
+    ]
+    expect(autoEnableModelOps(stillUnavailable, cleanDisabled, true)).toEqual([
+      { op: 'set', path: ['autoEnableNewModels'], value: true },
+      { op: 'set', path: ['knownModelIds'], value: [] },
+    ])
+
+    // If b became configured and c became non-deprecated while auto-enable was off, resuming auto-enable defers them.
+    const nowAvailable = [{ id: 'a' }, { id: 'b' }, { id: 'c' }, { id: 'd' }, { id: 'e' }]
+    expect(autoEnableModelOps(nowAvailable, cleanDisabled, true)).toEqual([
+      { op: 'set', path: ['autoEnableNewModels'], value: true },
+      { op: 'set', path: ['knownModelIds'], value: [] },
+      { op: 'set', path: ['deferredModelIds'], value: ['b', 'c'] },
+    ])
   })
   it('uses real UTC calendar dates for the seven-day badge and sorts deprecated models last', () => {
     const now = Date.parse('2026-11-02T23:59:59Z')
@@ -624,5 +777,78 @@ describe('settings RPC and lifecycle', () => {
     expect(badProxy.error).not.toContain('secretUser')
     expect(badProxy.error).not.toContain('secretPass')
     await transport.dispose()
+  })
+  it('does not retire or replace the shared transport dispatcher when probing draft proxies', async () => {
+    const gateway = await mockGateway({ status: 200, body: modelsDocument({ alpha: modelEntry(), beta: modelEntry() }) })
+    const ctx = context()
+    await mountRemotes(ctx)
+    const transport = new ProxyTransport()
+    try {
+      const liveDispatcher = transport.dispatcherFor('http://127.0.0.1:7890/')
+      expect(liveDispatcher).toBeDefined()
+      const config = configOf(gateway.url, { proxyURL: 'http://127.0.0.1:7890/' })
+      await ctx.plugin(GoModelsService, {
+        catalog: () => catalog(gateway.url),
+        config: () => config,
+        transport,
+      })
+
+      const directProbe = await invokeRemote(ctx, {
+        namespace: 'opencodeGoModels',
+        method: 'probe',
+        args: { input: { baseURL: gateway.url, proxyURL: '' } },
+      }) as { ok: boolean; modelCount?: number }
+      expect(directProbe).toMatchObject({ ok: true, modelCount: 2 })
+      expect(transport.dispatcherFor('http://127.0.0.1:7890/')).toBe(liveDispatcher)
+
+      const draftProxyProbe = await invokeRemote(ctx, {
+        namespace: 'opencodeGoModels',
+        method: 'probe',
+        args: { input: { baseURL: gateway.url, proxyURL: 'http://127.0.0.1:9999/' } },
+      }) as { ok: boolean; error?: string }
+      expect(draftProxyProbe.ok).toBe(false)
+      expect(transport.dispatcherFor('http://127.0.0.1:7890/')).toBe(liveDispatcher)
+    } finally {
+      await transport.dispose()
+    }
+  })
+  it('rejects non-owner RPC calls to probe without making any outbound HTTP requests, while allowing owner calls', async () => {
+    const gateway = await mockGateway({ status: 200, body: modelsDocument({ alpha: modelEntry() }) })
+    const ctx = context()
+    await mountRemotes(ctx)
+    const fetchSpy = vi.spyOn(globalThis, 'fetch')
+    await ctx.plugin(GoModelsService, {
+      catalog: () => catalog(gateway.url),
+      config: () => configOf(gateway.url),
+    })
+    const service = ctx.get('opencodeGoModels') as GoModelsService
+    vi.spyOn(ctx.remoteAccess, 'decide').mockReturnValue({ kind: 'allow' })
+    const guestPeer: PeerScope = {
+      id: 'models-guest' as PeerScope['id'], ctx, principal: { kind: 'guest' } as never,
+      signal: new AbortController().signal, interactions: 'none', dispose: () => ctx.fiber.dispose(),
+    }
+
+    try {
+      for (const input of [{ baseURL: gateway.url }, { baseURL: gateway.url, proxyURL: 'http://127.0.0.1:9999/' }]) {
+        await expect(ctx.typertGateway.invoke({
+          namespace: 'opencodeGoModels',
+          method: 'probe',
+          args: { input },
+          peer: guestPeer,
+        })).rejects.toMatchObject({ code: 'gateway/bad-request', message: expect.stringMatching(/owner/) })
+      }
+      expect(fetchSpy).not.toHaveBeenCalled()
+      expect(gateway.paths).toEqual([])
+      expect(gateway.modelListings).toBe(0)
+
+      await expect(invokeRemote(ctx, {
+        namespace: 'opencodeGoModels',
+        method: 'probe',
+        args: { input: { baseURL: gateway.url } },
+      })).resolves.toMatchObject({ ok: true, modelCount: 1 })
+      await expect(service.probe({ baseURL: gateway.url })).resolves.toMatchObject({ ok: true, modelCount: 1 })
+    } finally {
+      fetchSpy.mockRestore()
+    }
   })
 })

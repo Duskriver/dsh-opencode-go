@@ -20,6 +20,7 @@ export interface OpencodeGoImageAccess {
 export interface ImageRequestContext {
   attachments: AttachmentStore
   processor?: ImageProcessor
+  allowedMediaTypes?: readonly string[]
   limits?: RequestLimits
   retryCache?: { versions?: Map<AttachmentId, RequestImage | null> }
   sent?: ReturnType<typeof retainedImages>
@@ -42,6 +43,7 @@ export function imageContextForRequest(
     attachments: store,
     resolveImageAccess: ref => access.resolveImageAccess(store, ref),
     processor, limits, retryCache: {},
+    ...(model.imageMediaTypes === undefined ? {} : { allowedMediaTypes: model.imageMediaTypes }),
   }
 }
 
@@ -67,7 +69,9 @@ async function prepareRequestImages(
         const { data } = await waitWithSignal(() => images.attachments.readImage(ref, preparationSignal), preparationSignal)
         const image = { data, mediaType: ref.mediaType, width: ref.width, height: ref.height }
         preparationSignal.throwIfAborted()
-        versions.set(ref.attachmentId, images.processor ? await images.processor.normalize(image, preparationSignal) : image)
+        versions.set(ref.attachmentId, images.processor
+          ? await images.processor.normalize(image, preparationSignal, images.allowedMediaTypes)
+          : image)
       }
     } catch (error) {
       if (!failed) { failed = true; failure = error; cancelled.abort(error) }

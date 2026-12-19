@@ -99,6 +99,27 @@ describe('official history dashboard', () => {
     expect(accounts[0].apiKeyEnv).toBe('ACCOUNT_A')
   })
 
+  it('formats fractional daily request averages without duplicating day and singularizes 1 model', async () => {
+    const lowTotals = { ...analyticsCounts, requests: '3', tokens: '3000', costMicroCents: '1000000' }
+    const byDay = Array.from({ length: 7 }, (_, i) => ({
+      ...lowTotals,
+      day: `2026-11-${String(i + 1).padStart(2, '0')}`,
+      requests: i < 3 ? '1' : '0',
+    }))
+    render(<AnalyticsDialog {...props({
+      readAnalytics: vi.fn(async query => createAnalyticsReport(query, {
+        totals: lowTotals,
+        byDay,
+        byModel: [{ ...lowTotals, provider: 'opencode', model: 'solo-model' }],
+      })),
+    })} />)
+    await screen.findAllByText('solo-model')
+    expect(document.body.textContent).toContain('Daily average 0.4')
+    expect(document.body.textContent).not.toContain('/ day')
+    expect(document.body.textContent).toContain('1 model')
+    expect(document.body.textContent).not.toContain('1 models')
+  })
+
   it('cancels superseded requests and ignores their late results', async () => {
     let late: (report: AnalyticsReport) => void = () => {}
     let firstSignal: AbortSignal | undefined
@@ -269,7 +290,9 @@ describe('official history dashboard', () => {
     const atDocument = vi.fn()
     document.addEventListener('keydown', atDocument)
     try {
-      fireEvent.keyDown(days[1]!, { key: 'Escape' })
+      const firstEscape = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })
+      act(() => { days[1]!.dispatchEvent(firstEscape) })
+      expect(firstEscape.defaultPrevented).toBe(true)
       expect(atDocument).not.toHaveBeenCalled()
       expect(onClose).not.toHaveBeenCalled()
       expect(document.querySelector(`.${css.pinnedPill}`)).toBeNull()
@@ -337,5 +360,30 @@ describe('official history dashboard', () => {
     fireEvent.click(densityBtn)
     expect(densityBtn.getAttribute('aria-pressed')).toBe('true')
     expect(within(table).getByRole('columnheader', { name: en.analyticsCacheRead })).toBeTruthy()
+  })
+
+  it('unpins a selected day on Escape without closing AnalyticsDialog even when focus moved off the bar', async () => {
+    const onClose = vi.fn()
+    const read = vi.fn(async (query: AnalyticsQuery) => createAnalyticsReport(query, {
+      byDay: [
+        { ...analyticsCounts, day: '2026-11-05' },
+        { ...analyticsCounts, day: '2026-11-06', requests: '0', inputTokens: '0', outputTokens: '0', cacheReadTokens: '0', cacheWriteTokens: '0', cacheWrite5mTokens: '0', cacheWrite1hTokens: '0', tokens: '0', costMicroCents: '0' },
+      ],
+    }))
+    render(<AnalyticsDialog {...props({ readAnalytics: read, onClose })} />)
+    await screen.findAllByText('deepseek-v4.1-flash')
+
+    const days = Array.from(document.querySelectorAll<HTMLButtonElement>(`.${css.dayBar}`))
+    fireEvent.click(days[1]!)
+    expect(document.querySelector(`.${css.pinnedPill}`)).not.toBeNull()
+
+    const clearPinBtn = screen.getByRole('button', { name: en.analyticsClearPin })
+    clearPinBtn.focus()
+    fireEvent.keyDown(clearPinBtn, { key: 'Escape' })
+    expect(onClose).not.toHaveBeenCalled()
+    expect(document.querySelector(`.${css.pinnedPill}`)).toBeNull()
+
+    fireEvent.keyDown(screen.getByRole('dialog', { name: en.analyticsTitle }), { key: 'Escape' })
+    expect(onClose).toHaveBeenCalledTimes(1)
   })
 })

@@ -16,7 +16,7 @@ export function modelEntry(overrides: Record<string, unknown> = {}): Record<stri
   return {
     type: 'chat', name: 'Future model',
     capabilities: { reasoning: { supported: true, effort: ['low', 'high', 'max'] }, temperature: true },
-    modalities: { input: ['text', 'image/jpeg'], output: ['text'] },
+    modalities: { input: ['text', 'image/jpeg', 'image/png'], output: ['text'] },
     limit: { context: 262144, output: 131072 },
     cost: zeroCost(), api: protocolEntry(),
     ...overrides,

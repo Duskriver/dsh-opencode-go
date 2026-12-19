@@ -134,11 +134,14 @@ export function installRouteSync(ctx: Context, options: RouteOptions): () => voi
     }
   }
 
+  const routability = (cfg: OpencodeGoConfig): string =>
+    JSON.stringify(enabledAccounts(cfg).map(account => health.canRoute(cfg, account.apiKeyEnv)))
+
   const syncRoute = (): void => {
     const check = ++routeCheck
     const config = current()
-    accountManager.capture()
     health.reconcile(config)
+    accountManager.capture()
     if (endpoint !== config.baseURL) {
       endpoint = config.baseURL
       for (const row of config.accounts) health.load.invalidate(row.apiKeyEnv)
@@ -168,10 +171,12 @@ export function installRouteSync(ctx: Context, options: RouteOptions): () => voi
     for (const ref of checkedRefs) if (!refs.includes(ref)) checkedRefs.delete(ref)
     const pending = refs.filter(ref => !checkedRefs.has(ref) || health.credentialState(ref) === 'unknown')
     if (!credentials) {
+      const before = routability(config)
       for (const ref of pending) {
         health.publish(ref, health.version(ref), probeEnvironment(ctx, ref))
         checkedRefs.add(ref)
       }
+      if (pending.length && routability(config) !== before) accountManager.credentialChanged()
       syncAdapter(config.enabled && refs.some(ref => health.credentialState(ref) === 'configured'))
       if (pending.length) ctx.emit('opencode-go/account-health-updated')
       return
@@ -191,8 +196,11 @@ export function installRouteSync(ctx: Context, options: RouteOptions): () => voi
         if (check !== routeCheck) return
         const sameVersion = health.isCurrent(ref, version)
         if (sameVersion) {
+          const live = current()
+          const before = routability(live)
           health.publish(ref, version, result)
           checkedRefs.add(ref)
+          if (routability(live) !== before) accountManager.credentialChanged()
           ctx.emit('opencode-go/account-health-updated')
         }
         const state = health.credentialState(ref)
@@ -224,12 +232,16 @@ export function installRouteSync(ctx: Context, options: RouteOptions): () => voi
   })
   ctx.inject(['credentials'], (credentialsCtx) => {
     credentialsCtx.on('credentials/reference-updated', (ref) => {
-      if (accountsOf(current()).some(account => account.apiKeyEnv === ref)) {
+      const config = current()
+      if (accountsOf(config).some(account => account.apiKeyEnv === ref)) {
         adapter.closeAccount(ref)
-        health.invalidate(ref)
+        const enabled = enabledAccounts(config).some(account => account.apiKeyEnv === ref)
+        if (enabled) health.invalidate(ref)
+        else health.forget(ref)
         checkedRefs.delete(ref)
         accountManager.credentialChanged()
         syncRoute()
+        if (!enabled) ctx.emit('opencode-go/account-health-updated')
       }
     })
   })

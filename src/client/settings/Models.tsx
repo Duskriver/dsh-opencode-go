@@ -104,7 +104,7 @@ export function ModelsSettings({ state, t, locale, disabled, setAutoEnableNewMod
   const toggleable = useMemo(() => filteredEntries.filter(entry => !entry.configurationMissing), [filteredEntries])
   const enableTargets = useMemo(() => toggleable.filter(entry => !enabledModels.has(entry)), [toggleable, enabledModels])
   const disableTargets = useMemo(() => toggleable.filter(entry => enabledModels.has(entry)), [toggleable, enabledModels])
-  const visibilityDisabled = disabled || state.pickerSaving
+  const visibilityDisabled = disabled || state.pickerSaving || state.saving
   const canEnableAll = !visibilityDisabled && enableTargets.length > 0
   const canDisableAll = !visibilityDisabled && disableTargets.length > 0
   const applyBatch = async (enable: boolean) => {
@@ -163,7 +163,7 @@ export function ModelsSettings({ state, t, locale, disabled, setAutoEnableNewMod
         <ModelsBody models={models} t={t} />
         {state.pickerFailed ? <p className={shared.failedNote} role="alert">{t('pickerFailed')}</p> : null}
         <ModelEditor t={t} locale={locale} disabled={disabled}
-          enabledModels={enabledModels} visibilitySaving={state.pickerSaving}
+          enabledModels={enabledModels} visibilitySaving={state.pickerSaving || state.saving}
           view={viewState}
           onModelEnabled={setModelEnabled} />
       </div>

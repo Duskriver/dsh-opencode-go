@@ -116,6 +116,12 @@ function mountWeb(ctx: Context, settings: ConfigForm<OpencodeGoSettings>, mounte
     openSettings: () => openOpencodeGoSettings({ label: t('nav') }),
   }
 
+  const pageOpen = {
+    subscribe: page.subscribe,
+    isAvailable: page.registered,
+    open: () => { openPage() },
+  }
+
   // slots.inject owns normal teardown, including a declaration that disappears and returns.
   // A late native island withdraws every Web contribution together.
   const slots = new Set([
@@ -126,7 +132,7 @@ function mountWeb(ctx: Context, settings: ConfigForm<OpencodeGoSettings>, mounte
     }), () => t('nav'), hostScheme),
     ctx.slots.inject('settings.section', () => ctx.slots.register({
       name: 'settings.section', id: SETTINGS_SECTION_ID, order: 20, label: () => t('nav'),
-      inject: () => ({ ...face(), ...(page.registered() ? { openPage } : {}) }),
+      inject: () => ({ ...face(), ...(page.registered() ? { openPage } : {}), pageOpen }),
     }, OpencodeGoSection)),
     ctx.slots.inject('sidebar.footer.action', () => ctx.slots.register({
       name: 'sidebar.footer.action', id: 'opencode-go-sidebar-quota', order: 1000,
@@ -187,6 +193,10 @@ function registerSidebarPage(
 ) {
   const t = ctx.locale.bind(NS)
   let leave: (() => void) | undefined
+  const listeners = new Set<() => void>()
+  const notify = () => {
+    for (const listener of listeners) listener()
+  }
   const dispose = ctx.slots.inject('sidebar.panellist', () => {
     const sync = () => {
       if (settings.getSnapshot().value?.sidebarEntry !== true) {
@@ -207,11 +217,20 @@ function registerSidebarPage(
         } catch {}
         row()
         main()
+        notify()
       }
+      notify()
     }
     sync()
     const stop = settings.subscribe(sync)
     return () => { stop(); leave?.() }
   })
-  return { registered: () => leave !== undefined, dispose }
+  return {
+    registered: () => leave !== undefined,
+    subscribe: (listener: () => void) => {
+      listeners.add(listener)
+      return () => { listeners.delete(listener) }
+    },
+    dispose,
+  }
 }

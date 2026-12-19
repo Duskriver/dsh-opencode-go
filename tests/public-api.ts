@@ -1,4 +1,4 @@
-// Compiled against the package exports after rollup generates the declarations.
+// Compiled against both package entry points after declaration bundling.
 import type { Context } from '@deepseek-ai/cordis'
 import {
   Config, PlainConfig, NS, inject, name, apply, PROVIDER_ID, DISPLAY_NAME, DEFAULT_BASE_URL,

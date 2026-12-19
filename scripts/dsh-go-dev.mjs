@@ -53,7 +53,7 @@ if (args.has('--once')) {
   let pendingRestart = false
 
   function startChild() {
-    child = spawn(process.execPath, ['--experimental-transform-types', SERVER_SCRIPT], {
+    child = spawn(process.execPath, ['--import', 'tsx', SERVER_SCRIPT], {
       cwd: ROOT,
       stdio: 'inherit',
       env: { ...process.env, DSH_GO_DEV_PORT: String(port) },

@@ -43,6 +43,8 @@
 <details>
 <summary>通过命令行安装 Web 或 Headless 版</summary>
 
+通过 npm 安装 DSH 时，请使用 Node.js 24.22.3 或更新的 24.x 版本，或 26.13.1 及以上版本。DSH 桌面版自带运行环境。
+
 在安装包所在目录，按需运行其中一条命令。
 
 ```sh

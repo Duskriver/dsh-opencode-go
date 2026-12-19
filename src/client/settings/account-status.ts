@@ -3,7 +3,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import type { RemoteResult } from '@deepseek-ai/dsh-typert-protocol'
 import type { ConfigForm } from '@deepseek-ai/dsh-client-ui-settings/client'
 import {
-  accountsOf, previewRefOf, type AccountCommand, type GoAccount, type GoUsage, type OpencodeGoSettings, type AccountPoolStatus,
+  accountsOf, isValidAccountApiKey, ownsAccountCredential, previewRefOf, type AccountCommand, type GoAccount, type GoUsage, type OpencodeGoSettings, type AccountPoolStatus,
 } from '../../shared/contracts.ts'
 import type { SharedUsageStore } from '../usage/usage-store.ts'
 import { createAccountActions, type ExecuteAccountCommand } from './account-actions.ts'
@@ -67,7 +67,7 @@ export class SectionAccounts {
   }
 
   readonly actions = createAccountActions(command => this.run(command), () => { void this.refresh(this.accountsLoaded) },
-    () => { if (!this.disposed) this.refreshPool() })
+    () => { if (!this.disposed) this.refreshPool() }, () => { this.failWrite() })
 
   get busy() { return this.accountBusy }
 
@@ -106,6 +106,8 @@ export class SectionAccounts {
       config.proxyURL,
     ])
     if (identity === this.accountsIdentity) return
+    this.poolRequest++
+    this.cancelPoolRetry()
     this.poolStatus = undefined
     this.accountsIdentity = identity
     this.accountEpoch++
@@ -119,6 +121,8 @@ export class SectionAccounts {
     if (this.replacing === ref) this.replacing = undefined
     if (!accountsOf(this.scope.getSnapshot().value ?? {}).some(account => account.apiKeyEnv === ref)) return
     this.accountEpoch++
+    this.poolRequest++
+    this.cancelPoolRetry()
     this.accountRows.delete(ref)
     this.services.usage.invalidate(ref)
     this.poolStatus = undefined
@@ -188,8 +192,12 @@ export class SectionAccounts {
         const matching = expected && shallowEqual(pool.eligibleRefs, expected)
         this.poolStatus = matching ? pool : undefined
         this.publish()
-        if (delay !== undefined && (!matching || pool.accounts.some((row, i) => row.state === 'unknown' && accounts[i]?.enabled !== false))) {
-          this.poolRetry = setTimeout(() => { void read(attempt + 1) }, delay)
+        if (delay !== undefined && this.accountsLoaded && (!matching || pool.accounts.some((row, i) => row.state === 'unknown' && accounts[i]?.enabled !== false))) {
+          this.poolRetry = setTimeout(() => {
+            this.poolRetry = undefined
+            if (this.disposed || request !== this.poolRequest || !this.accountsLoaded) return
+            void read(attempt + 1)
+          }, delay)
         }
       } catch {
         if (!this.disposed && request === this.poolRequest) { this.poolStatus = undefined; this.publish() }
@@ -204,23 +212,45 @@ export class SectionAccounts {
     this.publish()
   }
 
+  private failWrite(): void {
+    if (this.disposed || this.accountBusy || this.blocked()) return
+    this.accountFailure = 'write'
+    this.publish()
+  }
+
   private async run(command: AccountCommand): Promise<boolean> {
     if (this.disposed || this.accountBusy || this.blocked()) return false
     if (command.kind === 'replace-key') {
-      if (!command.key.trim() || this.accountRows.get(command.ref)?.writable === false) return false
+      if (this.accountRows.get(command.ref)?.writable === false) return false
+      if (!isValidAccountApiKey(command.key)) {
+        this.failWrite()
+        return false
+      }
       this.replacing = command.ref
-    } else if (!this.scope.getSnapshot().writable) return false
+    } else {
+      if (!this.scope.getSnapshot().writable) return false
+      if (command.kind === 'add' && (!command.name.trim() || command.name.trim().length > 80 || !isValidAccountApiKey(command.key))) {
+        this.failWrite()
+        return false
+      }
+      if (command.kind === 'rename' && (!command.name.trim() || command.name.trim().length > 80)) {
+        this.failWrite()
+        return false
+      }
+    }
+    const ownsRemovedKey = command.kind === 'remove'
+      && accountsOf(this.scope.getSnapshot().value ?? {}).some(account => account.apiKeyEnv === command.ref && ownsAccountCredential(account))
     this.accountBusy = true
     this.accountFailure = undefined
     this.publish()
     try {
       const accepted = await this.services.execute(command) === 'applied'
-      if (!accepted) this.accountFailure = command.kind === 'remove' ? 'remove' : 'write'
+      if (!accepted) this.accountFailure = ownsRemovedKey ? 'remove' : 'write'
       // A pushed credential event may already have refreshed the row.
       if (accepted && this.replacing) this.refreshCredential(this.replacing)
       return accepted
     } catch {
-      this.accountFailure = command.kind === 'remove' ? 'remove' : 'write'
+      this.accountFailure = ownsRemovedKey ? 'remove' : 'write'
       return false
     } finally {
       this.replacing = undefined

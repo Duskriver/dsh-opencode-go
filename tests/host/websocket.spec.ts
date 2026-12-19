@@ -35,24 +35,54 @@ function events(n: number, tool = false) {
   ]
 }
 
-type Action = 'http-413' | 'media-limit' | 'billed-media-limit' | 'media-output' | 'wrapped-usage' |
-  'too-large' | 'late-1009' | 'close-1011' | 'reason-missing' | 'reason-null' | 'reason-encrypted' |
+function reasoningEvents(n: number, encryptedContent: string | null | undefined) {
+  const result = events(n)
+  const reasoning = {
+    type: 'reasoning',
+    id: 'rs_' + n,
+    summary: [{ type: 'summary_text', text: 'thought' }],
+    ...encryptedContent === undefined ? {} : { encrypted_content: encryptedContent },
+  }
+  const done = result.at(-1)!
+  return [
+    result[0],
+    { type: 'response.output_item.added', output_index: 0, item: { ...reasoning, summary: [] } },
+    { type: 'response.reasoning_summary_text.delta', item_id: reasoning.id, output_index: 0, summary_index: 0, delta: 'thought' },
+    { type: 'response.output_item.done', output_index: 0, item: reasoning },
+    ...result.slice(1, 4).map(event => ({ ...event, output_index: 1 })),
+    { ...done, response: { ...done.response, output: [reasoning, ...done.response!.output] } },
+  ]
+}
+
+type Action = 'http-413' | 'http-reason-cipher' | 'media-limit' | 'billed-media-limit' | 'media-output' | 'wrapped-usage' |
+  'too-large' | 'late-1009' | 'close-1011' | 'reason-missing' | 'reason-null' | 'reason-encrypted' | 'reason-cipher' |
   'overload-hint' | 'overload' | 'nested-output' | 'normal' | 'handshake' | 'first_frame_timeout' | 'previous_response_not_found' | 'invalid_api_key' |
   'websocket_connection_limit_reached' | 'unsupported_transport' | 'unsupported_protocol' | 'unsupported_model' | 'websocket_not_supported' |
-  'insufficient_quota' | 'BudgetLimitError' | 'drop' | 'partial' | 'accepted' | 'usage' | 'nested-usage' | 'hang' | 'tool' | 'other'
+  'insufficient_quota' | 'BudgetLimitError' | 'content_policy_violation' | 'drop' | 'partial' | 'accepted' | 'usage' | 'nested-usage' | 'hang' | 'tool' | 'other'
 
-async function gateway(protocol = 'chat-completions', settings: SocketSettings = {}, imageAccess?: OpencodeGoImageAccess) {
+async function gateway(protocol = 'chat-completions', settings: SocketSettings = {}, imageAccess?: OpencodeGoImageAccess, limit?: { context: number; output: number }) {
   const config = configOf(DEFAULT_BASE_URL, { apiKeyEnv: 'A',
     accounts: [{ id: 'a', name: 'A', apiKeyEnv: 'A' }, { id: 'b', name: 'B', apiKeyEnv: 'B' }] })
   const history: { method: string; body: Record<string, any>; bytes: number; auth?: string }[] = []
   const handshakes: { key: string; headers: Readonly<Record<string, string>>; url: string }[] = []
-  const actions: Action[] = []
+  const actions: (Action | (() => Promise<void>))[] = []
+  const apiEntry = protocol === 'compatible-responses'
+    ? protocolEntry('responses', { sdk: { opencodeai: '@opencode/ai/providers/openai-compatible/responses' } })
+    : protocolEntry(protocol)
   const server = createServer(async (req, res) => {
     if (req.url?.endsWith('/models')) {
       res.writeHead(200, { 'content-type': 'application/json' })
       res.end(JSON.stringify(modelsDocument({
-        deepseek: modelEntry({ family: 'deepseek', api: protocolEntry(protocol) }),
+        deepseek: modelEntry({ family: 'deepseek', api: apiEntry, ...(limit && { limit }) }),
         'deepseek-v4.1-flash': modelEntry({ family: 'deepseek' }),
+        'deepseek-v4.1-flash-fast': modelEntry({
+          family: 'deepseek-flash-fast',
+          capabilities: { reasoning: { supported: true, toggle: true, effort: ['low', 'high', 'max'] } },
+        }),
+        'longcat-2.5': modelEntry({
+          family: 'longcat',
+          capabilities: { reasoning: { supported: true, toggle: true } },
+        }),
       })))
       return
     }
@@ -66,7 +96,12 @@ async function gateway(protocol = 'chat-completions', settings: SocketSettings =
       res.end(JSON.stringify({ error: { message: 'Request body too large' } }))
       return
     }
-    const data = req.url?.endsWith('/responses') ? events(history.length).map(e => JSON.stringify(e)) : textEvents
+    const responseEvents = req.url?.endsWith('/responses')
+      ? actions[0] === 'http-reason-cipher'
+        ? (actions.shift(), reasoningEvents(history.length, 'CIPHER_1'))
+        : events(history.length)
+      : undefined
+    const data = responseEvents ? responseEvents.map(e => JSON.stringify(e)) : textEvents
     res.writeHead(200, { 'content-type': 'text/event-stream' })
     res.end(data.map(row => 'data: ' + row + '\n\n').join(''))
   })
@@ -82,12 +117,14 @@ async function gateway(protocol = 'chat-completions', settings: SocketSettings =
   })
   const sockets = new WebSocketServer({ server })
   sockets.on('connection', (socket, req) => {
-    socket.on('message', raw => {
+    socket.on('message', async raw => {
       const body = JSON.parse(raw.toString())
-      history.push({ method: 'ws', body, bytes: Buffer.byteLength(raw.toString()), auth: req.headers.authorization })
-      const action = actions.shift() ?? 'normal'
+      const index = history.push({ method: 'ws', body, bytes: Buffer.byteLength(raw.toString()), auth: req.headers.authorization })
+      const next = actions.shift() ?? 'normal'
+      const action = typeof next === 'function' ? (await next(), 'normal' as const) : next
+      if (socket.readyState !== socket.OPEN) return
       const send = (data: unknown) => socket.send(JSON.stringify(data))
-      const result = events(history.length, action === 'tool')
+      const result = events(index, action === 'tool')
       if (action === 'normal' || action === 'tool') { result.forEach(send); return }
       if (action === 'wrapped-usage') {
         send({ type: 'error', status: 400, error: { code: 'previous_response_not_found' },
@@ -106,15 +143,10 @@ async function gateway(protocol = 'chat-completions', settings: SocketSettings =
         return
       }
       if (action.startsWith('reason-')) {
-        const reasoning = { type: 'reasoning', id: 'rs_1', summary: [{ type: 'summary_text', text: 'thought' }],
-          ...action === 'reason-missing' ? {} : { encrypted_content: action === 'reason-null' ? null : 'opaque' } }
-        send(result[0])
-        send({ type: 'response.output_item.added', output_index: 0, item: { ...reasoning, summary: [] } })
-        send({ type: 'response.reasoning_summary_text.delta', item_id: reasoning.id, output_index: 0, summary_index: 0, delta: 'thought' })
-        send({ type: 'response.output_item.done', output_index: 0, item: reasoning })
-        for (const event of result.slice(1, 4)) send({ ...event, output_index: 1 })
-        const done = result.at(-1)!
-        send({ ...done, response: { ...done.response, output: [reasoning, ...done.response!.output] } })
+        const encrypted = action === 'reason-missing' ? undefined
+          : action === 'reason-null' ? null
+          : action === 'reason-cipher' ? 'CIPHER_1' : 'opaque'
+        reasoningEvents(1, encrypted).forEach(send)
         return
       }
       if (action === 'overload' || action === 'overload-hint') {
@@ -123,6 +155,10 @@ async function gateway(protocol = 'chat-completions', settings: SocketSettings =
       }
       if (action === 'nested-output') {
         send({ type: 'error', status: 400, error: { code: 'previous_response_not_found', output: [{ type: 'message' }] } })
+        return
+      }
+      if (action === 'content_policy_violation') {
+        send({ type: 'error', status: 400, error: { code: 'content_policy_violation', message: 'Blocked by safety filter' } })
         return
       }
       if (action === 'hang') return
@@ -352,6 +388,27 @@ describe('Go WebSocket transport', () => {
     expect(g.history[1]?.body).not.toHaveProperty('reasoning_effort')
   })
 
+  it.each([
+    { model: 'longcat-2.5', nextEffort: undefined as string | undefined },
+    { model: 'deepseek-v4.1-flash-fast', nextEffort: 'high' },
+  ])('routes $model with effort off over HTTP chat-completions instead of WS /responses', async ({ model, nextEffort }) => {
+    const g = await gateway()
+    await g.answer({ model, reasoningEffort: ReasoningEffortId('off') })
+    expect(g.handshakes).toHaveLength(0)
+    expect(g.history).toHaveLength(1)
+    expect(g.history[0]).toMatchObject({
+      method: '/inference/go/openai/v1/chat/completions',
+      body: { model, thinking: { type: 'disabled' } },
+    })
+    expect(g.history[0]?.body).not.toHaveProperty('reasoning_effort')
+    expect(JSON.parse(g.timings[0]!)).toMatchObject({ transport: 'http', outcome: 'stop' })
+
+    await g.answer({ model, ...(nextEffort ? { reasoningEffort: ReasoningEffortId(nextEffort) } : {}) })
+    expect(g.handshakes).toHaveLength(1)
+    expect(g.history[1]).toMatchObject({ method: 'ws', body: { model } })
+    if (nextEffort) expect(g.history[1]?.body).toMatchObject({ reasoning: { effort: nextEffort } })
+  })
+
   it('keeps the same raw effort across a WebSocket rejection and Chat HTTP fallback', async () => {
     const g = await gateway()
     const previous = await g.answer()
@@ -461,6 +518,15 @@ describe('Go WebSocket transport', () => {
     expect(g.history).toHaveLength(1)
   })
 
+  it('surfaces CONTENT_REFUSED without HTTP fallback when a WebSocket first frame is rejected for content_policy_violation', async () => {
+    const g = await gateway()
+    g.actions.push('content_policy_violation')
+    const chunks = await g.run()
+    expect(chunks.at(-1)).toMatchObject({ reason: { kind: 'error', failure: { code: 'CONTENT_REFUSED' } } })
+    expect(g.history).toHaveLength(1)
+    expect(g.history[0]?.method).toBe('ws')
+  })
+
   it.each(['invalid_api_key', 'insufficient_quota', 'BudgetLimitError'] as const)('restarts with full context on another account after %s', async action => {
     const g = await gateway()
     const first = await g.answer()
@@ -531,6 +597,73 @@ describe('WebSocket lifecycle and policy', () => {
     expect(g.history.at(-1)?.body.previous_response_id).toBeUndefined()
     g.adapter.syncConnections({ ...g.config, transport: 'http' })
     await vi.waitFor(() => expect(g.sockets.clients.size).toBe(0))
+  })
+
+  it('keeps B active and warm when A is removed and apiKeyEnv shifts to B', async () => {
+    const g = await gateway('responses')
+    await g.answer()
+    expect(g.history[0]?.auth).toBe('Bearer A-fixture')
+
+    let releaseB!: () => void
+    g.actions.push(() => new Promise<void>(resolve => { releaseB = resolve }))
+    const sessionB = { sessionId: 'session-b' as never }
+    const turnB = g.answer(sessionB)
+    await vi.waitFor(() => expect(g.history).toHaveLength(2))
+    expect(g.history[1]?.auth).toBe('Bearer B-fixture')
+    expect(g.sockets.clients.size).toBe(2)
+
+    g.config.apiKeyEnv = 'B'
+    g.config.accounts = [g.config.accounts[1]!]
+    g.adapter.syncConnections(g.config)
+
+    await vi.waitFor(() => expect(g.sockets.clients.size).toBe(1))
+    releaseB()
+    const replyB = await turnB
+
+    await g.answer({ ...sessionB, messages: [...g.input.messages, replyB, user('next on B')] })
+    expect(g.handshakes).toHaveLength(2)
+    expect(g.history[2]).toMatchObject({
+      auth: 'Bearer B-fixture',
+      body: { previous_response_id: 'resp_2', input: [{ role: 'user' }] },
+    })
+  })
+
+  it('gracefully drains A when disabled and apiKeyEnv shifts to B without disrupting B', async () => {
+    const g = await gateway('responses')
+    let releaseA!: () => void
+    let releaseB!: () => void
+    g.actions.push(
+      () => new Promise<void>(resolve => { releaseA = resolve }),
+      () => new Promise<void>(resolve => { releaseB = resolve }),
+    )
+
+    const turnA = g.answer()
+    await vi.waitFor(() => expect(g.history).toHaveLength(1))
+    expect(g.history[0]?.auth).toBe('Bearer A-fixture')
+
+    const sessionB = { sessionId: 'session-b' as never }
+    const turnB = g.answer(sessionB)
+    await vi.waitFor(() => expect(g.history).toHaveLength(2))
+    expect(g.history[1]?.auth).toBe('Bearer B-fixture')
+    expect(g.sockets.clients.size).toBe(2)
+
+    g.config.apiKeyEnv = 'B'
+    g.config.accounts = [{ ...g.config.accounts[0]!, enabled: false }, g.config.accounts[1]!]
+    g.adapter.syncConnections(g.config)
+    expect(g.sockets.clients.size).toBe(2)
+
+    releaseB()
+    releaseA()
+    const [replyA, replyB] = await Promise.all([turnA, turnB])
+    expect(replyA.content).toBeTruthy()
+
+    await vi.waitFor(() => expect(g.sockets.clients.size).toBe(1))
+    await g.answer({ ...sessionB, messages: [...g.input.messages, replyB, user('next on B')] })
+    expect(g.handshakes).toHaveLength(2)
+    expect(g.history[2]).toMatchObject({
+      auth: 'Bearer B-fixture',
+      body: { previous_response_id: 'resp_2', input: [{ role: 'user' }] },
+    })
   })
 
   it('rotates expired connections and frees idle sockets', async () => {
@@ -640,5 +773,111 @@ describe('WebSocket lifecycle and policy', () => {
     console.info('Local gateway payloads', JSON.stringify(metrics))
     expect(metrics).toMatchObject({ connections: 1, reused: 2, incremental: 2, fallback: 0, duplicates: 0 })
     expect(metrics.wsBytes[2]!).toBeLessThan(metrics.httpBytes[2]! / 4)
+  })
+
+  it.each(['http', 'fallback'] as const)(
+    'retains reasoning encrypted_content and itemId across compatible-responses WS -> %s transition', async mode => {
+      const g = await gateway('compatible-responses')
+      g.actions.push('reason-cipher')
+      const first = await g.answer()
+      const messages = [...g.input.messages, first, user('next')]
+      if (mode === 'http') g.config.transport = 'http'
+      else g.actions.push('unsupported_transport')
+      await g.answer({ messages })
+      const httpReq = g.history.find(row => row.method === '/inference/go/openai/v1/responses')
+      expect(httpReq).toBeDefined()
+      expect(httpReq!.body.input).toContainEqual({
+        type: 'reasoning', id: 'rs_1',
+        summary: [{ type: 'summary_text', text: 'thought' }],
+        encrypted_content: 'CIPHER_1',
+      })
+      expect(httpReq!.body.input).toContainEqual(expect.objectContaining({
+        type: 'message', id: 'msg_1', role: 'assistant',
+      }))
+    },
+  )
+
+  it('retains reasoning encrypted_content and itemId across compatible-responses HTTP -> WS transition', async () => {
+    const g = await gateway('compatible-responses')
+    g.config.transport = 'http'
+    g.actions.push('http-reason-cipher')
+    const first = await g.answer()
+    expect(first.source.replayState.blocks[0].native['openai-compatible']).toMatchObject({
+      itemId: 'rs_1', reasoningEncryptedContent: 'CIPHER_1',
+    })
+    g.config.transport = 'websocket'
+    await g.answer({ messages: [...g.input.messages, first, user('next')] })
+    expect(g.history.map(row => row.method)).toEqual(['/inference/go/openai/v1/responses', 'ws'])
+    expect(g.history[1]!.body.input).toContainEqual({
+      type: 'reasoning', id: 'rs_1',
+      summary: [{ type: 'summary_text', text: 'thought' }],
+      encrypted_content: 'CIPHER_1',
+    })
+    expect(g.history[1]!.body.input).toContainEqual(expect.objectContaining({
+      type: 'message', id: 'msg_1', role: 'assistant',
+    }))
+  })
+
+  it('preserves WS -> WS incremental continuation on a compatible-responses model', async () => {
+    const g = await gateway('compatible-responses')
+    g.actions.push('reason-cipher')
+    const first = await g.answer()
+    const messages = [...g.input.messages, first, user('next')]
+    await g.answer({ messages })
+    expect(g.history.map(row => row.method)).toEqual(['ws', 'ws'])
+    expect(g.history[1]!.body).toMatchObject({
+      previous_response_id: 'resp_1',
+      input: [{ role: 'user' }],
+    })
+    g.adapter.closeSession('session-a')
+    await g.answer({ messages })
+    expect(g.history[2]!.body.input).toContainEqual({
+      type: 'reasoning', id: 'rs_1',
+      summary: [{ type: 'summary_text', text: 'thought' }],
+      encrypted_content: 'CIPHER_1',
+    })
+    expect(g.history[2]!.body.input).toContainEqual(expect.objectContaining({
+      type: 'message', id: 'msg_1', role: 'assistant',
+    }))
+  })
+
+  it('clamps near-full context output budget to 16 on chat-completions over WebSocket Responses', async () => {
+    const g = await gateway('chat-completions', {}, undefined, { context: 4096, output: 131072 })
+    await g.answer({ messages: [user('hello')] })
+    expect(g.history).toHaveLength(1)
+    expect(g.history[0]?.method).toBe('ws')
+    expect(g.history[0]?.body).toMatchObject({ max_output_tokens: 16 })
+  })
+
+  it('routes explicit tiny maxTokens on chat-completions over HTTP instead of WebSocket Responses', async () => {
+    const g = await gateway('chat-completions')
+    await g.answer({ maxTokens: 8 })
+    expect(g.history).toHaveLength(1)
+    expect(g.history[0]?.method).toBe('/inference/go/openai/v1/chat/completions')
+    expect(g.history[0]?.body).toMatchObject({ max_tokens: 8 })
+    expect(g.history[0]?.body).not.toHaveProperty('max_output_tokens')
+  })
+
+  it('routes non-empty stop on chat-completions over HTTP with stop forwarded and does not open WS', async () => {
+    const g = await gateway('chat-completions')
+    await g.answer({ model: 'deepseek-v4.1-flash', stop: ['END'] })
+    expect(g.handshakes).toHaveLength(0)
+    expect(g.history).toHaveLength(1)
+    expect(g.history[0]?.method).toBe('/inference/go/openai/v1/chat/completions')
+    expect(g.history[0]?.body).toMatchObject({ model: 'deepseek-v4.1-flash', stop: ['END'] })
+    expect(JSON.parse(g.timings[0]!)).toMatchObject({ transport: 'http', outcome: 'stop' })
+
+    await g.answer({ model: 'deepseek-v4.1-flash', stop: [] })
+    await g.answer({ model: 'deepseek-v4.1-flash' })
+    expect(g.handshakes).toHaveLength(1)
+    expect(g.history.slice(1).map(row => row.method)).toEqual(['ws', 'ws'])
+  })
+
+  it('keeps native responses models on WebSocket even when stop is provided', async () => {
+    const g = await gateway('responses')
+    await g.answer({ stop: ['END'] })
+    expect(g.handshakes).toHaveLength(1)
+    expect(g.history).toHaveLength(1)
+    expect(g.history[0]?.method).toBe('ws')
   })
 })

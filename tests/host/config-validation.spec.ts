@@ -1,9 +1,20 @@
 import { describe, expect, it } from 'vitest'
 import { readFile } from 'node:fs/promises'
-import { removeRetiredSettings } from '../../src/host/migrations.ts'
+import { Context } from '@deepseek-ai/cordis'
+import { installProfileMigrations, removeRetiredSettings } from '../../src/host/migrations.ts'
 import { SETTING_LIMITS, type NumericFieldLimit, type NumericSetting } from '../../src/shared/setting-limits.ts'
-import { DEFAULT_CONFIG, PlainConfig, assertBaseURL, validateGoConfig } from '../../src/host/config.ts'
 import {
+  Config,
+  DEFAULT_CONFIG,
+  PlainConfig,
+  assertBaseURL,
+  installHostSettings,
+  readConfig,
+  validateGoConfig,
+  type LiveConfig,
+} from '../../src/host/config.ts'
+import {
+  DEFAULT_BASE_URL,
   DEFAULT_SIDEBAR_QUOTA_STYLE,
   DEFAULT_SHOW_COMPOSER_USAGE,
   SIDEBAR_QUOTA_STYLES,
@@ -59,6 +70,7 @@ describe('account pool settings', () => {
     const raw = {
       autoSwitch: true, autoAssignSubagents: true, excludeDefaultFromSubagentPool: false,
       goPlan: 'go-plus', imageCompression: true,
+      protocolOverrides: { 'deepseek-v4.1-flash': null },
       accounts: [{ ...account, participateInSubagentPool: false, plan: 'go' }, { ...disabled, plan: 'go-plus' }], other: 123,
     }
     const clean = removeRetiredSettings(raw)
@@ -66,6 +78,7 @@ describe('account pool settings', () => {
     expect(removeRetiredSettings(clean)).toBe(clean)
     expect(raw.accounts[1]).toHaveProperty('plan', 'go-plus')
     expect(raw.accounts[0]).toHaveProperty('participateInSubagentPool', false)
+    expect(raw).toHaveProperty('protocolOverrides', { 'deepseek-v4.1-flash': null })
     expect(PlainConfig({ accounts: [account] }).accounts).toEqual([account])
     expect(() => PlainConfig({ accounts: [{ ...account, enabled: 'yes' as never }] })).toThrow()
     expect(() => assertAccounts([{ ...account, enabled: null as never }])).toThrow()
@@ -97,6 +110,11 @@ describe('gateway base URL validation', () => {
     ['ftp://gateway.example/v1', /must be http or https/],
     ['https://gateway.example/v1?tenant=1', /must not carry a query or fragment/],
     ['https://gateway.example/v1#frag', /must not carry a query or fragment/],
+    ['https://opencode.ai/zen/go/v1?', /must not carry a query or fragment/],
+    ['https://opencode.ai/inference/go/v1#', /must not carry a query or fragment/],
+    ['https://gateway.example/v1?', /must not carry a query or fragment/],
+    ['https://gateway.example/v1#', /must not carry a query or fragment/],
+    ['https://gateway.example/v1?#', /must not carry a query or fragment/],
   ])('keeps rejecting malformed %s', (address, expected) => {
     expect(() => assertBaseURL(address)).toThrow(expected)
   })
@@ -158,7 +176,7 @@ describe('retry policy configuration', () => {
     expect(DEFAULT_CONFIG.retryPolicy).toEqual({
       mode: 'normal',
       maxRetries: 5,
-      retryableCodes: ['EMPTY_RESPONSE', 'RATE_LIMIT', 'SERVER', 'TIMEOUT', 'TRANSPORT'],
+      retryableCodes: ['EMPTY_RESPONSE', 'INVALID_TOOL_ARGUMENTS', 'RATE_LIMIT', 'SERVER', 'TIMEOUT', 'TRANSPORT'],
       backoff: {
         initialDelayMs: 500,
         maxDelayMs: 30_000,
@@ -184,6 +202,85 @@ describe('retry policy configuration', () => {
       { mode: 'always', backoff: { jitterRatio: 1.5 } },
     ] as const) {
       expect(() => validateGoConfig(config({ retryPolicy: bad as never }))).toThrow()
+    }
+  })
+})
+
+describe('installHostSettings internal/config hook', () => {
+  it('treats undefined, null, empty, and non-object configs as {} and returns Schemastery defaults', async () => {
+    const root = new Context()
+    const fiber = await root.plugin({
+      name: 'test-host-settings',
+      Config,
+      apply(ctx) {
+        installHostSettings(ctx)
+      },
+    })
+    const sibling = await root.plugin({
+      name: 'test-sibling',
+      apply() {},
+    })
+    try {
+      for (const candidate of [undefined, null, {}, [], 'bad', 42, true]) {
+        const resolved = fiber.resolveConfig(candidate) as LiveConfig
+        expect(readConfig(resolved)).toEqual(DEFAULT_CONFIG)
+      }
+      const migrated = fiber.resolveConfig({
+        baseURL: 'https://opencode.ai/zen/go/v1',
+        goPlan: 'pro',
+        protocolOverrides: { 'deepseek-v4.1-flash': null },
+      }) as LiveConfig
+      expect(readConfig(migrated).baseURL).toBe(DEFAULT_BASE_URL)
+      expect(readConfig(migrated)).not.toHaveProperty('protocolOverrides')
+      expect(() => fiber.resolveConfig({ apiKeyEnv: 'bad env!' })).toThrow(/must be an environment variable name/)
+      expect(sibling.resolveConfig(undefined)).toBeUndefined()
+    } finally {
+      await root.fiber.dispose()
+    }
+  })
+
+  it('ignores non-record inputs in removeRetiredSettings without throwing', () => {
+    for (const value of [undefined, null, [], 'bad', 42]) {
+      expect(removeRetiredSettings(value as never)).toBe(value)
+    }
+  })
+
+  it('removes retired protocolOverrides from persisted profile overrides during installProfileMigrations', async () => {
+    const root = new Context()
+    let override: Record<string, unknown> = {
+      protocolOverrides: { 'deepseek-v4.1-flash': null },
+      other: 'keep',
+    }
+    const entry = { options: { id: PROFILE_ENTRY_ID } }
+    let editCalls = 0
+    const settingsService = {
+      writable: true,
+      configure: () => () => {},
+      describe: () => [{ ns: PROFILE_ENTRY_ID, user: override, revision: 1 }],
+      mutate: async () => {},
+    }
+    const configEditorService = {
+      configuration: () => [{ entry, override }],
+      edit: async (_entry: unknown, updater: (current: Record<string, unknown>) => Record<string, unknown>) => {
+        editCalls += 1
+        override = updater(override)
+      },
+    }
+    root.provide('settings', settingsService as never)
+    root.provide('configEditor', configEditorService as never)
+    await root.plugin({
+      name: 'test-profile-migrations',
+      apply(ctx) {
+        installProfileMigrations(ctx)
+      },
+    })
+    try {
+      await Promise.resolve()
+      await Promise.resolve()
+      expect(editCalls).toBe(1)
+      expect(override).toEqual({ other: 'keep' })
+    } finally {
+      await root.fiber.dispose()
     }
   })
 })

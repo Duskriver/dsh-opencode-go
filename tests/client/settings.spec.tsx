@@ -90,6 +90,49 @@ describe("settings page and catalog capacities", () => {
       expect(pageBody.scrollTop).toBe(0)
     })
 
+    it('shows filter-empty message instead of empty-query quotes when a model filter has no matches', () => {
+      renderSection(stateOf({
+        models: listing([{ id: 'alpha', name: 'Alpha' }]),
+        modelVisibility: field('{"alpha":true}'),
+      }))
+      const offButton = screen.getByRole('button', { name: /Off/ })
+      fireEvent.click(offButton)
+      expect(document.body.textContent).not.toContain('No models match “”')
+      expect(document.body.textContent).toContain('No models match the current filter.')
+    })
+
+    it('cancels stale poolRetry timers on sync when accountsLoaded is false', async () => {
+      const { SectionAccounts } = await import('../../src/client/settings/account-status.ts')
+      vi.useFakeTimers()
+      try {
+        const host = createConfigForm<OpencodeGoSettings>()
+        host.publish({ status: 'ready', value: { ...defaultClientSettings, accounts: [{ id: 'a', name: 'A', apiKeyEnv: 'KEY_A' }] } })
+        const readPool = vi.fn(async () => ({
+          ok: true as const,
+          value: { accounts: [{ ref: 'KEY_A', state: 'unknown' as const }], eligibleRefs: [], configuredCount: 0, ready: false, coolingRefs: [], loads: [] },
+        }))
+        const accounts = new SectionAccounts(host.form, {
+          usage: testUsageStore(vi.fn(), vi.fn()),
+          describeCredentials: vi.fn(async () => ({ ok: true as const, value: {} })),
+          execute: vi.fn(async () => 'applied' as const),
+          readPool,
+        }, () => false, vi.fn())
+        // Schedule a retry via actions.refreshPool while accountsLoaded is still false
+        accounts.actions.refreshPool()
+        await Promise.resolve()
+        await Promise.resolve()
+        expect(readPool).toHaveBeenCalledTimes(1)
+        // Change roster identity while accountsLoaded is false
+        host.publish({ status: 'ready', value: { ...defaultClientSettings, accounts: [{ id: 'b', name: 'B', apiKeyEnv: 'KEY_B' }] } })
+        accounts.sync()
+        await vi.advanceTimersByTimeAsync(2000)
+        expect(readPool).toHaveBeenCalledTimes(1)
+        accounts.dispose()
+      } finally {
+        vi.useRealTimers()
+      }
+    })
+
     it('keeps appearance on its own tab and applies all four edits immediately', () => {
       const reading = actions()
       renderSection(stateOf(), reading, { foldedModels: true })
@@ -108,6 +151,8 @@ describe("settings page and catalog capacities", () => {
       expect(zh.showSidebarQuotaHint).toContain('标题栏')
       expect(zh.showSidebarQuotaHint).toContain('调宽')
       expect(within(panel).getByRole('button', { name: en.showModelMultiplierHint })).toBeTruthy()
+      expect(en.showModelMultiplierHint).toMatch(/turn off/i)
+      expect(zh.showModelMultiplierHint).toContain('关闭后')
       expect(panel.textContent).toContain(en.usagePillBorderSummary)
       expect(panel.textContent).toContain(en.showSidebarQuotaSummary)
       expect(panel.textContent).toContain(en.showModelMultiplierSummary)
@@ -872,11 +917,17 @@ describe("settings page and catalog capacities", () => {
         openAdvanced()
         const input = () => screen.getByLabelText<HTMLInputElement>(en.proxyURLLabel)
         expect(input().value).toBe(base.proxyURL)
-        for (const value of ['127.0.0.1:7890', 'socks4://localhost:1080', 'http://localhost:7890/path']) {
+        for (const value of ['127.0.0.1:7890', 'socks4://localhost:1080', 'http://localhost:7890/path',
+          'http://127.0.0.1:7890?', 'http://127.0.0.1:7890#', 'http://127.0.0.1:7890?#']) {
           fireEvent.change(input(), { target: { value } })
           expect(input().getAttribute('aria-invalid')).toBe('true')
           expect(screen.getByText(en.proxyURLInvalid)).toBeTruthy()
           expect(screen.getByText<HTMLButtonElement>(en.save).disabled).toBe(true)
+        }
+        for (const encoded of ['http://user:p%3Fss@127.0.0.1:7890', 'http://user:p%23ss@127.0.0.1:7890']) {
+          fireEvent.change(input(), { target: { value: encoded } })
+          expect(input().getAttribute('aria-invalid')).not.toBe('true')
+          expect(screen.getByText<HTMLButtonElement>(en.save).disabled).toBe(false)
         }
         fireEvent.change(input(), { target: { value: 'socks5://localhost:1080' } })
         expect(host.set).not.toHaveBeenCalled()
@@ -1039,6 +1090,92 @@ describe("advanced settings reset", () => {
       await act(async () => pending.resolve({ ok: true, latencyMs: 10, modelCount: 2 }))
       expect(screen.queryByText(t('probeOk', { latency: 10, count: 2 }))).toBeNull()
       expect(screen.getByRole<HTMLButtonElement>('button', { name: en.probeConnection }).disabled).toBe(false)
+    } finally { controller.dispose() }
+  })
+
+  it('probes DEFAULT_BASE_URL when clearing a saved custom baseURL before saving', async () => {
+    const t = translator()
+    const probe = vi.fn().mockResolvedValue({ ok: true, status: 200, latencyMs: 42, modelCount: 4 })
+    const host = createConfigForm<OpencodeGoSettings>()
+    acceptFormWrites(host)
+    const base: Partial<OpencodeGoSettings> = { baseURL: DEFAULT_BASE_URL, proxyURL: '' }
+    const user: Partial<OpencodeGoSettings> = { baseURL: 'https://custom.example/v1' }
+    host.publish({ status: 'ready', writable: true, value: { ...base, ...user }, base, user })
+    const controller = sectionController(host.form, { readModels: async () => ({ ok: true, value: { models: [], stale: false } }) })
+    try {
+      const injected = controller.inject()
+      render(<OpencodeGoSection {...injected} useOpencodeGo={bindSnapshotSelector(injected.hooks.opencodeGo)} t={t} probeConnection={probe} />)
+      await act(async () => { await Promise.resolve() })
+      fireEvent.click(screen.getByRole('tab', { name: en.settingsTabAdvanced }))
+      fireEvent.change(screen.getByLabelText(en.baseURLLabel), { target: { value: '' } })
+      await act(async () => { fireEvent.click(screen.getByRole('button', { name: en.probeConnection })) })
+      expect(probe).toHaveBeenCalledWith({ baseURL: DEFAULT_BASE_URL, proxyURL: '' })
+    } finally { controller.dispose() }
+  })
+
+  it('resets retryMaxRetries along with retryMode when resetting defaults under retryMode=always', async () => {
+    const t = translator()
+    const host = createConfigForm<OpencodeGoSettings>()
+    acceptFormWrites(host)
+    const base: Partial<OpencodeGoSettings> = {}
+    host.publish({ status: 'ready', writable: true, value: {}, base, user: {} })
+    const controller = sectionController(host.form, { readModels: async () => ({ ok: true, value: { models: [], stale: false } }) })
+    try {
+      const injected = controller.inject()
+      render(<OpencodeGoSection {...injected} useOpencodeGo={bindSnapshotSelector(injected.hooks.opencodeGo)} t={t} />)
+      await act(async () => { await Promise.resolve() })
+      fireEvent.click(screen.getByRole('tab', { name: en.settingsTabAdvanced }))
+      fireEvent.change(screen.getByLabelText(en.retryMaxRetriesLabel), { target: { value: '9' } })
+      fireEvent.click(screen.getByRole('radio', { name: en.retryMode_always }))
+      fireEvent.click(screen.getByRole('button', { name: en.advancedResetAll }))
+      expect(screen.getByRole('radio', { name: en.retryMode_normal }).getAttribute('aria-checked')).toBe('true')
+      expect(screen.getByLabelText<HTMLInputElement>(en.retryMaxRetriesLabel).value).toBe('5')
+      expect(screen.getByRole<HTMLButtonElement>('button', { name: en.advancedResetAll }).disabled).toBe(true)
+    } finally { controller.dispose() }
+  })
+
+  it('blocks concurrent writes and locks usageDisplay and model toggles while immediate writes are in flight', async () => {
+    const t = translator()
+    const host = createConfigForm<OpencodeGoSettings>()
+    const gate = Promise.withResolvers<boolean>()
+    host.set.mockReturnValueOnce(gate.promise)
+    host.publish({
+      status: 'ready', writable: true, revision: 2,
+      base: { usageDisplay: 'auto', appearanceTheme: 'native', usagePillBorder: true },
+      user: { appearanceTheme: 'classic', usagePillBorder: false },
+      value: { usageDisplay: 'auto', appearanceTheme: 'classic', usagePillBorder: false },
+    })
+    const controller = sectionController(host.form, {
+      readModels: async () => ({ ok: true, value: { models: [{ id: 'model-a', name: 'Model A' }], stale: false } }),
+    })
+    try {
+      const injected = controller.inject()
+      render(<OpencodeGoSection {...injected} useOpencodeGo={bindSnapshotSelector(injected.hooks.opencodeGo)} t={t} />)
+      await act(async () => { await Promise.resolve() })
+
+      // Start an immediate write (usageDisplay) and keep it pending.
+      fireEvent.click(screen.getByRole('tab', { name: en.settingsTabAppearance }))
+      const alwaysRadio = screen.getByRole<HTMLButtonElement>('radio', { name: en.usageDisplay_always })
+      fireEvent.click(alwaysRadio)
+      expect(alwaysRadio.disabled).toBe(true)
+
+      // Controller must block concurrent picker / staged saves while immediateSaving > 0.
+      injected.edit('refreshMinutes', '120')
+      await controller.save()
+      await controller.setEnabled(false)
+      await controller.setModelEnabled('model-a', false)
+      expect(host.mutate).not.toHaveBeenCalled()
+      expect(host.set).toHaveBeenCalledTimes(1)
+
+      // Model toggles on the Models tab must also be disabled while state.saving is true.
+      fireEvent.click(screen.getByRole('tab', { name: en.settingsTabModels }))
+      const modelSwitchLabel = t('modelVisibleLabel', { name: 'Model A' })
+      await vi.waitFor(() => expect(screen.getByRole('switch', { name: modelSwitchLabel })).toBeTruthy())
+      expect(screen.getByRole<HTMLButtonElement>('switch', { name: modelSwitchLabel }).disabled).toBe(true)
+
+      // Finish the pending immediate write; model switch becomes enabled again.
+      await act(async () => { gate.resolve(true); await Promise.resolve() })
+      expect(screen.getByRole<HTMLButtonElement>('switch', { name: modelSwitchLabel }).disabled).toBe(false)
     } finally { controller.dispose() }
   })
 })
@@ -1294,7 +1431,7 @@ describe('typed ConfigForm immediate writes and advanced drafts', () => {
     const retryPolicy = {
       mode: 'normal',
       maxRetries: 8,
-      retryableCodes: ['EMPTY_RESPONSE', 'RATE_LIMIT', 'SERVER', 'TIMEOUT', 'TRANSPORT'],
+      retryableCodes: ['EMPTY_RESPONSE', 'INVALID_TOOL_ARGUMENTS', 'RATE_LIMIT', 'SERVER', 'TIMEOUT', 'TRANSPORT'],
       backoff: { initialDelayMs: 500, maxDelayMs: 45000, jitterRatio: 0.1 },
     }
     expect(host.mutate).toHaveBeenCalledExactlyOnceWith(
@@ -1393,6 +1530,10 @@ describe('typed ConfigForm immediate writes and advanced drafts', () => {
     expect(host.set).toHaveBeenCalledTimes(2)
     expect(host.mutate).not.toHaveBeenCalled()
     expect(snapshot()).toMatchObject({ dirty: true, invalid: true, baseURL: { invalid: true } })
+    for (const trailing of ['https://opencode.ai/zen/go/v1?', 'https://opencode.ai/inference/go/v1#', 'https://gateway.example/v1?#']) {
+      actions.edit('baseURL', trailing)
+      expect(snapshot()).toMatchObject({ dirty: true, invalid: true, baseURL: { invalid: true } })
+    }
     await controller.save()
     expect(host.mutate).not.toHaveBeenCalled()
     actions.discard()
@@ -1424,6 +1565,7 @@ describe('typed ConfigForm immediate writes and advanced drafts', () => {
     host.publish({ base: { refreshMinutes: 60 }, user: { refreshMinutes: 15 } })
     actions.resetField('refreshMinutes')
     expect(host.mutate).not.toHaveBeenCalled()
+    await Promise.resolve()
     await controller.save()
     expect(host.mutate).toHaveBeenLastCalledWith([{ op: 'unset', path: ['refreshMinutes'] }], expect.any(Number))
   })
@@ -1632,12 +1774,14 @@ describe('typed ConfigForm immediate writes and advanced drafts', () => {
     host.publish({ base: { usageDisplay: 'auto', transport: 'http' }, user: value })
     actions.edit('usageDisplay', 'off')
     expect(host.set).toHaveBeenLastCalledWith('usageDisplay', 'off')
+    await Promise.resolve()
     actions.edit('transport', 'http')
     expect(host.set).toHaveBeenCalledTimes(1)
     await controller.save()
     expect(host.form.getSnapshot().value).toMatchObject({ apiKeyEnv: 'ACCOUNT_A', usageDisplay: 'off', transport: 'http' })
     actions.resetField('usageDisplay')
     expect(host.unset).toHaveBeenLastCalledWith('usageDisplay')
+    await Promise.resolve()
     actions.resetField('transport')
     await controller.save()
     expect(snapshot().usageDisplay.text).toBe('auto')
