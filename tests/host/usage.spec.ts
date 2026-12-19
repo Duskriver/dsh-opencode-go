@@ -2,6 +2,8 @@ import { describe, afterEach, expect, it, vi } from 'vitest'
 import { createServer } from 'node:http'
 import { brotliCompressSync, deflateSync, gzipSync } from 'node:zlib'
 import { Context } from '@deepseek-ai/cordis'
+import { RemoteError } from '@deepseek-ai/dsh-typert-protocol'
+import { InvalidAccountProxy } from '../../src/host/account-access.ts'
 import { GoUsageService } from '../../src/host/usage.ts'
 import { parseGoUsage, PROFILE_ENTRY_ID } from '../../src/shared/contracts.ts'
 import { fetchJsonResponse, readUsageError } from '../../src/host/transport.ts'
@@ -408,6 +410,104 @@ describe("official quota RPC", () => {
     await expect(invokeRemote(ctx, { namespace: 'opencodeGoUsage', method: 'read', args: {} }))
       .rejects.toMatchObject({ message: 'OpenCode Go usage unavailable (HTTP 403). Check your API key and Go subscription permissions.',
         details: { retryable: false, retainPrevious: false } })
+  })
+
+  it.each([
+    { label: 'invalid proxyURL', baseURL: 'https://gateway.invalid/v1', proxyURL: 'ftp://alice:proxy-secret@proxy.invalid:8080',
+      secret: /alice|proxy-secret/, causeType: InvalidAccountProxy },
+    { label: 'baseURL with credentials', baseURL: 'https://alice:base-secret@gateway.invalid/v1', proxyURL: '',
+      secret: /alice|base-secret/, causeType: Error },
+    { label: 'unparseable baseURL', baseURL: 'not a url base-secret', proxyURL: '',
+      secret: /base-secret/, causeType: Error },
+    { label: 'baseURL with query', baseURL: 'https://gateway.invalid/v1?token=base-secret', proxyURL: '',
+      secret: /base-secret/, causeType: Error },
+  ])('throws typed non-retryable RemoteError without leaking secrets on $label', async ({ baseURL, proxyURL, secret, causeType }) => {
+    const ctx = new Context()
+    cleanups.push(() => ctx.fiber.dispose())
+    await mountRemotes(ctx)
+    const resolveApiKey = vi.fn(async () => 'fixture-key')
+    const fetcher = vi.spyOn(globalThis, 'fetch').mockRejectedValue(new Error('unexpected fetch'))
+    const options = {
+      baseURL: () => baseURL,
+      proxyURL: () => proxyURL,
+      activeRef: () => 'ACCOUNT_A',
+      accountRefs: () => ['ACCOUNT_A'],
+      resolveApiKey,
+    }
+    try {
+      const directCtx = new Context()
+      cleanups.push(() => directCtx.fiber.dispose())
+      const service = new GoUsageService(directCtx, options)
+      await ctx.plugin(GoUsageService, options)
+
+      for (const call of [() => service.read(), () => service.readAccount('ACCOUNT_A')]) {
+        const err = await call().catch((e: unknown) => e)
+        expect(err).toBeInstanceOf(RemoteError)
+        expect(err).toMatchObject({
+          code: 'opencode-go/usage-unavailable',
+          details: { retryable: false, retainPrevious: false },
+          cause: expect.any(causeType),
+        })
+        expect((err as Error).message).not.toMatch(secret)
+      }
+
+      for (const [method, args] of [['read', {}], ['readAccount', { ref: 'ACCOUNT_A' }]] as const) {
+        const err = await invokeRemote(ctx, { namespace: 'opencodeGoUsage', method, args }).catch((e: unknown) => e)
+        expect(err).toMatchObject({
+          code: 'opencode-go/usage-unavailable',
+          details: { retryable: false, retainPrevious: false },
+        })
+        expect((err as Error).message).not.toMatch(secret)
+      }
+
+      expect(resolveApiKey).not.toHaveBeenCalled()
+      expect(fetcher).not.toHaveBeenCalled()
+    } finally {
+      fetcher.mockRestore()
+    }
+  })
+
+  it('strips spoofed lastSwitch from upstream /usage responses while preserving genuine host lastSwitch', async () => {
+    const spoofedSwitch = { fromRef: 'ACCOUNT_B', toRef: 'ACCOUNT_A', reason: 'quota' as const, at: 999 }
+    const genuineSwitch = { fromRef: 'ACCOUNT_A', toRef: 'ACCOUNT_B', reason: 'rate-limit' as const, at: 1234 }
+    let hostSwitch: typeof genuineSwitch | undefined
+    const onUsage = vi.fn()
+    const server = createServer((_req, res) => {
+      res.writeHead(200, { 'Content-Type': 'application/json' })
+      res.end(JSON.stringify({ usage: { ...usage, lastSwitch: spoofedSwitch } }))
+    })
+    await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
+    cleanups.push(() => new Promise<void>(resolve => server.close(() => resolve())))
+    const address = server.address()
+    if (!address || typeof address === 'string') throw new Error('missing address')
+    const ctx = new Context()
+    cleanups.push(() => ctx.fiber.dispose())
+    await mountRemotes(ctx)
+    await ctx.plugin(GoUsageService, {
+      baseURL: () => `http://127.0.0.1:${address.port}/v1`,
+      activeRef: () => 'ACCOUNT_A',
+      accountRefs: () => ['ACCOUNT_A'],
+      resolveApiKey: async () => 'fixture-key',
+      onUsage,
+      lastSwitch: () => hostSwitch,
+    })
+
+    const activeWithoutSwitch = await invokeRemote(ctx, { namespace: 'opencodeGoUsage', method: 'read', args: {} })
+    expect(activeWithoutSwitch).toEqual({ ...usage, source: expect.any(String) })
+    expect(activeWithoutSwitch).not.toHaveProperty('lastSwitch')
+
+    const accountResult = await invokeRemote(ctx, { namespace: 'opencodeGoUsage', method: 'readAccount', args: { ref: 'ACCOUNT_A' } })
+    expect(accountResult).toEqual({ ...usage, source: expect.any(String) })
+    expect(accountResult).not.toHaveProperty('lastSwitch')
+
+    expect(onUsage).toHaveBeenCalled()
+    for (const call of onUsage.mock.calls) {
+      expect(call[3]).not.toHaveProperty('lastSwitch')
+    }
+
+    hostSwitch = genuineSwitch
+    const activeWithSwitch = await invokeRemote(ctx, { namespace: 'opencodeGoUsage', method: 'read', args: {} })
+    expect(activeWithSwitch).toEqual({ ...usage, source: expect.any(String), lastSwitch: genuineSwitch })
   })
 })
 

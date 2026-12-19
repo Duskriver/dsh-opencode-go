@@ -4,7 +4,7 @@ import { TypertRemoteService, RemoteError } from '@deepseek-ai/dsh-typert-protoc
 import { randomUUID } from 'node:crypto'
 import { parseGoUsage, PROFILE_ENTRY_ID, type GoAccountSwitch, type GoUsage } from '../shared/contracts.ts'
 import {
-  accountKey, accountNetwork, AccountResolutionTracker, accountTransport, sameNetwork, temporaryStatus,
+  accountKey, accountNetwork, AccountResolutionTracker, accountTransport, InvalidAccountProxy, sameNetwork, temporaryStatus,
   type AccountConnection, type AccountNetwork,
 } from './account-access.ts'
 import { diagnosticURL } from './redaction.ts'
@@ -63,10 +63,25 @@ export class GoUsageService extends TypertRemoteService {
     this.pending.delete(identity.source)
   }
 
+  private network(): AccountNetwork {
+    try {
+      return accountNetwork(this.options)
+    } catch (error: unknown) {
+      const message = error instanceof InvalidAccountProxy
+        ? error.message
+        : error instanceof Error && error.message.startsWith('llm-opencode-go: baseURL')
+          ? error.message
+          : 'The OpenCode Go gateway address is invalid'
+      throw new RemoteError('opencode-go/usage-unavailable', message, {
+        retryable: false, retainPrevious: false,
+      }, { cause: error })
+    }
+  }
+
   private invalidateChanged(): void {
     const refs = this.options.accountRefs?.()
     let current: AccountNetwork | undefined
-    try { current = accountNetwork(this.options) } catch { /* An invalid endpoint or proxy also cancels old requests. */ }
+    try { current = this.network() } catch { /* An invalid endpoint or proxy also cancels old requests. */ }
     for (const [ref, identity] of [...this.identities]) {
       if ((ref && refs && !refs.includes(ref)) || !sameNetwork(current, identity)) this.forget(ref)
     }
@@ -101,7 +116,7 @@ export class GoUsageService extends TypertRemoteService {
     if (refs) for (const saved of [...this.identities.keys()]) {
       if (saved && !refs.includes(saved)) this.forget(saved)
     }
-    const network = accountNetwork(this.options)
+    const network = this.network()
     const attempt = this.tracker.begin(identityKey)
     const previous = this.identities.get(identityKey)
     const credential = await accountKey(() => this.options.resolveApiKey(ref), this.lifetime.signal)
@@ -119,7 +134,7 @@ export class GoUsageService extends TypertRemoteService {
       }, { cause })
     }
     let currentNetwork: AccountNetwork | undefined
-    try { currentNetwork = accountNetwork(this.options) } catch {}
+    try { currentNetwork = this.network() } catch {}
     if (!sameNetwork(currentNetwork, network) || (ref && this.options.accountRefs && !this.options.accountRefs().includes(ref))) {
       this.invalidateChanged()
       if (previous && this.tracker.isNewestPending(identityKey, attempt)) this.forget(identityKey, previous)
@@ -201,6 +216,7 @@ export class GoUsageService extends TypertRemoteService {
     }
     try {
       const usage = parseGoUsage(body && typeof body === 'object' ? (body as { usage?: unknown }).usage : undefined)
+      delete usage.lastSwitch
       if (this.disposed || controller.signal.aborted) throw this.cancelled(source)
       return { ...usage, source }
     } catch (error: unknown) {
