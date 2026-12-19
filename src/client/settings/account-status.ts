@@ -3,7 +3,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import type { RemoteResult } from '@deepseek-ai/dsh-typert-protocol'
 import type { ConfigForm } from '@deepseek-ai/dsh-client-ui-settings/client'
 import {
-  accountsOf, previewRefOf, type AccountCommand, type GoAccount, type GoUsage, type OpencodeGoSettings, type AccountPoolStatus,
+  accountsOf, isValidAccountApiKey, previewRefOf, type AccountCommand, type GoAccount, type GoUsage, type OpencodeGoSettings, type AccountPoolStatus,
 } from '../../shared/contracts.ts'
 import type { SharedUsageStore } from '../usage/usage-store.ts'
 import { createAccountActions, type ExecuteAccountCommand } from './account-actions.ts'
@@ -208,8 +208,20 @@ export class SectionAccounts {
     if (this.disposed || this.accountBusy || this.blocked()) return false
     if (command.kind === 'replace-key') {
       if (!command.key.trim() || this.accountRows.get(command.ref)?.writable === false) return false
+      if (!isValidAccountApiKey(command.key)) {
+        this.accountFailure = 'write'
+        this.publish()
+        return false
+      }
       this.replacing = command.ref
-    } else if (!this.scope.getSnapshot().writable) return false
+    } else {
+      if (!this.scope.getSnapshot().writable) return false
+      if (command.kind === 'add' && !isValidAccountApiKey(command.key)) {
+        this.accountFailure = 'write'
+        this.publish()
+        return false
+      }
+    }
     this.accountBusy = true
     this.accountFailure = undefined
     this.publish()

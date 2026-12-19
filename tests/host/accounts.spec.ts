@@ -1249,15 +1249,45 @@ describe('serialized account commands and session binding', () => {
     expect(host.health.pool(host.value())).toMatchObject({ configuredCount: 2 })
   })
 
-  it('publishes an illegal stored key as unavailable instead of configured', async () => {
+  it.each([
+    'Bearer sk-go-12345',
+    'bad key',
+    'bad\nkey',
+    'bad\tkey',
+    'sk-\x00key',
+    'sk-中文',
+  ])('rejects illegal API key %j in add and replace-key before touching credentials or settings', badKey => {
+    expect(() => parseAccountCommand({ kind: 'add', id: 'd'.repeat(32), name: 'Illegal', key: badKey })).toThrow()
+    expect(() => parseAccountCommand({ kind: 'replace-key', ref: primary.apiKeyEnv, key: badKey })).toThrow()
+
     const host = accountHarness({ accounts: [primary], apiKeyEnv: primary.apiKeyEnv })
-    expect(await host.manager.execute({ kind: 'replace-key', ref: primary.apiKeyEnv, key: 'bad key' })).toBe('applied')
-    expect(host.health.credentialState(primary.apiKeyEnv)).toBe('unavailable')
-    expect(host.health.pool(host.value()).accounts).toEqual([{ ref: primary.apiKeyEnv, state: 'unavailable' }])
+    host.secrets.set(primary.apiKeyEnv, 'valid-existing-key')
+    host.health.publish(primary.apiKeyEnv, host.health.version(primary.apiKeyEnv), { key: 'valid-existing-key' })
+
+    expect(() => host.manager.execute({ kind: 'replace-key', ref: primary.apiKeyEnv, key: badKey })).toThrow()
+    expect(host.credentials.set).not.toHaveBeenCalled()
+    expect(host.settings.mutate).not.toHaveBeenCalled()
+    expect(host.secrets.get(primary.apiKeyEnv)).toBe('valid-existing-key')
+    expect(host.health.credentialState(primary.apiKeyEnv)).toBe('configured')
+
     const id = 'd'.repeat(32)
+    expect(() => host.manager.execute({ kind: 'add', id, name: 'Illegal', key: badKey })).toThrow()
+    expect(host.credentials.set).not.toHaveBeenCalled()
+    expect(host.settings.mutate).not.toHaveBeenCalled()
+    expect(host.value().accounts).toEqual([primary])
+  })
+
+  it('accepts and trims legitimate API keys with leading or trailing whitespace', async () => {
+    const host = accountHarness({ accounts: [primary], apiKeyEnv: primary.apiKeyEnv })
+    expect(await host.manager.execute({ kind: 'replace-key', ref: primary.apiKeyEnv, key: '  sk-go-rotated-1  ' })).toBe('applied')
+    expect(host.secrets.get(primary.apiKeyEnv)).toBe('sk-go-rotated-1')
+    expect(host.health.credentialState(primary.apiKeyEnv)).toBe('configured')
+
+    const id = 'e'.repeat(32)
     const ref = ACCOUNT_REF_PREFIX + id.toUpperCase()
-    expect(await host.manager.execute({ kind: 'add', id, name: 'Illegal', key: 'bad\nkey' })).toBe('applied')
-    expect(host.health.credentialState(ref)).toBe('unavailable')
+    expect(await host.manager.execute({ kind: 'add', id, name: 'Trimmed', key: '\tsk-go-added-2\n' })).toBe('applied')
+    expect(host.secrets.get(ref)).toBe('sk-go-added-2')
+    expect(host.health.credentialState(ref)).toBe('configured')
   })
 
   it('keeps bindings through key rotation but fences a replacement reusing the same reference', () => {

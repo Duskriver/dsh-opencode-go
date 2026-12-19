@@ -1126,6 +1126,11 @@ describe('profile forms and live configuration', () => {
     expect(view().value).toMatchObject({ apiKeyEnv: 'OPENCODE_API_KEY' })
     expect(entry.fiber).toBe(fiber)
     await expect(command({ kind: 'remove', ref: 'invalid reference' })).rejects.toMatchObject({ code: 'gateway/input-invalid' })
+    await expect(command({ kind: 'add', id: 'b'.repeat(32), name: 'Bad', key: 'Bearer sk-go-12345' })).rejects.toMatchObject({ code: 'gateway/input-invalid' })
+    await expect(command({ kind: 'replace-key', ref: 'OPENCODE_API_KEY', key: 'bad\nkey' })).rejects.toMatchObject({ code: 'gateway/input-invalid' })
+    expect(secrets.get('OPENCODE_API_KEY')).toBe('profile-key')
+    expect(await command({ kind: 'replace-key', ref: 'OPENCODE_API_KEY', key: '  trimmed-fixture-key  ' })).toBe('applied')
+    expect(secrets.get('OPENCODE_API_KEY')).toBe('trimmed-fixture-key')
   })
 
   it('reads and switches a session account through the real owner RPC without rewriting the profile', async () => {

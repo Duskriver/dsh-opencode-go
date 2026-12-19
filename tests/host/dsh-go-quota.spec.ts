@@ -346,6 +346,54 @@ describe('DSH Go native console', () => {
     close()
   })
 
+  it('rejects illegal keys in add-account and replace-key without calling execute or throwing', async () => {
+    const { consolePanel, execute } = await fixture()
+    const { emit, close } = await consoleData(consolePanel)
+
+    for (const badKey of ['Bearer sk-go-12345', 'bad\nkey', 'sk-中文', 'sk-\x00']) {
+      const addPending = consolePanel.actions['add-account']({}, {
+        locale: 'en-US',
+        value: { values: { 'data.form.add.name': 'new', 'data.form.add.key': badKey } },
+      }) as { result: () => Promise<unknown> }
+      const addResult = await addPending.result()
+      expect(execute).not.toHaveBeenCalled()
+      expect(addResult).toMatchObject({
+        patch: {
+          accountsNotice: 'Could not add the account; check the name and key',
+          form: { add: { key: '' } },
+        },
+      })
+
+      const replacePending = consolePanel.actions['replace-key']({}, {
+        locale: 'en-US',
+        value: { values: { 'data.form.key': badKey } },
+      }) as { result: () => Promise<unknown> }
+      const replaceResult = await replacePending.result()
+      expect(execute).not.toHaveBeenCalled()
+      expect(replaceResult).toMatchObject({
+        patch: { accountsNotice: 'Could not replace the key' },
+      })
+    }
+
+    const paddedAdd = consolePanel.actions['add-account']({}, {
+      locale: 'en-US',
+      value: { values: { 'data.form.add.name': 'padded', 'data.form.add.key': '  sk-valid-padded  ' } },
+    }) as { result: () => Promise<unknown> }
+    await paddedAdd.result()
+    expect(execute).toHaveBeenCalledWith(expect.objectContaining({ kind: 'add', name: 'padded', key: 'sk-valid-padded' }))
+
+    execute.mockRejectedValueOnce(new Error('Invalid account credential'))
+    const thrownReplace = consolePanel.actions['replace-key']({}, {
+      locale: 'en-US',
+      value: { values: { 'data.form.key': 'sk-valid-key' } },
+    }) as { result: () => Promise<unknown> }
+    expect(await thrownReplace.result()).toMatchObject({
+      patch: { accountsNotice: 'Could not replace the key' },
+    })
+    expect(emit.mock.lastCall?.[0].accountsNotice).toBe('Could not replace the key')
+    close()
+  })
+
   it('counts a single verified account while another credential is pending', async () => {
     const { consolePanel, readPool } = await fixture()
     readPool.mockReturnValue({

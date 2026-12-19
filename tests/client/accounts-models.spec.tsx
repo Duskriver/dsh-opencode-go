@@ -1159,4 +1159,25 @@ describe("account pool cards and quota rows", () => {
     fixture.controller.dispose()
   })
 
+  it('rejects illegal API keys in client account actions before RPC and surfaces the write failure', async () => {
+    const fixture = setup()
+    mountAccounts(fixture)
+    await screen.findByText(t('poolAvailability', { ready: 2, total: 2 }))
+
+    expect(await act(async () => fixture.actions.addAccount('Work', 'Bearer sk-go-12345'))).toBe(false)
+    expect(fixture.execute).not.toHaveBeenCalled()
+    expect(fixture.controller.accounts.state().failure).toBe('write')
+    expect(screen.getByRole('alert').textContent).toBe(en.accountsWriteFailed)
+
+    expect(await act(async () => fixture.actions.replaceAccountKey('ACCOUNT_A', 'bad\nkey'))).toBe(false)
+    expect(fixture.execute).not.toHaveBeenCalled()
+    expect(fixture.secrets.get('ACCOUNT_A')).toBe('secret-a')
+    expect(fixture.controller.accounts.state().failure).toBe('write')
+
+    expect(await act(async () => fixture.actions.replaceAccountKey('ACCOUNT_A', '  sk-rotated-valid  '))).toBe(true)
+    expect(fixture.execute).toHaveBeenCalledWith({ kind: 'replace-key', ref: 'ACCOUNT_A', key: '  sk-rotated-valid  ' })
+    expect(fixture.secrets.get('ACCOUNT_A')).toBe('sk-rotated-valid')
+    fixture.controller.dispose()
+  })
+
 })

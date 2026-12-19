@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import type { Context } from '@deepseek-ai/cordis'
+import { normalizeApiKey } from '@deepseek-ai/dsh-credentials'
 import type {} from '@deepseek-ai/dsh-settings'
 import { remoteErrorOf } from '@deepseek-ai/dsh-typert-protocol'
 import type { GoAccountManager } from '../accounts/index.ts'
@@ -16,6 +17,7 @@ import {
   PROFILE_ENTRY_ID,
   type GoModelCatalog,
   type GoUsage,
+  type SettingsWriteResult,
 } from '../../shared/contracts.ts'
 import { poolAveragePercents } from '../../shared/formatters.ts'
 import { accountData, consoleViews, modelData, modelPage, type ConsoleAction, type ModelState } from './console-views.ts'
@@ -589,11 +591,14 @@ export function installDshGoConsole(ctx: Context, options: PanelOptions): void {
         return {
           pending: { label: locale === 'zh' ? '正在更新 Key…' : 'Updating key…', timeoutMs: 20_000 },
           result: async () => {
-            if (!account || typeof key !== 'string' || key.trim().length === 0 || key.length > 400) {
+            const parsed = typeof key === 'string' ? normalizeApiKey(key) : { ok: false as const }
+            if (!account || !parsed.ok || typeof key !== 'string' || key.length > 400) {
               return publishAccountNotice(scope, t.accountKeyReplaceFailed, 'red')
             }
             const previous = quotas.get(account.apiKeyEnv)
-            const status = await options.accountManager.execute({ kind: 'replace-key', ref: account.apiKeyEnv, key: key.trim() })
+            let status: SettingsWriteResult
+            try { status = await options.accountManager.execute({ kind: 'replace-key', ref: account.apiKeyEnv, key: parsed.value }) }
+            catch { status = 'rejected' }
             if (status === 'applied') {
               // A credential event may already have started the replacement read.
               if (previous === quotas.get(account.apiKeyEnv)) {
@@ -620,10 +625,13 @@ export function installDshGoConsole(ctx: Context, options: PanelOptions): void {
               const { patch } = publishAccountNotice(scope, t.addFailed, 'red')
               return { patch: { ...patch, form: { add: { key: '' } } } }
             }
+            const parsed = typeof key === 'string' ? normalizeApiKey(key) : { ok: false as const }
             if (typeof name !== 'string' || name.trim().length === 0 || name.trim().length > 80
-              || typeof key !== 'string' || key.trim().length === 0 || key.length > 400) return failed()
+              || !parsed.ok || typeof key !== 'string' || key.length > 400) return failed()
             const id = randomUUID().replaceAll('-', '')
-            const status = await options.accountManager.execute({ kind: 'add', id, name: name.trim(), key: key.trim() })
+            let status: SettingsWriteResult
+            try { status = await options.accountManager.execute({ kind: 'add', id, name: name.trim(), key: parsed.value }) }
+            catch { status = 'rejected' }
             if (status !== 'applied') return failed()
             const message = before === 0 ? t.addedRefresh : before === 1 ? t.addedRefreshMulti : t.addedSelect
             const { patch } = publishAccountNotice(scope, message, 'green')
