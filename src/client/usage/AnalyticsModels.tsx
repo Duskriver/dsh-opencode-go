@@ -116,7 +116,7 @@ export function AnalyticsModels({
       <div className={css.sectionHead}>
         <div className={css.sectionTitleGroup}>
           <h2>{t('analyticsByModel')}</h2>
-          <span className={css.sectionMeta}>{rows.length} {t('analyticsModels')} · {t('analyticsClickRowHint')}</span>
+          <span className={css.sectionMeta}>{rows.length} {t(rows.length === 1 ? 'analyticsModelOne' : 'analyticsModels')} · {t('analyticsClickRowHint')}</span>
         </div>
         <div className={css.sectionActions}>
           <div className={css.segmented} role="group" aria-label={t('analyticsByModel')}>

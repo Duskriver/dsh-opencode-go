@@ -99,6 +99,27 @@ describe('official history dashboard', () => {
     expect(accounts[0].apiKeyEnv).toBe('ACCOUNT_A')
   })
 
+  it('formats fractional daily request averages without duplicating day and singularizes 1 model', async () => {
+    const lowTotals = { ...analyticsCounts, requests: '3', tokens: '3000', costMicroCents: '1000000' }
+    const byDay = Array.from({ length: 7 }, (_, i) => ({
+      ...lowTotals,
+      day: `2026-11-${String(i + 1).padStart(2, '0')}`,
+      requests: i < 3 ? '1' : '0',
+    }))
+    render(<AnalyticsDialog {...props({
+      readAnalytics: vi.fn(async query => createAnalyticsReport(query, {
+        totals: lowTotals,
+        byDay,
+        byModel: [{ ...lowTotals, provider: 'opencode', model: 'solo-model' }],
+      })),
+    })} />)
+    await screen.findAllByText('solo-model')
+    expect(document.body.textContent).toContain('Daily average 0.4')
+    expect(document.body.textContent).not.toContain('/ day')
+    expect(document.body.textContent).toContain('1 model')
+    expect(document.body.textContent).not.toContain('1 models')
+  })
+
   it('cancels superseded requests and ignores their late results', async () => {
     let late: (report: AnalyticsReport) => void = () => {}
     let firstSignal: AbortSignal | undefined

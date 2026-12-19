@@ -106,6 +106,8 @@ export class SectionAccounts {
       config.proxyURL,
     ])
     if (identity === this.accountsIdentity) return
+    this.poolRequest++
+    this.cancelPoolRetry()
     this.poolStatus = undefined
     this.accountsIdentity = identity
     this.accountEpoch++
@@ -119,6 +121,8 @@ export class SectionAccounts {
     if (this.replacing === ref) this.replacing = undefined
     if (!accountsOf(this.scope.getSnapshot().value ?? {}).some(account => account.apiKeyEnv === ref)) return
     this.accountEpoch++
+    this.poolRequest++
+    this.cancelPoolRetry()
     this.accountRows.delete(ref)
     this.services.usage.invalidate(ref)
     this.poolStatus = undefined
@@ -188,8 +192,12 @@ export class SectionAccounts {
         const matching = expected && shallowEqual(pool.eligibleRefs, expected)
         this.poolStatus = matching ? pool : undefined
         this.publish()
-        if (delay !== undefined && (!matching || pool.accounts.some((row, i) => row.state === 'unknown' && accounts[i]?.enabled !== false))) {
-          this.poolRetry = setTimeout(() => { void read(attempt + 1) }, delay)
+        if (delay !== undefined && this.accountsLoaded && (!matching || pool.accounts.some((row, i) => row.state === 'unknown' && accounts[i]?.enabled !== false))) {
+          this.poolRetry = setTimeout(() => {
+            this.poolRetry = undefined
+            if (this.disposed || request !== this.poolRequest || !this.accountsLoaded) return
+            void read(attempt + 1)
+          }, delay)
         }
       } catch {
         if (!this.disposed && request === this.poolRequest) { this.poolStatus = undefined; this.publish() }

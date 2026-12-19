@@ -2400,3 +2400,52 @@ describe('Native and Classic presentation', () => {
     expect(probe.getAttribute('data-accent')).toBe(GO_THEME_TOKENS.classic.dark.accent)
   })
 })
+
+describe('SidebarQuotaCard countdown and pluralization copy', () => {
+  afterEach(() => { cleanup(); vi.useRealTimers(); vi.restoreAllMocks() })
+
+  it('avoids "resets in now" for due monthly cycle resets and singularizes "1 day" forecast copy', async () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(Date.parse('2026-11-10T00:00:00Z'))
+    localStorage.setItem('dsh-opencode-go.sidebar-quota-monthly-baseline', JSON.stringify({
+      primary: {
+        windowKey: '2026-11-10T00:00:00Z',
+        firstSeenAt: Date.parse('2026-11-08T00:00:00Z'),
+        firstPercent: 10,
+      },
+    }))
+    const dueUsage: GoUsage = {
+      source: 'primary',
+      rolling: { status: 'ok', percent: 20, resetsAt: '2026-11-10T00:00:00Z' },
+      weekly: { status: 'ok', percent: 40, resetsAt: '2026-11-15T00:00:00Z' },
+      monthly: { status: 'ok', percent: 90, resetsAt: '2026-11-10T00:00:00Z' },
+    }
+    const store = testUsageStore(vi.fn(), async () => dueUsage)
+    const { SidebarQuotaCard } = await import('../../src/client/usage/SidebarQuotaCard.tsx')
+    const rootRef = { current: null }
+    const iconRef = { current: null }
+    render(<SidebarQuotaCard
+      usageStore={store}
+      quotaStyle="gauge"
+      t={(k, p) => {
+        let s = (en as Record<string, string>)[k] ?? k
+        if (p) for (const [name, value] of Object.entries(p)) s = s.replaceAll(`{${name}}`, String(value))
+        return s
+      }}
+      getLocale={() => 'en'}
+      accounts={[{ id: 'primary', name: 'Primary', apiKeyEnv: 'OPENCODE_API_KEY' }]}
+      activeRef="OPENCODE_API_KEY"
+      callingRef="OPENCODE_API_KEY"
+      analyticsOpen={false}
+      onAnalyticsOpenChange={() => {}}
+      variant="sidebar"
+      appearanceTheme="native"
+      iconRef={iconRef}
+      rootRef={rootRef}
+    />)
+    await act(async () => { await Promise.resolve(); await Promise.resolve() })
+    expect(document.body.textContent).not.toContain('resets in now')
+    expect(document.body.textContent).toContain('This cycle · resets now')
+    expect(document.body.textContent).not.toContain('1 days')
+  })
+})

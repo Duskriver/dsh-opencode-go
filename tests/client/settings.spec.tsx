@@ -89,6 +89,49 @@ describe("settings page and catalog capacities", () => {
       expect(pageBody.scrollTop).toBe(0)
     })
 
+    it('shows filter-empty message instead of empty-query quotes when a model filter has no matches', () => {
+      renderSection(stateOf({
+        models: listing([{ id: 'alpha', name: 'Alpha' }]),
+        modelVisibility: field('{"alpha":true}'),
+      }))
+      const offButton = screen.getByRole('button', { name: /Off/ })
+      fireEvent.click(offButton)
+      expect(document.body.textContent).not.toContain('No models match “”')
+      expect(document.body.textContent).toContain('No models match the current filter.')
+    })
+
+    it('cancels stale poolRetry timers on sync when accountsLoaded is false', async () => {
+      const { SectionAccounts } = await import('../../src/client/settings/account-status.ts')
+      vi.useFakeTimers()
+      try {
+        const host = createConfigForm<OpencodeGoSettings>()
+        host.publish({ status: 'ready', value: { ...defaultClientSettings, accounts: [{ id: 'a', name: 'A', apiKeyEnv: 'KEY_A' }] } })
+        const readPool = vi.fn(async () => ({
+          ok: true as const,
+          value: { accounts: [{ ref: 'KEY_A', state: 'unknown' as const }], eligibleRefs: [], configuredCount: 0, ready: false, coolingRefs: [], loads: [] },
+        }))
+        const accounts = new SectionAccounts(host.form, {
+          usage: testUsageStore(vi.fn(), vi.fn()),
+          describeCredentials: vi.fn(async () => ({ ok: true as const, value: {} })),
+          execute: vi.fn(async () => 'applied' as const),
+          readPool,
+        }, () => false, vi.fn())
+        // Schedule a retry via actions.refreshPool while accountsLoaded is still false
+        accounts.actions.refreshPool()
+        await Promise.resolve()
+        await Promise.resolve()
+        expect(readPool).toHaveBeenCalledTimes(1)
+        // Change roster identity while accountsLoaded is false
+        host.publish({ status: 'ready', value: { ...defaultClientSettings, accounts: [{ id: 'b', name: 'B', apiKeyEnv: 'KEY_B' }] } })
+        accounts.sync()
+        await vi.advanceTimersByTimeAsync(2000)
+        expect(readPool).toHaveBeenCalledTimes(1)
+        accounts.dispose()
+      } finally {
+        vi.useRealTimers()
+      }
+    })
+
     it('keeps appearance on its own tab and applies all four edits immediately', () => {
       const reading = actions()
       renderSection(stateOf(), reading, { foldedModels: true })
@@ -107,6 +150,8 @@ describe("settings page and catalog capacities", () => {
       expect(zh.showSidebarQuotaHint).toContain('标题栏')
       expect(zh.showSidebarQuotaHint).toContain('调宽')
       expect(within(panel).getByRole('button', { name: en.showModelMultiplierHint })).toBeTruthy()
+      expect(en.showModelMultiplierHint).toMatch(/turn off/i)
+      expect(zh.showModelMultiplierHint).toContain('关闭后')
       expect(panel.textContent).toContain(en.usagePillBorderSummary)
       expect(panel.textContent).toContain(en.showSidebarQuotaSummary)
       expect(panel.textContent).toContain(en.showModelMultiplierSummary)

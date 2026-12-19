@@ -1,4 +1,4 @@
-import { historyMoney, historyNumber, clampPercent, poolAveragePercents, windowTone, worstTone } from '../../shared/formatters.ts'
+import { historyMoney, historyNumber, clampPercent, poolAveragePercents, resetInterval, windowTone, worstTone } from '../../shared/formatters.ts'
 import shared from './UsagePill.module.css'
 import css from './SidebarQuota.module.css'
 import { type KeyboardEvent, useId, useEffect, useRef, useState, useSyncExternalStore, type RefObject } from 'react'
@@ -440,22 +440,32 @@ function SidebarQuickTabs({ page, onChange, t, idPrefix }: {
   </span>
 }
 
+function compactResetPhrase(resetsAt: string, t: QuotaSurfaceSharedProps['t']): string {
+  const { unit } = resetInterval(resetsAt, Date.now())
+  if (unit === 'due') return t('usageResetDue')
+  if (unit === 'unknown') return t('usageResetUnknown')
+  return formatTranslated(t, 'usageResetCompactPhrase', { time: resetCountdown(resetsAt, t, true) })
+}
+
 function ForecastPanel({ forecast, t, compact = false }: {
   forecast: MonthlyForecast | undefined
   t: QuotaSurfaceSharedProps['t']
   compact?: boolean
 }) {
   if (forecast === undefined) return null
-  const reset = resetCountdown(forecast.resetsAt, t, true)
+  const reset = compactResetPhrase(forecast.resetsAt, t)
   const reached = forecast.percent >= 100
   const risk = reached || forecast.daysToLimit !== undefined
   const state: 'ok' | 'risk' | 'limited' | 'pending' = reached ? 'limited'
     : risk ? 'risk' : forecast.projected === undefined ? 'pending' : 'ok'
+  const daysToLimit = risk && !reached ? Math.max(1, Math.ceil(forecast.daysToLimit!)) : 0
   const detail = reached ? reset
     : forecast.projected === undefined
       ? formatTranslated(t, 'sidebarQuotaForecastPendingHint', { percent: forecast.percent, reset })
       : risk
-        ? formatTranslated(t, 'sidebarQuotaForecastHit', { days: Math.max(1, Math.ceil(forecast.daysToLimit!)) })
+        ? (daysToLimit === 1
+          ? t('sidebarQuotaForecastHitOne')
+          : formatTranslated(t, 'sidebarQuotaForecastHit', { days: daysToLimit }))
         : formatTranslated(t, 'sidebarQuotaForecastWithin', {
           pace: (forecast.pace ?? 0).toFixed(1), total: Math.round(forecast.projected),
         })
@@ -817,7 +827,7 @@ export function SidebarQuotaCard({
                   <span className={css.sidebarGaugeRows}>
                     {USAGE_WINDOWS.slice(0, 2).map(key => quotaLine(key, true))}
                     <small className={css.sidebarCycleText}>{usage
-                      ? formatTranslated(t, 'sidebarQuotaCycleRemaining', { time: resetCountdown(usage.monthly.resetsAt, t, true) })
+                      ? formatTranslated(t, 'sidebarQuotaCycleRemaining', { reset: compactResetPhrase(usage.monthly.resetsAt, t) })
                       : ''}</small>
                   </span>
                 </span>

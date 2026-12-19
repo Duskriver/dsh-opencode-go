@@ -237,7 +237,7 @@ export function installDshGoConsole(ctx: Context, options: PanelOptions): void {
         rows, activeRow, focused, details, accountList,
         eligibleRefs, readyCount, poolSummaryTag, poolSummaryTone, poolReadyValue, poolLoadValue,
       } = accountData(accounts, ref, state.accountId, pool, t)
-      if (state.accountId !== focused?.id) state.rename = undefined
+      if (state.accountId !== focused?.id || state.rename === focused?.label) state.rename = undefined
       state.accountId = focused?.id
       const enabledRows = rows.filter(row => row.enabled)
       const previewAccount = enabledRows.find(row => row.id === state.previewId)
@@ -581,7 +581,8 @@ export function installDshGoConsole(ctx: Context, options: PanelOptions): void {
         }
         const status = await options.accountManager.execute({ kind: 'rename', ref: account.apiKeyEnv, name: name.trim() })
         const applied = status === 'applied'
-        if (applied && state.accountId === account.id) state.rename = name.trim()
+        const cleaned = cleanAccountName(name.trim())
+        if (applied && state.accountId === account.id) state.rename = cleaned || name.trim()
         const toast = applied ? t.accountRenamed : t.accountRenameFailed
         publishAccountNotice(scope, toast, applied ? 'green' : 'red')
         return { toast }

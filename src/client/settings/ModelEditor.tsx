@@ -251,7 +251,7 @@ export function ModelEditor({ enabledModels, t, locale, disabled, visibilitySavi
             </>}
           </section>
         </div>
-      ) : all.length > 0 ? <p className={shared.hint}>{t('limitsNoMatches', { query })}</p> : null}
+      ) : all.length > 0 ? <p className={shared.hint}>{normalized ? t('limitsNoMatches', { query: query.trim() }) : t('limitsNoFilterMatches')}</p> : null}
       <div className={css.limitsFoot}>
         <span className={css.limitsFootNote}>{t('visibilityHint')}</span>
       </div>

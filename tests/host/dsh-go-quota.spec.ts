@@ -903,8 +903,40 @@ describe('DSH Go native console', () => {
       locale: 'zh-CN',
       value: { values: { 'data.form.add.name': 'second', 'data.form.add.key': 'secret-key-2' } },
     }) as { result: () => Promise<unknown> }
-    expect(JSON.stringify(await addSecond.result())).toContain('可在下拉中选择')
+    expect(JSON.stringify(await addSecond.result())).toContain('可在账号列表中选择')
     singleData.close()
+  })
+
+  it('keeps switchDisabled toast within 40 chars and avoids stale dropdown copy', async () => {
+    const { COPY } = await import('../../src/host/dsh-go/shared.ts')
+    expect(COPY.en.switchDisabled.length).toBeLessThanOrEqual(40)
+    expect(COPY.zh.switchDisabled.length).toBeLessThanOrEqual(40)
+    expect(COPY.zh.addedRefreshMulti).not.toContain('下拉')
+    expect(COPY.zh.addedSelect).not.toContain('下拉')
+    expect(COPY.en.addedRefreshMulti).not.toMatch(/dropdown/i)
+    expect(COPY.en.addedSelect).not.toMatch(/dropdown/i)
+  })
+
+  it('clears state.rename once config catches up so subsequent external renames appear in form.rename', async () => {
+    const { PROFILE_ENTRY_ID } = await import('../../src/shared/contracts.ts')
+    const { consolePanel, current, execute, context } = await fixture()
+    const { emit: dataEmit, close } = await consoleData(consolePanel, { sessionId: 's1' })
+    execute.mockImplementationOnce(async (cmd: { kind: string; name?: string }) => {
+      if (cmd.kind === 'rename' && cmd.name) {
+        current.accounts![0].name = cmd.name
+      }
+      return 'applied'
+    })
+    consolePanel.actions['focus-account']({ sessionId: 's1' }, { value: { id: ID_A }, locale: 'zh-CN' })
+    await consolePanel.actions['rename-account']({ sessionId: 's1' }, {
+      value: { values: { 'data.form.rename': 'renamed-local' } },
+      locale: 'zh-CN',
+    })
+    expect(dataEmit.mock.lastCall?.[0].form.rename).toBe('renamed-local')
+    current.accounts![0].name = 'renamed-external'
+    context.emit('settings/document-updated', PROFILE_ENTRY_ID)
+    await vi.waitFor(() => expect(dataEmit.mock.lastCall?.[0].form.rename).toBe('renamed-external'))
+    close()
   })
 
   it('distinguishes quota, credential, and rate-limit cooldown labels in both zh and en', async () => {
