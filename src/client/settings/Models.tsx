@@ -4,7 +4,8 @@ import { Button, Switch, IconChevronDownOutlineRegular as ChevronDown } from '@d
 import { HintMark } from './Fields.tsx'
 import type { Translate } from '../i18n/index.ts'
 import { formatDateTime } from '../format.ts'
-import { useMemo, useState } from 'react'
+import { useMemo, useState, useSyncExternalStore } from 'react'
+import { reasoningMemory } from '../models/reasoning-memory.ts'
 import type { OpencodeGoModels, OpencodeGoSectionState } from './controller.ts'
 import { isModelEnabled, sortModels } from '../../shared/contracts.ts'
 import { useScheduledTransitionClock } from '../models/quota-badge.ts'
@@ -121,15 +122,8 @@ export function ModelsSettings({ state, t, locale, disabled, setAutoEnableNewMod
     <div id="opencode-go-models" className={shared.cardBody + ' ' + css.modelsBody}>
       <div className={css.modelToolbar}>
         <strong>{t('modelsGoTab')}{models.status === 'ready' ? " · " + models.count : ""}</strong>
-        <div className={css.autoEnable}>
-          <span>{t('autoEnableNewModels')}</span>
-          <HintMark hint={t('autoEnableNewModelsHint')} />
-          <Switch label={t('autoEnableNewModels')} checked={autoEnableNewModels}
-            disabled={visibilityDisabled || state.saving || models.status !== 'ready' || models.refreshing || models.stale}
-            onChange={setAutoEnableNewModels} />
-        </div>
+        <ModelSyncStatus models={models} t={t} locale={locale} />
         <div className={css.modelTools}>
-          <ModelSyncStatus models={models} t={t} locale={locale} />
           <Button variant="outline" size="sm"
             disabled={state.models.status === 'loading' || state.models.status === 'ready' && state.models.refreshing}
             onClick={loadModels}>{t('modelsRefresh')}</Button>
@@ -156,6 +150,15 @@ export function ModelsSettings({ state, t, locale, disabled, setAutoEnableNewMod
           </div>
         </div>
       </div>
+      <div className={css.preferences} role="group" aria-label={t('modelPreferences')}>
+        <div className={css.preference}>
+          <span>{t('autoEnableNewModels')} <HintMark hint={t('autoEnableNewModelsHint')} /></span>
+          <Switch label={t('autoEnableNewModels')} checked={autoEnableNewModels}
+            disabled={visibilityDisabled || state.saving || models.status !== 'ready' || models.refreshing || models.stale}
+            onChange={setAutoEnableNewModels} />
+        </div>
+        <EffortPreference t={t} />
+      </div>
       <div className={css.modelPanel}>
         <ModelsBody models={models} t={t} />
         {state.pickerFailed ? <p className={shared.failedNote} role="alert">{t('pickerFailed')}</p> : null}
@@ -166,4 +169,33 @@ export function ModelsSettings({ state, t, locale, disabled, setAutoEnableNewMod
       </div>
     </div>
   </section>
+}
+
+function EffortPreference({ t }: { t: Translate }) {
+  const remember = useSyncExternalStore(reasoningMemory.subscribe, reasoningMemory.enabled, reasoningMemory.enabled)
+  const count = useSyncExternalStore(reasoningMemory.subscribe, reasoningMemory.count, reasoningMemory.count)
+  return <>
+    <div className={css.preference}>
+      <span>{t('rememberEffort')} <HintMark hint={t('rememberEffortHint')} /></span>
+      <Switch label={t('rememberEffort')} checked={remember} onChange={reasoningMemory.setEnabled} />
+    </div>
+    <MemoryActions key={count} t={t} count={count} />
+  </>
+}
+
+function MemoryActions({ t, count }: { t: Translate; count: number }) {
+  const [confirming, setConfirming] = useState(false)
+  const { wrapRef, triggerRef } = useDisclosurePopover(confirming, () => setConfirming(false))
+  return <div ref={wrapRef} className={css.memoryActions}>
+    <span aria-live="polite">{confirming ? t('clearEffortPrompt', { count })
+      : count ? t('effortMemoryCount', { count }) : t('effortMemoryEmpty')}</span>
+    <div>
+      <button type="button" className={shared.reset} ref={triggerRef} disabled={!count}
+        onClick={() => setConfirming(!confirming)}>
+        {confirming ? t('accountCancel') : t('clearEffortMemory')}
+      </button>
+      {confirming ? <button type="button" className={css.confirmClear}
+        onClick={reasoningMemory.clear}>{t('clearEffortConfirm')}</button> : null}
+    </div>
+  </div>
 }

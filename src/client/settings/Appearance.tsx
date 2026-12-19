@@ -28,13 +28,14 @@ const SANDBOX_ALERT_WINDOWS = {
   monthly: { status: 'ok' as const, percent: 92, resetsAt: '2026-12-01T00:00:00Z' },
 }
 
-export function AppearanceSettings({ state, t, disabled, saving, onEdit, resetField, surface = 'settings' }: {
+export function AppearanceSettings({ state, t, disabled, saving, onEdit, resetField, setSidebarEntry, surface = 'settings' }: {
   state: OpencodeGoSectionState
   t: Translate
   disabled: boolean
   saving: boolean
   onEdit: (field: TextField, text: string) => void
   resetField: (field: TextField) => void
+  setSidebarEntry?: (next: boolean) => void
   surface?: 'settings' | 'page'
 }) {
   const scheme = useHostScheme()
@@ -210,6 +211,17 @@ export function AppearanceSettings({ state, t, disabled, saving, onEdit, resetFi
         </div>
 
         <div className={shared.groupHead}>{t('appearanceGroupWorkspace')}</div>
+        {setSidebarEntry ? <>
+          <div className={css.appearanceToggle}>
+            <div className={shared.settingCopy}>
+              <span className={shared.rowTitle}>{t('sidebarEntryLabel')}</span>
+              <p className={shared.settingDesc}>{t('sidebarEntrySummary')}</p>
+            </div>
+            <Switch checked={state.sidebarEntry} label={t('sidebarEntryLabel')}
+              disabled={locked || state.pickerSaving} onChange={setSidebarEntry} />
+          </div>
+          {state.sidebarEntryFailed ? <p className={shared.failedNote} role="alert">{t('sidebarEntryFailed')}</p> : null}
+        </> : null}
         <div className={css.appearanceToggle}>
           <div className={shared.settingCopy}>
             <div className={shared.rowLabel}>
@@ -248,6 +260,7 @@ export function AppearanceSettings({ state, t, disabled, saving, onEdit, resetFi
               ? <p className={shared.rowInvalid} role="alert">{t('invalidValue')}</p> : null}
           </fieldset>
         </div>
+        <div className={shared.groupHead}>{t('appearanceGroupPicker')}</div>
         <div className={css.appearanceToggle}>
           <div className={shared.settingCopy}>
             <div className={shared.rowLabel}>
