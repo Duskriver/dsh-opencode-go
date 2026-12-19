@@ -3,7 +3,7 @@ import { Button, Switch } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { Translate } from '../i18n/index.ts'
 import { type HostScheme, HostSchemeProvider, useGoThemeTokens } from '../theme/host-scheme.ts'
 import { themeStyle } from '../theme/tokens.ts'
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import type { OpencodeGoSectionFace, OpencodeGoSectionState } from './controller.ts'
 import { STAGED_TEXT_FIELDS } from './controller.ts'
 import { type ConnectionProbeInput, type ProbeEndpointResult } from '../../shared/contracts.ts'
@@ -18,11 +18,18 @@ type SettingsTab = typeof SETTINGS_TABS[number]
 
 export type { OpencodeGoSectionState } from './controller.ts'
 
+export interface PageOpenHandle {
+  subscribe: (listener: () => void) => () => void
+  isAvailable: () => boolean
+  open: () => void
+}
+
 export interface OpencodeGoSectionInjected extends OpencodeGoSectionFace {
   t: Translate
   hostScheme?: HostScheme
   getLocale?: () => string
   openPage?: () => void
+  pageOpen?: PageOpenHandle
   probeConnection?: (input: ConnectionProbeInput) => Promise<ProbeEndpointResult>
 }
 
@@ -80,6 +87,8 @@ export function OpencodeGoSection(props: OpencodeGoSectionProps) {
   return <HostSchemeProvider source={props.hostScheme}><Loaded {...props} /></HostSchemeProvider>
 }
 
+const noopSubscribe = () => () => {}
+
 function Loaded(props: SectionProps) {
   const { t, useOpencodeGo } = props
   const state = useOpencodeGo(snapshot => snapshot)
@@ -87,6 +96,15 @@ function Loaded(props: SectionProps) {
   const tokens = useGoThemeTokens(state.appliedAppearanceTheme)
   const [tab, setTab] = useState<SettingsTab>('overview')
   const pageBodyRef = useRef<HTMLDivElement | null>(null)
+  const staticOpenPage = useCallback(() => Boolean(props.openPage), [props.openPage])
+  const pageAvailable = useSyncExternalStore(
+    props.pageOpen?.subscribe ?? noopSubscribe,
+    props.pageOpen?.isAvailable ?? staticOpenPage,
+    props.pageOpen?.isAvailable ?? staticOpenPage,
+  )
+  const handleOpenPage = props.pageOpen
+    ? (pageAvailable ? props.pageOpen.open : undefined)
+    : props.openPage
   useEffect(() => {
     if (pageBodyRef.current && pageBodyRef.current.scrollTop > 0) {
       pageBodyRef.current.scrollTop = 0
@@ -114,10 +132,10 @@ function Loaded(props: SectionProps) {
     <div className={css.page} style={themeStyle(tokens)}>
       <div ref={pageBodyRef} className={css.pageBody}>
       <div className={css.pageTop}>
-        {props.openPage
+        {handleOpenPage
           ? <div className={css.head}>
             <h2 className={css.title}>{t('titleLabel')}</h2>
-            <Button variant="outline" size="sm" onClick={props.openPage}>{t('openFullPage')}</Button>
+            <Button variant="outline" size="sm" onClick={() => { handleOpenPage() }}>{t('openFullPage')}</Button>
           </div>
           : <h2 className={css.title}>{t('titleLabel')}</h2>}
       </div>

@@ -75,24 +75,28 @@ export function filterAndSortModels(input: {
 export function useDisclosurePopover(open: boolean, onClose: () => void) {
   const wrapRef = useRef<HTMLDivElement | null>(null)
   const triggerRef = useRef<HTMLButtonElement | null>(null)
+  const closeRef = useRef(onClose)
+  closeRef.current = onClose
   useEffect(() => {
     if (!open) return
     const onPointerDown = (event: MouseEvent): void => {
-      if (wrapRef.current && !wrapRef.current.contains(event.target as Node)) onClose()
+      if (wrapRef.current && !wrapRef.current.contains(event.target as Node)) closeRef.current()
     }
     const onKeyDown = (event: KeyboardEvent): void => {
-      if (event.key !== 'Escape') return
+      if (event.defaultPrevented || event.key !== 'Escape') return
+      if (event.ctrlKey || event.altKey || event.metaKey || event.shiftKey) return
       event.preventDefault()
-      onClose()
+      event.stopPropagation()
+      closeRef.current()
       triggerRef.current?.focus()
     }
     document.addEventListener('mousedown', onPointerDown)
-    document.addEventListener('keydown', onKeyDown)
+    document.addEventListener('keydown', onKeyDown, { capture: true })
     return () => {
       document.removeEventListener('mousedown', onPointerDown)
-      document.removeEventListener('keydown', onKeyDown)
+      document.removeEventListener('keydown', onKeyDown, { capture: true })
     }
-  }, [open, onClose])
+  }, [open])
   return { wrapRef, triggerRef }
 }
 

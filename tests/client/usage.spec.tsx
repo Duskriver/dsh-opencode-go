@@ -2142,6 +2142,80 @@ describe("conversation usage", () => {
     showDetails()
     expect(openPanel()).toBeTruthy()
   })
+
+  it('portals the usage popover to document.body with fixed clamping, inside/outside click handling, and capture Escape', async () => {
+    const host = writableSettings()
+    const onEnclosingModalEscape = vi.fn()
+    const enclosingListener = (event: KeyboardEvent) => {
+      if (event.key === 'Escape' && !event.defaultPrevented) onEnclosingModalEscape()
+    }
+    document.addEventListener('keydown', enclosingListener)
+    const originalRect = HTMLElement.prototype.getBoundingClientRect
+    const innerWidth = window.innerWidth
+    const innerHeight = window.innerHeight
+    let triggerRect = rectOf(820, 700, 140, 28)
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      if (this.getAttribute('aria-haspopup') === 'dialog') return triggerRect
+      if (this.getAttribute('role') === 'dialog') return rectOf(0, 0, 352, 260)
+      return originalRect.call(this)
+    })
+    try {
+      await act(async () => {
+        render(
+          <div data-testid="composer-seat" style={{ overflow: 'hidden', willChange: 'transform', position: 'relative' }}>
+            <UsagePill settings={host.form} directory={directory('dsh-opencode-go')}
+              usageStore={testUsageStore(vi.fn().mockResolvedValue(usage))} t={t} selectAccount={vi.fn()} />
+          </div>,
+        )
+      })
+      const seat = screen.getByTestId('composer-seat')
+      showDetails()
+      const dialog = openPanel()
+      expect(dialog.parentElement).toBe(document.body)
+      expect(seat.contains(dialog)).toBe(false)
+      expect(dialog.style.left).toBe('608px')
+      expect(dialog.style.bottom).toBe('77px')
+
+      // Moving the trigger near the left edge and resizing repositions & clamps inside the viewport.
+      triggerRect = rectOf(10, 40, 140, 28)
+      act(() => { fireEvent(window, new Event('resize')) })
+      expect(dialog.style.left).toBe('12px')
+      expect(dialog.style.top).toBe('77px')
+
+      // Inside pointerdown/mousedown on the portaled panel must keep it open.
+      fireEvent.pointerDown(within(dialog).getByText(en.usageTitle))
+      fireEvent.mouseDown(within(dialog).getByText(en.usageTitle))
+      expect(openPanel()).toBe(dialog)
+
+      // Capture-phase Escape closes the popover and stops propagation before an enclosing modal's bubble listener.
+      fireEvent.keyDown(dialog, { key: 'Escape' })
+      expect(screen.queryByRole('dialog')).toBeNull()
+      expect(onEnclosingModalEscape).not.toHaveBeenCalled()
+      expect(document.activeElement).toBe(trigger())
+
+      // Outside pointerdown closes the portaled popover, and focusin outside closes without pulling focus back.
+      showDetails()
+      expect(openPanel()).toBeTruthy()
+      fireEvent.pointerDown(document.body)
+      expect(screen.queryByRole('dialog')).toBeNull()
+
+      const externalInput = document.createElement('input')
+      document.body.appendChild(externalInput)
+      try {
+        showDetails()
+        expect(openPanel()).toBeTruthy()
+        act(() => { externalInput.focus(); fireEvent.focusIn(externalInput) })
+        expect(screen.queryByRole('dialog')).toBeNull()
+        expect(document.activeElement).toBe(externalInput)
+      } finally {
+        externalInput.remove()
+      }
+    } finally {
+      document.removeEventListener('keydown', enclosingListener)
+      Object.defineProperty(window, 'innerWidth', { value: innerWidth, configurable: true })
+      Object.defineProperty(window, 'innerHeight', { value: innerHeight, configurable: true })
+    }
+  })
 })
 
 describe('Native and Classic presentation', () => {

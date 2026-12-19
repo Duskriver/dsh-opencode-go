@@ -1,5 +1,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { useState } from 'react'
+import { Modal } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import { accountsOf, type GoModel, type GoModelCatalog, type GoUsage, type AccountPoolStatus } from '../../src/shared/contracts.ts'
 import { OpencodeGoSection } from '../../src/client/settings/Section.tsx'
 import { AccountsCard } from '../../src/client/settings/Accounts.tsx'
@@ -1178,6 +1180,53 @@ describe("account pool cards and quota rows", () => {
     expect(fixture.execute).toHaveBeenCalledWith({ kind: 'replace-key', ref: 'ACCOUNT_A', key: '  sk-rotated-valid  ' })
     expect(fixture.secrets.get('ACCOUNT_A')).toBe('sk-rotated-valid')
     fixture.controller.dispose()
+  })
+
+  it('closes Filter & Sort and Batch popovers on Escape without closing an enclosing Modal', async () => {
+    const host = createConfigForm<OpencodeGoSettings>()
+    host.publish({ status: 'ready', writable: true, value: { ...defaultClientSettings }, base: {}, user: {} })
+    const read = vi.fn(async () => ({ ok: true as const, value: { models, stale: false } }))
+    const controller = sectionController(host.form, { readModels: read })
+    controllers.push(controller)
+    const face = controller.inject()
+    const onCloseModal = vi.fn()
+
+    function SettingsModalWrapper() {
+      const [open, setOpen] = useState(true)
+      return (
+        <Modal open={open} closeLabel="Close" title="Settings" onClose={() => { onCloseModal(); setOpen(false) }}>
+          <OpencodeGoSection {...face} t={t} useOpencodeGo={bindSnapshotSelector(face.hooks.opencodeGo)} />
+        </Modal>
+      )
+    }
+
+    render(<SettingsModalWrapper />)
+    await act(async () => { await Promise.resolve() })
+    await act(async () => { fireEvent.click(document.getElementById('opencode-go-tab-models') as HTMLElement) })
+
+    // 1. Filter & Sort popover Escape closes only the popover and restores focus to its trigger.
+    openFilterSortMenu()
+    const filterTrigger = screen.getByRole('button', { name: en.modelsFilterSortLabel })
+    expect(screen.getByRole('group', { name: en.modelsFilterSortLabel })).toBeTruthy()
+    fireEvent.keyDown(document, { key: 'Escape' })
+    expect(screen.queryByRole('group', { name: en.modelsFilterSortLabel })).toBeNull()
+    expect(document.activeElement).toBe(filterTrigger)
+    expect(onCloseModal).not.toHaveBeenCalled()
+    expect(screen.getByRole('dialog', { name: 'Settings' })).toBeTruthy()
+
+    // 2. Batch popover Escape closes only the popover and restores focus to its trigger.
+    openBatchMenu()
+    const batchTrigger = screen.getByRole('button', { name: en.modelsBatchMenuLabel })
+    expect(screen.getByRole('group', { name: en.modelsBatchMenuLabel })).toBeTruthy()
+    fireEvent.keyDown(document, { key: 'Escape' })
+    expect(screen.queryByRole('group', { name: en.modelsBatchMenuLabel })).toBeNull()
+    expect(document.activeElement).toBe(batchTrigger)
+    expect(onCloseModal).not.toHaveBeenCalled()
+    expect(screen.getByRole('dialog', { name: 'Settings' })).toBeTruthy()
+
+    // 3. Pressing Escape with no popover open closes the enclosing Modal.
+    fireEvent.keyDown(document, { key: 'Escape' })
+    expect(onCloseModal).toHaveBeenCalledTimes(1)
   })
 
 })

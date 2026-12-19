@@ -1,8 +1,11 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { useSyncExternalStore } from 'react'
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { apply, inject as clientInject, PAGE_PANEL_ID, PAGE_SIDEBAR_ORDER } from '../../src/client/index.ts'
 import { pageTabStore, setPageTab } from '../../src/client/pages/nav.ts'
 import { GoPage } from '../../src/client/pages/Page.tsx'
 import { GoRowIcon } from '../../src/client/GoMark.tsx'
+import { OpencodeGoSection, type OpencodeGoSectionProps } from '../../src/client/settings/Section.tsx'
 import { testHostTheme, createAnalyticsReport, createConfigForm, defaultClientSettings } from '../support/client.ts'
 import { createSnapshotStore } from '@deepseek-ai/dsh-client-store'
 import type { ModelDirectoryState } from '@deepseek-ai/dsh-client-ui-model-selection/client'
@@ -11,7 +14,7 @@ import type { OpencodeGoSettings } from '../../src/client/settings/controller.ts
 import type { UsagePillProps } from '../../src/client/usage/UsagePill.tsx'
 import { en } from '../../src/client/i18n/index.ts'
 
-afterEach(() => { setPageTab('overview') })
+afterEach(() => { cleanup(); setPageTab('overview') })
 
 type AnyContext = Record<string, unknown>
 
@@ -91,7 +94,10 @@ function harness(options: { installSidebar?: boolean; sidebarEntry?: boolean; us
       $mount: vi.fn(async () => () => {}),
       $on: vi.fn((_event: string, listener: (ref: string) => void) => { listeners.add(listener); return () => listeners.delete(listener) }),
       opencodeGoModels: { read: vi.fn(async () => ({ ok: true, value: { models: [], stale: false } })) },
-      opencodeGoAccounts: { execute: vi.fn(async () => ({ ok: true, value: 'applied' })) },
+      opencodeGoAccounts: {
+        execute: vi.fn(async () => ({ ok: true, value: 'applied' })),
+        readPool: vi.fn(async () => ({ ok: true, value: { accounts: [], eligibleRefs: [], configuredCount: 0, ready: false } })),
+      },
       opencodeGoAnalytics: { read: analyticsRead },
       credentials: { describe: vi.fn(async () => ({ ok: true, value: {} })) },
       llm: { discoverModels: vi.fn(async () => ({ ok: true, value: [] })) },
@@ -348,6 +354,34 @@ describe('console page slot contract', () => {
     } finally {
       delete (globalThis as Record<string, unknown>).__dshGoIsland
       vi.useRealTimers()
+      await host.dispose()
+    }
+  })
+
+  it('reactively updates the Open full page button in Settings even when inject() is cached once by rootInjectCache', async () => {
+    const host = harness({ sidebarEntry: false })
+    try {
+      apply(host.ctx as never)
+      const section = host.registration('settings.section')!
+      // Mirror @deepseek-ai/dsh-client-ui-renderer rootInjectCache: inject() runs once and is cached forever.
+      const cachedInjected = (section.options.inject as () => OpencodeGoSectionProps & { hooks: { opencodeGo: unknown } })()
+      const opencodeGo = cachedInjected.hooks.opencodeGo as { getSnapshot: () => unknown; subscribe: (fn: () => void) => () => void }
+      const useOpencodeGo = <R,>(selector: (s: unknown) => R) =>
+        selector(useSyncExternalStore(opencodeGo.subscribe, opencodeGo.getSnapshot, opencodeGo.getSnapshot))
+      await act(async () => {
+        render(<OpencodeGoSection {...cachedInjected} useOpencodeGo={useOpencodeGo as never} />)
+      })
+      expect(screen.queryByRole('button', { name: en.openFullPage })).toBeNull()
+
+      await act(async () => { host.setSidebarEntry(true) })
+      const openButton = screen.getByRole('button', { name: en.openFullPage })
+      expect(openButton).toBeTruthy()
+      fireEvent.click(openButton)
+      expect(host.selectPanel).toHaveBeenCalledWith(PAGE_PANEL_ID)
+
+      await act(async () => { host.setSidebarEntry(false) })
+      expect(screen.queryByRole('button', { name: en.openFullPage })).toBeNull()
+    } finally {
       await host.dispose()
     }
   })

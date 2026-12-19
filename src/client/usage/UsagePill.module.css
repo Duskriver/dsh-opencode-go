@@ -40,9 +40,10 @@
   .unit { display: none; }
 }
 
-.panel { position: absolute; bottom: calc(100% + 9px); right: 0; z-index: 100; box-sizing: border-box;
-  display: flex; flex-direction: column; width: 352px; max-width: calc(100vw - 48px); max-height: 72vh;
-  border: 1px solid var(--go-border); border-radius: var(--go-radius-popover); color: var(--go-text); font-size: var(--go-fs-xs);
+.panel { position: fixed; z-index: 1200; box-sizing: border-box;
+  display: flex; flex-direction: column; width: 352px; max-width: calc(100vw - 24px); max-height: 72vh;
+  border: 1px solid var(--go-border); border-radius: var(--go-radius-popover); color: var(--go-text);
+  font-family: var(--go-font); font-size: var(--go-fs-xs);
   -webkit-font-smoothing: auto; -moz-osx-font-smoothing: auto;
   line-height: 1.45; box-shadow: var(--go-shadow); isolation: isolate; }
 .panel:focus { outline: none; }
