@@ -187,6 +187,95 @@ describe('gateway multiplier validation', () => {
       upcomingDateChange: { date: '2026-12-21', factor: 1 },
     })
   })
+
+  it('computes exact nextCatalogMultiplierTransitionMs for one-sided hours, 24:00, sub-minute bounds, and constant rules', () => {
+    const assertTransition = (
+      schedule: Parameters<typeof evaluateMultiplierBreakdown>[0],
+      nowIso: string,
+      expectedIso: string,
+    ) => {
+      const nowMs = Date.parse(nowIso)
+      const expectedMs = Date.parse(expectedIso)
+      const actualMs = nextCatalogMultiplierTransitionMs([schedule], nowMs)
+      expect(actualMs).toBe(expectedMs)
+      expect(evaluateMultiplierBreakdown(schedule, actualMs! - 1).total)
+        .not.toBe(evaluateMultiplierBreakdown(schedule, actualMs!).total)
+    }
+
+    assertTransition(
+      [{ when: { utc_hours: { gte: '18:00' } }, factor: 2 }],
+      '2026-11-16T20:00:00Z',
+      '2026-11-17T00:00:00.000Z',
+    )
+    assertTransition(
+      [{ when: { utc_hours: { gt: '18:00' } }, factor: 2 }],
+      '2026-11-16T18:00:30Z',
+      '2026-11-16T18:01:00.000Z',
+    )
+    assertTransition(
+      [{ when: { utc_hours: { gt: '18:00' } }, factor: 2 }],
+      '2026-11-16T20:00:00Z',
+      '2026-11-17T00:00:00.000Z',
+    )
+    assertTransition(
+      [{ when: { utc_hours: { lt: '06:00' } }, factor: 2 }],
+      '2026-11-16T10:00:00Z',
+      '2026-11-17T00:00:00.000Z',
+    )
+    assertTransition(
+      [{ when: { utc_hours: { lte: '06:00' } }, factor: 2 }],
+      '2026-11-16T06:00:30Z',
+      '2026-11-16T06:01:00.000Z',
+    )
+    assertTransition(
+      [{ when: { utc_hours: { lte: '06:00' } }, factor: 2 }],
+      '2026-11-16T10:00:00Z',
+      '2026-11-17T00:00:00.000Z',
+    )
+    assertTransition(
+      [{ when: { utc_hours: { gte: '18:00', lte: '24:00' } }, factor: 2 }],
+      '2026-11-16T23:59:30Z',
+      '2026-11-17T00:00:00.000Z',
+    )
+    assertTransition(
+      [{ when: { utc_hours: { gte: '18:00', lte: '23:59' } }, factor: 2 }],
+      '2026-11-16T23:59:30Z',
+      '2026-11-17T00:00:00.000Z',
+    )
+    assertTransition(
+      [{ when: { utc_hours: { gte: '18:00', lt: '24:00' } }, factor: 2 }],
+      '2026-11-16T23:59:30Z',
+      '2026-11-17T00:00:00.000Z',
+    )
+    assertTransition(
+      [{ when: { utc_hours: { in: ['23:59', '00:00'] } }, factor: 2 }],
+      '2026-11-16T23:59:30Z',
+      '2026-11-17T00:01:00.000Z',
+    )
+    assertTransition(
+      [{ when: { utc_days: { in: ['mon', 'tue'] } }, factor: 2 }],
+      '2026-11-16T12:00:00Z',
+      '2026-11-18T00:00:00.000Z',
+    )
+    assertTransition(
+      peakMultipliers,
+      '2026-11-14T12:00:00Z',
+      '2026-11-16T01:00:00.000Z',
+    )
+
+    for (const constantRule of [
+      [{ when: { utc_hours: { gte: '00:00', lte: '24:00' } }, factor: 2 }],
+      [{ when: { utc_hours: { gte: '00:00', lt: '24:00' } }, factor: 2 }],
+      [{ when: { utc_hours: { gte: '00:00' } }, factor: 2 }],
+      [{ when: { utc_hours: { lte: '23:59' } }, factor: 2 }],
+      [{ when: { utc_hours: { gt: '23:59' } }, factor: 2 }],
+      [{ when: { utc_hours: { eq: '24:00' } }, factor: 2 }],
+      [{ when: { utc_hours: { gte: '18:00' } }, factor: 1 }],
+    ]) {
+      expect(nextCatalogMultiplierTransitionMs([constantRule], Date.parse('2026-11-16T23:59:30Z')))
+        .toBeUndefined()
+    }
+  })
 })
 
 describe('TTL-keyed cache write pricing', () => {

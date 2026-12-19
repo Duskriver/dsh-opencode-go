@@ -238,7 +238,7 @@ function collectBoundaryMinutes(comparison: Comparison<string>, minutes: Set<num
   const pushClock = (clock: string, plusOne: boolean): void => {
     const [hRaw, mRaw] = clock.split(':')
     const total = Number(hRaw) * 60 + Number(mRaw) + (plusOne ? 1 : 0)
-    if (Number.isFinite(total)) minutes.add(total)
+    if (Number.isFinite(total)) minutes.add(Math.min(total, 1440))
   }
   if (comparison.gte !== undefined) pushClock(comparison.gte, false)
   if (comparison.lt !== undefined) pushClock(comparison.lt, false)
@@ -252,13 +252,71 @@ function collectRuleBoundaries(
   node: PricingCondition,
   minutes: Set<number>,
   dates: Set<string>,
-  hasDays: { value: boolean },
+  flags: { hasDays: boolean; hasHours: boolean },
 ): void {
-  if (node.utc_days !== undefined) hasDays.value = true
-  if (node.utc_hours !== undefined) collectBoundaryMinutes(node.utc_hours, minutes)
+  if (node.utc_days !== undefined) flags.hasDays = true
+  if (node.utc_hours !== undefined) {
+    flags.hasHours = true
+    collectBoundaryMinutes(node.utc_hours, minutes)
+  }
   if (node.date !== undefined) collectDateBoundaries({ date: node.date }, dates)
-  node.all?.forEach(child => collectRuleBoundaries(child, minutes, dates, hasDays))
-  node.any?.forEach(child => collectRuleBoundaries(child, minutes, dates, hasDays))
+  node.all?.forEach(child => collectRuleBoundaries(child, minutes, dates, flags))
+  node.any?.forEach(child => collectRuleBoundaries(child, minutes, dates, flags))
+}
+
+function scheduleFactorsAt(schedule: readonly PriceMultiplier[], ms: number): { recurring: number; dated: number } {
+  const { utcDay, utcHour, utcDate } = utcClockParts(ms)
+  let recurring = 1
+  let dated = 1
+  for (const rule of schedule) {
+    if (!matchesCondition(rule.when, utcDay, utcHour, utcDate)) continue
+    if (isRecurringMultiplierCondition(rule.when)) recurring *= rule.factor
+    else dated *= rule.factor
+  }
+  return { recurring, dated }
+}
+
+function scheduleTransitionMs(
+  schedule: readonly PriceMultiplier[],
+  nowMs: number,
+  dayStartMs: number,
+  limitMs?: number,
+): number | undefined {
+  if (schedule.length === 0) return undefined
+  const minutes = new Set<number>()
+  const dates = new Set<string>()
+  const flags = { hasDays: false, hasHours: false }
+  for (const rule of schedule) collectRuleBoundaries(rule.when, minutes, dates, flags)
+  if (minutes.size === 0 && dates.size === 0 && !flags.hasDays) return undefined
+  // UTC midnight wraps utc_hours (e.g. { gte: '18:00' } / { lt: '06:00' }) as well as utc_days and dates.
+  minutes.add(0)
+
+  const candidates = new Set<number>()
+  const addWindow = (anchorMs: number): void => {
+    const days = flags.hasDays ? 7 : flags.hasHours ? 1 : 0
+    for (let offsetDay = 0; offsetDay <= days; offsetDay++) {
+      const base = anchorMs + offsetDay * 86_400_000
+      for (const minute of minutes) {
+        const ts = base + minute * 60_000
+        if (Number.isFinite(ts) && ts > nowMs && (limitMs === undefined || ts < limitMs)) {
+          candidates.add(ts)
+        }
+      }
+    }
+  }
+  addWindow(dayStartMs)
+  for (const date of dates) {
+    const ts = Date.parse(`${date}T00:00:00Z`)
+    if (Number.isFinite(ts) && ts >= dayStartMs) addWindow(ts)
+  }
+  if (candidates.size === 0) return undefined
+
+  for (const ts of [...candidates].sort((a, b) => a - b)) {
+    const before = scheduleFactorsAt(schedule, ts - 1)
+    const after = scheduleFactorsAt(schedule, ts)
+    if (before.recurring !== after.recurring || before.dated !== after.dated) return ts
+  }
+  return undefined
 }
 
 export function nextCatalogMultiplierTransitionMs(
@@ -266,28 +324,15 @@ export function nextCatalogMultiplierTransitionMs(
   nowMs = Date.now(),
 ): number | undefined {
   if (!Number.isFinite(nowMs)) return undefined
-  const minutes = new Set<number>()
-  const dates = new Set<string>()
-  const hasDays = { value: false }
-  for (const schedule of schedules) {
-    if (!schedule) continue
-    for (const rule of schedule) collectRuleBoundaries(rule.when, minutes, dates, hasDays)
-  }
-  if (minutes.size === 0 && dates.size === 0 && !hasDays.value) return undefined
   const now = new Date(nowMs)
   const dayStartMs = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate())
+  const seen = new Set<readonly PriceMultiplier[]>()
   let earliest: number | undefined
-  const consider = (ts: number): void => {
-    if (ts > nowMs && (earliest === undefined || ts < earliest)) earliest = ts
-  }
-  if (hasDays.value) consider(dayStartMs + 86_400_000)
-  for (const offsetDay of [0, 1]) {
-    const base = dayStartMs + offsetDay * 86_400_000
-    for (const minute of minutes) consider(base + minute * 60_000)
-  }
-  for (const date of dates) {
-    const ts = Date.parse(`${date}T00:00:00Z`)
-    if (Number.isFinite(ts)) consider(ts)
+  for (const schedule of schedules) {
+    if (!schedule || seen.has(schedule)) continue
+    seen.add(schedule)
+    const next = scheduleTransitionMs(schedule, nowMs, dayStartMs, earliest)
+    if (next !== undefined && (earliest === undefined || next < earliest)) earliest = next
   }
   return earliest
 }
