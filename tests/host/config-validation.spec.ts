@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { readFile } from 'node:fs/promises'
 import { Context } from '@deepseek-ai/cordis'
-import { removeRetiredSettings } from '../../src/host/migrations.ts'
+import { installProfileMigrations, removeRetiredSettings } from '../../src/host/migrations.ts'
 import { SETTING_LIMITS, type NumericFieldLimit, type NumericSetting } from '../../src/shared/setting-limits.ts'
 import {
   Config,
@@ -70,6 +70,7 @@ describe('account pool settings', () => {
     const raw = {
       autoSwitch: true, autoAssignSubagents: true, excludeDefaultFromSubagentPool: false,
       goPlan: 'go-plus', imageCompression: true,
+      protocolOverrides: { 'deepseek-v4.1-flash': null },
       accounts: [{ ...account, participateInSubagentPool: false, plan: 'go' }, { ...disabled, plan: 'go-plus' }], other: 123,
     }
     const clean = removeRetiredSettings(raw)
@@ -77,6 +78,7 @@ describe('account pool settings', () => {
     expect(removeRetiredSettings(clean)).toBe(clean)
     expect(raw.accounts[1]).toHaveProperty('plan', 'go-plus')
     expect(raw.accounts[0]).toHaveProperty('participateInSubagentPool', false)
+    expect(raw).toHaveProperty('protocolOverrides', { 'deepseek-v4.1-flash': null })
     expect(PlainConfig({ accounts: [account] }).accounts).toEqual([account])
     expect(() => PlainConfig({ accounts: [{ ...account, enabled: 'yes' as never }] })).toThrow()
     expect(() => assertAccounts([{ ...account, enabled: null as never }])).toThrow()
@@ -223,8 +225,13 @@ describe('installHostSettings internal/config hook', () => {
         const resolved = fiber.resolveConfig(candidate) as LiveConfig
         expect(readConfig(resolved)).toEqual(DEFAULT_CONFIG)
       }
-      const migrated = fiber.resolveConfig({ baseURL: 'https://opencode.ai/zen/go/v1', goPlan: 'pro' }) as LiveConfig
+      const migrated = fiber.resolveConfig({
+        baseURL: 'https://opencode.ai/zen/go/v1',
+        goPlan: 'pro',
+        protocolOverrides: { 'deepseek-v4.1-flash': null },
+      }) as LiveConfig
       expect(readConfig(migrated).baseURL).toBe(DEFAULT_BASE_URL)
+      expect(readConfig(migrated)).not.toHaveProperty('protocolOverrides')
       expect(() => fiber.resolveConfig({ apiKeyEnv: 'bad env!' })).toThrow(/must be an environment variable name/)
       expect(sibling.resolveConfig(undefined)).toBeUndefined()
     } finally {
@@ -235,6 +242,45 @@ describe('installHostSettings internal/config hook', () => {
   it('ignores non-record inputs in removeRetiredSettings without throwing', () => {
     for (const value of [undefined, null, [], 'bad', 42]) {
       expect(removeRetiredSettings(value as never)).toBe(value)
+    }
+  })
+
+  it('removes retired protocolOverrides from persisted profile overrides during installProfileMigrations', async () => {
+    const root = new Context()
+    let override: Record<string, unknown> = {
+      protocolOverrides: { 'deepseek-v4.1-flash': null },
+      other: 'keep',
+    }
+    const entry = { options: { id: PROFILE_ENTRY_ID } }
+    let editCalls = 0
+    const settingsService = {
+      writable: true,
+      configure: () => () => {},
+      describe: () => [{ ns: PROFILE_ENTRY_ID, user: override, revision: 1 }],
+      mutate: async () => {},
+    }
+    const configEditorService = {
+      configuration: () => [{ entry, override }],
+      edit: async (_entry: unknown, updater: (current: Record<string, unknown>) => Record<string, unknown>) => {
+        editCalls += 1
+        override = updater(override)
+      },
+    }
+    root.provide('settings', settingsService as never)
+    root.provide('configEditor', configEditorService as never)
+    await root.plugin({
+      name: 'test-profile-migrations',
+      apply(ctx) {
+        installProfileMigrations(ctx)
+      },
+    })
+    try {
+      await Promise.resolve()
+      await Promise.resolve()
+      expect(editCalls).toBe(1)
+      expect(override).toEqual({ other: 'keep' })
+    } finally {
+      await root.fiber.dispose()
     }
   })
 })
