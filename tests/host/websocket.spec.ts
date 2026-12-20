@@ -448,6 +448,32 @@ describe('Go WebSocket transport', () => {
     expect(g.history[1]?.body).toMatchObject({ previous_response_id: 'resp_1', input: [{ type: 'function_call_output', call_id: 'call_probe' }] })
   })
 
+  it('adds an empty assistant text item to textless tool turns on full chat-completions replays', async () => {
+    const g = await gateway('chat-completions')
+    g.actions.push('tool', 'tool')
+    const result = createToolResultMessage({ callId: ToolCallId('call_probe'), content: [{ type: 'text', text: 'done' }], isError: false })
+    const messages: GenerateOptions['messages'] = [...g.input.messages]
+    const first = await g.answer({ messages, tools })
+    messages.push(first, result)
+    const second = await g.answer({ messages, tools })
+    messages.push(second, result)
+    expect(g.history[1]?.body).toMatchObject({
+      previous_response_id: 'resp_1', input: [{ type: 'function_call_output', call_id: 'call_probe' }],
+    })
+    g.adapter.closeSession('session-a')
+    await g.answer({ messages, tools })
+    expect(g.history.map(row => row.body.previous_response_id)).toEqual([undefined, 'resp_1', undefined])
+    expect(g.history[2]?.body.input).toMatchObject([
+      { type: 'message', role: 'user' },
+      { type: 'function_call', call_id: 'call_probe' },
+      { type: 'message', role: 'assistant', content: [{ type: 'output_text', text: '' }] },
+      { type: 'function_call_output', call_id: 'call_probe' },
+      { type: 'function_call', call_id: 'call_probe' },
+      { type: 'message', role: 'assistant', content: [{ type: 'output_text', text: '' }] },
+      { type: 'function_call_output', call_id: 'call_probe' },
+    ])
+  })
+
   it.each(['unsupported_transport', 'unsupported_protocol', 'unsupported_model', 'websocket_not_supported', 'first_frame_timeout', 'websocket_connection_limit_reached'] as const)(
     'retries the original HTTP protocol once when the gateway rejects the first WebSocket request with %s', async action => {
       const g = await gateway()

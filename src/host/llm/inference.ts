@@ -17,6 +17,7 @@ import { modelBaseURL, type Api, type DirectoryModel } from './directory.ts'
 import type { ImageRejection, ImageTransport } from './image-limits.ts'
 import type { InferenceContext } from './conversion.ts'
 import { record } from './replay.ts'
+import { stabilizeFullReplay } from './wire-normalize.ts'
 
 const IDLE_MS = 10 * 60_000
 const ROTATE_MS = 45 * 60_000
@@ -393,7 +394,7 @@ export class Inference {
         const attempt = this.connections.get(session)?.active
         if (!attempt) throw new Error('WebSocket session closed')
         attempt.request.beforeSend()
-        return frame
+        return stabilizeFullReplay(frame, attempt.request.model.api)
       },
       onReceive: ({ session, frame }) => {
         const attempt = this.connections.get(session)?.active
