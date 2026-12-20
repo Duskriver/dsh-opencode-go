@@ -1,14 +1,13 @@
 import type { Api } from './directory.ts'
 import { record } from './replay.ts'
 
-// The Go gateway lowers Responses input into chat messages for models whose native
-// protocol is chat-completions. An assistant turn that carries only reasoning and tool
-// calls lowers to a chat message with empty content, which the gateway rejects with
-// `invalid_value` on `messages[N].content`. Incremental continuations send only the new
-// tool output, so only a full replay needs the turn to carry an assistant text item.
-// The fix relies on the gateway grouping consecutive assistant items (reasoning, text,
-// tool calls) into one chat message, as verified against the live gateway; it can be
-// removed once the gateway handles textless assistant turns itself.
+// For chat-completions models, the Go gateway groups consecutive assistant items
+// into one message and rejects empty content with `invalid_value`. On full WebSocket
+// replays (no `previous_response_id`), add one empty text item per textless group.
+// Incremental frames pass through unchanged. The gateway can still return the same
+// error on the first incremental tool result after a textless turn, triggering the
+// existing WebSocket-to-HTTP fallback. Incremental WebSocket requests can resume
+// once the gateway accepts a full replay after reconnecting.
 function assistantTurnItem(value: unknown): boolean {
   if (!record(value)) return false
   if (value.type === 'reasoning' || value.type === 'function_call' || value.type === 'custom_tool_call') return true
