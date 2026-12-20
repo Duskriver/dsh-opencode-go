@@ -6,7 +6,7 @@ import {
   assertProxyURL,
   defaultGoRetryPolicy,
 } from '../../shared/contracts.ts'
-import { nextCatalogMultiplierTransitionMs, resolveModelCatalogBadge, type CatalogBadge, type PriceMultiplier } from '../../shared/pricing.ts'
+import { isFreePrice, nextCatalogMultiplierTransitionMs, resolveModelCatalogBadge, type CatalogBadge, type PriceMultiplier } from '../../shared/pricing.ts'
 import { observe, OpencodeGoRequestExecutor, type OpencodeGoRequestExecutorOptions } from './request.ts'
 import {
   LlmError,
@@ -291,7 +291,9 @@ export class OpencodeGoAdapter extends LlmAdapter {
     const gateway = accountGateway(snapshot.config)
     const { sessionAccount: session, routeSessionId } = snapshot
     const settle = !options.purpose
-    const pool = this.accountHealth.candidates(routeConfig, gateway)
+    // Paid-allowance exhaustion does not block zero-price models on the same key.
+    const includeUsageExhaustion = !isFreePrice(snapshot.model.price)
+    const pool = this.accountHealth.candidates(routeConfig, gateway, includeUsageExhaustion)
     const { preferred, roster, ordered } = accountCandidates(routeConfig, session, pool)
     const attemptedKeys = new Set<string>()
     let bestCooldown: GoCooldown | undefined
@@ -308,7 +310,9 @@ export class OpencodeGoAdapter extends LlmAdapter {
       const live = current.accounts.find(account => account.apiKeyEnv === ref)
       if (!live || roster.get(ref) !== live.id || !this.accountHealth.canRoute(current, ref)
         || version !== undefined && !this.accountHealth.isCurrent(ref, version)) throw new GoAttemptSkipped('missing')
-      const cooldown = this.accountHealth.poolCooldown(ref, gateway, Date.now(), fingerprint)
+      const cooldown = this.accountHealth.poolCooldown(
+        ref, gateway, Date.now(), fingerprint, includeUsageExhaustion,
+      )
       if (cooldown) throw new GoAttemptSkipped({ cooldown })
       if (!replay && fingerprint && attemptedKeys.has(fingerprint)) throw new GoAttemptSkipped('duplicate')
     }
@@ -317,7 +321,8 @@ export class OpencodeGoAdapter extends LlmAdapter {
     while (remaining.size) {
       // Other sessions may have reserved a fallback while this attempt was in progress.
       const ref = remaining.size < ordered.length
-        ? this.accountHealth.order([...remaining], gateway)[0]! : remaining.values().next().value!
+        ? this.accountHealth.order([...remaining], gateway, Date.now(), includeUsageExhaustion)[0]!
+        : remaining.values().next().value!
       remaining.delete(ref)
       let usage: UsageChunk | undefined
       let billed = false
