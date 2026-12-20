@@ -457,6 +457,9 @@ describe('Go WebSocket transport', () => {
     messages.push(first, result)
     const second = await g.answer({ messages, tools })
     messages.push(second, result)
+    expect(g.history[1]?.body).toMatchObject({
+      previous_response_id: 'resp_1', input: [{ type: 'function_call_output', call_id: 'call_probe' }],
+    })
     g.adapter.closeSession('session-a')
     await g.answer({ messages, tools })
     expect(g.history.map(row => row.body.previous_response_id)).toEqual([undefined, 'resp_1', undefined])
