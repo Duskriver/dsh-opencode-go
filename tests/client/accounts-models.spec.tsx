@@ -7,7 +7,7 @@ import { OpencodeGoSection } from '../../src/client/settings/Section.tsx'
 import { AccountsCard } from '../../src/client/settings/Accounts.tsx'
 import { en } from '../../src/client/i18n/index.ts'
 import { OpencodeGoSectionController, type OpencodeGoSettings } from '../../src/client/settings/controller.ts'
-import { sectionController, bindSnapshotSelector, compactionPolicy, createConfigForm, defaultClientSettings, openBatchMenu, openFilterSortMenu, translator } from '../support/client.ts'
+import { sectionController, bindSnapshotSelector, compactionPolicy, createConfigForm, defaultClientSettings, openBatchMenu, openFilterSortMenu, openModelBudgetTab, openModelPreferences, translator } from '../support/client.ts'
 import { accountHarness } from '../support/host.ts'
 import { reasoningMemory } from '../../src/client/models/reasoning-memory.ts'
 
@@ -61,9 +61,10 @@ describe("model availability and picker visibility", () => {
 
   it('controls local effort preferences without writing model visibility', async () => {
     reasoningMemory.remember('alpha', 'high')
-    const { host } = await mountOpen()
-    try {
-      const prefs = within(screen.getByRole('group', { name: en.modelPreferences }))
+      const { host } = await mountOpen()
+      try {
+        openModelPreferences()
+        const prefs = within(screen.getByRole('group', { name: en.modelPreferences }))
       expect(prefs.getAllByRole('switch')).toHaveLength(2)
       const toggle = prefs.getByRole('switch', { name: en.rememberEffort })
       expect(toggle.getAttribute('aria-checked')).toBe('true')
@@ -76,6 +77,7 @@ describe("model availability and picker visibility", () => {
       fireEvent.click(prefs.getByRole('button', { name: en.clearEffortMemory }))
       fireEvent.keyDown(document, { key: 'Escape' })
       expect(prefs.queryByRole('button', { name: en.clearEffortConfirm })).toBeNull()
+      expect(document.activeElement).toBe(prefs.getByRole('button', { name: en.clearEffortMemory }))
       fireEvent.click(prefs.getByRole('button', { name: en.clearEffortMemory }))
       fireEvent.click(prefs.getByRole('button', { name: en.clearEffortConfirm }))
       expect(reasoningMemory.count()).toBe(0)
@@ -87,6 +89,23 @@ describe("model availability and picker visibility", () => {
       reasoningMemory.setEnabled(true)
       reasoningMemory.clear()
     }
+  })
+
+  it('keeps model preferences in a header popover and restores focus when dismissed', async () => {
+    const { host } = await mountOpen()
+    const trigger = screen.getByRole('button', { name: en.modelPreferences })
+    expect(trigger.getAttribute('aria-expanded')).toBe('false')
+    expect(screen.queryByRole('group', { name: en.modelPreferences })).toBeNull()
+    expect(screen.queryByRole('switch', { name: en.autoEnableNewModels })).toBeNull()
+    fireEvent.click(trigger)
+    expect(trigger.getAttribute('aria-expanded')).toBe('true')
+    expect(screen.getByRole('group', { name: en.modelPreferences })).toBeTruthy()
+    expect(screen.getByRole('switch', { name: en.autoEnableNewModels }).hasAttribute('disabled')).toBe(false)
+    fireEvent.keyDown(document, { key: 'Escape' })
+    expect(screen.queryByRole('group', { name: en.modelPreferences })).toBeNull()
+    expect(trigger.getAttribute('aria-expanded')).toBe('false')
+    expect(document.activeElement).toBe(trigger)
+    expect(host.set).not.toHaveBeenCalled()
   })
 
   it('shows a mixed-listing warning while keeping valid models usable', async () => {
@@ -112,6 +131,7 @@ describe("model availability and picker visibility", () => {
       const { read, host } = await mountOpen({ catalog: {
         models: [missing, ...models], stale: true, error: 'Go answered HTTP 503',
       } })
+      openModelPreferences()
       expect(screen.getByRole('alert').textContent).toBe(en.modelsStale)
       expect(screen.getAllByText(en.configurationMissing).length).toBeGreaterThan(0)
       expect(toggle(id).disabled).toBe(true)
@@ -143,8 +163,9 @@ describe("model availability and picker visibility", () => {
     it('shows catalog capacities and ignores retired overrides in the new model budget', async () => {
       const { host } = await mountOpen({ value: { modelLimits: { same: { contextWindow: 10000, maxTokens: 1000 } } },
         catalog: { stale: false, models: [{ id: 'same', name: 'Same Go', contextWindow: 100000, maxTokens: 17500 }] } })
-      expect(screen.getByText('100,000')).toBeTruthy()
+      expect(screen.getAllByText('100,000').length).toBeGreaterThan(0)
       expect(screen.getByText('17,500')).toBeTruthy()
+      openModelBudgetTab()
       expect(screen.getByRole('spinbutton', { name: en.modelBudgetContextLabel })).toHaveProperty('value', '')
       expect(screen.getByRole('spinbutton', { name: en.modelBudgetContextLabel }).getAttribute('placeholder')).toBe('Catalog: 100,000')
       expect(host.set).not.toHaveBeenCalled()
@@ -177,6 +198,7 @@ describe("model availability and picker visibility", () => {
         value: { modelVisibility: { beta: false, old: true, absent: true } },
         catalog: { models: initial, stale: false },
       })
+      openModelPreferences()
       const auto = () => screen.getByRole('switch', { name: en.autoEnableNewModels })
       expect(auto().getAttribute('aria-checked')).toBe('true')
       const search = screen.getByLabelText(en.limitsFilterLabel)
@@ -222,6 +244,7 @@ describe("model availability and picker visibility", () => {
           stale: false,
         },
       })
+      openModelPreferences()
       const auto = () => screen.getByRole('switch', { name: en.autoEnableNewModels })
       await act(async () => { fireEvent.click(auto()) })
       expect(['Alpha', 'Missing', 'Old'].map(checked)).toEqual([true, false, false])
@@ -243,6 +266,7 @@ describe("model availability and picker visibility", () => {
 
     it('refreshes before both transitions when the picker has discovered more models than the page', async () => {
       const { host, read } = await mountOpen({ catalog: { models: [{ id: 'a' }], stale: false } })
+      openModelPreferences()
       const auto = () => screen.getByRole('switch', { name: en.autoEnableNewModels })
       read.mockResolvedValueOnce({ ok: true, value: { models: [{ id: 'a' }, { id: 'b' }], stale: false } })
       await act(async () => { fireEvent.click(auto()) })
@@ -256,6 +280,7 @@ describe("model availability and picker visibility", () => {
 
     it('does not save a cached catalog if the pre-toggle refresh fails', async () => {
       const { host, read } = await mountOpen()
+      openModelPreferences()
       read.mockRejectedValueOnce(new Error('offline'))
       const auto = screen.getByRole<HTMLButtonElement>('switch', { name: en.autoEnableNewModels })
       await act(async () => { fireEvent.click(auto) })
@@ -267,6 +292,7 @@ describe("model availability and picker visibility", () => {
 
     it('does not apply a pending toggle to a newer settings revision', async () => {
       const { host, read } = await mountOpen()
+      openModelPreferences()
       const pending = Promise.withResolvers<{ ok: true; value: GoModelCatalog }>()
       read.mockReturnValueOnce(pending.promise)
       const auto = screen.getByRole<HTMLButtonElement>('switch', { name: en.autoEnableNewModels })
@@ -283,6 +309,7 @@ describe("model availability and picker visibility", () => {
 
     it('keeps the default and current models on when the atomic save fails', async () => {
       const { host } = await mountOpen()
+      openModelPreferences()
       host.mutate.mockResolvedValueOnce(false)
       const auto = screen.getByRole('switch', { name: en.autoEnableNewModels })
       await act(async () => { fireEvent.click(auto) })
@@ -322,7 +349,10 @@ describe("model availability and picker visibility", () => {
       expect(within(list).getByRole('button', { name: /^Priced$/ }).textContent).not.toContain('$')
       expect(within(list).getByRole('button', { name: /^Bare$/ }).textContent).not.toContain('$')
       const card = within(screen.getByRole('region', { name: en.modelDetails }))
-      expect(card.getByText(`${t('priceInput')} ${money(1)} · ${t('priceOutput')} ${money(4)} · ${t('priceCacheRead')} ${money(0.1)}`)).toBeTruthy()
+      expect(card.getByText(en.priceInput)).toBeTruthy()
+      expect(card.getByText(money(1))).toBeTruthy()
+      expect(card.getByText(money(4))).toBeTruthy()
+      expect(card.getByText(money(0.1))).toBeTruthy()
       expect(card.getByText(t('priceTier', { context: new Intl.NumberFormat(undefined).format(tier.inputTokensAbove),
         rates: `${t('priceInput')} ${money(2)} · ${t('priceOutput')} ${money(8)} · ${t('priceCacheRead')} ${money(0.2)}` }))).toBeTruthy()
       expect(card.getByText(en.priceMultiplier)).toBeTruthy()
@@ -703,6 +733,7 @@ describe("model availability and picker visibility", () => {
       expect(details.querySelector('[data-state="upstream"]')?.textContent).toBe(en.modalityPdf)
       expect(details.querySelectorAll('[data-state="forwarded"]').length).toBe(2)
 
+      openModelBudgetTab()
       expect(within(details).getByRole('spinbutton', { name: en.modelBudgetContextLabel }).getAttribute('placeholder')).toBe('Catalog: 64,000')
       expect(within(details).queryByRole('button', { name: '+4K' })).toBeNull()
     })

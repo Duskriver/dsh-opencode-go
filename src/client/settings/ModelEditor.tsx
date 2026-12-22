@@ -7,11 +7,11 @@ import {
   IconChevronDownOutlineRegular as ChevronDown,
 } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { en, Translate } from '../i18n/index.ts'
-import { useEffect, useRef, useState, type Dispatch, type SetStateAction } from 'react'
+import { useEffect, useRef, useState, type Dispatch, type KeyboardEvent as ReactKeyboardEvent, type SetStateAction } from 'react'
 import { isNewModel, type GoModel } from '../../shared/contracts.ts'
 import { resolveModelMultiplierBadge } from '../models/quota-badge.ts'
 import { ModelDetails } from './ModelDetails.tsx'
-import { ModelBudget } from './ModelBudget.tsx'
+import { ModelBudget, ModelBudgetSummary } from './ModelBudget.tsx'
 import type { ModelCompactionState } from './controller.ts'
 import {
   MODEL_ATTRIBUTE_FILTERS,
@@ -39,6 +39,8 @@ export interface BatchUndoState {
   count: number
 }
 
+type ModelDetailTab = 'overview' | 'budget'
+
 export interface ModelViewState {
   all: readonly GoModel[]
   entries: readonly GoModel[]
@@ -54,11 +56,13 @@ export interface ModelViewState {
   setBatchUndo: (next: BatchUndoState | null) => void
 }
 
-export function useDisclosurePopover(open: boolean, onClose: () => void) {
+export function useDisclosurePopover(open: boolean, onClose: () => void, onEscape?: () => boolean | void) {
   const wrapRef = useRef<HTMLDivElement | null>(null)
   const triggerRef = useRef<HTMLButtonElement | null>(null)
   const closeRef = useRef(onClose)
+  const escapeRef = useRef(onEscape)
   closeRef.current = onClose
+  escapeRef.current = onEscape
   useEffect(() => {
     if (!open) return
     const onPointerDown = (event: MouseEvent): void => {
@@ -69,7 +73,9 @@ export function useDisclosurePopover(open: boolean, onClose: () => void) {
       if (event.ctrlKey || event.altKey || event.metaKey || event.shiftKey) return
       event.preventDefault()
       event.stopPropagation()
-      closeRef.current()
+      if (escapeRef.current) {
+        if (escapeRef.current() === true) return
+      } else closeRef.current()
       triggerRef.current?.focus()
     }
     document.addEventListener('mousedown', onPointerDown)
@@ -101,11 +107,15 @@ export function ModelEditor({ enabledModels, t, locale, disabled, visibilitySavi
   const { all, entries, counts, now, query, setQuery, filters, setFilters, sortMode, setSortMode, batchUndo, setBatchUndo } = view
   const [filterMenuOpen, setFilterMenuOpen] = useState(false)
   const [selected, setSelected] = useState<string>()
+  const [detailTab, setDetailTab] = useState<ModelDetailTab>('overview')
+  const [budgetDirty, setBudgetDirty] = useState(false)
   const filterPopover = useDisclosurePopover(filterMenuOpen, () => { setFilterMenuOpen(false) })
   const normalized = query.trim().toLocaleLowerCase()
   const model = entries.find(entry => entry.id === selected) ?? entries[0]
   const listRef = useRef<HTMLDivElement | null>(null)
-  const detailsRef = useRef<HTMLElement | null>(null)
+  const detailScrollRef = useRef<HTMLDivElement | null>(null)
+  const overviewTabRef = useRef<HTMLButtonElement | null>(null)
+  const budgetTabRef = useRef<HTMLButtonElement | null>(null)
   const selectedModelId = model?.id
   useEffect(() => {
     if (listRef.current && listRef.current.scrollTop > 0) {
@@ -113,10 +123,11 @@ export function ModelEditor({ enabledModels, t, locale, disabled, visibilitySavi
     }
   }, [filters, sortMode, normalized])
   useEffect(() => {
-    if (detailsRef.current && detailsRef.current.scrollTop > 0) {
-      detailsRef.current.scrollTop = 0
+    if (detailScrollRef.current && detailScrollRef.current.scrollTop > 0) {
+      detailScrollRef.current.scrollTop = 0
     }
-  }, [selectedModelId])
+  }, [selectedModelId, detailTab])
+  useEffect(() => { setBudgetDirty(false) }, [selectedModelId])
   const visibilityDisabled = disabled || visibilitySaving
   const isCustomized = (entry: GoModel): boolean => hasModelBudgetOverride(entry.id, contextWindows, compaction.snapshot)
   const badges = (entry: GoModel) => <>
@@ -140,6 +151,8 @@ export function ModelEditor({ enabledModels, t, locale, disabled, visibilitySavi
     ? `${t('modelsFilterSortLabel')}: ${fullFilterSortSummary}`
     : t('modelsFilterSortLabel')
   const customizedPartial = !compaction.loading && compaction.snapshot?.available !== true
+  const detailCustomized = Boolean(model && isCustomized(model))
+  const budgetTabFlag = budgetDirty ? t('modelBudgetUnsaved') : detailCustomized ? t('overridden') : undefined
   const toggleAttribute = (attribute: ModelAttributeFilter): void => {
     setFilters(current => {
       const attributes = new Set(current.attributes)
@@ -149,6 +162,18 @@ export function ModelEditor({ enabledModels, t, locale, disabled, visibilitySavi
     })
   }
   const sortOptions: readonly [ModelSortMode, keyof typeof en][] = [['default', 'modelSortDefault'], ['multiplier', 'modelSortMultiplier'], ['context', 'modelSortContext'], ['release', 'modelSortRelease']]
+  const onDetailTabKeyDown = (event: ReactKeyboardEvent<HTMLButtonElement>): void => {
+    if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return
+    let next: ModelDetailTab | undefined
+    if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') next = detailTab === 'overview' ? 'budget' : 'overview'
+    else if (event.key === 'Home') next = 'overview'
+    else if (event.key === 'End') next = 'budget'
+    if (next === undefined) return
+    event.preventDefault()
+    setDetailTab(next)
+    const target = next === 'overview' ? overviewTabRef.current : budgetTabRef.current
+    target?.focus()
+  }
   return (
     <div className={css.limitsEditor}>
       <div className={css.modelSearchRow}>
@@ -238,31 +263,68 @@ export function ModelEditor({ enabledModels, t, locale, disabled, visibilitySavi
               </div>
             })}
           </div>
-          <section ref={detailsRef} className={css.modelDetails} aria-label={t('modelDetails')}>
-            <div className={css.modelHeading}>
-              <h3>{model.name ?? model.id}</h3>
-              {badges(model)}
+          <section className={css.modelDetails} aria-label={t('modelDetails')}>
+            <div className={css.modelDetailHeader}>
+              <div className={css.modelHeading}>
+                <h3>{model.name ?? model.id}</h3>
+                {badges(model)}
+              </div>
+              <div className={css.modelMeta}>
+                <code className={css.limitsModelId} translate="no">{model.id}</code>
+                <span className={css.modelStatus} data-on={enabledModels.has(model) ? 'true' : 'false'}>
+                  <span className={css.modelStatusDot} aria-hidden="true" />
+                  {enabledModels.has(model) ? t('modelStatusEnabled') : t('modelStatusDisabled')}
+                </span>
+                {model.releaseDate
+                  ? <span className={css.releaseDate} title={t('releaseSource', { date: model.releaseDate })}>{model.releaseDate}</span>
+                  : null}
+              </div>
             </div>
-            <div className={css.modelMeta}>
-              <code className={css.limitsModelId} translate="no">{model.id}</code>
-              {model.releaseDate
-                ? <span className={css.releaseDate} title={t('releaseSource', { date: model.releaseDate })}>{model.releaseDate}</span>
-                : null}
-            </div>
-            {model.configurationMissing ? <p className={shared.hint}>{t('configurationMissingHint')}</p> : <>
-              {model.deprecated ? <p className={shared.hint}>{t('deprecatedHint')}</p> : null}
-              <ModelDetails model={model} t={t} locale={locale} now={now} />
-              <ModelBudget model={model} contextWindow={contextWindows[model.id]} compaction={compaction}
-                disabled={disabled} busy={budgetBusy}
-                onSetContextWindow={value => onSetContextWindow(model.id, value)}
-                onSetCompactionRatio={ratio => onSetCompactionRatio(model.id, ratio)}
-                onRefreshCompaction={onRefreshCompaction} t={t} locale={locale} />
-            </>}
+            {model.configurationMissing
+              ? <div ref={detailScrollRef} className={css.modelDetailScroll} data-model-detail-scroll>
+                <p className={shared.hint}>{t('configurationMissingHint')}</p>
+              </div>
+              : <>
+                <div className={css.modelDetailTabs} role="tablist" aria-label={t('modelDetailsTabsLabel')}>
+                  <button ref={overviewTabRef} type="button" role="tab" id="opencode-go-model-overview-tab" className={css.modelDetailTab}
+                    aria-selected={detailTab === 'overview'} aria-controls="opencode-go-model-overview-panel"
+                    aria-label={t('modelTabOverviewLabel')} tabIndex={detailTab === 'overview' ? 0 : -1}
+                    onKeyDown={onDetailTabKeyDown}
+                    onClick={() => { setDetailTab('overview') }}>{t('modelTabOverview')}</button>
+                  <button ref={budgetTabRef} type="button" role="tab" id="opencode-go-model-budget-tab" className={css.modelDetailTab}
+                    aria-selected={detailTab === 'budget'} aria-controls="opencode-go-model-budget-panel"
+                    aria-label={t('modelTabBudgetLabel')} tabIndex={detailTab === 'budget' ? 0 : -1}
+                    aria-describedby={budgetTabFlag ? 'opencode-go-model-budget-status' : undefined}
+                    onKeyDown={onDetailTabKeyDown}
+                    onClick={() => { setDetailTab('budget') }}>
+                    {t('modelTabBudget')}
+                    {budgetTabFlag ? <span id="opencode-go-model-budget-status" className={css.modelTabFlag} data-state={budgetDirty ? 'dirty' : 'custom'}>{budgetTabFlag}</span> : null}
+                  </button>
+                </div>
+                <div ref={detailScrollRef} className={css.modelDetailScroll} data-model-detail-scroll>
+                  <div id="opencode-go-model-overview-panel" role="tabpanel" className={css.modelTabPanel}
+                    aria-labelledby="opencode-go-model-overview-tab" hidden={detailTab !== 'overview'}>
+                    {model.deprecated ? <p className={shared.hint}>{t('deprecatedHint')}</p> : null}
+                    <ModelDetails model={model} t={t} locale={locale} now={now} />
+                    <ModelBudgetSummary model={model} contextWindow={contextWindows[model.id]} compaction={compaction}
+                      overridden={detailCustomized} dirty={budgetDirty} onEdit={() => { setDetailTab('budget') }} t={t} locale={locale} />
+                  </div>
+                  <div id="opencode-go-model-budget-panel" role="tabpanel" className={css.modelTabPanel}
+                    aria-labelledby="opencode-go-model-budget-tab" hidden={detailTab !== 'budget'}>
+                    <ModelBudget model={model} contextWindow={contextWindows[model.id]} compaction={compaction}
+                      disabled={disabled} busy={budgetBusy}
+                      onSetContextWindow={value => onSetContextWindow(model.id, value)}
+                      onSetCompactionRatio={ratio => onSetCompactionRatio(model.id, ratio)}
+                      onRefreshCompaction={onRefreshCompaction} onDirtyChange={setBudgetDirty} t={t} locale={locale} />
+                  </div>
+                </div>
+              </>}
           </section>
         </div>
       ) : all.length > 0 ? <p className={shared.hint}>{normalized ? t('limitsNoMatches', { query: query.trim() }) : t('limitsNoFilterMatches')}</p> : null}
       <div className={css.limitsFoot}>
         <span className={css.limitsFootNote}>{t('visibilityHint')}</span>
+        <span className={css.limitsFootNote}>{t('modelsBudgetFootHint')}</span>
       </div>
     </div>
   )

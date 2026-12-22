@@ -1,6 +1,6 @@
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { ModelBudget } from '../../src/client/settings/ModelBudget.tsx'
+import { ModelBudget, ModelBudgetSummary } from '../../src/client/settings/ModelBudget.tsx'
 import type { ModelCompactionState } from '../../src/client/settings/controller.ts'
 import { en, type Translate } from '../../src/client/i18n/index.ts'
 import { compactionPolicy, createConfigForm, defaultClientSettings, sectionController, translator, unavailableCompactionPolicy } from '../support/client.ts'
@@ -61,6 +61,27 @@ describe('ModelBudget', () => {
     expect(screen.getByText(t('modelBudgetTriggerCapped', {
       tokens: '134,464', percent: 67, target: '160,000',
     }))).toBeTruthy()
+  })
+
+  it('summarizes the effective context, ratio and trigger point and opens the editor', () => {
+    const onEdit = vi.fn()
+    render(<ModelBudgetSummary model={model} compaction={props().compaction} overridden={false} dirty={false}
+      onEdit={onEdit} t={t} locale={locale} />)
+    expect(screen.getByRole('region', { name: en.modelCurrentBudget })).toBeTruthy()
+    expect(screen.getByText('1,000,000')).toBeTruthy()
+    expect(screen.getByText('80%')).toBeTruthy()
+    expect(screen.getByText('800,000')).toBeTruthy()
+    expect(screen.getByText(en.modelBudgetSummaryDefault)).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: en.modelBudgetAdjust }))
+    expect(onEdit).toHaveBeenCalledOnce()
+  })
+
+  it('explains when the summary cannot read the compaction policy', () => {
+    render(<ModelBudgetSummary model={model} compaction={{ loading: false, failed: false, saving: false, snapshot: unavailableCompactionPolicy() }}
+      overridden={false} dirty={false} onEdit={() => {}} t={t} locale={locale} />)
+    expect(screen.getByText(en.modelBudgetSummaryUnavailable)).toBeTruthy()
+    expect(screen.getAllByText('—')).toHaveLength(2)
+    expect(screen.getByText('1,000,000')).toBeTruthy()
   })
 
   it('validates the context against the catalog and DSH headroom and validates the ratio', () => {

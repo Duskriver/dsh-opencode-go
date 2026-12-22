@@ -9,7 +9,7 @@ import {
   createAnalyticsReport,
   testHostTheme, testUsageStore, sectionController, acceptFormWrites, bindSnapshotSelector, createConfigForm, defaultClientSettings, field, modelsOf as listing,
   openBatchMenu, openFilterSortMenu, sectionActions as actions, sectionStateOf as stateOf, translator,
-  compactionPolicy,
+  compactionPolicy, openModelBudgetTab,
 } from '../support/client.ts'
 import * as store from '@deepseek-ai/dsh-client-store'
 import { createSnapshotStore } from '@deepseek-ai/dsh-client-store'
@@ -313,9 +313,11 @@ describe("settings page and catalog capacities", () => {
         const translate = translator(locale)
         renderSection(stateOf({ models: listing([{ id: 'capacity', name: 'Capacity', contextWindow: 1_000_000, maxTokens }]) }), {}, { locale })
         const details = within(screen.getByRole('region', { name: translate('modelDetails') }))
-        expect(details.getByText(translate('limitsOutput'))).toBeTruthy()
-        expect(details.getByText(maxTokens?.toLocaleString(locale) ?? translate('capacityMissing'))).toBeTruthy()
-        expect(details.getByText((1_000_000).toLocaleString(locale))).toBeTruthy()
+        const capabilities = within(details.getByRole('region', { name: translate('modelCapabilitiesSection') }))
+        expect(capabilities.getByText(translate('limitsOutput'))).toBeTruthy()
+        expect(capabilities.getByText(maxTokens?.toLocaleString(locale) ?? translate('capacityMissing'))).toBeTruthy()
+        expect(capabilities.getByText((1_000_000).toLocaleString(locale))).toBeTruthy()
+        openModelBudgetTab(translate('modelTabBudgetLabel'))
         expect(details.getByRole('spinbutton', { name: translate('modelBudgetContextLabel') })).toHaveProperty('value', '')
       },
     )
@@ -328,11 +330,83 @@ describe("settings page and catalog capacities", () => {
         modelCompaction: { loading: false, failed: false, saving: false, snapshot },
       }))
       const details = within(screen.getByRole('region', { name: en.modelDetails }))
+      openModelBudgetTab()
       expect(details.getByLabelText(en.modelBudgetContextLabel)).toHaveProperty('value', '200000')
       expect(details.getByLabelText(en.modelBudgetRatioLabel)).toHaveProperty('value', '60')
       expect(details.getByText(en.modelBudgetTrigger.replace('{tokens}', '120,000').replace('{percent}', '60'))).toBeTruthy()
       const row = within(screen.getByRole('group', { name: en.modelsLabel })).getByRole('button', { name: /Capacity/ })
       expect(row.textContent).toContain(en.overridden)
+    })
+
+    it('starts model details on overview, summarizes the effective budget, and keeps drafts across detail tabs', () => {
+      renderSection(stateOf({
+        models: listing([{ id: 'capacity', name: 'Capacity', contextWindow: 1_000_000 },
+          { id: 'other', name: 'Other', contextWindow: 200_000 }]),
+        modelContextWindows: { capacity: 200_000 },
+        modelCompaction: { loading: false, failed: false, saving: false, snapshot: compactionPolicy() },
+      }))
+      const details = within(screen.getByRole('region', { name: en.modelDetails }))
+      const overviewTab = () => details.getByRole('tab', { name: en.modelTabOverviewLabel })
+      const budgetTab = () => details.getByRole('tab', { name: en.modelTabBudgetLabel })
+      expect(overviewTab().getAttribute('aria-selected')).toBe('true')
+      expect(budgetTab().getAttribute('aria-selected')).toBe('false')
+      expect(details.queryByRole('spinbutton', { name: en.modelBudgetContextLabel })).toBeNull()
+      expect(details.queryByRole('button', { name: en.modelBudgetSave })).toBeNull()
+
+      const summary = within(details.getByRole('region', { name: en.modelCurrentBudget }))
+      expect(summary.getByText('200,000')).toBeTruthy()
+      expect(summary.getByText('80%')).toBeTruthy()
+      expect(summary.getByText('134,464')).toBeTruthy()
+      expect(budgetTab().textContent).toContain(en.overridden)
+
+      fireEvent.click(summary.getByRole('button', { name: en.modelBudgetAdjust }))
+      expect(overviewTab().getAttribute('aria-selected')).toBe('false')
+      expect(budgetTab().getAttribute('aria-selected')).toBe('true')
+      const context = details.getByRole('spinbutton', { name: en.modelBudgetContextLabel })
+      expect(context).toHaveProperty('value', '200000')
+      fireEvent.change(context, { target: { value: '150000' } })
+      expect(budgetTab().textContent).toContain(en.modelBudgetUnsaved)
+
+      fireEvent.click(overviewTab())
+      const dirtySummary = within(details.getByRole('region', { name: en.modelCurrentBudget }))
+      expect(dirtySummary.getByText(en.modelBudgetSummaryDirty)).toBeTruthy()
+      expect(dirtySummary.getByText(en.modelBudgetUnsaved)).toBeTruthy()
+      expect(dirtySummary.getByText('200,000')).toBeTruthy()
+      fireEvent.click(dirtySummary.getByRole('button', { name: en.modelBudgetContinue }))
+      expect(details.getByRole('spinbutton', { name: en.modelBudgetContextLabel })).toHaveProperty('value', '150000')
+      fireEvent.click(within(screen.getByRole('group', { name: en.modelsLabel })).getByRole('button', { name: /Other/ }))
+      expect(budgetTab().textContent).not.toContain(en.modelBudgetUnsaved)
+      expect(budgetTab().textContent).not.toContain(en.overridden)
+      expect(details.getByRole('spinbutton', { name: en.modelBudgetContextLabel })).toHaveProperty('value', '')
+    })
+
+    it('moves between detail tabs with roving focus and exposes budget state as a description', () => {
+      renderSection(stateOf({
+        models: listing([{ id: 'capacity', name: 'Capacity', contextWindow: 1_000_000 }]),
+        modelContextWindows: { capacity: 200_000 },
+        modelCompaction: { loading: false, failed: false, saving: false, snapshot: compactionPolicy() },
+      }))
+      const details = within(screen.getByRole('region', { name: en.modelDetails }))
+      const overview = details.getByRole('tab', { name: en.modelTabOverviewLabel })
+      const budget = details.getByRole('tab', { name: en.modelTabBudgetLabel })
+      expect(overview.tabIndex).toBe(0)
+      expect(budget.tabIndex).toBe(-1)
+      const flag = within(budget).getByText(en.overridden)
+      expect(budget.getAttribute('aria-describedby')).toBe(flag.id)
+
+      overview.focus()
+      fireEvent.keyDown(overview, { key: 'ArrowRight' })
+      expect(budget.getAttribute('aria-selected')).toBe('true')
+      expect(document.activeElement).toBe(budget)
+      expect(budget.tabIndex).toBe(0)
+      expect(overview.tabIndex).toBe(-1)
+
+      fireEvent.keyDown(budget, { key: 'Home' })
+      expect(overview.getAttribute('aria-selected')).toBe('true')
+      expect(document.activeElement).toBe(overview)
+      fireEvent.keyDown(overview, { key: 'End' })
+      expect(budget.getAttribute('aria-selected')).toBe('true')
+      expect(document.activeElement).toBe(budget)
     })
 
     it('shows the WebSocket default and stages an HTTP override in advanced settings', () => {
@@ -669,9 +743,12 @@ describe("settings page and catalog capacities", () => {
       renderSection(stateOf({ models: listing([{ id: 'a', name: 'First', contextWindow: 131072 },
         { id: 'b', name: 'Second', contextWindow: 262144 }]) }))
       fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'Second' } })
-      expect(screen.getByText('262,144')).toBeTruthy()
-      expect(screen.queryByText('131,072')).toBeNull()
-      expect(screen.getByRole('spinbutton', { name: en.modelBudgetContextLabel }).getAttribute('placeholder')).toBe('Catalog: 262,144')
+      const details = within(screen.getByRole('region', { name: en.modelDetails }))
+      const capabilities = within(details.getByRole('region', { name: en.modelCapabilitiesSection }))
+      expect(capabilities.getByText('262,144')).toBeTruthy()
+      expect(details.queryByText('131,072')).toBeNull()
+      openModelBudgetTab()
+      expect(details.getByRole('spinbutton', { name: en.modelBudgetContextLabel }).getAttribute('placeholder')).toBe('Catalog: 262,144')
     })
 
     it('keeps the model editor on its own tab', () => {

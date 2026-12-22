@@ -95,6 +95,8 @@ Select **Save model budget** to apply changes. The card shows the expected trigg
 
 The model list's **Filter & sort** menu lets **Customized** stack with **New (7d)** and **Deprecated**, and with **All / On / Off** and search. Counts update with the current search and other active conditions. When auto-compaction settings cannot be read, **Customized** only counts saved custom context windows and shows a note.
 
+When the Models page opens, the detail pane starts on **Overview**, showing capabilities, pricing and a summary of the current budget. Switch to **Custom budget** to edit the budget. Model preferences live in the **Preferences** popover in the header, and unsaved budget drafts survive tab switches.
+
 Enable **Sidebar entry** in **Settings → OpenCode Go → Appearance → Sidebar** to open the console from the sidebar.
 
 ![DSH Desktop with the sidebar quota card and chat composer](assets/readme/dsh-desktop-overview.png)

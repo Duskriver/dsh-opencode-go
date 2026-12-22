@@ -1,12 +1,17 @@
 import shared from './Section.module.css'
 import css from './Models.module.css'
-import { Button, Tag } from '@deepseek-ai/dsh-client-ui-primitives/client'
+import {
+  Button,
+  IconChevronRightOutlineRegular as ChevronRight,
+  IconInfoOutlineRegular as InfoIcon,
+  Tag,
+} from '@deepseek-ai/dsh-client-ui-primitives/client'
 import { useEffect, useState } from 'react'
 import type { Translate, OpencodeGoKey } from '../i18n/index.ts'
 import { formatTokenCount } from '../format.ts'
 import {
   COMPACTION_DEFAULT_HEADROOM_TOKENS,
-  compactionTriggerTokens, effectiveContextWindow, effectiveThresholdRatio,
+  compactionTriggerTokens, effectiveContextWindow, effectiveHeadroomTokens, effectiveThresholdRatio,
   type CompactionUnavailableReason, type GoCompactionPolicySnapshot, type GoModel,
 } from '../../shared/contracts.ts'
 import type { ModelCompactionState } from './controller.ts'
@@ -27,8 +32,68 @@ function headroomOf(snapshot: GoCompactionPolicySnapshot | undefined, model: str
   return COMPACTION_DEFAULT_HEADROOM_TOKENS
 }
 
+export function ModelBudgetSummary({ model, contextWindow, compaction, overridden, dirty, onEdit, t, locale }: {
+  model: GoModel
+  contextWindow?: number
+  compaction: ModelCompactionState
+  overridden: boolean
+  dirty: boolean
+  onEdit: () => void
+  t: Translate
+  locale?: string
+}) {
+  const snapshot = compaction.snapshot
+  const availableSnapshot = snapshot?.available === true ? snapshot : undefined
+  const effectiveContext = effectiveContextWindow(model.contextWindow, contextWindow)
+  const ratio = availableSnapshot ? effectiveThresholdRatio(availableSnapshot, model.id) : undefined
+  const trigger = availableSnapshot && effectiveContext !== undefined && ratio !== undefined
+    ? compactionTriggerTokens(effectiveContext, ratio, effectiveHeadroomTokens(availableSnapshot, model.id))
+    : undefined
+  let summary = t('modelBudgetSummaryDefault')
+  if (dirty) summary = t('modelBudgetSummaryDirty')
+  else if (compaction.loading) summary = t('modelBudgetLoading')
+  else if (!availableSnapshot) summary = t('modelBudgetSummaryUnavailable')
+  else if (overridden) summary = t('modelBudgetSummarySaved')
+  return <section className={css.budgetSummary} aria-label={t('modelCurrentBudget')}>
+    <div className={css.budgetSummaryHead}>
+      <span className={css.budgetSummaryTitle}>{t('modelCurrentBudget')}</span>
+      {dirty ? <Tag tone="warning" className={css.budgetSummaryTag}>{t('modelBudgetUnsaved')}</Tag>
+        : overridden ? <Tag tone="neutral" className={css.budgetSummaryTag}>{t('overridden')}</Tag> : null}
+    </div>
+    <div className={css.budgetSummaryGrid}>
+      <div className={css.budgetSummaryItem}>
+        <span className={css.budgetSummaryLabel}>{t('modelBudgetContextLabel')}</span>
+        <span className={css.budgetSummaryValue}>
+          <strong>{effectiveContext === undefined ? t('capacityMissing') : formatTokenCount(effectiveContext, locale)}</strong>
+          {effectiveContext === undefined ? null : <span className={css.budgetSummaryUnit}>tokens</span>}
+        </span>
+      </div>
+      <div className={css.budgetSummaryItem}>
+        <span className={css.budgetSummaryLabel}>{t('modelBudgetRatioLabel')}</span>
+        <span className={css.budgetSummaryValue}>
+          <strong>{ratio === undefined ? '—' : percentText(ratio) + '%'}</strong>
+        </span>
+      </div>
+      <div className={css.budgetSummaryItem}>
+        <span className={css.budgetSummaryLabel}>{t('modelBudgetTriggerLabel')}</span>
+        <span className={css.budgetSummaryValue}>
+          <strong>{trigger === undefined ? '—' : formatTokenCount(trigger, locale)}</strong>
+          {trigger === undefined ? null : <span className={css.budgetSummaryUnit}>tokens</span>}
+        </span>
+      </div>
+    </div>
+    <div className={css.budgetSummaryFoot}>
+      <span>{summary}</span>
+      <button type="button" className={css.budgetSummaryAction} onClick={onEdit}>
+        {dirty ? t('modelBudgetContinue') : t('modelBudgetAdjust')}
+        <ChevronRight size={14} />
+      </button>
+    </div>
+  </section>
+}
+
 export function ModelBudget({ model, contextWindow, compaction, disabled, busy, onSetContextWindow,
-  onSetCompactionRatio, onRefreshCompaction, t, locale }: {
+  onSetCompactionRatio, onRefreshCompaction, onDirtyChange, t, locale }: {
   model: GoModel
   contextWindow?: number
   compaction: ModelCompactionState
@@ -37,6 +102,7 @@ export function ModelBudget({ model, contextWindow, compaction, disabled, busy, 
   onSetContextWindow: (value: number | null) => Promise<boolean>
   onSetCompactionRatio: (ratio: number | null) => Promise<boolean>
   onRefreshCompaction: () => void
+  onDirtyChange?: (dirty: boolean) => void
   t: Translate
   locale?: string
 }) {
@@ -65,6 +131,7 @@ export function ModelBudget({ model, contextWindow, compaction, disabled, busy, 
   const ratioInputInvalid = ratioTrimmed !== '' && ratioValue === undefined
   const contextDirty = contextTrimmed !== savedContextText
   const ratioDirty = ratioTrimmed !== savedRatioText
+  const draftDirty = contextDirty || ratioDirty
   const workBusy = busy || saving
   const effectiveContext = contextInputInvalid ? undefined
     : effectiveContextWindow(model.contextWindow, contextTrimmed === '' ? undefined : contextNumber)
@@ -94,6 +161,8 @@ export function ModelBudget({ model, contextWindow, compaction, disabled, busy, 
   const contextId = inputId + '-context'
   const ratioId = inputId + '-ratio'
   const titleId = inputId + '-title'
+
+  useEffect(() => { onDirtyChange?.(draftDirty) }, [onDirtyChange, draftDirty])
 
   const changeContext = (value: string) => { setContextText(value); setNotice(undefined); setError(undefined) }
   const changeRatio = (value: string) => { setRatioText(value); setNotice(undefined); setError(undefined) }
@@ -129,9 +198,12 @@ export function ModelBudget({ model, contextWindow, compaction, disabled, busy, 
     <div className={css.budgetHead}>
       <div>
         <h4 id={titleId} className={css.budgetTitle}>{t('modelBudgetTitle')}</h4>
-        <p className={shared.hint}>{t('modelBudgetHint')}</p>
+        <p className={css.budgetHint}>{t('modelBudgetHint')}</p>
       </div>
-      {hasOverrides ? <Tag tone="neutral">{t('overridden')}</Tag> : null}
+      {draftDirty || hasOverrides ? <div className={css.budgetTags}>
+        {draftDirty ? <Tag tone="warning">{t('modelBudgetUnsaved')}</Tag> : null}
+        {hasOverrides ? <Tag tone="neutral">{t('overridden')}</Tag> : null}
+      </div> : null}
     </div>
     <div className={css.budgetGrid}>
       <div className={css.budgetField}>
@@ -145,8 +217,8 @@ export function ModelBudget({ model, contextWindow, compaction, disabled, busy, 
             aria-describedby={inputId + '-context-hint'} onChange={event => { changeContext(event.target.value) }} />
           <span className={css.budgetUnit}>tokens</span>
         </div>
-        <span id={inputId + '-context-hint'} className={shared.hint}>{t('modelBudgetContextHint')}</span>
-        {contextError ? <p className={shared.failedNote} role="alert">{contextError}</p> : null}
+        <span id={inputId + '-context-hint'} className={css.fieldHelp}>{t('modelBudgetContextHint')}</span>
+        {contextError ? <p className={css.fieldError} role="alert">{contextError}</p> : null}
       </div>
       <div className={css.budgetField}>
         <label htmlFor={ratioId}>{t('modelBudgetRatioLabel')}</label>
@@ -166,28 +238,29 @@ export function ModelBudget({ model, contextWindow, compaction, disabled, busy, 
                 aria-describedby={inputId + '-ratio-hint'} onChange={event => { changeRatio(event.target.value) }} />
               <span className={css.budgetUnit}>%</span>
             </div>
-            <span id={inputId + '-ratio-hint'} className={shared.hint}>
+            <span id={inputId + '-ratio-hint'} className={css.fieldHelp}>
               {t('modelBudgetRatioHint', { value: percentText(snapshot.thresholdRatio) })}
             </span>
-            {ratioError ? <p className={shared.failedNote} role="alert">{ratioError}</p> : null}
+            {ratioError ? <p className={css.fieldError} role="alert">{ratioError}</p> : null}
           </>}
       </div>
     </div>
     {available && triggerTokens !== undefined && contextError === undefined && ratioError === undefined
       ? <p className={css.budgetTrigger} role="status" aria-live="polite">
-        {cappedTrigger && targetTokens !== undefined && triggerPercent !== undefined
+        <InfoIcon size={14} className={css.budgetTriggerIcon} />
+        <span>{cappedTrigger && targetTokens !== undefined && triggerPercent !== undefined
           ? t('modelBudgetTriggerCapped', { tokens: formatTokenCount(triggerTokens, locale),
               percent: triggerPercent, target: formatTokenCount(targetTokens, locale) })
-          : t('modelBudgetTrigger', { tokens: formatTokenCount(triggerTokens, locale), percent: triggerPercent })}
+          : t('modelBudgetTrigger', { tokens: formatTokenCount(triggerTokens, locale), percent: triggerPercent })}</span>
       </p> : null}
     {compaction.error ? <p className={shared.failedNote} role="alert">{t('modelBudgetHostError', { error: compaction.error })}</p> : null}
     {error ? <p className={shared.failedNote} role="alert">{error}</p> : null}
     <div className={css.budgetActions}>
+      <button type="button" className={css.budgetReset} aria-label={t('modelBudgetResetAria')}
+        disabled={!canReset} onClick={() => { void reset() }}>{t('modelBudgetReset')}</button>
       <Button variant="outline" size="sm" disabled={!canSave} onClick={() => { void save() }}>
         {saving ? t('saving') : t('modelBudgetSave')}
       </Button>
-      <button type="button" className={shared.reset} aria-label={t('modelBudgetResetAria')}
-        disabled={!canReset} onClick={() => { void reset() }}>{t('modelBudgetReset')}</button>
       {notice ? <span className={css.budgetSaved} role="status">{notice}</span> : null}
     </div>
   </section>

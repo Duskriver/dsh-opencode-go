@@ -292,7 +292,7 @@ describe('model split-pane scroll contract', () => {
   })
 
   it('keeps both model panes scrollable with parent scroll chaining and contained outer scrollers', () => {
-    for (const selector of ['.modelList', '.modelDetails']) {
+    for (const selector of ['.modelList', '.modelDetailScroll']) {
       const body = allRuleBodies(modelsCss, selector)
       expect(body, `${selector} must scroll vertically`).toMatch(/overflow-y:\s*auto/)
       expect(body, `${selector} must allow shrinking to its grid track`).toMatch(/min-height:\s*0/)

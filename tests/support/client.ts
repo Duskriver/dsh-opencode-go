@@ -268,6 +268,16 @@ export function openFilterSortMenu(): void {
   if (trigger.getAttribute('aria-expanded') !== 'true') fireEvent.click(trigger)
 }
 
+export function openModelPreferences(name: string = en.modelPreferences): void {
+  const trigger = screen.getByRole('button', { name })
+  if (trigger.getAttribute('aria-expanded') !== 'true') fireEvent.click(trigger)
+}
+
+export function openModelBudgetTab(name: string = en.modelTabBudgetLabel): void {
+  const tab = screen.getByRole('tab', { name })
+  if (tab.getAttribute('aria-selected') !== 'true') fireEvent.click(tab)
+}
+
 function openMenu(name: string): void {
   const trigger = screen.getByRole('button', { name })
   if (trigger.getAttribute('aria-expanded') !== 'true') fireEvent.click(trigger)
