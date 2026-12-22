@@ -69,6 +69,11 @@ export class OpencodeGoRequestExecutor {
     const budget = contextBudget(options)
     const reservedMaxTokens = requested === undefined ? undefined : Math.min(requested, model.maxTokens)
     let transport = initialTransport(config, model, Boolean(options.sessionId?.trim() && !options.purpose))
+    let stickyReason: string | undefined
+    if (transport === 'websocket') {
+      stickyReason = this.inference.stickyFallback(sessionId, config, model)
+      if (stickyReason !== undefined) transport = 'http'
+    }
     if (transport === 'websocket' && model.api === 'chat-completions'
       && (reservedMaxTokens !== undefined && reservedMaxTokens < RESPONSES_MIN_OUTPUT_TOKENS
         || model.reasoningToggle && effort === 'off'
@@ -96,8 +101,13 @@ export class OpencodeGoRequestExecutor {
     using watchdog = idleWatchdog(upstream, config.streamIdleTimeoutMs, 'LLM_STREAM_IDLE_TIMEOUT')
     using preparation = deadline(watchdog.signal, config.requestPreparationTimeoutMs ?? DEFAULT_REQUEST_PREPARATION_TIMEOUT_MS, 'LLM_PREPARATION_TIMEOUT')
     const timing = this.options.onTiming ? new TransportTiming() : undefined
+    if (timing && stickyReason !== undefined) {
+      timing.wsSticky = true
+      timing.wsFallback = stickyReason
+    }
     let outcome = 'interrupted'
-    const delivery = { pending: false }
+    let timedOutOutcome = false
+    const delivery = { pending: false, outputStarted: false }
     let sendRejection: { error: unknown } | undefined
 
     try {
@@ -129,7 +139,9 @@ export class OpencodeGoRequestExecutor {
       }
       const events = this.inference.stream({
         timing, config, model, apiKey, credentialVersion: snapshot.credentialVersion,
-        context, delivery, effort, thinkingBudget, signal: watchdog.signal, beforeSend,
+        context,
+        budget: { contextWindow: model.contextWindow, reservedMaxTokens, estimatedContextTokens: budget.tokens },
+        delivery, effort, thinkingBudget, signal: watchdog.signal, beforeSend,
         transport,
         projectImages: imageRequest && (async (protocol, failure) => {
           const sent = imageRequest.sent
@@ -192,13 +204,19 @@ export class OpencodeGoRequestExecutor {
         }
       }
     } catch (error: unknown) {
-      outcome = options.signal?.aborted ? 'aborted'
-        : timeoutOf(watchdog.signal, 'LLM_REQUEST_TIMEOUT') || timeoutOf(watchdog.signal, 'LLM_STREAM_IDLE_TIMEOUT')
-          ? delivery.pending ? 'AMBIGUOUS_DELIVERY' : 'TIMEOUT'
-          : error instanceof LlmError ? error.code : 'error'
-      // TIMEOUT is retryable in DSH. A sent WebSocket turn may still be executing.
-      if (delivery.pending && (timeoutOf(watchdog.signal, 'LLM_STREAM_IDLE_TIMEOUT')
-        || timeoutOf(watchdog.signal, 'LLM_REQUEST_TIMEOUT'))) throw ambiguousDelivery()
+      const timedOut = timeoutOf(watchdog.signal, 'LLM_REQUEST_TIMEOUT') !== undefined
+        || timeoutOf(watchdog.signal, 'LLM_STREAM_IDLE_TIMEOUT') !== undefined
+      timedOutOutcome = timedOut
+      outcome = timedOut
+        ? delivery.outputStarted ? 'STREAM_CLOSED' : delivery.pending ? 'AMBIGUOUS_DELIVERY' : 'TIMEOUT'
+        : options.signal?.aborted ? 'aborted'
+        : error instanceof LlmError ? error.code : 'error'
+      // TIMEOUT is retryable in DSH. A sent WebSocket turn may still be executing;
+      // once output has started, report STREAM_CLOSED so DSH offers Continue without auto-replay.
+      if (delivery.outputStarted && timedOut) {
+        throw new LlmError('WebSocket stream timed out after partial output', 'STREAM_CLOSED', { cause: error })
+      }
+      if (delivery.pending && timedOut) throw ambiguousDelivery()
       if (timeoutOf(preparation.signal, 'LLM_PREPARATION_TIMEOUT')) {
         throw new LlmError('opencode-go credential/image preparation timeout', 'TIMEOUT', { cause: error })
       }
@@ -222,8 +240,11 @@ export class OpencodeGoRequestExecutor {
           model: model.id, transport, reused: timing.wsFrameBytes !== undefined && marks.connect === undefined,
           wsFrameBytes: timing.wsFrameBytes, wsSentBytes: timing.wsFrameBytes === undefined ? undefined : timing.wsSentBytes,
           imageRecoveries: timing.imageRecoveries,
-          wsIncremental: timing.wsIncremental, wsCloseCode: timing.wsCloseCode, httpBytes: timing.httpBytes,
-          ms: { ...marks, total: timing.elapsed() }, outcome: options.signal?.aborted ? 'aborted' : outcome,
+          wsIncremental: timing.wsIncremental, wsCloseCode: timing.wsCloseCode,
+          wsFrames: timing.wsFrames, wsLastEvent: timing.wsLastEvent,
+          wsFallback: timing.wsFallback, wsFullRetry: timing.wsFullRetry, wsSticky: timing.wsSticky,
+          httpBytes: timing.httpBytes,
+          ms: { ...marks, total: timing.elapsed() }, outcome: options.signal?.aborted && !timedOutOutcome ? 'aborted' : outcome,
         })))
       }
     }

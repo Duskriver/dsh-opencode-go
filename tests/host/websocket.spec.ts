@@ -58,7 +58,11 @@ type Action = 'http-413' | 'http-reason-cipher' | 'media-limit' | 'billed-media-
   'too-large' | 'late-1009' | 'close-1011' | 'reason-missing' | 'reason-null' | 'reason-encrypted' | 'reason-cipher' |
   'overload-hint' | 'overload' | 'nested-output' | 'normal' | 'handshake' | 'first_frame_timeout' | 'previous_response_not_found' | 'invalid_api_key' |
   'websocket_connection_limit_reached' | 'unsupported_transport' | 'unsupported_protocol' | 'unsupported_model' | 'websocket_not_supported' |
-  'insufficient_quota' | 'BudgetLimitError' | 'content_policy_violation' | 'drop' | 'partial' | 'accepted' | 'usage' | 'nested-usage' | 'hang' | 'tool' | 'other'
+  'insufficient_quota' | 'BudgetLimitError' | 'content_policy_violation' | 'drop' | 'partial' | 'accepted' | 'usage' | 'nested-usage' | 'hang' | 'tool' | 'other' |
+  'created-then-503' | 'created-then-failed-503' | 'created-then-string-error' | 'created-then-model-only-400' |
+  'created-then-first-frame-timeout' | 'created-then-conn-limit' | 'keepalive-then-unsupported' |
+  'partial-drop' | 'partial-close-1011' | 'partial-hang' | 'partial-server-500' | 'partial-content-refused' |
+  'item-added-then-401' | 'created-then-429-retry-after'
 
 async function gateway(protocol = 'chat-completions', settings: SocketSettings = {}, imageAccess?: OpencodeGoImageAccess, limit?: { context: number; output: number }) {
   const config = configOf(DEFAULT_BASE_URL, { apiKeyEnv: 'A',
@@ -163,6 +167,64 @@ async function gateway(protocol = 'chat-completions', settings: SocketSettings =
       }
       if (action === 'hang') return
       if (action === 'drop') { socket.terminate(); return }
+      if (action === 'created-then-503') {
+        send(result[0])
+        send({ type: 'error', status: 503, error: { type: 'server_error', message: 'Endpoint is unavailable' } })
+        return
+      }
+      if (action === 'created-then-failed-503') {
+        send(result[0])
+        send({ type: 'response.in_progress', response: { id: 'resp_' + index, status: 'in_progress', output: [] } })
+        send({ type: 'response.failed', status: 503, response: { id: 'resp_' + index, status: 'failed', output: [], error: { code: 'server_error', message: 'Endpoint is unavailable' } } })
+        return
+      }
+      if (action === 'created-then-string-error') {
+        send(result[0])
+        send({ type: 'error', status: 503, error: 'Upstream gateway unavailable' })
+        return
+      }
+      if (action === 'created-then-model-only-400') {
+        send(result[0])
+        send({ type: 'error', status: 400, error: { model: 'deepseek' } })
+        return
+      }
+      if (action === 'created-then-first-frame-timeout' || action === 'created-then-conn-limit') {
+        send(result[0])
+        const code = action === 'created-then-first-frame-timeout' ? 'first_frame_timeout' : 'websocket_connection_limit_reached'
+        send({ type: 'error', status: 429, error: { type: 'rate_limit_error', code, message: 'WS limit reached' } })
+        return
+      }
+      if (action === 'keepalive-then-unsupported') {
+        send({ type: 'ping' })
+        send({ type: 'error', status: 400, error: { type: 'invalid_request_error', code: 'unsupported_transport', message: 'WS disabled' } })
+        return
+      }
+      if (action === 'partial-drop' || action === 'partial-close-1011' || action === 'partial-hang') {
+        result.slice(0, 3).forEach(send)
+        if (action === 'partial-drop') socket.terminate()
+        else if (action === 'partial-close-1011') socket.close(1011, 'server restart')
+        return
+      }
+      if (action === 'partial-server-500') {
+        result.slice(0, 3).forEach(send)
+        send({ type: 'error', status: 500, error: { type: 'server_error', message: 'Upstream stream crashed' } })
+        return
+      }
+      if (action === 'partial-content-refused') {
+        result.slice(0, 3).forEach(send)
+        send({ type: 'error', status: 400, error: { code: 'content_policy_violation', message: 'Blocked mid-stream' } })
+        return
+      }
+      if (action === 'item-added-then-401') {
+        result.slice(0, 2).forEach(send)
+        send({ type: 'error', status: 401, error: { code: 'invalid_api_key', message: 'Revoked mid-stream' } })
+        return
+      }
+      if (action === 'created-then-429-retry-after') {
+        send(result[0])
+        send({ type: 'error', status: 429, error: { type: 'rate_limit_error', message: 'Slow down', retry_after: 12 } })
+        return
+      }
       if (action === 'accepted' || action === 'partial') result.slice(0, action === 'accepted' ? 1 : 3).forEach(send)
       const code = ['partial', 'usage', 'nested-usage', 'accepted'].includes(action) ? 'previous_response_not_found' : action
       const status = ['BudgetLimitError', 'websocket_connection_limit_reached'].includes(action) ? 429 : 400
@@ -177,7 +239,11 @@ async function gateway(protocol = 'chat-completions', settings: SocketSettings =
     imageAccess, transport, sockets: { ...settings, connect: (key, handshake) => {
       handshakes.push({ key, ...handshake })
       if (actions[0] === 'handshake') { actions.shift(); throw new Error('handshake failed') }
-      return connectSocket({ ...handshake, url: 'ws://127.0.0.1:' + port + '/responses' }, transport, config.proxyURL, new AbortController().signal)
+      return connectSocket(
+        { ...handshake, url: 'ws://127.0.0.1:' + port + '/responses' },
+        transport, config.proxyURL, new AbortController().signal,
+        { heartbeatMs: settings.heartbeatMs, errorCloseGraceMs: settings.errorCloseGraceMs },
+      )
     } },
   })
   cleanup.push(async () => {
@@ -293,17 +359,21 @@ describe('Go WebSocket transport', () => {
     expect(g.history[1].bytes).toBeGreaterThan(28 * 1024 * 1024)
   })
 
-  it('keeps 413 recovery on fallback HTTP and isolates the learned cap from the next WS call', async () => {
+  it('keeps 413 recovery on sticky fallback HTTP and isolates the learned cap from a fresh WS session', async () => {
     const g = await gateway('chat-completions', {}, imageAccess)
     const messages = [createUserMessage({ content: pictures([3, 3, 3, 3]), source: { kind: 'plugin', plugin: 'test' } })]
     g.actions.push('unsupported_transport', 'http-413')
     await g.answer({ messages })
+    // Session stays on sticky HTTP with its learned HTTP cap instead of bouncing back to WS.
     await g.answer({ messages })
+    // A separate session on WS keeps its own isolated 4-image WS cap.
+    await g.answer({ messages, sessionId: 'session-b' as never })
     g.config.transport = 'http'
     await g.answer({ messages })
     const http = '/inference/go/openai/v1/chat/completions'
-    expect(g.history.map(row => row.method)).toEqual(['ws', http, http, 'ws', http])
-    expect(g.history.map(row => JSON.stringify(row.body).split('data:image/').length - 1)).toEqual([4, 4, 1, 4, 1])
+    expect(g.history.map(row => row.method)).toEqual(['ws', http, http, http, 'ws', http])
+    expect(g.history.map(row => JSON.stringify(row.body).split('data:image/').length - 1)).toEqual([4, 4, 1, 1, 4, 1])
+    expect(JSON.parse(g.timings[1]!)).toMatchObject({ transport: 'http', wsSticky: true, wsFallback: 'unsupported_transport' })
   })
 
   it('applies learned WS counts only to WS even when the configured transport stays WebSocket', async () => {
@@ -364,7 +434,7 @@ describe('Go WebSocket transport', () => {
     g.actions.push('too-large')
     await g.answer()
     expect(g.history.map(h => h.method)).toEqual(['ws', '/inference/go/openai/v1/chat/completions'])
-    expect(JSON.parse(g.timings[0])).toMatchObject({ wsCloseCode: 1009, wsSentBytes: g.history[0].bytes,
+    expect(JSON.parse(g.timings[0])).toMatchObject({ wsCloseCode: 1009, wsFallback: '1009', wsSentBytes: g.history[0].bytes,
       httpBytes: g.history[1].bytes, transport: 'websocket→http', outcome: 'stop' })
     expect(g.timings[0]).not.toContain('private close reason')
   })
@@ -486,7 +556,7 @@ describe('Go WebSocket transport', () => {
     },
   )
 
-  it.each(['handshake', 'previous_response_not_found', 'first_frame_timeout'] as const)('falls back exactly once after %s', async action => {
+  it.each(['handshake', 'first_frame_timeout'] as const)('sticks to HTTP for the active session after %s until cleared', async action => {
     const g = await gateway()
     const messages = action === 'handshake' ? g.input.messages : [...g.input.messages, await g.answer(), user('next')]
     g.actions.push(action)
@@ -495,8 +565,33 @@ describe('Go WebSocket transport', () => {
     expect(last.method).toMatch(/chat\/completions$/)
     expect(last.body.messages).toHaveLength(messages.length)
     expect(g.history).toHaveLength(action === 'handshake' ? 1 : 3)
+    const handshakesBefore = g.handshakes.length
     await g.answer()
-    expect(g.history.at(-1)?.body.previous_response_id).toBeUndefined()
+    expect(g.history.at(-1)?.method).toMatch(/chat\/completions$/)
+    expect(g.handshakes).toHaveLength(handshakesBefore)
+    expect(JSON.parse(g.timings.at(-1)!)).toMatchObject({ transport: 'http', wsSticky: true, wsFallback: action })
+    g.adapter.clearSessionFallback('session-a')
+    await g.answer()
+    expect(g.history.at(-1)?.method).toBe('ws')
+    expect(g.handshakes).toHaveLength(handshakesBefore + 1)
+  })
+
+  it('self-heals incremental previous_response_not_found with one full WS replay and resumes incremental sends', async () => {
+    const g = await gateway()
+    const first = await g.answer()
+    const messages = [...g.input.messages, first, user('next')]
+    g.actions.push('previous_response_not_found')
+    const second = await g.answer({ messages })
+    expect(g.history.map(row => row.method)).toEqual(['ws', 'ws', 'ws'])
+    expect(g.history[1]?.body.previous_response_id).toBe('resp_1')
+    expect(g.history[2]?.body.previous_response_id).toBeUndefined()
+    expect(g.history[2]?.body.input).toHaveLength(3)
+    expect(g.handshakes).toHaveLength(2)
+    expect(JSON.parse(g.timings[1]!)).toMatchObject({
+      transport: 'websocket', wsFullRetry: true, wsFallback: 'previous_response_not_found', outcome: 'stop',
+    })
+    await g.answer({ messages: [...messages, second, user('third')] })
+    expect(g.history[3]).toMatchObject({ method: 'ws', body: { previous_response_id: 'resp_3', input: [{ role: 'user' }] } })
     expect(g.handshakes).toHaveLength(2)
   })
 
@@ -586,24 +681,31 @@ describe('WebSocket lifecycle and policy', () => {
     expect(g.history[0]?.method).toContain(protocol === 'messages' ? '/messages' : ':streamGenerateContent')
   })
 
-  it('uses full HTTP Responses after losing a Responses checkpoint', async () => {
+  it('recovers a lost Responses checkpoint via full WS replay, falling back to sticky HTTP if full WS also fails', async () => {
     const g = await gateway('responses')
     const first = await g.answer()
+    const messages = [...g.input.messages, first, user('next')]
     g.actions.push('previous_response_not_found')
-    await g.answer({ messages: [...g.input.messages, first, user('next')] })
-    expect(g.history.map(x => x.method)).toEqual(['ws', 'ws', '/inference/go/openai/v1/responses'])
+    await g.answer({ messages })
+    expect(g.history.map(x => x.method)).toEqual(['ws', 'ws', 'ws'])
     expect(g.history[2]!.body.input).toHaveLength(3)
     expect(g.history[2]!.body.previous_response_id).toBeUndefined()
+
+    g.actions.push('previous_response_not_found', 'handshake')
+    await g.answer({ messages: [...messages, await g.answer({ messages }), user('third')] })
+    expect(g.history.at(-1)?.method).toBe('/inference/go/openai/v1/responses')
+    expect(g.history.at(-1)?.body.previous_response_id).toBeUndefined()
   })
 
-  it('uses full HTTP context when the SDK confirms an invalid incremental request was rejected', async () => {
+  it('recovers an unclassified incremental rejection via full WS replay without switching protocol', async () => {
     const g = await gateway()
     const first = await g.answer()
     g.actions.push('other')
     await g.answer({ messages: [...g.input.messages, first, user('next')] })
-    expect(g.history.map(x => x.method)).toEqual(['ws', 'ws', '/inference/go/openai/v1/chat/completions'])
+    expect(g.history.map(x => x.method)).toEqual(['ws', 'ws', 'ws'])
     expect(g.history[1]!.body.previous_response_id).toBe('resp_1')
-    expect(g.history[2]!.body.messages).toHaveLength(3)
+    expect(g.history[2]!.body.previous_response_id).toBeUndefined()
+    expect(g.history[2]!.body.input).toHaveLength(3)
   })
 
   it('isolates concurrent sessions and clears the selected connection on deletion and credential changes', async () => {
@@ -905,5 +1007,269 @@ describe('WebSocket lifecycle and policy', () => {
     expect(g.handshakes).toHaveLength(1)
     expect(g.history).toHaveLength(1)
     expect(g.history[0]?.method).toBe('ws')
+  })
+
+  it.each(['created-then-503', 'created-then-failed-503', 'created-then-string-error'] as const)(
+    'surfaces real SERVER 503 error instead of AMBIGUOUS_DELIVERY after %s', async action => {
+      const g = await gateway()
+      g.actions.push(action)
+      const chunks = await g.run()
+      const finish = chunks.at(-1)
+      expect(finish).toMatchObject({ reason: { kind: 'error', failure: { code: 'SERVER', status: 503 } } })
+      expect(JSON.stringify(finish)).not.toContain('AMBIGUOUS_DELIVERY')
+      expect(JSON.stringify(finish)).toContain('unavailable')
+      expect(g.history).toHaveLength(1)
+      const timing = JSON.parse(g.timings[0]!)
+      expect(timing.wsFrames).toBeGreaterThanOrEqual(2)
+      expect(timing.wsLastEvent).toMatch(/^(error|response\.failed)$/)
+    },
+  )
+
+  it('appends a large-context hint on 503 without reclassifying as CONTEXT_WINDOW_EXCEEDED', async () => {
+    const g = await gateway('chat-completions', {}, undefined, { context: 100_000, output: 16_384 })
+    g.actions.push('created-then-503')
+    const chunks = await g.run({ messages: [user('x'.repeat(240_000))] })
+    const finish = chunks.at(-1)
+    expect(finish).toMatchObject({
+      reason: { kind: 'error', failure: { code: 'SERVER', status: 503, message: expect.stringContaining('/compact') } },
+    })
+  })
+
+  it('classifies a model-only 400 after response.created using context budget', async () => {
+    const g = await gateway('chat-completions', {}, undefined, { context: 16_000, output: 8_192 })
+    g.actions.push('created-then-model-only-400')
+    const chunks = await g.run({ messages: [user('x'.repeat(56_000))] })
+    expect(chunks.at(-1)).toMatchObject({ reason: { kind: 'error', failure: { code: 'CONTEXT_WINDOW_EXCEEDED', status: 400 } } })
+  })
+
+  it.each(['created-then-first-frame-timeout', 'created-then-conn-limit', 'keepalive-then-unsupported'] as const)(
+    'falls back to sticky HTTP after %s when no output was produced', async action => {
+      const g = await gateway()
+      g.actions.push(action)
+      await g.answer()
+      expect(g.history.map(row => row.method)).toEqual(['ws', '/inference/go/openai/v1/chat/completions'])
+      await g.answer()
+      expect(g.history.at(-1)?.method).toBe('/inference/go/openai/v1/chat/completions')
+      expect(g.handshakes).toHaveLength(1)
+    },
+  )
+
+  it.each([
+    { action: 'partial-drop' as const, expectedCode: 1006 },
+    { action: 'partial-close-1011' as const, expectedCode: 1011 },
+  ])('reports STREAM_CLOSED with close code $expectedCode on mid-stream $action without replay or rotation', async ({ action, expectedCode }) => {
+    const g = await gateway()
+    g.actions.push(action)
+    const chunks = await g.run()
+    expect(chunks.some(chunk => chunk.type === 'text-delta')).toBe(true)
+    expect(chunks.at(-1)).toMatchObject({
+      reason: { kind: 'error', failure: { code: 'STREAM_CLOSED', message: expect.stringContaining(String(expectedCode)) } },
+    })
+    expect(g.history).toHaveLength(1)
+    expect(JSON.parse(g.timings[0]!)).toMatchObject({ wsCloseCode: expectedCode, outcome: 'STREAM_CLOSED' })
+  })
+
+  it('preserves wsCloseCode 1006 on abrupt pre-output drop', async () => {
+    const g = await gateway()
+    g.actions.push('drop')
+    const chunks = await g.run()
+    expect(chunks.at(-1)).toMatchObject({
+      reason: { kind: 'error', failure: { code: 'AMBIGUOUS_DELIVERY', message: expect.stringContaining('1006') } },
+    })
+    expect(JSON.parse(g.timings[0]!)).toMatchObject({ wsCloseCode: 1006 })
+  })
+
+  it('reports STREAM_CLOSED on mid-stream idle timeout after partial output', async () => {
+    const g = await gateway()
+    g.config.streamIdleTimeoutMs = 200
+    g.actions.push('partial-hang')
+    await expect(g.run()).rejects.toMatchObject({ code: 'STREAM_CLOSED' })
+    expect(g.history).toHaveLength(1)
+  })
+
+  it('wraps retryable post-output SERVER error frame as STREAM_CLOSED while preserving CONTENT_REFUSED', async () => {
+    const g = await gateway()
+    g.actions.push('partial-server-500')
+    const serverChunks = await g.run()
+    expect(serverChunks.at(-1)).toMatchObject({
+      reason: { kind: 'error', failure: { code: 'STREAM_CLOSED', message: expect.stringContaining('Upstream stream crashed') } },
+    })
+    g.actions.push('partial-content-refused')
+    const refusedChunks = await g.run()
+    expect(refusedChunks.at(-1)).toMatchObject({
+      reason: { kind: 'error', failure: { code: 'CONTENT_REFUSED' } },
+    })
+  })
+
+  it('does not rotate accounts when 401 arrives after output_item.added, and preserves JSON retry_after on pre-output 429', async () => {
+    const g = await gateway()
+    g.actions.push('item-added-then-401')
+    const chunks = await g.run()
+    expect(chunks.at(-1)).toMatchObject({
+      reason: { kind: 'error', failure: { code: 'STREAM_CLOSED', message: expect.stringContaining('Revoked mid-stream') } },
+    })
+    expect(g.history).toHaveLength(1)
+
+    g.config.accounts = g.config.accounts.slice(0, 1)
+    g.actions.push('created-then-429-retry-after')
+    const rateLimited = await g.run()
+    expect(rateLimited.at(-1)).toMatchObject({
+      reason: { kind: 'error', failure: { code: 'RATE_LIMIT', status: 429, providerRetryAfterMs: 12_000 } },
+    })
+  })
+
+  it('logs accurate STREAM_CLOSED / AMBIGUOUS_DELIVERY timing outcome on requestTimeoutMs', async () => {
+    const g = await gateway()
+    g.config.requestTimeoutMs = 200
+    g.actions.push('hang')
+    await expect(g.run()).rejects.toMatchObject({ code: 'AMBIGUOUS_DELIVERY' })
+    expect(JSON.parse(g.timings[0]!)).toMatchObject({ outcome: 'AMBIGUOUS_DELIVERY' })
+
+    g.actions.push('partial-hang')
+    await expect(g.run()).rejects.toMatchObject({ code: 'STREAM_CLOSED' })
+    expect(JSON.parse(g.timings[1]!)).toMatchObject({ outcome: 'STREAM_CLOSED' })
+  })
+
+  it('fuses to sticky HTTP after consecutive WS drops and recovers after idle expiry', async () => {
+    const g = await gateway('chat-completions', { closeIdleAfter: 250 })
+    g.actions.push('partial-drop', 'partial-drop')
+    await g.run()
+    await g.run()
+    // Third turn automatically starts on sticky HTTP without opening a failing WS socket.
+    await g.answer()
+    expect(g.history.at(-1)?.method).toBe('/inference/go/openai/v1/chat/completions')
+    expect(g.handshakes).toHaveLength(2)
+    expect(JSON.parse(g.timings.at(-1)!)).toMatchObject({ transport: 'http', wsSticky: true, wsFallback: 'stream-failures' })
+    // After idle window expires, WS resumes automatically.
+    await new Promise(resolve => setTimeout(resolve, 300))
+    await g.answer()
+    expect(g.history.at(-1)?.method).toBe('ws')
+    expect(g.handshakes).toHaveLength(3)
+  })
+
+  it('does not mark sticky HTTP when a concurrent call bypasses an active WS connection', async () => {
+    const g = await gateway('chat-completions')
+    let release!: () => void
+    g.actions.push(() => new Promise<void>(resolve => { release = resolve }))
+    const primary = g.answer()
+    try {
+      await vi.waitFor(() => expect(g.history).toHaveLength(1))
+      await g.answer()
+      expect(g.history[1]?.method).toBe('/inference/go/openai/v1/chat/completions')
+      expect(JSON.parse(g.timings[0]!)).toMatchObject({ transport: 'http', wsFallback: 'concurrent' })
+      expect(JSON.parse(g.timings[0]!).wsSticky).toBeUndefined()
+    } finally {
+      release?.()
+    }
+    await primary
+    await g.answer()
+    expect(g.history[2]?.method).toBe('ws')
+    expect(g.handshakes).toHaveLength(1)
+  })
+
+  it('drains an in-flight WS turn cleanly when drainSession is called during account switch', async () => {
+    const g = await gateway('responses')
+    let release!: () => void
+    g.actions.push(() => new Promise<void>(resolve => { release = resolve }))
+    const inFlight = g.answer()
+    await vi.waitFor(() => expect(g.history).toHaveLength(1))
+    expect(g.sockets.clients.size).toBe(1)
+
+    g.adapter.drainSession('session-a')
+    expect(g.sockets.clients.size).toBe(1)
+
+    release()
+    const reply = await inFlight
+    expect(reply.content).toBeTruthy()
+    await vi.waitFor(() => expect(g.sockets.clients.size).toBe(0))
+  })
+
+  it('keeps an idle WS connection alive via heartbeats, tolerates silent-pong proxies, and evicts zombie sockets that stop ponging', async () => {
+    const g = await gateway('responses', { heartbeatMs: 40 })
+    const first = await g.answer()
+    await new Promise(resolve => setTimeout(resolve, 180))
+    // Node ws responds to PING with PONG automatically, so the socket stays warm and reused.
+    await g.answer({ messages: [...g.input.messages, first, user('after heartbeat')] })
+    expect(g.handshakes).toHaveLength(1)
+    expect(g.history[1]?.body.previous_response_id).toBe('resp_1')
+
+    // 1) A proxy/peer that never replies to PING must NOT be falsely evicted while idle.
+    const noPongServer = createServer()
+    noPongServer.listen(0, '127.0.0.1')
+    await once(noPongServer, 'listening')
+    const { port: noPongPort } = noPongServer.address() as { port: number }
+    const noPongWss = new WebSocketServer({ server: noPongServer, autoPong: false })
+    let noPongPings = 0
+    noPongWss.on('connection', socket => {
+      socket.on('ping', () => { noPongPings++ })
+    })
+    cleanup.push(async () => {
+      for (const client of noPongWss.clients) client.terminate()
+      noPongWss.close()
+      noPongServer.closeAllConnections()
+      await new Promise<void>(resolve => noPongServer.close(() => resolve()))
+    })
+    const transport = new ProxyTransport()
+    cleanup.push(() => transport.dispose())
+    const silentChannel = await connectSocket(
+      { url: 'ws://127.0.0.1:' + noPongPort + '/responses', headers: {} },
+      transport, undefined, new AbortController().signal,
+      { heartbeatMs: 25, isActive: () => false },
+    )
+    let silentClosed = false
+    const drainSilent = (async () => {
+      try { for await (const _ of silentChannel.receive) { /* drain */ } }
+      catch { silentClosed = true }
+    })()
+    await new Promise(resolve => setTimeout(resolve, 130))
+    expect(noPongPings).toBeGreaterThanOrEqual(3)
+    expect(silentClosed).toBe(false)
+    silentChannel.close()
+    await drainSilent
+
+    // 2) A peer that replies to PING once and then goes zombie (half-open) IS evicted with 1006.
+    const zombieServer = createServer()
+    zombieServer.listen(0, '127.0.0.1')
+    await once(zombieServer, 'listening')
+    const { port } = zombieServer.address() as { port: number }
+    const zombieWss = new WebSocketServer({ server: zombieServer, autoPong: false })
+    zombieWss.on('connection', socket => {
+      socket.once('ping', data => { socket.pong(data) })
+      socket.on('message', () => {
+        events(1).forEach(frame => socket.send(JSON.stringify(frame)))
+      })
+    })
+    cleanup.push(async () => {
+      for (const client of zombieWss.clients) client.terminate()
+      zombieWss.close()
+      zombieServer.closeAllConnections()
+      await new Promise<void>(resolve => zombieServer.close(() => resolve()))
+    })
+    const channel = await connectSocket(
+      { url: 'ws://127.0.0.1:' + port + '/responses', headers: {} },
+      transport, undefined, new AbortController().signal,
+      { heartbeatMs: 30, isActive: () => false },
+    )
+    const consume = (async () => {
+      for await (const _ of channel.receive) { /* drain */ }
+    })()
+    await expect(consume).rejects.toMatchObject({ reason: { code: '1006' } })
+  })
+
+  it('records a finish-less stream exit as a single WS drop rather than double-counting to sticky HTTP', async () => {
+    const g = await gateway('chat-completions')
+    const inference = (g.adapter as unknown as {
+      requestExecutor: { inference: { run: (...args: unknown[]) => AsyncIterable<unknown> } }
+    }).requestExecutor.inference
+    vi.spyOn(inference, 'run').mockImplementationOnce(async function* () {
+      yield { type: 'text-start', id: '1' }
+      yield { type: 'text-delta', id: '1', text: 'partial' }
+    })
+    const first = await g.run()
+    expect(first.at(-1)).toMatchObject({ reason: { kind: 'error', failure: { code: 'STREAM_CLOSED' } } })
+    // A single finish-less drop must count as 1 (not 2), so Turn 2 still uses WebSocket.
+    await g.answer()
+    expect(g.history.at(-1)?.method).toBe('ws')
+    expect(JSON.parse(g.timings.at(-1)!).wsSticky).toBeUndefined()
   })
 })
