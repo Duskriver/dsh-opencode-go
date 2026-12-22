@@ -2,12 +2,12 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { useState } from 'react'
 import { Modal } from '@deepseek-ai/dsh-client-ui-primitives/client'
-import { ACCOUNT_REF_PREFIX, accountsOf, type GoModel, type GoModelCatalog, type GoUsage, type AccountPoolStatus } from '../../src/shared/contracts.ts'
+import { ACCOUNT_REF_PREFIX, accountsOf, type GoModel, type GoModelCatalog, type GoCompactionPolicySnapshot, type GoUsage, type AccountPoolStatus } from '../../src/shared/contracts.ts'
 import { OpencodeGoSection } from '../../src/client/settings/Section.tsx'
 import { AccountsCard } from '../../src/client/settings/Accounts.tsx'
 import { en } from '../../src/client/i18n/index.ts'
 import { OpencodeGoSectionController, type OpencodeGoSettings } from '../../src/client/settings/controller.ts'
-import { sectionController, bindSnapshotSelector, createConfigForm, defaultClientSettings, openBatchMenu, openFilterSortMenu, translator } from '../support/client.ts'
+import { sectionController, bindSnapshotSelector, compactionPolicy, createConfigForm, defaultClientSettings, openBatchMenu, openFilterSortMenu, translator } from '../support/client.ts'
 import { accountHarness } from '../support/host.ts'
 import { reasoningMemory } from '../../src/client/models/reasoning-memory.ts'
 
@@ -28,12 +28,16 @@ describe("model availability and picker visibility", () => {
     { id: 'old', name: 'Old', deprecated: true },
   ]
 
-  async function mount(options: { value?: OpencodeGoSettings; writable?: boolean; catalog?: GoModelCatalog } = {}) {
+  async function mount(options: { value?: OpencodeGoSettings; writable?: boolean; catalog?: GoModelCatalog;
+    readCompactionPolicy?: () => Promise<GoCompactionPolicySnapshot> } = {}) {
     const host = createConfigForm<OpencodeGoSettings>()
     host.publish({ status: 'ready', writable: options.writable ?? true, value: { ...defaultClientSettings, ...(options.value ?? {}) }, base: {}, user: {} })
 
     const read = vi.fn(async () => ({ ok: true as const, value: options.catalog ?? { models, stale: false } }))
-    const controller = sectionController(host.form, { readModels: read })
+    const controller = sectionController(host.form, {
+      readModels: read,
+      ...options.readCompactionPolicy ? { readCompactionPolicy: options.readCompactionPolicy } : {},
+    })
     controllers.push(controller)
     const face = controller.inject()
     render(<OpencodeGoSection {...face} t={t} useOpencodeGo={bindSnapshotSelector(face.hooks.opencodeGo)} />)
@@ -684,7 +688,7 @@ describe("model availability and picker visibility", () => {
       fireEvent.click(screen.getByRole('button', { name: en.modelSortContext }))
       const sortedNames = within(screen.getByRole('group', { name: en.modelsLabel })).getAllByRole('button').map(b => b.textContent)
       expect(sortedNames[0]).toContain('Big Pro')
-      const sortTrigger = screen.getByRole('button', { name: en.modelsFilterSortLabel })
+      const sortTrigger = screen.getByRole('button', { name: `${en.modelsFilterSortLabel}: ${en.modelSortShort_context}` })
       expect(sortTrigger.textContent).toContain(en.modelSortShort_context)
       expect(sortTrigger.getAttribute('title')).toBe(en.modelSortShort_context)
 
@@ -701,6 +705,112 @@ describe("model availability and picker visibility", () => {
 
       expect(within(details).getByRole('spinbutton', { name: en.modelBudgetContextLabel }).getAttribute('placeholder')).toBe('Catalog: 64,000')
       expect(within(details).queryByRole('button', { name: '+4K' })).toBeNull()
+    })
+
+    it('combines customized, visibility and release filters and keeps counts and summary in sync', async () => {
+      const today = new Date().toISOString().slice(0, 10)
+      const filteredModels: GoModel[] = [
+        { id: 'fresh-custom', name: 'Fresh Custom', releaseDate: today },
+        { id: 'ratio-custom', name: 'Ratio Custom' },
+        { id: 'deprecated-custom', name: 'Deprecated Custom', deprecated: true },
+        { id: 'plain', name: 'Plain' },
+      ]
+      const { host } = await mountOpen({
+        catalog: { models: filteredModels, stale: false },
+        value: {
+          autoEnableNewModels: false,
+          modelVisibility: { 'fresh-custom': true, 'ratio-custom': false, 'deprecated-custom': true, plain: false },
+          modelContextWindows: { 'fresh-custom': 200_000, 'deprecated-custom': 100_000 },
+        },
+        readCompactionPolicy: async () => compactionPolicy({
+          models: { 'ratio-custom': { thresholdRatio: 0.6, headroomTokens: 65_536 } },
+        }),
+      })
+      const quick = (label: string, count: number) => screen.getByRole('button', { name: `${label} ${count}` })
+      const menu = () => screen.getByRole('group', { name: en.modelsFilterSortLabel })
+      const attribute = (label: string, count: number) => within(menu()).getByRole('button', { name: `${label} ${count}` })
+      const list = () => within(screen.getByRole('group', { name: en.modelsLabel })).getAllByRole('button')
+        .map(button => button.textContent ?? '')
+
+      expect(quick(en.filterAll, 4).getAttribute('aria-pressed')).toBe('true')
+      expect(quick(en.filterEnabled, 2)).toBeTruthy()
+      expect(quick(en.filterDisabled, 2)).toBeTruthy()
+      const listElement = screen.getByRole('group', { name: en.modelsLabel })
+      listElement.scrollTop = 64
+      fireEvent.click(quick(en.filterAll, 4))
+      expect(listElement.scrollTop).toBe(64)
+      openFilterSortMenu()
+      expect(attribute(en.filterCustomized, 3).getAttribute('title')).toBe(en.filterCustomizedHint)
+      fireEvent.click(attribute(en.filterCustomized, 3))
+      expect(listElement.scrollTop).toBe(0)
+      expect(screen.getByRole('group', { name: en.modelsFilterSortLabel })).toBeTruthy()
+      expect(attribute(en.filterCustomized, 3).getAttribute('aria-pressed')).toBe('true')
+      expect(list()).toHaveLength(3)
+      expect(list().join(' ')).toContain('Ratio Custom')
+      expect(quick(en.filterAll, 3)).toBeTruthy()
+      expect(quick(en.filterEnabled, 2)).toBeTruthy()
+      expect(quick(en.filterDisabled, 1)).toBeTruthy()
+      const customTrigger = screen.getByRole('button', { name: `${en.modelsFilterSortLabel}: ${en.filterCustomized}` })
+      expect(customTrigger.textContent).toContain(en.filterCustomized)
+      expect(customTrigger.getAttribute('title')).toBe(en.filterCustomized)
+
+      fireEvent.click(quick(en.filterEnabled, 2))
+      expect(list()).toHaveLength(2)
+      expect(list().join(' ')).toContain('Fresh Custom')
+      expect(list().join(' ')).toContain('Deprecated Custom')
+      openFilterSortMenu()
+      fireEvent.click(attribute(en.filterNew, 1))
+      expect(list()).toHaveLength(1)
+      expect(list()[0]).toContain('Fresh Custom')
+      expect(quick(en.filterAll, 1)).toBeTruthy()
+      expect(quick(en.filterEnabled, 1)).toBeTruthy()
+      expect(quick(en.filterDisabled, 0)).toBeTruthy()
+      expect(attribute(en.filterCustomized, 1).getAttribute('aria-pressed')).toBe('true')
+      expect(attribute(en.filterNew, 1).getAttribute('aria-pressed')).toBe('true')
+      const combinedName = `${en.modelsFilterSortLabel}: ${en.filterNew} · ${en.filterCustomized}`
+      expect(screen.getByRole('button', { name: combinedName }).textContent).toContain(`${en.filterNew} +1`)
+      fireEvent.click(within(menu()).getByRole('button', { name: en.modelSortContext }))
+      expect(screen.queryByRole('group', { name: en.modelsFilterSortLabel })).toBeNull()
+      const sortedTrigger = screen.getByRole('button', { name: `${combinedName} · ${en.modelSortShort_context}` })
+      expect(sortedTrigger.textContent).toContain(`${en.filterNew} +1 · ${en.modelSortShort_context}`)
+      expect(sortedTrigger.getAttribute('title')).toBe(`${en.filterNew} · ${en.filterCustomized} · ${en.modelSortShort_context}`)
+
+      openFilterSortMenu()
+      fireEvent.click(within(menu()).getByRole('button', { name: en.modelsResetFilterSort }))
+      expect(list()).toHaveLength(4)
+      const resetTrigger = screen.getByRole('button', { name: en.modelsFilterSortLabel })
+      expect(resetTrigger.textContent).toContain(en.modelsFilterSortBtn)
+      expect(resetTrigger.getAttribute('title')).toBe(en.modelsFilterSortBtn)
+      expect(quick(en.filterAll, 4).getAttribute('aria-pressed')).toBe('true')
+      expect(quick(en.filterEnabled, 2).getAttribute('aria-pressed')).toBe('false')
+
+      openFilterSortMenu()
+      fireEvent.click(attribute(en.filterCustomized, 3))
+      fireEvent.click(quick(en.filterDisabled, 1))
+      expect(list()).toHaveLength(1)
+      expect(list()[0]).toContain('Ratio Custom')
+      openBatchMenu()
+      await act(async () => { fireEvent.click(screen.getByRole('button', { name: en.modelsEnableAll })) })
+      expect(host.mutate).toHaveBeenLastCalledWith([{ op: 'set', path: ['modelVisibility', 'ratio-custom'], value: true }], 0)
+      expect(screen.queryByRole('group', { name: en.modelsLabel })).toBeNull()
+      expect(screen.getByText(en.limitsNoFilterMatches)).toBeTruthy()
+    })
+
+    it('marks the customized filter count as partial when compaction policy is unavailable', async () => {
+      const menu = () => screen.getByRole('group', { name: en.modelsFilterSortLabel })
+      await mountOpen({
+        catalog: { models: [{ id: 'ctx', name: 'Context Only' }, { id: 'plain', name: 'Plain' }], stale: false },
+        value: { autoEnableNewModels: false, modelContextWindows: { ctx: 100_000 } },
+      })
+      openFilterSortMenu()
+      await waitFor(() => { expect(within(menu()).getByRole('status').textContent).toBe(en.filterCustomizedPartial) })
+      const customized = within(menu()).getByRole('button', { name: `${en.filterCustomized} 1` })
+      expect(customized.getAttribute('aria-describedby')).toBe(within(menu()).getByRole('status').id)
+      fireEvent.click(customized)
+      const rows = within(screen.getByRole('group', { name: en.modelsLabel })).getAllByRole('button')
+      expect(rows).toHaveLength(1)
+      expect(rows[0].textContent).toContain('Context Only')
+      expect(screen.getByRole('region', { name: en.modelDetails }).textContent).toContain(en.overridden)
     })
 
   })

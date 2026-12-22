@@ -17,7 +17,7 @@
 
 准备好 **DSH 0.3.x**（从 0.3.0-rc.1 起）和 **OpenCode Go API Key**。
 
-1. 下载 [dsh-opencode-go-0.7.7-pre.1.tgz](dsh-opencode-go-0.7.7-pre.1.tgz)，无需解压。
+1. 下载 [dsh-opencode-go-0.7.7-pre.tgz](dsh-opencode-go-0.7.7-pre.tgz)，无需解压。
 2. 在 DSH 桌面端、网页版或 DS Bot 中打开 **插件 → 添加插件**，填入安装包的完整本地路径。点击 **安装 → 立即启用**，然后完全退出并重启客户端或 `dsh web`。
 3. 打开 **设置 → OpenCode Go → 常规**，点击 **添加账号**，填写账号名称和 API Key。
 4. 回到对话，在模型选择器的 **DSH OpenCode Go** 分组中选择模型，即可开始聊天。默认会在输入栏旁显示额度。
@@ -48,8 +48,8 @@
 在安装包所在目录，按需运行其中一条命令。
 
 ```sh
-dsh plugin --profile web add ./dsh-opencode-go-0.7.7-pre.1.tgz
-dsh plugin --profile headless add ./dsh-opencode-go-0.7.7-pre.1.tgz
+dsh plugin --profile web add ./dsh-opencode-go-0.7.7-pre.tgz
+dsh plugin --profile headless add ./dsh-opencode-go-0.7.7-pre.tgz
 ```
 
 Headless 用户请参考[账号与默认模型配置示例](examples/headless.patch.yml)。若旧配置只设置了 `apiKeyEnv`，请按示例补充 `accounts`。
@@ -84,7 +84,7 @@ Headless 用户请参考[账号与默认模型配置示例](examples/headless.pa
 
 ## 主要功能
 
-## 模型上下文与自动压缩比例（0.7.7-pre.1 预览）
+## 模型上下文与自动压缩比例（0.7.7-pre 预览）
 
 在 **设置 → OpenCode Go → 模型** 的选中模型详情里，可以使用 **自定义模型预算**：
 
@@ -92,6 +92,8 @@ Headless 用户请参考[账号与默认模型配置示例](examples/headless.pa
 - **自动压缩比例**：为该模型设置 DSH 内置自动压缩的触发比例；留空跟随 DSH 全局值。
 
 修改后点击 **保存模型预算** 生效。界面会按 DSH 的压缩公式显示预计触发 Token 数。这个预览版**不修改 DSH 的 `headroomTokens`**，所以当 DSH 安全余量先命中时，实际触发会早于填写的比例；没有可编辑的 DSH 自动压缩配置时，比例输入会停用并说明原因。本预览**不含**最大输出覆盖和按模型代理，DSH Go 原生面板也暂未加入这些输入。
+
+模型列表的 **排序/筛选** 支持把 **已自定义** 与 **近 7 天、已弃用** 叠加，并可与 **全部 / 已开 / 已关** 和搜索组合。每个选项的数量会随当前搜索与其他条件更新；自动压缩配置不可读时，“已自定义”只统计已保存的自定义上下文并显示提示。
 
 在 **设置 → OpenCode Go → 外观 → 侧边栏** 开启 **侧边栏入口**，就能从左侧打开控制台。
 

@@ -11,13 +11,18 @@ import { isModelEnabled, sortModels } from '../../shared/contracts.ts'
 import { useScheduledTransitionClock } from '../models/quota-badge.ts'
 import {
   ModelEditor,
-  filterAndSortModels,
   useDisclosurePopover,
   type BatchUndoState,
-  type ModelFilterMode,
-  type ModelSortMode,
   type ModelViewState,
 } from './ModelEditor.tsx'
+import {
+  emptyModelFilters,
+  filterAndSortModels,
+  hasModelBudgetOverride,
+  modelFilterCounts,
+  type ModelFilterState,
+  type ModelSortMode,
+} from './model-filter.ts'
 
 function ModelSyncStatus({ models, t, locale }: {
   models: OpencodeGoModels
@@ -83,7 +88,7 @@ export function ModelsSettings({ state, t, locale, disabled, setAutoEnableNewMod
   surface?: 'settings' | 'page'
 }) {
   const [query, setQuery] = useState('')
-  const [filter, setFilter] = useState<ModelFilterMode>('all')
+  const [filters, setFilters] = useState<ModelFilterState>(emptyModelFilters)
   const [sortMode, setSortMode] = useState<ModelSortMode>('default')
   const [batchUndo, setBatchUndo] = useState<BatchUndoState | null>(null)
   const [batchMenuOpen, setBatchMenuOpen] = useState(false)
@@ -102,9 +107,13 @@ export function ModelsSettings({ state, t, locale, disabled, setAutoEnableNewMod
     const settings = { autoEnableNewModels, knownModelIds, deferredModelIds, modelVisibility }
     return new Set(all.filter(model => isModelEnabled(model, settings)))
   }, [all, autoEnableNewModels, knownModelIds, deferredModelIds, modelVisibility])
-  const filteredEntries = useMemo(() => filterAndSortModels({
-    all, query, filter, sortMode, now, enabledModels,
-  }), [all, query, filter, sortMode, now, enabledModels])
+  const customizedModelIds = useMemo(() => new Set(all.filter(model =>
+    hasModelBudgetOverride(model.id, state.modelContextWindows, state.modelCompaction.snapshot)
+  ).map(model => model.id)), [all, state.modelContextWindows, state.modelCompaction.snapshot])
+  const filterInput = useMemo(() => ({ all, query, filters, now, enabledModels, customizedModelIds }),
+    [all, query, filters, now, enabledModels, customizedModelIds])
+  const filteredEntries = useMemo(() => filterAndSortModels({ ...filterInput, sortMode }), [filterInput, sortMode])
+  const counts = useMemo(() => modelFilterCounts(filterInput), [filterInput])
   const toggleable = useMemo(() => filteredEntries.filter(entry => !entry.configurationMissing), [filteredEntries])
   const enableTargets = useMemo(() => toggleable.filter(entry => !enabledModels.has(entry)), [toggleable, enabledModels])
   const disableTargets = useMemo(() => toggleable.filter(entry => enabledModels.has(entry)), [toggleable, enabledModels])
@@ -119,7 +128,7 @@ export function ModelsSettings({ state, t, locale, disabled, setAutoEnableNewMod
     }
   }
   const viewState: ModelViewState = {
-    all, entries: filteredEntries, now, query, filter, sortMode, batchUndo, setQuery, setFilter, setSortMode, setBatchUndo,
+    all, entries: filteredEntries, counts, now, query, filters, sortMode, batchUndo, setQuery, setFilters, setSortMode, setBatchUndo,
   }
 
   return <section className={surface === 'page' ? css.cardModelsPage : shared.cardModels}>

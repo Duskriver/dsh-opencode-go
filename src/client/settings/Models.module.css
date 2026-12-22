@@ -99,6 +99,7 @@
 .popoverDivider { margin: 4px 2px; border: 0; border-top: 1px solid var(--go-border); }
 .popoverResetBtn { width: 100%; padding: 5px 8px; border: 0; border-radius: var(--go-radius-small); background: none; color: var(--go-muted); font: inherit; font-size: var(--go-fs-xs); text-align: center; cursor: pointer; }
 .popoverResetBtn:hover { background: var(--go-surface-2); color: var(--go-text); }
+.popoverHint { max-width: 232px; margin: 2px 8px 4px; font-size: var(--go-fs-2xs); line-height: 1.45; color: var(--go-muted); white-space: normal; }
 
 .batchUndo { display: flex; align-items: center; justify-content: space-between; gap: 8px 12px; flex-wrap: wrap; padding: 7px 10px; border: 1px solid color-mix(in srgb, var(--go-accent) 36%, var(--go-border)); border-radius: var(--go-radius-option); background: color-mix(in srgb, var(--go-accent) 8%, var(--go-surface-2)); font-size: var(--go-fs-xs); line-height: 1.45; color: var(--go-text); }
 .batchUndoActions { display: inline-flex; align-items: center; gap: 8px; }

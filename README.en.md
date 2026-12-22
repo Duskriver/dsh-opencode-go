@@ -17,7 +17,7 @@ Use **OpenCode Go** models in [DeepSeek Harness (DSH)](https://github.com/deepse
 
 You'll need **DSH 0.3.x** (starting with 0.3.0-rc.1) and an **OpenCode Go API key**.
 
-1. Download [dsh-opencode-go-0.7.7-pre.1.tgz](dsh-opencode-go-0.7.7-pre.1.tgz). Leave it compressed.
+1. Download [dsh-opencode-go-0.7.7-pre.tgz](dsh-opencode-go-0.7.7-pre.tgz). Leave it compressed.
 2. In DSH Desktop, DSH Web or DS Bot, open **Plugins → Add plugin** and enter the full local path to the package. Select **Install → Enable now**, then fully restart the app or `dsh web`.
 3. Go to **Settings → OpenCode Go → General**, select **Add account**, and enter an account name and your API key.
 4. In a conversation, select a model under **DSH OpenCode Go**. The quota indicator should appear beside the composer.
@@ -48,8 +48,8 @@ For DSH installed via npm, use Node.js 24.22.3 or later in the 24.x series, or 2
 From the download directory, run the command for your profile.
 
 ```sh
-dsh plugin --profile web add ./dsh-opencode-go-0.7.7-pre.1.tgz
-dsh plugin --profile headless add ./dsh-opencode-go-0.7.7-pre.1.tgz
+dsh plugin --profile web add ./dsh-opencode-go-0.7.7-pre.tgz
+dsh plugin --profile headless add ./dsh-opencode-go-0.7.7-pre.tgz
 ```
 
 For Headless, follow the [account and default model example](examples/headless.patch.yml). If your old profile only sets `apiKeyEnv`, add an `accounts` entry as shown.
@@ -84,7 +84,7 @@ An empty `knownModelIds` list keeps no models enabled by default. To preserve an
 
 ## Features
 
-## Model context and auto-compaction ratio (0.7.7-pre.1 preview)
+## Model context and auto-compaction ratio (0.7.7-pre preview)
 
 In **Settings → OpenCode Go → Models**, select a model to use **Custom model budget**:
 
@@ -92,6 +92,8 @@ In **Settings → OpenCode Go → Models**, select a model to use **Custom model
 - **Auto-compaction ratio** sets the trigger ratio for DSH built-in compaction for this model. Leave it empty to follow the DSH global value.
 
 Select **Save model budget** to apply changes. The card shows the expected trigger token count using DSH's compaction formula. This preview **does not change DSH `headroomTokens`**, so DSH's safety headroom may trigger earlier than the entered ratio. If no editable DSH auto-compaction configuration is available, the ratio field is disabled with an explanation. This preview **does not include** max-output overrides or per-model proxy routing, and the DSH Go native panel does not yet expose these inputs.
+
+The model list's **Filter & sort** menu lets **Customized** stack with **New (7d)** and **Deprecated**, and with **All / On / Off** and search. Counts update with the current search and other active conditions. When auto-compaction settings cannot be read, **Customized** only counts saved custom context windows and shows a note.
 
 Enable **Sidebar entry** in **Settings → OpenCode Go → Appearance → Sidebar** to open the console from the sidebar.
 

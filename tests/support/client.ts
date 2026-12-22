@@ -263,7 +263,9 @@ export function openBatchMenu(): void {
 }
 
 export function openFilterSortMenu(): void {
-  openMenu(en.modelsFilterSortLabel)
+  const trigger = document.querySelector<HTMLButtonElement>('button[aria-controls="opencode-go-model-filter-menu"]')
+  if (!trigger) throw new Error('Filter & sort trigger not found')
+  if (trigger.getAttribute('aria-expanded') !== 'true') fireEvent.click(trigger)
 }
 
 function openMenu(name: string): void {
