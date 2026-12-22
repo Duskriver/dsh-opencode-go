@@ -1395,7 +1395,7 @@ describe("conversation usage", () => {
     expect(readAccountUsage).toHaveBeenLastCalledWith('ACCOUNT_A')
   })
 
-  it('surfaces monthly quota alerts on the input pill and shows per-account quotas in the switcher drill-down', async () => {
+  it('draws monthly quota alerts on the input pill border and shows per-account quotas in the switcher drill-down', async () => {
     const host = usageSettings({ usageDisplay: 'always', accounts: twoAccounts, apiKeyEnv: 'ACCOUNT_A' })
     host.publish({ writable: true, value: { ...host.form.getSnapshot().value, usageDisplay: 'always', accounts: twoAccounts, apiKeyEnv: 'ACCOUNT_A' } })
     const highMonthly: GoUsage = {
@@ -1418,11 +1418,13 @@ describe("conversation usage", () => {
         selectAccount={vi.fn(async () => true)}
         t={t} />)
     })
-    expect(trigger().textContent).toContain(`${en.usageMonthShort} 92%`)
-    const monthAlert = trigger().querySelector(`.${css.monthAlert}[data-level="high"]`)
-    expect(monthAlert).not.toBeNull()
-    expect(monthAlert?.textContent).toBe(`${en.usageMonthShort} 92%`)
-    expect(trigger().querySelectorAll(`.${css.suffixSep}`).length).toBeGreaterThanOrEqual(2)
+    expect(trigger().textContent).not.toContain(`${en.usageMonthShort} 92%`)
+    expect(trigger().getAttribute('data-monthly-border')).toBe('')
+    expect(trigger().title).toContain(`${en.usageMonthShort} 92%`)
+    const frame = trigger().parentElement as HTMLElement
+    const progress = frame.querySelector(`.${triggerStyle.monthlyProgress}[data-level="high"]`)
+    expect(progress?.getAttribute('stroke-dasharray')).toBe('92 100')
+    expect(frame.querySelector(`.${triggerStyle.monthlyTrack}`)).not.toBeNull()
 
     showDetails()
     await act(async () => {
@@ -1432,6 +1434,143 @@ describe("conversation usage", () => {
     expect(options[1]?.textContent).toContain('Backup')
     expect(options[1]?.textContent).toContain(`${en.usageRollingShort} 15%`)
     expect(options[1]?.textContent).toContain(`${en.usageWeekShort} 40%`)
+  })
+
+  it.each([
+    [50, 'ok', false, null, null],
+    [51, 'ok', true, 'normal', '51 100'],
+    [80, 'ok', true, 'high', '80 100'],
+    [100, 'ok', true, 'limited', '100 100'],
+    [10, 'rate-limited', true, 'limited', '100 100'],
+  ] as const)('maps monthly usage %s%% (%s) to the pill progress border', async (percent, status, active, level, dash) => {
+    const monthlyUsage: GoUsage = { ...usage, monthly: { ...usageWindow, percent, status } }
+    await act(async () => {
+      render(<UsagePill settings={settings} directory={directory('dsh-opencode-go')}
+        usageStore={testUsageStore(vi.fn().mockResolvedValue(monthlyUsage))} t={t} />)
+    })
+    const frame = trigger().parentElement as HTMLElement
+    if (!active) {
+      expect(trigger().getAttribute('data-monthly-border')).toBeNull()
+      expect(frame.querySelector(`.${triggerStyle.monthlyProgress}`)).toBeNull()
+      return
+    }
+    expect(trigger().getAttribute('data-monthly-border')).toBe('')
+    const progress = frame.querySelector(`.${triggerStyle.monthlyProgress}`)
+    expect(progress?.getAttribute('data-level')).toBe(level)
+    expect(progress?.getAttribute('stroke-dasharray')).toBe(dash)
+  })
+
+  it.each([
+    [0, 0, null],
+    [38, 38, 'normal'],
+    [80, 80, 'high'],
+    [100, 100, 'limited'],
+    [10, 100, 'limited'],
+  ] as const)('draws monthly progress in always mode at %s%%', async (percent, dash, level) => {
+    const monthlyUsage: GoUsage = { ...usage, monthly: { ...usageWindow, percent, ...(percent === 10 ? { status: 'rate-limited' as const } : {}) } }
+    const host = usageSettings({ usageDisplay: 'always', usagePillMonthlyBorder: 'always' })
+    await act(async () => {
+      render(<UsagePill settings={host.form} directory={directory('dsh-opencode-go')}
+        usageStore={testUsageStore(vi.fn().mockResolvedValue(monthlyUsage))} t={t} />)
+    })
+    const frame = trigger().parentElement as HTMLElement
+    expect(trigger().getAttribute('data-monthly-border')).toBe('')
+    expect(frame.querySelector(`.${triggerStyle.monthlyTrack}`)).not.toBeNull()
+    const progress = frame.querySelector(`.${triggerStyle.monthlyProgress}`)
+    if (dash === 0) {
+      expect(progress).toBeNull()
+    } else {
+      expect(progress?.getAttribute('stroke-dasharray')).toBe(`${dash} 100`)
+      expect(progress?.getAttribute('data-level')).toBe(level)
+    }
+  })
+
+  it('never draws monthly progress when the monthly border mode is off', async () => {
+    const monthlyUsage: GoUsage = { ...usage, monthly: { ...usageWindow, percent: 92 } }
+    const host = usageSettings({ usageDisplay: 'always', usagePillMonthlyBorder: 'off' })
+    await act(async () => {
+      render(<UsagePill settings={host.form} directory={directory('dsh-opencode-go')}
+        usageStore={testUsageStore(vi.fn().mockResolvedValue(monthlyUsage))} t={t} />)
+    })
+    expect(trigger().getAttribute('data-monthly-border')).toBeNull()
+    expect(trigger().parentElement!.querySelector(`.${triggerStyle.monthlyBorder}`)).toBeNull()
+  })
+
+  it.each([
+    [true, 'alert', 50, false, false, 0, false],
+    [true, 'alert', 60, false, true, 2, false],
+    [false, 'alert', 40, true, false, 0, false],
+    [false, 'alert', 60, true, true, 2, true],
+    [true, 'off', 90, false, false, 0, false],
+    [false, 'off', 90, true, false, 0, false],
+    [true, 'always', 38, false, true, 2, false],
+    [false, 'always', 38, true, true, 2, true],
+    [true, 'always', 0, false, true, 1, false],
+    [false, 'always', 0, true, true, 0, false],
+  ] as const)('combines pill border=%s with monthly mode=%s at %s%%', async (border, mode, percent, borderless, active, paths, ghostTrack) => {
+    const monthlyUsage: GoUsage = { ...usage, monthly: { ...usageWindow, percent } }
+    const host = usageSettings({ usageDisplay: 'always', usagePillBorder: border, usagePillMonthlyBorder: mode })
+    await act(async () => {
+      render(<UsagePill settings={host.form} directory={directory('dsh-opencode-go')}
+        usageStore={testUsageStore(vi.fn().mockResolvedValue(monthlyUsage))} t={t} />)
+    })
+    expect(trigger().classList.contains(css.borderless)).toBe(borderless)
+    expect(trigger().getAttribute('data-monthly-border') === '').toBe(active)
+    expect(trigger().getAttribute('data-monthly-stroke') === '').toBe(paths > 0)
+    const frame = trigger().parentElement!
+    expect(frame.querySelectorAll(`.${triggerStyle.monthlyBorder} path`)).toHaveLength(paths)
+    const track = frame.querySelector(`.${triggerStyle.monthlyTrack}`)
+    expect(track?.getAttribute('data-ghost') === 'true').toBe(ghostTrack)
+  })
+
+  it('re-measures monthly border box on border toggle and late mount without collapsing', async () => {
+    let box = rectOf(0, 0, 162, 32)
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      return this.hasAttribute('data-pill-style') ? box : rectOf(0, 0, 0, 0)
+    })
+    const observe = vi.fn()
+    const disconnect = vi.fn()
+    const originalRO = globalThis.ResizeObserver
+    globalThis.ResizeObserver = class {
+      observe = observe
+      unobserve = vi.fn()
+      disconnect = disconnect
+    } as unknown as typeof ResizeObserver
+    try {
+      const host = usageSettings({ usageDisplay: 'always', usagePillBorder: false, usagePillMonthlyBorder: 'always' })
+      const zeroUsage: GoUsage = { ...usage, monthly: { ...usageWindow, percent: 0 } }
+      await act(async () => {
+        render(<UsagePill settings={host.form} directory={directory('dsh-opencode-go')}
+          usageStore={testUsageStore(vi.fn().mockResolvedValue(zeroUsage))} t={t} />)
+      })
+      // Borderless at 0% does not mount the SVG yet.
+      expect(trigger().parentElement!.querySelector(`.${triggerStyle.monthlyBorder}`)).toBeNull()
+
+      // Enabling border mounts the SVG and measures the actual 162x32 box via border-box observer (never stuck at 120x28).
+      await act(async () => {
+        host.publish({ value: { ...host.form.getSnapshot().value, usagePillBorder: true } })
+      })
+      const svg = () => trigger().parentElement!.querySelector(`.${triggerStyle.monthlyBorder}`) as SVGSVGElement
+      expect(svg().getAttribute('viewBox')).toBe('0 0 162 32')
+      expect(observe).toHaveBeenCalledWith(trigger(), { box: 'border-box' })
+
+      // Switching while already mounted (38%) re-measures synchronously on border toggle even without ResizeObserver firing.
+      const midHost = usageSettings({ usageDisplay: 'always', usagePillBorder: true, usagePillMonthlyBorder: 'always' })
+      cleanup()
+      box = rectOf(0, 0, 162, 32)
+      await act(async () => {
+        render(<UsagePill settings={midHost.form} directory={directory('dsh-opencode-go')}
+          usageStore={testUsageStore(vi.fn().mockResolvedValue({ ...usage, monthly: { ...usageWindow, percent: 38 } }))} t={t} />)
+      })
+      expect(svg().getAttribute('viewBox')).toBe('0 0 162 32')
+      box = rectOf(0, 0, 154, 28)
+      await act(async () => {
+        midHost.publish({ value: { ...midHost.form.getSnapshot().value, usagePillBorder: false } })
+      })
+      expect(svg().getAttribute('viewBox')).toBe('0 0 154 28')
+    } finally {
+      globalThis.ResizeObserver = originalRO
+    }
   })
 
   it('refreshes the viewed account and returns to the main account without routing changes', async () => {

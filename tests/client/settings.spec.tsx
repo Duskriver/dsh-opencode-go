@@ -138,6 +138,7 @@ describe("settings page and catalog capacities", () => {
       renderSection(stateOf(), reading, { foldedModels: true })
       expect(screen.queryByRole('switch', { name: en.showSidebarQuotaLabel })).toBeNull()
       expect(screen.queryByRole('switch', { name: en.usagePillBorderLabel })).toBeNull()
+      expect(screen.queryByRole('radiogroup', { name: en.usagePillMonthlyBorderLabel })).toBeNull()
       expect(screen.queryByRole('radiogroup', { name: en.appearanceThemeLabel })).toBeNull()
       expect(screen.queryByRole('radiogroup', { name: en.usagePillStyleLabel })).toBeNull()
       selectTab('appearance')
@@ -154,6 +155,7 @@ describe("settings page and catalog capacities", () => {
       expect(en.showModelMultiplierHint).toMatch(/turn off/i)
       expect(zh.showModelMultiplierHint).toContain('关闭后')
       expect(panel.textContent).toContain(en.usagePillBorderSummary)
+      expect(panel.textContent).toContain(en.usagePillMonthlyBorderSummary)
       expect(panel.textContent).toContain(en.showSidebarQuotaSummary)
       expect(panel.textContent).toContain(en.showModelMultiplierSummary)
       const theme = screen.getByRole('radiogroup', { name: en.appearanceThemeLabel })
@@ -168,13 +170,21 @@ describe("settings page and catalog capacities", () => {
       const group = screen.getByRole('radiogroup', { name: en.usagePillStyleLabel })
       const normalToggle = within(group).getByRole('button', { name: en.appearanceSandboxNormalToggle })
       const alertToggle = within(group).getByRole('button', { name: en.appearanceSandboxAlertToggle })
+      const preview = () => group.querySelector('[data-pill-style="badge"]') as HTMLElement
       expect(normalToggle.getAttribute('aria-pressed')).toBe('true')
       expect(alertToggle.getAttribute('aria-pressed')).toBe('false')
+      expect(preview().getAttribute('data-monthly-border')).toBeNull()
+      expect(preview().parentElement!.querySelector('path[stroke-dasharray]')).toBeNull()
       fireEvent.click(alertToggle)
       expect(normalToggle.getAttribute('aria-pressed')).toBe('false')
       expect(alertToggle.getAttribute('aria-pressed')).toBe('true')
+      expect(within(group).getAllByText(en.appearanceSandboxAccount).length).toBeGreaterThan(0)
+      expect(preview().getAttribute('data-monthly-border')).toBe('')
+      expect(preview().parentElement!.querySelector('path[stroke-dasharray="62 100"]')).not.toBeNull()
+      expect(group.textContent).not.toContain(`${en.usageMonthShort} 62%`)
       fireEvent.click(normalToggle)
       expect(normalToggle.getAttribute('aria-pressed')).toBe('true')
+      expect(preview().getAttribute('data-monthly-border')).toBeNull()
       expect(within(group).getAllByRole('radio')).toHaveLength(5)
       expect(within(group).getByRole<HTMLInputElement>('radio', { name: en.usagePillStyle_badge }).checked).toBe(true)
       for (const style of ['concentric', 'fill', 'bars', 'rings'] as const) {
@@ -183,6 +193,9 @@ describe("settings page and catalog capacities", () => {
       }
       const panelGroup = screen.getByRole('radiogroup', { name: en.usagePanelStyleLabel })
       expect(within(panelGroup).getAllByRole('radio')).toHaveLength(3)
+      expect(panelGroup.textContent).toContain(en.usagePanelStyleTag_precision)
+      expect(panelGroup.textContent).toContain(en.usagePanelStyleTag_tonal)
+      expect(panelGroup.textContent).toContain(en.usagePanelStyleTag_segmented)
       expect(within(panelGroup).getByRole<HTMLInputElement>('radio', { name: en.usagePanelStyle_precision }).checked).toBe(true)
       for (const style of ['tonal', 'segmented'] as const) {
         fireEvent.click(within(panelGroup).getByRole('radio', { name: en[`usagePanelStyle_${style}`] }))
@@ -192,11 +205,56 @@ describe("settings page and catalog capacities", () => {
       expect(borderToggle.getAttribute('aria-checked')).toBe('true')
       fireEvent.click(borderToggle)
       expect(reading.edit).toHaveBeenLastCalledWith('usagePillBorder', 'false')
+      const monthlyGroup = screen.getByRole('radiogroup', { name: en.usagePillMonthlyBorderLabel })
+      expect(within(monthlyGroup).getByRole('radio', { name: en.usagePillMonthlyBorder_alert }).getAttribute('aria-checked')).toBe('true')
+      for (const mode of ['off', 'always', 'alert'] as const) {
+        fireEvent.click(within(monthlyGroup).getByRole('radio', { name: en[`usagePillMonthlyBorder_${mode}`] }))
+        expect(reading.edit).toHaveBeenLastCalledWith('usagePillMonthlyBorder', mode)
+      }
       const multiplierToggle = screen.getByRole('switch', { name: en.showModelMultiplierLabel })
       expect(multiplierToggle.getAttribute('aria-checked')).toBe('true')
       fireEvent.click(multiplierToggle)
       expect(reading.edit).toHaveBeenLastCalledWith('showModelMultiplier', 'false')
       expect(reading.save).not.toHaveBeenCalled()
+    })
+
+    it('previews monthly border progress without text alerts and respects the border alert setting', () => {
+      renderSection(stateOf({ usagePillStyle: field('concentric'), showSidebarQuota: field('true') }), actions(), { foldedModels: true })
+      selectTab('appearance')
+      const group = screen.getByRole('radiogroup', { name: en.usagePillStyleLabel })
+      const alertToggle = within(group).getByRole('button', { name: en.appearanceSandboxAlertToggle })
+      fireEvent.click(alertToggle)
+      const preview = () => group.querySelector('[data-pill-style="concentric"]') as HTMLElement
+      expect(preview().getAttribute('data-monthly-border')).toBe('')
+      expect(preview().querySelector('[data-role="rolling"]')?.getAttribute('data-level')).toBe('normal')
+      expect(preview().querySelector('[data-role="weekly"]')?.getAttribute('data-level')).toBe('normal')
+      expect(preview().parentElement!.querySelectorAll('path[pathLength="100"]')).toHaveLength(2)
+      expect(preview().parentElement!.querySelector('path[stroke-dasharray="62 100"]')).not.toBeNull()
+      expect(preview().textContent).not.toContain(`${en.usageMonthShort} 62%`)
+      expect(within(preview()).getByText(en.appearanceSandboxAccount)).toBeTruthy()
+    })
+
+    it('omits the preview border alert when the border alert setting is off', () => {
+      renderSection(stateOf({ usagePillStyle: field('concentric'), usagePillMonthlyBorder: field('off') }), actions(), { foldedModels: true })
+      selectTab('appearance')
+      const group = screen.getByRole('radiogroup', { name: en.usagePillStyleLabel })
+      fireEvent.click(within(group).getByRole('button', { name: en.appearanceSandboxAlertToggle }))
+      const preview = group.querySelector('[data-pill-style="concentric"]') as HTMLElement
+      expect(preview.getAttribute('data-monthly-border')).toBeNull()
+      expect(preview.parentElement!.querySelector('path[stroke-dasharray]')).toBeNull()
+    })
+
+    it('restores visual previews for every sidebar quota layout', () => {
+      renderSection(stateOf({ showSidebarQuota: field('true') }), actions(), { foldedModels: true })
+      selectTab('appearance')
+      for (const style of ['segmented', 'gauge', 'compact'] as const) {
+        const radio = screen.getByRole('radio', { name: en[`sidebarQuotaStyle_${style}`] })
+        const card = radio.closest('label') as HTMLElement
+        const preview = card.querySelector(`[data-style="${style}"]`)
+        expect(preview?.getAttribute('aria-hidden')).toBe('true')
+        expect(preview?.querySelector('svg')).toBeTruthy()
+        expect(card.textContent).toContain(en[`sidebarQuotaStyleTag_${style}`])
+      }
     })
 
     it('keeps the applied page theme Native while a Classic draft is only previewed', () => {
@@ -1393,6 +1451,7 @@ describe('typed ConfigForm immediate writes and advanced drafts', () => {
     ['usagePillStyle', 'concentric', 'concentric'],
     ['usagePanelStyle', 'tonal', 'tonal'],
     ['usagePillBorder', 'false', false],
+    ['usagePillMonthlyBorder', 'always', 'always'],
     ['appearanceTheme', 'classic', 'classic'],
     ['showSidebarQuota', 'true', true],
     ['showComposerUsage', 'false', false],
@@ -1466,6 +1525,7 @@ describe('typed ConfigForm immediate writes and advanced drafts', () => {
     ['usageDisplay', 'neon'],
     ['usagePillStyle', 'neon'],
     ['usagePillBorder', 'maybe'],
+    ['usagePillMonthlyBorder', 'maybe'],
     ['appearanceTheme', 'system'],
     ['showSidebarQuota', '1'],
   ] as const)('refuses the invalid immediate %s=%s without a draft or a write', async (field, text) => {

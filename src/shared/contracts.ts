@@ -74,6 +74,12 @@ export function resolveUsagePanelStyle(value: unknown): UsagePanelStyle {
 
 export const DEFAULT_USAGE_PILL_BORDER = true
 
+export const USAGE_PILL_MONTHLY_BORDER_MODES = ['off', 'always', 'alert'] as const
+
+export type UsagePillMonthlyBorderMode = typeof USAGE_PILL_MONTHLY_BORDER_MODES[number]
+
+export const DEFAULT_USAGE_PILL_MONTHLY_BORDER: UsagePillMonthlyBorderMode = 'alert'
+
 export const DEFAULT_SHOW_MODEL_MULTIPLIER = true
 
 export const DEFAULT_SHOW_SIDEBAR_QUOTA = false
@@ -190,6 +196,7 @@ export interface OpencodeGoConfig {
   usagePillStyle: UsagePillStyle
   usagePanelStyle: UsagePanelStyle
   usagePillBorder: boolean
+  usagePillMonthlyBorder: UsagePillMonthlyBorderMode
   appearanceTheme: OpencodeGoTheme
   autoEnableNewModels?: boolean
   knownModelIds?: string[]

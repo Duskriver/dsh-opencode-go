@@ -103,10 +103,10 @@
 
 .head {
   display: flex;
+  flex: none;
   align-items: flex-start;
   justify-content: space-between;
   gap: 18px;
-  margin-bottom: 16px;
 }
 
 .page button, .page input, .page select, .page textarea { font-family: var(--go-font); }

@@ -12,12 +12,15 @@ import {
   DEFAULT_USAGE_PANEL_STYLE,
   USAGE_PANEL_STYLES,
   DEFAULT_USAGE_PILL_BORDER,
+  USAGE_PILL_MONTHLY_BORDER_MODES,
+  DEFAULT_USAGE_PILL_MONTHLY_BORDER,
   DEFAULT_SHOW_MODEL_MULTIPLIER,
   DEFAULT_SHOW_SIDEBAR_QUOTA,
   DEFAULT_SHOW_COMPOSER_USAGE,
   DEFAULT_SIDEBAR_QUOTA_STYLE,
   SIDEBAR_QUOTA_STYLES,
   type UsagePillStyle,
+  type UsagePillMonthlyBorderMode,
   DEFAULT_OPENCODE_GO_THEME,
   OPENCODE_GO_THEMES,
   type OpencodeGoTheme,
@@ -34,7 +37,7 @@ import {
   hasQueryOrFragment,
 } from '../../shared/contracts.ts'
 
-export const IMMEDIATE_TEXT_FIELDS = ['usageDisplay', 'usagePillStyle', 'usagePanelStyle', 'usagePillBorder', 'appearanceTheme', 'showSidebarQuota', 'showComposerUsage', 'sidebarQuotaStyle', 'showModelMultiplier'] as const
+export const IMMEDIATE_TEXT_FIELDS = ['usageDisplay', 'usagePillStyle', 'usagePanelStyle', 'usagePillBorder', 'usagePillMonthlyBorder', 'appearanceTheme', 'showSidebarQuota', 'showComposerUsage', 'sidebarQuotaStyle', 'showModelMultiplier'] as const
 
 export type ImmediateTextField = typeof IMMEDIATE_TEXT_FIELDS[number]
 
@@ -77,6 +80,7 @@ function formatField(field: TextField, value: unknown): string {
   }
   if (field === 'usagePanelStyle') return USAGE_PANEL_STYLES.find(style => style === value) ?? DEFAULT_USAGE_PANEL_STYLE
   if (field === 'usagePillBorder') return String(typeof value === 'boolean' ? value : DEFAULT_USAGE_PILL_BORDER)
+  if (field === 'usagePillMonthlyBorder') return USAGE_PILL_MONTHLY_BORDER_MODES.find(mode => mode === value) ?? DEFAULT_USAGE_PILL_MONTHLY_BORDER
   if (field === 'showModelMultiplier') return String(typeof value === 'boolean' ? value : DEFAULT_SHOW_MODEL_MULTIPLIER)
   if (field === 'appearanceTheme') return typeof value === 'string' ? value : DEFAULT_OPENCODE_GO_THEME
   if (field === 'showComposerUsage') return String(typeof value === 'boolean' ? value : DEFAULT_SHOW_COMPOSER_USAGE)
@@ -94,6 +98,7 @@ export function parseField(field: TextField, text: string, retryInitialDelayMs =
     return value ? { kind: 'set', value } : undefined
   }
   if (field === 'usagePillBorder') return text === 'true' || text === 'false' ? { kind: 'set', value: text === 'true' } : undefined
+  if (field === 'usagePillMonthlyBorder') return USAGE_PILL_MONTHLY_BORDER_MODES.some(mode => mode === text) ? { kind: 'set', value: text as UsagePillMonthlyBorderMode } : undefined
   if (field === 'appearanceTheme') return OPENCODE_GO_THEMES.some(theme => theme === text) ? { kind: 'set', value: text as OpencodeGoTheme } : undefined
   if (field === 'sidebarQuotaStyle') {
     const value = SIDEBAR_QUOTA_STYLES.find(style => style === text)

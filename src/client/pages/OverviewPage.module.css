@@ -70,21 +70,6 @@
 .cardHeadActions { display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 .cardTitle { margin: 0; font-size: var(--go-fs-sm); line-height: 20px; font-weight: 600; color: var(--go-text); }
 
-.accountSelect {
-  height: 28px;
-  max-width: 170px;
-  padding: 0 8px;
-  border: 1px solid var(--go-border-strong);
-  border-radius: var(--go-radius-control);
-  background: var(--go-surface-sunken);
-  color: var(--go-text);
-  font: inherit;
-  font-size: var(--go-fs-xs);
-  cursor: pointer;
-}
-.accountSelect:focus-visible { outline: var(--go-focus-width) solid var(--go-accent); outline-offset: 2px; }
-.accountSelect:disabled { opacity: .55; cursor: default; }
-
 .accountHead { display: flex; align-items: center; gap: 10px; }
 
 .avatar {

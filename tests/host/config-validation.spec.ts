@@ -89,10 +89,14 @@ describe('account pool settings', () => {
       goPlan: 'go-plus', imageCompression: true,
       protocolOverrides: { 'deepseek-v4.1-flash': null },
       accounts: [{ ...account, participateInSubagentPool: false, plan: 'go' }, { ...disabled, plan: 'go-plus' }], other: 123,
+      usagePillBorderAlert: false,
     }
     const clean = removeRetiredSettings(raw)
-    expect(clean).toEqual({ accounts: [account, disabled], other: 123 })
+    expect(clean).toEqual({ accounts: [account, disabled], other: 123, usagePillMonthlyBorder: 'off' })
     expect(removeRetiredSettings(clean)).toBe(clean)
+    expect(removeRetiredSettings({ usagePillBorderAlert: true, other: 1 })).toEqual({ usagePillMonthlyBorder: 'alert', other: 1 })
+    expect(removeRetiredSettings({ usagePillBorderAlert: false, usagePillMonthlyBorder: 'always' }))
+      .toEqual({ usagePillMonthlyBorder: 'always' })
     expect(raw.accounts[1]).toHaveProperty('plan', 'go-plus')
     expect(raw.accounts[0]).toHaveProperty('participateInSubagentPool', false)
     expect(raw).toHaveProperty('protocolOverrides', { 'deepseek-v4.1-flash': null })

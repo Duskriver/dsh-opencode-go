@@ -164,6 +164,7 @@ export function sectionStateOf(overrides: Partial<OpencodeGoSectionState> = {}):
     usagePillStyle: field('badge'),
     usagePanelStyle: field('precision'),
     usagePillBorder: field('true'),
+    usagePillMonthlyBorder: field('alert'),
     appearanceTheme: field('native'),
     showSidebarQuota: field('false'),
     showComposerUsage: field('true'),

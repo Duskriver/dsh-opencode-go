@@ -1,4 +1,4 @@
-import { windowTone, worstTone } from '../../shared/formatters.ts'
+import { usedPercent, worstTone } from '../../shared/formatters.ts'
 import { GoRowIcon } from '../GoMark.tsx'
 import css from './UsagePill.module.css'
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
@@ -13,6 +13,8 @@ import {
   PROVIDER_ID,
   DEFAULT_USAGE_PILL_STYLE,
   DEFAULT_USAGE_PILL_BORDER,
+  DEFAULT_USAGE_PILL_MONTHLY_BORDER,
+  type UsagePillMonthlyBorderMode,
   resolveUsagePanelStyle,
   type GoAccount,
   type GoAccountSwitch,
@@ -35,7 +37,7 @@ import {
   useSettingsSnapshot,
   type QuotaSurfaceSharedProps,
 } from './usage-shared.tsx'
-import { UsageTriggerContent } from './UsageTrigger.tsx'
+import { MonthlyBorder, UsageTriggerContent } from './UsageTrigger.tsx'
 import { UsageAccountList } from './UsageAccountList.tsx'
 import { UsageDetails } from './UsageDetails.tsx'
 
@@ -83,6 +85,7 @@ export function UsagePill({
       pillStyle={config.value?.usagePillStyle ?? DEFAULT_USAGE_PILL_STYLE}
       panelStyle={resolveUsagePanelStyle(config.value?.usagePanelStyle)}
       pillBorder={config.value?.usagePillBorder ?? DEFAULT_USAGE_PILL_BORDER}
+      pillBorderMode={config.value?.usagePillMonthlyBorder ?? DEFAULT_USAGE_PILL_MONTHLY_BORDER}
       appearanceTheme={appearanceTheme}
       onAnalyticsOpenChange={openAnalytics} />
     {props.readAnalytics ? <AnalyticsDialog open={analyticsOpen} onClose={() => { setAnalyticsOpen(false) }}
@@ -96,7 +99,7 @@ export function UsagePill({
 
 function ComposerUsagePill({
   usageStore, usageRef, readAnalytics, t, getLocale, accounts, callingRef,
-  sessionNotice, selectAccount, onAnalyticsOpenChange, pillStyle, panelStyle, pillBorder, appearanceTheme,
+  sessionNotice, selectAccount, onAnalyticsOpenChange, pillStyle, panelStyle, pillBorder, pillBorderMode, appearanceTheme,
 }: Pick<QuotaSurfaceSharedProps, 'usageStore' | 'readAnalytics' | 't' | 'getLocale' | 'selectAccount'> & {
   usageRef?: string
   accounts: readonly GoAccount[]
@@ -106,6 +109,7 @@ function ComposerUsagePill({
   pillStyle: UsagePillStyle
   panelStyle: UsagePanelStyle
   pillBorder: boolean
+  pillBorderMode: UsagePillMonthlyBorderMode
   appearanceTheme: OpencodeGoTheme
 }) {
   const { current, usage, failure, stale, refreshing, refresh } = useQuotaPolling(usageStore, usageRef, true)
@@ -327,9 +331,13 @@ function ComposerUsagePill({
   const staleUpdated = stale && !failure && current
     ? ` · ${t('usageLastUpdated')} ${formatDateTime(current.updatedAt, getLocale?.(), { hour: '2-digit', minute: '2-digit' })}`
     : ''
-  const monthlyAlert = Boolean(usage && windowTone(usage.monthly) !== 'normal')
+  const monthlyUsed = usage ? usedPercent(usage.monthly) : 0
+  const monthlyAlert = Boolean(usage && monthlyUsed > 50)
+  const monthlyBorderActive = Boolean(usage && pillBorderMode !== 'off'
+    && (pillBorderMode === 'always' || monthlyUsed > 50))
+  const monthlyStrokeDrawn = Boolean(monthlyBorderActive && (pillBorder || monthlyUsed > 0))
   const label = usage
-    ? `${t('usageRollingShort')} ${usage.rolling.percent}% · ${t('usageWeekShort')} ${usage.weekly.percent}%${monthlyAlert ? ` · ${t('usageMonthShort')} ${usage.monthly.percent}%` : ''}${failure || stale ? ` · ${t('usageStaleShort')}` : ''}${staleUpdated}${notice ? ` · ${t('usageFallbackShort')}` : ''}${accounts.length > 0 ? ` · ${accountName}` : ''}`
+    ? `${t('usageRollingShort')} ${usage.rolling.percent}% · ${t('usageWeekShort')} ${usage.weekly.percent}%${monthlyAlert ? ` · ${t('usageMonthShort')} ${Math.round(monthlyUsed)}%` : ''}${failure || stale ? ` · ${t('usageStaleShort')}` : ''}${staleUpdated}${notice ? ` · ${t('usageFallbackShort')}` : ''}${accounts.length > 0 ? ` · ${accountName}` : ''}`
     : `${failure ? t('usageUnavailable') : '…'}${notice ? ` · ${t('usageFallbackShort')}` : ''}${accounts.length > 0 ? ` · ${accountName}` : ''}`
 
   const showPillAccount = accounts.length > 1
@@ -419,6 +427,8 @@ function ComposerUsagePill({
     <button type="button" ref={triggerRef}
       className={[css.trigger, !pillBorder ? css.borderless : undefined].filter(Boolean).join(' ')}
       data-pill-style={pillStyle} data-pill-border={String(pillBorder)}
+      data-monthly-border={monthlyBorderActive ? '' : undefined}
+      data-monthly-stroke={monthlyStrokeDrawn ? '' : undefined}
       aria-expanded={open} aria-controls={panelId} aria-haspopup="dialog"
       data-fallback={notice ? '' : undefined} data-stale={failure || stale ? '' : undefined}
       aria-label={`${t('usageTitle')}: ${label}`} title={label}
@@ -431,13 +441,14 @@ function ComposerUsagePill({
       </span>
       <span className={css.fullReading}>
         {usage ? <UsageTriggerContent style={pillStyle} rolling={usage.rolling} weekly={usage.weekly} monthly={usage.monthly}
-          rollingShort={t('usageRollingShort')} weekShort={t('usageWeekShort')} monthShort={t('usageMonthShort')}
+          rollingShort={t('usageRollingShort')} weekShort={t('usageWeekShort')}
           accountName={showPillAccount ? accountName : undefined}
           stale={Boolean(failure || stale)} staleLabel={t('usageStaleShort')}
           fallback={Boolean(notice)} fallbackLabel={t('usageFallbackShort')} />
           : unavailableSegments}
       </span>
     </button>
+    <MonthlyBorder monthly={usage?.monthly} active={monthlyBorderActive} track={pillBorder} />
     {panel}
     {accountPopover}
   </span>
