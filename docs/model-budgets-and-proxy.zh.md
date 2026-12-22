@@ -17,6 +17,8 @@
 - **已知限制**：本预览不修改 `headroomTokens`。因此当 `W − H` 小于 `W × ratio` 时，DSH 会按其安全余量更早触发（例如 `W=200K`、`H=65,536`、目标 80% 时，实际在 134,464 tokens 触发）；如果上下文小于等于当前余量，卡片会阻止保存。
 - **兼容范围**：需要 DSH 提供 `compaction-basic` 和 `configEditor`；缺失或歧义时上下文仍可设置，压缩比例输入禁用。
 
+**0.7.7-pre.1 修复**：客户端补上 `remote.opencodeGoCompaction` 命名空间注入（之前读取时报 `cannot get property "remote.opencodeGoCompaction" without inject`）；模型筛选/排序按钮改为固定宽度并为长摘要加省略与完整 `title`。
+
 ## 1. 需求来源
 
 ### 1.1 #195：按模型调整上下文、最大输出和压缩比例

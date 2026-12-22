@@ -77,6 +77,9 @@
 .modelPopoverTrigger,
 .modelBatchTrigger { display: inline-flex; align-items: center; gap: 5px; border: 1px solid var(--go-border-strong); border-radius: var(--go-radius-control); background: var(--go-surface-sunken); color: var(--go-text); font: inherit; font-size: var(--go-fs-xs); line-height: 1; white-space: nowrap; cursor: pointer; transition: border-color 120ms ease, background 120ms ease, color 120ms ease; }
 .modelPopoverTrigger { height: 32px; padding: 0 9px; color: var(--go-muted); }
+/* Keep the trigger stable when its summary switches between filter/sort states. */
+.modelPopoverTrigger { inline-size: 7.5rem; box-sizing: border-box; justify-content: space-between; }
+.modelPopoverTrigger > span { flex: 1 1 auto; min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; text-align: start; }
 .modelBatchTrigger { height: 28px; padding: 0 9px; font-size: var(--go-fs-xs); }
 .modelPopoverTrigger:hover,
 .modelBatchTrigger:hover { border-color: var(--go-border-elevated); background: var(--go-surface-2); color: var(--go-text); }

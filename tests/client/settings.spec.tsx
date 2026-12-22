@@ -1897,7 +1897,7 @@ describe('typed ConfigForm immediate writes and advanced drafts', () => {
 })
 
 describe('client registration and remote lifecycle', () => {
-  function clientHarness({ guardAccountNamespace = false, deferAnalytics = false } = {}) {
+  function clientHarness({ guardAccountNamespace = false, guardCompactionNamespace = false, deferAnalytics = false } = {}) {
     const settings = createConfigForm<OpencodeGoSettings>({})
     const effects: unknown[] = []
     const listeners = new Set<(ref: string) => void>()
@@ -1912,6 +1912,7 @@ describe('client registration and remote lifecycle', () => {
     const analyticsRead = vi.fn(async (query: AnalyticsQuery, _signal?: AbortSignal) => ({ ok: true, value: createAnalyticsReport(query) }))
     const configForms = { get: vi.fn(() => settings.form) }
     const serviceRequests: string[][] = []
+    const unavailableCompaction = compactionPolicy({ available: false, reason: 'compaction-unavailable' })
     const ctx = {
       ...testHostTheme(),
       configForms,
@@ -1923,13 +1924,16 @@ describe('client registration and remote lifecycle', () => {
           deferredAnalytics.push(() => install(ctx))
           return
         }
-        if (!guardAccountNamespace || services.includes('remote.opencodeGoAccounts')) {
+        const guarded = new Set<string>()
+        if (guardAccountNamespace && !services.includes('remote.opencodeGoAccounts')) guarded.add('opencodeGoAccounts')
+        if (guardCompactionNamespace && !services.includes('remote.opencodeGoCompaction')) guarded.add('opencodeGoCompaction')
+        if (guarded.size === 0) {
           install(ctx)
           return
         }
         const remote = new Proxy(ctx.remote, {
           get(target, key, receiver) {
-            if (key === 'opencodeGoAccounts') throw new Error('cannot get property "remote.opencodeGoAccounts" without inject')
+            if (typeof key === 'string' && guarded.has(key)) throw new Error(`cannot get property "remote.${key}" without inject`)
             return Reflect.get(target, key, receiver)
           },
         })
@@ -1943,6 +1947,10 @@ describe('client registration and remote lifecycle', () => {
         opencodeGoModels: { read: vi.fn(async () => ({ ok: true, value: { models: [], stale: false } })) },
         opencodeGoUsage: { read: vi.fn(), readAccount: vi.fn() },
         opencodeGoAccounts: { execute: vi.fn(async () => ({ ok: true, value: 'applied' })) },
+        opencodeGoCompaction: {
+          read: vi.fn(async () => ({ ok: true, value: unavailableCompaction })),
+          setRatio: vi.fn(async () => ({ ok: true, value: unavailableCompaction })),
+        },
         opencodeGoAnalytics: { read: analyticsRead },
         credentials: { describe: vi.fn(async (refs: string[]) => ({ ok: true, value: Object.fromEntries(
       refs.map(ref => [ref, { configured: true, writable: true }]),
@@ -2044,7 +2052,7 @@ describe('client registration and remote lifecycle', () => {
       expect(clientInject).toEqual(['slots', 'locale', 'remote', 'remote.credentials', 'theme'])
       const nested = [...new Set(harness.serviceRequests.map(services => [...services].sort().join(',')))].sort()
       expect(nested).toEqual([
-        'configForms,remote.opencodeGoAccounts,remote.opencodeGoModels,remote.opencodeGoUsage',
+        'configForms,remote.opencodeGoAccounts,remote.opencodeGoCompaction,remote.opencodeGoModels,remote.opencodeGoUsage',
         'layout',
         'modelDirectories,sessions',
         'remote.opencodeGoAnalytics',
@@ -2059,6 +2067,13 @@ describe('client registration and remote lifecycle', () => {
         expect(sources.split(service).length - 1, `${service} must be read, not only injected`).toBeGreaterThanOrEqual(2)
       }
     } finally { await harness.dispose() }
+  })
+
+  it('injects the compaction remote namespace before the settings page can read it', async () => {
+    const harness = clientHarness({ guardCompactionNamespace: true })
+    apply(harness.ctx as never)
+    expect(harness.serviceRequests.some(services => services.includes('remote.opencodeGoCompaction'))).toBe(true)
+    await harness.dispose()
   })
 
   it('forwards account-scoped history queries with cancellation through the conversation pill', async () => {

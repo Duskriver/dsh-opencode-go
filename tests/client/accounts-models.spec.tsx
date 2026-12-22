@@ -679,10 +679,14 @@ describe("model availability and picker visibility", () => {
       expect(within(screen.getByRole('group', { name: en.modelsLabel })).getAllByRole('button').map(b => b.textContent)).toEqual([expect.stringContaining('Old')])
       fireEvent.click(screen.getByRole('button', { name: new RegExp(en.filterAll + ' 3') }))
 
+      expect(screen.getByRole('button', { name: en.modelsFilterSortLabel }).textContent).toContain(en.modelsFilterSortBtn)
       openFilterSortMenu()
       fireEvent.click(screen.getByRole('button', { name: en.modelSortContext }))
       const sortedNames = within(screen.getByRole('group', { name: en.modelsLabel })).getAllByRole('button').map(b => b.textContent)
       expect(sortedNames[0]).toContain('Big Pro')
+      const sortTrigger = screen.getByRole('button', { name: en.modelsFilterSortLabel })
+      expect(sortTrigger.textContent).toContain(en.modelSortShort_context)
+      expect(sortTrigger.getAttribute('title')).toBe(en.modelSortShort_context)
 
       openBatchMenu()
       await act(async () => { fireEvent.click(screen.getByRole('button', { name: en.modelsEnableAll })) })

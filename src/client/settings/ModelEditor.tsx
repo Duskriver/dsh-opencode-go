@@ -180,6 +180,7 @@ export function ModelEditor({ enabledModels, t, locale, disabled, visibilitySavi
             data-active={filterSortActive ? 'true' : undefined}
             aria-expanded={filterMenuOpen} aria-controls="opencode-go-model-filter-menu"
             aria-label={t('modelsFilterSortLabel')}
+            title={filterSortText}
             onClick={() => { setFilterMenuOpen(open => !open) }}>
             <span>{filterSortText}</span>
             <ChevronDown className={filterMenuOpen ? css.popoverChevronOpen : css.popoverChevron} />
