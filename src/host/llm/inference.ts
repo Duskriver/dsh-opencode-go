@@ -381,13 +381,13 @@ const LIFECYCLE_EVENTS = new Set([
   'response.created', 'response.in_progress', 'response.queued',
 ])
 
-// Deterministic rejections safe to surface directly even after partial output.
-// Retryable codes (SERVER, RATE_LIMIT, TIMEOUT, TRANSPORT) and account-rotating
-// codes (QUOTA, AUTH, INVALID_CREDENTIAL) are wrapped as STREAM_CLOSED so DSH
-// never auto-replays or rotates accounts after output_item.added or partial output.
+// Deterministic non-retryable rejections safe to surface directly even after
+// partial output (account rotation is separately blocked by delivery.outputStarted).
+// Transient codes (SERVER, RATE_LIMIT, TIMEOUT, TRANSPORT) are wrapped as
+// STREAM_CLOSED so post-output retries obey the user's STREAM_CLOSED retry policy.
 const POST_OUTPUT_DIRECT_CODES = new Set([
-  'CONTENT_REFUSED', 'CONTEXT_WINDOW_EXCEEDED', 'INVALID_REQUEST',
-  'PERMISSION_DENIED', 'UNKNOWN_MODEL',
+  'AUTH', 'CONTENT_REFUSED', 'CONTEXT_WINDOW_EXCEEDED', 'INVALID_CREDENTIAL',
+  'INVALID_REQUEST', 'PERMISSION_DENIED', 'QUOTA', 'UNKNOWN_MODEL',
 ])
 
 const SAFE_EVENT_TYPE = /^[a-z][a-z0-9._-]{0,63}$/i
@@ -451,11 +451,14 @@ function wsCloseCodeOf(cause: unknown): number | undefined {
   return undefined
 }
 
-function streamClosed(closeCode?: number, detail?: string): LlmError {
+function streamClosed(closeCode?: number, detail?: string, retryAfterMs?: number): LlmError {
   const message = detail ? `WebSocket stream interrupted: ${detail}`
     : closeCode !== undefined ? `WebSocket stream closed (code ${closeCode})`
     : 'WebSocket stream closed unexpectedly'
-  return LlmError.fromFailure({ code: 'STREAM_CLOSED', message })
+  return LlmError.fromFailure({
+    code: 'STREAM_CLOSED', message,
+    ...(retryAfterMs !== undefined ? { providerRetryAfterMs: retryAfterMs } : {}),
+  })
 }
 
 function jsonRetryAfterMs(data: Record<string, unknown>, errorObj?: Record<string, unknown>): number | undefined {
@@ -593,7 +596,7 @@ function assertSafeReplay(attempt: Attempt, cause: unknown): ReplayAction {
             ...(parsed.status >= 400 ? { status: parsed.status } : {}),
           })
         }
-        throw streamClosed(closeCode, parsed.message)
+        throw streamClosed(closeCode, parsed.message, parsed.retryAfterMs)
       }
     }
     throw streamClosed(closeCode)

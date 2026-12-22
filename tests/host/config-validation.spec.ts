@@ -212,7 +212,7 @@ describe('retry policy configuration', () => {
     expect(DEFAULT_CONFIG.retryPolicy).toEqual({
       mode: 'normal',
       maxRetries: 5,
-      retryableCodes: ['EMPTY_RESPONSE', 'INVALID_TOOL_ARGUMENTS', 'RATE_LIMIT', 'SERVER', 'TIMEOUT', 'TRANSPORT'],
+      retryableCodes: ['EMPTY_RESPONSE', 'INVALID_TOOL_ARGUMENTS', 'RATE_LIMIT', 'SERVER', 'STREAM_CLOSED', 'TIMEOUT', 'TRANSPORT'],
       backoff: {
         initialDelayMs: 500,
         maxDelayMs: 30_000,
@@ -220,6 +220,10 @@ describe('retry policy configuration', () => {
       },
     })
     expect(PlainConfig({}).retryPolicy).toEqual(DEFAULT_CONFIG.retryPolicy)
+    expect(PlainConfig({ retryPolicy: { mode: 'normal', maxRetries: 3 } }).retryPolicy).toEqual({
+      ...DEFAULT_CONFIG.retryPolicy,
+      maxRetries: 3,
+    })
   })
 
   it('accepts valid normal and always retry policies and rejects invalid bounds', () => {

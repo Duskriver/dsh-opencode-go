@@ -62,7 +62,7 @@ type Action = 'http-413' | 'http-reason-cipher' | 'media-limit' | 'billed-media-
   'created-then-503' | 'created-then-failed-503' | 'created-then-string-error' | 'created-then-model-only-400' |
   'created-then-first-frame-timeout' | 'created-then-conn-limit' | 'keepalive-then-unsupported' |
   'partial-drop' | 'partial-close-1011' | 'partial-hang' | 'partial-server-500' | 'partial-content-refused' |
-  'item-added-then-401' | 'created-then-429-retry-after'
+  'item-added-then-401' | 'partial-quota-402' | 'partial-429-retry-after' | 'created-then-429-retry-after'
 
 async function gateway(protocol = 'chat-completions', settings: SocketSettings = {}, imageAccess?: OpencodeGoImageAccess, limit?: { context: number; output: number }) {
   const config = configOf(DEFAULT_BASE_URL, { apiKeyEnv: 'A',
@@ -218,6 +218,16 @@ async function gateway(protocol = 'chat-completions', settings: SocketSettings =
       if (action === 'item-added-then-401') {
         result.slice(0, 2).forEach(send)
         send({ type: 'error', status: 401, error: { code: 'invalid_api_key', message: 'Revoked mid-stream' } })
+        return
+      }
+      if (action === 'partial-quota-402') {
+        result.slice(0, 3).forEach(send)
+        send({ type: 'error', status: 402, error: { type: 'CreditsError', message: 'Credits exhausted mid-stream' } })
+        return
+      }
+      if (action === 'partial-429-retry-after') {
+        result.slice(0, 3).forEach(send)
+        send({ type: 'error', status: 429, error: { type: 'rate_limit_error', message: 'Slow down mid-stream', retry_after: 12 } })
         return
       }
       if (action === 'created-then-429-retry-after') {
@@ -1101,14 +1111,35 @@ describe('WebSocket lifecycle and policy', () => {
     })
   })
 
-  it('does not rotate accounts when 401 arrives after output_item.added, and preserves JSON retry_after on pre-output 429', async () => {
+  it('surfaces post-output 401/QUOTA without rotating or wrapping as STREAM_CLOSED, and preserves retry_after on 429', async () => {
     const g = await gateway()
     g.actions.push('item-added-then-401')
     const chunks = await g.run()
     expect(chunks.at(-1)).toMatchObject({
-      reason: { kind: 'error', failure: { code: 'STREAM_CLOSED', message: expect.stringContaining('Revoked mid-stream') } },
+      reason: { kind: 'error', failure: { code: 'INVALID_CREDENTIAL', status: 401, message: expect.stringContaining('Revoked mid-stream') } },
     })
     expect(g.history).toHaveLength(1)
+
+    g.actions.push('partial-quota-402')
+    const quotaChunks = await g.run()
+    expect(quotaChunks.at(-1)).toMatchObject({
+      reason: { kind: 'error', failure: { code: 'QUOTA', status: 402, message: expect.stringContaining('Credits exhausted mid-stream') } },
+    })
+    expect(g.history).toHaveLength(2)
+
+    g.actions.push('partial-429-retry-after')
+    const partialRateLimited = await g.run()
+    expect(partialRateLimited.at(-1)).toMatchObject({
+      reason: {
+        kind: 'error',
+        failure: {
+          code: 'STREAM_CLOSED',
+          providerRetryAfterMs: 12_000,
+          message: expect.stringContaining('Slow down mid-stream'),
+        },
+      },
+    })
+    expect(g.history).toHaveLength(3)
 
     g.config.accounts = g.config.accounts.slice(0, 1)
     g.actions.push('created-then-429-retry-after')

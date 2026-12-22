@@ -4,8 +4,8 @@ import {
   DEFAULT_REQUEST_TIMEOUT_MS,
   isModelEnabled,
   assertProxyURL,
-  defaultGoRetryPolicy,
   effectiveContextWindow,
+  resolveGoRetryPolicyInput,
 } from '../../shared/contracts.ts'
 import { isFreePrice, nextCatalogMultiplierTransitionMs, resolveModelCatalogBadge, type CatalogBadge, type PriceMultiplier } from '../../shared/pricing.ts'
 import { observe, OpencodeGoRequestExecutor, type OpencodeGoRequestExecutorOptions } from './request.ts'
@@ -155,7 +155,7 @@ export class OpencodeGoAdapter extends LlmAdapter {
 
   override providerRetryPolicy(_provider: string): ResolvedRetryPolicy | undefined {
     const config = this.options.config()
-    return resolveRetryPolicy(config.retryPolicy ?? defaultGoRetryPolicy(), 'llm-opencode-go.retryPolicy')
+    return resolveRetryPolicy(resolveGoRetryPolicyInput(config.retryPolicy), 'llm-opencode-go.retryPolicy')
   }
 
   override async listModels(_provider: string): Promise<readonly LlmModelInfo[]> {
@@ -336,6 +336,7 @@ export class OpencodeGoAdapter extends LlmAdapter {
       let usage: UsageChunk | undefined
       let billed = false
       let emitted = false
+      let outputStarted = false
       let announced = false
       const pendingBlocks: StreamChunk[] = []
       let fingerprint: string | undefined
@@ -344,7 +345,7 @@ export class OpencodeGoAdapter extends LlmAdapter {
       let retry = false
       // Use the same instant for the cooldown and the gateway failure's retry deadline.
       const reject = (failure: LlmError['failure'], now: number): boolean => {
-        const reason = accountFallback({ failure, emitted, billed, aborted: options.signal?.aborted === true })
+        const reason = accountFallback({ failure, emitted: emitted || outputStarted, billed, aborted: options.signal?.aborted === true })
         if (!reason) return false
         const ttl = gatewayKeyRejectionTtlMs(failure)
         const current = this.options.config()
@@ -382,6 +383,7 @@ export class OpencodeGoAdapter extends LlmAdapter {
             sent = true
             if (fingerprint !== undefined) attemptedKeys.add(fingerprint)
           },
+          onOutputStarted: () => { outputStarted = true },
         })) {
           options.signal?.throwIfAborted()
           if (chunk.type === 'usage') {

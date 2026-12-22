@@ -172,8 +172,9 @@ describe('OpenCode stream outcomes', () => {
     })
   })
 
-  it('includes INVALID_TOOL_ARGUMENTS in defaultGoRetryPolicy retryableCodes', () => {
+  it('includes INVALID_TOOL_ARGUMENTS and STREAM_CLOSED in defaultGoRetryPolicy retryableCodes', () => {
     expect(defaultGoRetryPolicy().retryableCodes).toContain('INVALID_TOOL_ARGUMENTS')
+    expect(defaultGoRetryPolicy().retryableCodes).toContain('STREAM_CLOSED')
   })
 })
 

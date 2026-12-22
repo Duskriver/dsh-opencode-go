@@ -25,6 +25,7 @@ import {
   OPENCODE_GO_THEMES,
   type OpencodeGoTheme,
   RETRY_MODES,
+  STREAM_CLOSED_RETRY_CODE,
   DEFAULT_RETRY_INITIAL_DELAY_MS,
   DEFAULT_RETRY_MAX_RETRIES,
   DEFAULT_RETRY_MAX_DELAY_MS,
@@ -43,9 +44,9 @@ export type ImmediateTextField = typeof IMMEDIATE_TEXT_FIELDS[number]
 
 export const STAGED_TEXT_FIELDS = ['baseURL', 'transport', 'proxyURL', 'refreshMinutes',
   'streamIdleTimeoutMs', 'requestPreparationTimeoutMs', 'requestTimeoutMs',
-  'retryMode', 'retryMaxRetries', 'retryMaxDelayMs'] as const
+  'retryMode', 'retryMaxRetries', 'retryMaxDelayMs', 'retryStreamClosed'] as const
 
-const RETRY_UI_FIELDS = ['retryMode', 'retryMaxRetries', 'retryMaxDelayMs'] as const
+const RETRY_UI_FIELDS = ['retryMode', 'retryMaxRetries', 'retryMaxDelayMs', 'retryStreamClosed'] as const
 
 type RetryUiField = typeof RETRY_UI_FIELDS[number]
 
@@ -107,6 +108,7 @@ export function parseField(field: TextField, text: string, retryInitialDelayMs =
   if (field === 'showSidebarQuota' || field === 'showComposerUsage' || field === 'showModelMultiplier') return text === 'true' || text === 'false' ? { kind: 'set', value: text === 'true' } : undefined
   if (field === 'transport') return text === 'http' || text === 'websocket' ? { kind: 'set', value: text } : undefined
   if (field === 'retryMode') return RETRY_MODES.some(mode => mode === text) ? { kind: 'set', value: text as RetryMode } : undefined
+  if (field === 'retryStreamClosed') return text === 'true' || text === 'false' ? { kind: 'set', value: text === 'true' } : undefined
   const trimmed = text.trim()
   if (field === 'proxyURL') {
     try { assertProxyURL(trimmed); return { kind: 'set', value: trimmed } }
@@ -141,10 +143,32 @@ export function editDraft(current: Drafts, field: StagedTextField, draft: Draft)
   const next = new Map(current)
   next.set(field, draft)
   if (field === 'retryMode' && draft.kind === 'text' && draft.text === 'always') {
-    const retries = next.get('retryMaxRetries')
-    if (retries?.kind === 'text' && !parseField('retryMaxRetries', retries.text)) next.delete('retryMaxRetries')
+    for (const normalOnly of ['retryMaxRetries', 'retryStreamClosed'] as const) {
+      const pending = next.get(normalOnly)
+      if (pending?.kind === 'text' && !parseField(normalOnly, pending.text)) next.delete(normalOnly)
+    }
   }
   return next
+}
+
+function setRetryCode(
+  codes: readonly string[],
+  code: string,
+  enabled: boolean,
+  baseOrder?: readonly string[],
+): string[] {
+  const has = codes.includes(code)
+  if (enabled === has) return [...codes]
+  if (!enabled) return codes.filter(entry => entry !== code)
+  if (baseOrder) {
+    const baseIndex = baseOrder.indexOf(code)
+    if (baseIndex >= 0) {
+      const after = new Set(baseOrder.slice(baseIndex + 1))
+      const insertAt = codes.findIndex(entry => after.has(entry))
+      if (insertAt >= 0) return [...codes.slice(0, insertAt), code, ...codes.slice(insertAt)]
+    }
+  }
+  return [...codes, code]
 }
 
 function retrySnapshotPlan(snapshot: Snapshot, drafts: Drafts): {
@@ -160,7 +184,7 @@ function retrySnapshotPlan(snapshot: Snapshot, drafts: Drafts): {
   const baseFields = resolveGoRetryFields(basePolicy)
   const stored = overridden(snapshot, 'retryPolicy')
 
-  const resolve = <T extends number | RetryMode>(
+  const resolve = <T extends number | RetryMode | boolean>(
     field: RetryUiField, current: T, base: T, isOverridden: boolean, enabled = true,
   ) => {
     const draft = drafts.get(field)
@@ -176,6 +200,11 @@ function retrySnapshotPlan(snapshot: Snapshot, drafts: Drafts): {
       },
     }
   }
+  const preservedRetryableCodes = currentPolicy?.mode === 'normal'
+    ? currentFields.retryableCodes
+    : baseFields.retryableCodes
+  const currentStreamClosed = preservedRetryableCodes.includes(STREAM_CLOSED_RETRY_CODE)
+  const baseStreamClosed = baseFields.retryableCodes.includes(STREAM_CLOSED_RETRY_CODE)
   const { value: effectiveMode, state: retryMode } = resolve(
     'retryMode', currentFields.mode, baseFields.mode, currentFields.mode !== baseFields.mode,
   )
@@ -187,7 +216,18 @@ function retrySnapshotPlan(snapshot: Snapshot, drafts: Drafts): {
   const { value: effectiveMaxDelayMs, state: retryMaxDelayMs } = resolve(
     'retryMaxDelayMs', currentFields.maxDelayMs, baseFields.maxDelayMs, currentFields.maxDelayMs !== baseFields.maxDelayMs,
   )
-  const fields = { retryMode, retryMaxRetries, retryMaxDelayMs }
+  const { value: effectiveStreamClosed, state: retryStreamClosed } = resolve(
+    'retryStreamClosed', currentStreamClosed, baseStreamClosed,
+    currentFields.mode === 'normal' && (baseFields.mode !== 'normal' || currentStreamClosed !== baseStreamClosed),
+    effectiveMode === 'normal',
+  )
+  const effectiveRetryableCodes = setRetryCode(
+    preservedRetryableCodes, STREAM_CLOSED_RETRY_CODE, effectiveStreamClosed, baseFields.retryableCodes,
+  )
+  if (effectiveMode === 'normal' && effectiveRetryableCodes.length === 0) {
+    retryStreamClosed.invalid = true
+  }
+  const fields = { retryMode, retryMaxRetries, retryMaxDelayMs, retryStreamClosed }
   const draftEntries = RETRY_UI_FIELDS.flatMap(field => {
     const draft = drafts.get(field)
     return draft === undefined ? [] : [[field, draft] as const]
@@ -196,20 +236,21 @@ function retrySnapshotPlan(snapshot: Snapshot, drafts: Drafts): {
   const result = { fields, invalid, draftEntries, initialDelayMs: currentFields.initialDelayMs }
   if (!draftEntries.length || invalid) return result
 
-  const preservedRetryableCodes = currentPolicy?.mode === 'normal'
-    ? currentFields.retryableCodes
-    : baseFields.retryableCodes
-
   const matchesBase = effectiveMode === baseFields.mode
     && effectiveMaxDelayMs === baseFields.maxDelayMs
-    && (effectiveMode === 'always' || effectiveMaxRetries === baseFields.maxRetries)
+    && (effectiveMode === 'always' || (
+      effectiveMaxRetries === baseFields.maxRetries
+      && shallowEqual(effectiveRetryableCodes, baseFields.retryableCodes)
+    ))
     && currentFields.initialDelayMs === baseFields.initialDelayMs
     && currentFields.jitterRatio === baseFields.jitterRatio
-    && shallowEqual(preservedRetryableCodes, baseFields.retryableCodes)
   const matchesCurrent = currentPolicy !== undefined
     && effectiveMode === currentFields.mode
     && effectiveMaxDelayMs === currentFields.maxDelayMs
-    && (effectiveMode === 'always' || effectiveMaxRetries === currentFields.maxRetries)
+    && (effectiveMode === 'always' || (
+      effectiveMaxRetries === currentFields.maxRetries
+      && shallowEqual(effectiveRetryableCodes, currentFields.retryableCodes)
+    ))
 
   let op: SettingsPathOpView | undefined
   if (matchesBase) {
@@ -219,7 +260,7 @@ function retrySnapshotPlan(snapshot: Snapshot, drafts: Drafts): {
       mode: effectiveMode,
       maxRetries: effectiveMaxRetries,
       maxDelayMs: effectiveMaxDelayMs,
-      retryableCodes: preservedRetryableCodes,
+      retryableCodes: effectiveRetryableCodes,
     })
     op = { op: 'set', path: ['retryPolicy'], value: nextPolicy as unknown as Extract<SettingsPathOpView, { op: 'set' }>['value'] }
   }

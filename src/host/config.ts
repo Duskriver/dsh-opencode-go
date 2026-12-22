@@ -1,7 +1,15 @@
 import { diagnosticURL } from './redaction.ts'
 import z from '@deepseek-ai/schemastery'
 import { installProfileMigrations, isRecord, migrateGatewayBaseURL, removeRetiredSettings } from './migrations.ts'
-import { RetryPolicySchema, resolveRetryPolicy } from '@deepseek-ai/dsh-llm'
+import {
+  RETRY_CODE_CHOICES,
+  resolveRetryPolicy,
+  type AlwaysRetryPolicyConfig,
+  type BackoffConfig,
+  type NormalRetryPolicyConfig,
+  type RetryPolicyConfig,
+} from '@deepseek-ai/dsh-llm'
+import { MAX_TIMER_DELAY_MS } from '@deepseek-ai/dsh-timeout'
 import { SETTING_LIMITS, type NumericFieldLimit, type NumericSetting } from '../shared/setting-limits.ts'
 import {
   DEFAULT_BASE_URL,
@@ -25,6 +33,11 @@ import {
   ACCOUNT_REF_PATTERN,
   DEFAULT_ACCOUNT_REF,
   MAX_ACCOUNTS,
+  DEFAULT_RETRY_INITIAL_DELAY_MS,
+  DEFAULT_RETRY_JITTER_RATIO,
+  DEFAULT_RETRY_MAX_DELAY_MS,
+  DEFAULT_RETRY_MAX_RETRIES,
+  DEFAULT_RETRYABLE_CODES,
   defaultGoRetryPolicy,
   type OpencodeGoConfig,
   assertProxyURL,
@@ -43,6 +56,26 @@ function numericSetting(name: NumericSetting) {
   if (defaultValue !== undefined) field = field.default(defaultValue)
   return field
 }
+
+const goBackoffSchema: z<BackoffConfig> = z.object({
+  initialDelayMs: z.number().min(Number.MIN_VALUE).max(MAX_TIMER_DELAY_MS).default(DEFAULT_RETRY_INITIAL_DELAY_MS),
+  maxDelayMs: z.number().min(Number.MIN_VALUE).max(MAX_TIMER_DELAY_MS).default(DEFAULT_RETRY_MAX_DELAY_MS),
+  jitterRatio: z.number().min(0).max(1).default(DEFAULT_RETRY_JITTER_RATIO),
+})
+
+const goRetryPolicySchema: z<RetryPolicyConfig> = z.union([
+  z.object({
+    mode: z.const('normal').required(),
+    maxRetries: z.number().step(1).min(0).max(Number.MAX_SAFE_INTEGER).default(DEFAULT_RETRY_MAX_RETRIES),
+    retryableCodes: z.array(z.union([...RETRY_CODE_CHOICES.map(code => z.const(code)), z.string().min(1)]))
+      .min(1).default([...DEFAULT_RETRYABLE_CODES]),
+    backoff: goBackoffSchema,
+  }) as z<NormalRetryPolicyConfig>,
+  z.object({
+    mode: z.const('always').required(),
+    backoff: goBackoffSchema,
+  }) as z<AlwaysRetryPolicyConfig>,
+])
 
 const fields = {
   enabled: z.boolean().default(true)
@@ -90,7 +123,7 @@ const fields = {
     .description({ zh: '请求准备超时（路由、凭据与附件准备上限）', en: 'Request preparation timeout' } as never),
   requestTimeoutMs: numericSetting('requestTimeoutMs')
     .description({ zh: '请求总超时（含重试与账号回退的整体上限）', en: 'Request timeout' } as never),
-  retryPolicy: RetryPolicySchema.default(defaultGoRetryPolicy()),
+  retryPolicy: goRetryPolicySchema.default(defaultGoRetryPolicy()),
 }
 
 export const PlainConfig: z<Partial<OpencodeGoConfig>, OpencodeGoConfig> = z.object(fields)

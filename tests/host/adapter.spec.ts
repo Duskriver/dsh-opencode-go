@@ -1327,12 +1327,23 @@ describe("provider retry policy", () => {
     expect(adapter.providerRetryPolicy('dsh-opencode-go')).toMatchObject({
       mode: 'normal',
       maxRetries: 5,
+      retryableCodes: ['EMPTY_RESPONSE', 'INVALID_TOOL_ARGUMENTS', 'RATE_LIMIT', 'SERVER', 'STREAM_CLOSED', 'TIMEOUT', 'TRANSPORT'],
       maxDelayMs: 30_000,
     })
 
     const customAdapter = new OpencodeGoAdapter({
       config: () => configOf('https://gateway.example/v1', {
         retryPolicy: { mode: 'normal', maxRetries: 7, backoff: { initialDelayMs: 500, maxDelayMs: 45_000, jitterRatio: 0.2 } },
+      }),
+      resolveApiKey: async () => 'test-key',
+    })
+    const optOutAdapter = new OpencodeGoAdapter({
+      config: () => configOf('https://gateway.example/v1', {
+        retryPolicy: {
+          mode: 'normal',
+          maxRetries: 5,
+          retryableCodes: ['EMPTY_RESPONSE', 'INVALID_TOOL_ARGUMENTS', 'RATE_LIMIT', 'SERVER', 'TIMEOUT', 'TRANSPORT'],
+        },
       }),
       resolveApiKey: async () => 'test-key',
     })
@@ -1343,11 +1354,14 @@ describe("provider retry policy", () => {
       expect(ctx.llm.providerRetryPolicy('dsh-opencode-go')).toEqual({
         mode: 'normal',
         maxRetries: 7,
-        retryableCodes: ['EMPTY_RESPONSE', 'INVALID_TOOL_ARGUMENTS', 'RATE_LIMIT', 'SERVER', 'TIMEOUT', 'TRANSPORT'],
+        retryableCodes: ['EMPTY_RESPONSE', 'INVALID_TOOL_ARGUMENTS', 'RATE_LIMIT', 'SERVER', 'STREAM_CLOSED', 'TIMEOUT', 'TRANSPORT'],
         initialDelayMs: 500,
         maxDelayMs: 45_000,
         jitterRatio: 0.2,
       })
+      expect(optOutAdapter.providerRetryPolicy('dsh-opencode-go')?.mode).toBe('normal')
+      const optOut = optOutAdapter.providerRetryPolicy('dsh-opencode-go')
+      expect(optOut && optOut.mode === 'normal' ? optOut.retryableCodes : []).not.toContain('STREAM_CLOSED')
     } finally {
       await ctx.fiber.dispose()
     }

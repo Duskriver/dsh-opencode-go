@@ -199,6 +199,7 @@ export function sectionStateOf(overrides: Partial<OpencodeGoSectionState> = {}):
     retryMode: field('normal'),
     retryMaxRetries: field('5'),
     retryMaxDelayMs: field('30000'),
+    retryStreamClosed: field('true'),
     retryInitialDelayMs: 500,
     models: { status: 'idle' },
     accounts: accountsStateOf([]),

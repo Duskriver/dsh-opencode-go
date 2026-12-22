@@ -11,6 +11,7 @@ import {
   DEFAULT_BASE_URL,
   DEFAULT_TRANSPORT,
   DEFAULT_RETRY_MODE,
+  DEFAULT_RETRY_STREAM_CLOSED,
   type ConnectionProbeInput,
   type ProbeEndpointResult,
   RETRY_MODES,
@@ -23,6 +24,7 @@ function defaultText(field: StagedTextField): string {
   if (field === 'baseURL') return DEFAULT_BASE_URL
   if (field === 'transport') return DEFAULT_TRANSPORT
   if (field === 'retryMode') return DEFAULT_RETRY_MODE
+  if (field === 'retryStreamClosed') return String(DEFAULT_RETRY_STREAM_CLOSED)
   return String(NUMERIC_FIELD_LIMITS[field]?.defaultValue ?? '')
 }
 
@@ -62,6 +64,9 @@ function formatAdvancedDefault(
   const raw = defaultText(field)
   if (!raw) return t('advancedDefaultEmpty')
   if (field === 'retryMode') return t('advancedDefaultValue', { value: t(`retryMode_${DEFAULT_RETRY_MODE}`) })
+  if (field === 'retryStreamClosed') {
+    return t('advancedDefaultValue', { value: t(DEFAULT_RETRY_STREAM_CLOSED ? 'retryStreamClosedOn' : 'retryStreamClosedOff') })
+  }
   if (field === 'transport') return t('advancedDefaultValue', { value: raw === 'websocket' ? t('websocketLabel') : 'HTTP (SSE)' })
   if (field === 'baseURL') return t('advancedDefaultValue', { value: raw })
   const formatted = formatTokenCount(Number(raw), locale)
@@ -76,6 +81,7 @@ function invalidDetailFor(
   locale?: string,
 ): string | undefined {
   if (field === 'proxyURL' || field === 'retryMode') return undefined
+  if (field === 'retryStreamClosed') return t('invalidRetryStreamClosedDetail')
   if (field === 'baseURL') return t('invalidUrlDetail')
   const limit = NUMERIC_FIELD_LIMITS[field]
   if (!limit) return undefined
@@ -253,6 +259,17 @@ export function AdvancedSettings({ state, t, locale, disabled, saving, invalidLa
         />
         {numericRow('retryMaxRetries', 'retry-max-retries')}
         {numericRow('retryMaxDelayMs', 'retry-max-delay-ms')}
+        <ValueField
+          id="opencode-go-retry-stream-closed"
+          label={t('retryStreamClosedLabel')}
+          hint={t('retryStreamClosedHint')}
+          field={state.retryStreamClosed}
+          toggle
+          invalidLabel={invalidLabel}
+          {...metaFor('retryStreamClosed', t('retryStreamClosedLabel'))}
+          disabled={disabled || state.retryMode.text === 'always'}
+          onEdit={(text) => { edit('retryStreamClosed', text) }}
+        />
       </div>
       <div className={shared.cardActions}>
         {advancedOverridden ? <Tag tone="neutral">{t('overridden')}</Tag> : null}
@@ -261,7 +278,8 @@ export function AdvancedSettings({ state, t, locale, disabled, saving, invalidLa
           onClick={() => {
             const resetAlwaysRetry = state.retryMode.text === 'always' && (state.retryMode.overridden || state.retryMode.invalid)
             for (const field of STAGED_TEXT_FIELDS) {
-              if (state[field].overridden || state[field].invalid || (field === 'retryMaxRetries' && resetAlwaysRetry)) {
+              if (state[field].overridden || state[field].invalid
+                || ((field === 'retryMaxRetries' || field === 'retryStreamClosed') && resetAlwaysRetry)) {
                 resetField(field)
               }
             }

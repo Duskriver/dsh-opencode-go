@@ -1006,12 +1006,14 @@ describe("settings page and catalog capacities", () => {
         .toEqual(['baseURL', 'showSidebarQuota', 'usageDisplay', 'usagePillBorder', 'usagePillStyle'])
     })
 
-    it('disables retryMaxRetries in the Advanced UI when retryMode is always', () => {
+    it('disables retryMaxRetries and retryStreamClosed in the Advanced UI when retryMode is always', () => {
       renderSection(stateOf({ retryMode: field('always') }))
       openAdvanced()
       const maxRetries = screen.getByLabelText(en.retryMaxRetriesLabel) as HTMLInputElement
       const maxDelay = screen.getByLabelText(en.retryMaxDelayMsLabel) as HTMLInputElement
+      const streamClosed = screen.getByRole('switch', { name: en.retryStreamClosedLabel }) as HTMLButtonElement
       expect(maxRetries.disabled).toBe(true)
+      expect(streamClosed.disabled).toBe(true)
       expect(maxDelay.disabled).toBe(false)
     })
 
@@ -1306,10 +1308,13 @@ describe("advanced settings reset", () => {
       await act(async () => { await Promise.resolve() })
       fireEvent.click(screen.getByRole('tab', { name: en.settingsTabAdvanced }))
       fireEvent.change(screen.getByLabelText(en.retryMaxRetriesLabel), { target: { value: '9' } })
+      fireEvent.click(screen.getByRole('switch', { name: en.retryStreamClosedLabel }))
+      expect(screen.getByRole('switch', { name: en.retryStreamClosedLabel }).getAttribute('aria-checked')).toBe('false')
       fireEvent.click(screen.getByRole('radio', { name: en.retryMode_always }))
       fireEvent.click(screen.getByRole('button', { name: en.advancedResetAll }))
       expect(screen.getByRole('radio', { name: en.retryMode_normal }).getAttribute('aria-checked')).toBe('true')
       expect(screen.getByLabelText<HTMLInputElement>(en.retryMaxRetriesLabel).value).toBe('5')
+      expect(screen.getByRole('switch', { name: en.retryStreamClosedLabel }).getAttribute('aria-checked')).toBe('true')
       expect(screen.getByRole<HTMLButtonElement>('button', { name: en.advancedResetAll }).disabled).toBe(true)
     } finally { controller.dispose() }
   })
@@ -1576,6 +1581,7 @@ describe('typed ConfigForm immediate writes and advanced drafts', () => {
     ['retryMode', 'normal'],
     ['retryMaxRetries', '8'],
     ['retryMaxDelayMs', '45000'],
+    ['retryStreamClosed', 'false'],
   ]
 
   it('writes every immediate field through settings.set and keeps no draft', async () => {
@@ -1891,6 +1897,26 @@ describe('typed ConfigForm immediate writes and advanced drafts', () => {
     actions.resetField('retryMaxDelayMs')
     await controller.save()
     expect(host.mutate).toHaveBeenLastCalledWith([{ op: 'unset', path: ['retryPolicy'] }], 2)
+    expect(host.form.getSnapshot().user?.retryPolicy).toBeUndefined()
+  })
+
+  it('defaults retryStreamClosed to on, persists opt-out in retryableCodes, and unsets retryPolicy when turned back on', async () => {
+    const { host, controller, actions, snapshot } = setup()
+    expect(snapshot().retryStreamClosed).toEqual({ text: 'true', overridden: false, invalid: false })
+
+    actions.edit('retryStreamClosed', 'false')
+    expect(snapshot().retryStreamClosed).toEqual({ text: 'false', overridden: true, invalid: false })
+    await controller.save()
+    expect(host.form.getSnapshot().user?.retryPolicy).toEqual({
+      mode: 'normal',
+      maxRetries: 5,
+      retryableCodes: ['EMPTY_RESPONSE', 'INVALID_TOOL_ARGUMENTS', 'RATE_LIMIT', 'SERVER', 'TIMEOUT', 'TRANSPORT'],
+      backoff: { initialDelayMs: 500, maxDelayMs: 30_000, jitterRatio: 0.1 },
+    })
+
+    actions.edit('retryStreamClosed', 'true')
+    await controller.save()
+    expect(host.mutate).toHaveBeenLastCalledWith([{ op: 'unset', path: ['retryPolicy'] }], 1)
     expect(host.form.getSnapshot().user?.retryPolicy).toBeUndefined()
   })
 
