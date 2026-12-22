@@ -24,6 +24,14 @@ export function removeRetiredSettings<T extends Record<string, unknown>>(raw: T)
     if (clean === raw) clean = { ...raw }
     delete clean[key]
   }
+  if (Object.hasOwn(raw, 'usagePillBorderAlert')) {
+    if (clean === raw) clean = { ...raw }
+    const legacyMonthlyBorder = raw.usagePillBorderAlert
+    if (typeof legacyMonthlyBorder === 'boolean' && raw.usagePillMonthlyBorder === undefined) {
+      clean = { ...clean, usagePillMonthlyBorder: legacyMonthlyBorder ? 'alert' : 'off' } as T
+    }
+    delete clean.usagePillBorderAlert
+  }
   const entries = raw.accounts
   const hasRetiredFields = (row: unknown) => isRecord(row)
     && (Object.hasOwn(row, 'participateInSubagentPool') || Object.hasOwn(row, 'plan'))

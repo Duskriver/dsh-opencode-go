@@ -39,11 +39,9 @@
   --go-model-5: var(--go-cache-read);
 }
 .dashboard, .dashboard * { box-sizing: border-box; }
-.dashboard button, .dashboard select { font: inherit; }
-.dashboard button { cursor: pointer; color: inherit; }
+.dashboard button { font: inherit; cursor: pointer; color: inherit; }
 .dashboard button:disabled { cursor: default; opacity: .45; }
 .dashboard button:focus-visible,
-.dashboard select:focus-visible,
 .tableScroll:focus-visible { outline: var(--go-focus-width) solid var(--go-accent); outline-offset: 2px; }
 
 .dashboard[data-variant=page] {
@@ -94,80 +92,6 @@
   flex-wrap: wrap;
   min-width: 0;
 }
-
-.accountSelect {
-  position: relative;
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  height: 32px;
-  padding-inline: 10px 8px;
-  border: 1px solid var(--go-border);
-  border-radius: var(--go-radius-control);
-  background: var(--go-surface);
-  min-width: 0;
-  transition: border-color 120ms ease;
-}
-.accountSelect:hover { border-color: var(--go-border-strong); }
-.accountLabel { color: var(--go-muted); font-size: var(--go-fs-2xs); user-select: none; flex: none; }
-.accountSep { inline-size: 1px; block-size: 12px; background: var(--go-border); flex: none; }
-.accountSelect select {
-  -webkit-appearance: none;
-  -moz-appearance: none;
-  appearance: none;
-  border: 0;
-  outline: none;
-  background: transparent;
-  color: var(--go-text);
-  font-size: var(--go-fs-xs);
-  font-weight: 500;
-  height: 100%;
-  padding-inline: 0 22px;
-  min-width: 80px;
-  max-width: 210px;
-  text-overflow: ellipsis;
-  cursor: pointer;
-}
-.accountSelect select::-ms-expand { display: none; }
-.accountSelect select::picker-icon { display: none; }
-.accountSelect select option { background: var(--go-surface-2); color: var(--go-text); }
-.accountSelect:has(select:focus-visible) { outline: var(--go-focus-width) solid var(--go-accent); outline-offset: 2px; }
-@supports (appearance: base-select) {
-  .accountSelect select,
-  .accountSelect select::picker(select) {
-    appearance: base-select;
-  }
-  .accountSelect select {
-    display: inline-flex;
-    align-items: center;
-  }
-  .accountSelect select::picker-icon { display: none; }
-  .accountSelect select::picker(select) {
-    border: 1px solid var(--go-border);
-    border-radius: var(--go-radius-control);
-    background: var(--go-surface-2);
-    color: var(--go-text);
-    padding: 4px;
-    margin-block-start: 6px;
-    box-shadow: var(--go-shadow);
-  }
-  .accountSelect select option {
-    padding: 6px 10px;
-    border-radius: var(--go-radius-small);
-    background: transparent;
-    color: var(--go-text);
-  }
-  .accountSelect select option:hover { background: var(--go-surface-panel); }
-}
-.accountChevron {
-  position: absolute;
-  inset-inline-end: 7px;
-  display: inline-grid;
-  place-items: center;
-  pointer-events: none;
-  color: var(--go-muted);
-}
-.accountChevron svg { width: 14px; height: 14px; }
 
 .statusStamp {
   display: inline-flex;
@@ -931,7 +855,6 @@
   .dashboard[data-variant=page] { padding: 0; }
   .heading .source { display: none; }
   .toolbar { gap: 8px; }
-  .accountLabel, .accountSep { display: none; }
   .modelTable thead th,
   .modelRow th.stickyCol,
   .modelRow td { padding-inline: 8px; }
@@ -963,6 +886,6 @@
 }
 
 @media (pointer: coarse) {
-  .iconButton, .densityButton, .rangeGroup button, .segmented button, .accountSelect { min-height: 44px; }
+  .iconButton, .densityButton, .rangeGroup button, .segmented button { min-height: 44px; }
   .iconButton { min-width: 44px; }
 }

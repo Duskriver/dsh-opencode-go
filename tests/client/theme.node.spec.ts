@@ -271,6 +271,8 @@ describe('model split-pane scroll contract', () => {
   it('keeps the tab strip visible and lets the page scroll below the pane minimum', () => {
     const pageSource = readFileSync(new URL('../../src/client/pages/Page.tsx', import.meta.url), 'utf8')
     expect(pageSource).toContain('data-page-tab={tab}')
+    expect(allRuleBodies(pageCss, '.head')).toMatch(/flex:\s*none/)
+    expect(allRuleBodies(pageCss, '.head')).not.toMatch(/margin-bottom\s*:/)
     expect(allRuleBodies(pageCss, '.tabs')).toMatch(/flex:\s*none/)
     expect(allRuleBodies(pageCss, '.scroller')).toMatch(/overflow-y:\s*auto/)
     expect(allRuleBodies(pageCss, ".root[data-page-tab='models'] .scroller")).toMatch(/display:\s*flex/)

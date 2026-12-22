@@ -9,7 +9,12 @@
 .trigger[data-pill-style='fill'].borderless { padding: 5px 8px; }
 .trigger[data-pill-style='bars'] { padding: 5px 10px; }
 .trigger[data-pill-style='bars'].borderless { padding: 4px 7px; }
+.trigger.borderless:where([data-monthly-stroke]) { padding: 6px 10px; }
+.trigger[data-pill-style='bars'].borderless:where([data-monthly-stroke]) { padding: 5px 10px; }
 .trigger:focus-visible { outline: var(--go-focus-width) solid var(--go-accent); outline-offset: 2px; }
+.trigger[data-monthly-border],
+.trigger[data-monthly-border]:hover,
+.trigger[data-monthly-border]:focus-visible { border-color: transparent; }
 .pillStatus { flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--go-success); }
 .pillStatus[data-warning] { background: var(--go-warning); }
 .pillStatus[data-level='limited'] { background: var(--go-danger); box-shadow: 0 0 0 3px color-mix(in srgb, var(--go-danger) 18%, transparent); }

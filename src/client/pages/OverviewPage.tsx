@@ -8,6 +8,7 @@ import { cacheHitRateOf, historyMoney, historyNumber } from '../../shared/format
 import { dayText, formatDateTime } from '../format.ts'
 import { poolSummary } from '../settings/pool-summary.ts'
 import { useLoadModels } from '../settings/Section.tsx'
+import { AccountSelect } from '../AccountSelect.tsx'
 import type { PageViewProps } from './types.ts'
 
 function Kpi({ label, value, foot, title }: {
@@ -118,14 +119,16 @@ export function OverviewPage({ state, actions, locale, go }: PageViewProps): Rea
         <div className={css.cardHead}>
           <h2 className={css.cardTitle}>{t('poolPreview')}</h2>
           <div className={css.cardHeadActions}>
-            {accounts.length > 1 ? <select className={css.accountSelect}
-              aria-label={t('poolPreview')}
+            {accounts.length > 1 ? <AccountSelect
+              size="sm"
+              accounts={accounts}
               value={accountRef}
-              onChange={event => setPreview(event.target.value)}>
-              {accounts.map(entry => <option key={entry.id} value={entry.apiKeyEnv}>
-                {entry.name || t('accountDefault')}
-              </option>)}
-            </select> : null}
+              onChange={setPreview}
+              label={t('analyticsAccountShort')}
+              ariaLabel={t('poolPreview')}
+              defaultName={t('accountDefault')}
+              disabledLabel={t('poolOff')}
+            /> : null}
             <Button variant="outline" size="sm" onClick={() => { go('accounts') }}>{t('overviewManageAccounts')}</Button>
           </div>
         </div>
