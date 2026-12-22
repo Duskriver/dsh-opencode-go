@@ -24,10 +24,10 @@ export function removeRetiredSettings<T extends Record<string, unknown>>(raw: T)
     if (clean === raw) clean = { ...raw }
     delete clean[key]
   }
-  const legacyMonthlyBorder = raw.usagePillBorderAlert
-  if (typeof legacyMonthlyBorder === 'boolean') {
+  if (Object.hasOwn(raw, 'usagePillBorderAlert')) {
     if (clean === raw) clean = { ...raw }
-    if (raw.usagePillMonthlyBorder === undefined) {
+    const legacyMonthlyBorder = raw.usagePillBorderAlert
+    if (typeof legacyMonthlyBorder === 'boolean' && raw.usagePillMonthlyBorder === undefined) {
       clean = { ...clean, usagePillMonthlyBorder: legacyMonthlyBorder ? 'alert' : 'off' } as T
     }
     delete clean.usagePillBorderAlert

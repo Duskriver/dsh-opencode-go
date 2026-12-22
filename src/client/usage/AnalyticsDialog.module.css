@@ -39,11 +39,9 @@
   --go-model-5: var(--go-cache-read);
 }
 .dashboard, .dashboard * { box-sizing: border-box; }
-.dashboard button, .dashboard select { font: inherit; }
-.dashboard button { cursor: pointer; color: inherit; }
+.dashboard button { font: inherit; cursor: pointer; color: inherit; }
 .dashboard button:disabled { cursor: default; opacity: .45; }
 .dashboard button:focus-visible,
-.dashboard select:focus-visible,
 .tableScroll:focus-visible { outline: var(--go-focus-width) solid var(--go-accent); outline-offset: 2px; }
 
 .dashboard[data-variant=page] {

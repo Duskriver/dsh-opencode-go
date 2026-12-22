@@ -21,6 +21,9 @@ import {
   DEFAULT_USAGE_PANEL_STYLE,
   USAGE_PANEL_STYLES,
   resolveUsagePanelStyle,
+  DEFAULT_USAGE_PILL_MONTHLY_BORDER,
+  USAGE_PILL_MONTHLY_BORDER_MODES,
+  resolveUsagePillMonthlyBorder,
   DEFAULT_OPENCODE_GO_THEME,
   OPENCODE_GO_THEMES,
   PROFILE_ENTRY_ID,
@@ -37,10 +40,13 @@ describe('quota and composer appearance configuration', () => {
     expect(DEFAULT_SIDEBAR_QUOTA_STYLE).toBe('segmented')
     expect(USAGE_PANEL_STYLES).toEqual(['precision', 'tonal', 'segmented'])
     expect(DEFAULT_USAGE_PANEL_STYLE).toBe('precision')
+    expect(USAGE_PILL_MONTHLY_BORDER_MODES).toEqual(['off', 'always', 'alert'])
+    expect(DEFAULT_USAGE_PILL_MONTHLY_BORDER).toBe('alert')
     expect(DEFAULT_SHOW_COMPOSER_USAGE).toBe(true)
     expect(PlainConfig({})).toMatchObject({
       sidebarQuotaStyle: 'segmented',
       usagePanelStyle: 'precision',
+      usagePillMonthlyBorder: 'alert',
       showComposerUsage: true,
       showSidebarQuota: false,
     })
@@ -53,8 +59,16 @@ describe('quota and composer appearance configuration', () => {
       expect(resolveUsagePanelStyle(usagePanelStyle)).toBe(usagePanelStyle)
       expect(PlainConfig({ usagePanelStyle }).usagePanelStyle).toBe(usagePanelStyle)
     }
+    expect(resolveUsagePillMonthlyBorder('invalid')).toBe('alert')
+    expect(resolveUsagePillMonthlyBorder(false)).toBe('alert')
+    for (const usagePillMonthlyBorder of USAGE_PILL_MONTHLY_BORDER_MODES) {
+      expect(resolveUsagePillMonthlyBorder(usagePillMonthlyBorder)).toBe(usagePillMonthlyBorder)
+      expect(PlainConfig({ usagePillMonthlyBorder }).usagePillMonthlyBorder).toBe(usagePillMonthlyBorder)
+    }
     expect(() => PlainConfig({ sidebarQuotaStyle: 'fancy' as never })).toThrow()
     expect(() => PlainConfig({ usagePanelStyle: 'neon' as never })).toThrow()
+    expect(() => PlainConfig({ usagePillMonthlyBorder: 'sometimes' as never })).toThrow()
+    expect(() => PlainConfig({ usagePillMonthlyBorder: true as never })).toThrow()
     expect(() => PlainConfig({ showComposerUsage: 'true' as never })).toThrow()
   })
 })
@@ -97,6 +111,7 @@ describe('account pool settings', () => {
     expect(removeRetiredSettings({ usagePillBorderAlert: true, other: 1 })).toEqual({ usagePillMonthlyBorder: 'alert', other: 1 })
     expect(removeRetiredSettings({ usagePillBorderAlert: false, usagePillMonthlyBorder: 'always' }))
       .toEqual({ usagePillMonthlyBorder: 'always' })
+    expect(removeRetiredSettings({ usagePillBorderAlert: 'corrupt', other: 1 })).toEqual({ other: 1 })
     expect(raw.accounts[1]).toHaveProperty('plan', 'go-plus')
     expect(raw.accounts[0]).toHaveProperty('participateInSubagentPool', false)
     expect(raw).toHaveProperty('protocolOverrides', { 'deepseek-v4.1-flash': null })

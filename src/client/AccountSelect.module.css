@@ -1,4 +1,5 @@
 .root {
+  box-sizing: border-box;
   position: relative;
   display: inline-flex;
   align-items: center;
@@ -18,7 +19,7 @@
   height: 28px;
   padding-inline: 9px 7px;
 }
-.root:hover { border-color: var(--go-border-strong); }
+.root:hover:not(:has(select:disabled)) { border-color: var(--go-border-strong); }
 .root:has(select:disabled) { opacity: .55; }
 .label {
   color: var(--go-muted);
@@ -33,6 +34,7 @@
   flex: none;
 }
 .root select {
+  box-sizing: border-box;
   -webkit-appearance: none;
   -moz-appearance: none;
   appearance: none;
@@ -44,10 +46,13 @@
   font-size: var(--go-fs-xs);
   font-weight: 500;
   height: 100%;
+  padding-block: 0;
   padding-inline: 0 22px;
   min-width: 80px;
   max-width: 210px;
+  overflow: hidden;
   text-overflow: ellipsis;
+  white-space: nowrap;
   cursor: pointer;
 }
 .root[data-size='sm'] select {
@@ -80,7 +85,7 @@
   .root select::picker(select) {
     border: 1px solid var(--go-border);
     border-radius: var(--go-radius-control);
-    background: var(--go-surface-2);
+    background: var(--go-surface-elevated);
     color: var(--go-text);
     padding: 4px;
     margin-block-start: 6px;
@@ -95,7 +100,7 @@
     cursor: pointer;
   }
   .root select option:hover {
-    background: var(--go-surface-panel);
+    background: var(--go-surface-2);
   }
   .root select option:checked {
     background: color-mix(in srgb, var(--go-accent) 12%, transparent);
@@ -138,4 +143,8 @@
 
 @media (pointer: coarse) {
   .root { min-height: 44px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .root { transition: none; }
 }

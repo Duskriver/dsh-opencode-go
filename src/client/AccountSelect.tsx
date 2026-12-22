@@ -30,7 +30,7 @@ export function AccountSelect({
 }) {
   return (
     <label className={css.root} data-size={size}>
-      <span className={css.label}>{label}</span>
+      <span className={css.label} aria-hidden="true">{label}</span>
       <span className={css.sep} aria-hidden="true" />
       <select
         aria-label={ariaLabel}

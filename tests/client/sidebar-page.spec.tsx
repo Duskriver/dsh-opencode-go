@@ -451,19 +451,31 @@ describe('console sub-pages', () => {
   it('supports local account previews and 0-account onboarding', async () => {
     const go = vi.fn()
     const multiProps = pagePropsOf({
-      state: { accounts: accountsStateOf([ACCOUNT, RESEARCH]) },
+      state: { accounts: accountsStateOf([ACCOUNT, { ...RESEARCH, enabled: false }]) },
       go,
     })
     const { unmount } = render(<OverviewPage {...multiProps} />)
     const switcher = screen.getByLabelText<HTMLSelectElement>(en.poolPreview)
+    expect(switcher.options[1]?.textContent).toBe(`${RESEARCH.name} (${en.poolOff})`)
     fireEvent.change(switcher, { target: { value: RESEARCH.apiKeyEnv } })
     expect(switcher.value).toBe(RESEARCH.apiKeyEnv)
     expect(multiProps.actions.setAccountEnabled).not.toHaveBeenCalled()
-    await waitFor(() => expect(multiProps.actions.readers!.readAnalytics).toHaveBeenLastCalledWith(
+    expect(screen.getByText(en.poolOff)).toBeTruthy()
+    unmount()
+
+    const enabledMultiProps = pagePropsOf({
+      state: { accounts: accountsStateOf([ACCOUNT, RESEARCH]) },
+      go,
+    })
+    const enabledView = render(<OverviewPage {...enabledMultiProps} />)
+    const enabledSwitcher = screen.getByLabelText<HTMLSelectElement>(en.poolPreview)
+    fireEvent.change(enabledSwitcher, { target: { value: RESEARCH.apiKeyEnv } })
+    expect(enabledSwitcher.value).toBe(RESEARCH.apiKeyEnv)
+    await waitFor(() => expect(enabledMultiProps.actions.readers!.readAnalytics).toHaveBeenLastCalledWith(
       { accountRef: RESEARCH.apiKeyEnv, range: 'today' }, expect.any(AbortSignal),
     ))
 
-    unmount()
+    enabledView.unmount()
 
     render(<OverviewPage {...pagePropsOf({ state: { accounts: accountsStateOf([]) }, go })} />)
     expect(screen.getByText(en.overviewOnboardTitle)).toBeTruthy()

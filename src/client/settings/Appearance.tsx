@@ -15,7 +15,7 @@ import {
   USAGE_PILL_STYLES,
   DEFAULT_USAGE_PILL_STYLE,
   USAGE_PANEL_STYLES, resolveUsagePanelStyle, type UsagePanelStyle,
-  USAGE_PILL_MONTHLY_BORDER_MODES, DEFAULT_USAGE_PILL_MONTHLY_BORDER,
+  USAGE_PILL_MONTHLY_BORDER_MODES, resolveUsagePillMonthlyBorder,
   type UsagePillMonthlyBorderMode,
   DEFAULT_SHOW_MODEL_MULTIPLIER,
   type SidebarQuotaStyle,
@@ -73,9 +73,7 @@ export function AppearanceSettings({ state, t, disabled, saving, onEdit, resetFi
   const selectedPanelStyle = resolveUsagePanelStyle(state.usagePanelStyle?.text)
   const panelStyleDescribedBy = state.usagePanelStyle?.invalid ? `${panelStyleId}-hint ${panelStyleId}-error` : `${panelStyleId}-hint`
   const borderEnabled = state.usagePillBorder?.text !== 'false'
-  const monthlyBorderMode: UsagePillMonthlyBorderMode = (USAGE_PILL_MONTHLY_BORDER_MODES as readonly string[]).includes(state.usagePillMonthlyBorder?.text ?? '')
-    ? state.usagePillMonthlyBorder.text as UsagePillMonthlyBorderMode
-    : DEFAULT_USAGE_PILL_MONTHLY_BORDER
+  const monthlyBorderMode: UsagePillMonthlyBorderMode = resolveUsagePillMonthlyBorder(state.usagePillMonthlyBorder?.text)
   const composerOff = state.usageDisplay?.text === 'off'
   const canReset = APPEARANCE_TAB_FIELDS.some(field => state[field]?.overridden || state[field]?.invalid)
   const writeFailed = state.writeFailed !== undefined
@@ -157,12 +155,10 @@ export function AppearanceSettings({ state, t, disabled, saving, onEdit, resetFi
         <div className={css.zone} data-inactive={composerOff ? 'true' : undefined}>
           <fieldset className={css.blockField} role="radiogroup" aria-labelledby={`${styleId}-label`}
             aria-describedby={styleDescribedBy} aria-invalid={state.usagePillStyle.invalid || undefined}>
-            <div className={shared.settingCopy}>
-              <legend className={css.panelLegend}>
-                <span id={`${styleId}-label`} className={shared.rowTitle}>{t('usagePillStyleLabel')}</span>
-              </legend>
-              <p id={`${styleId}-hint`} className={shared.settingDesc}>{t(`appearancePillDesc_${selectedStyle}`)}</p>
-            </div>
+            <legend className={css.panelLegend}>
+              <span id={`${styleId}-label`} className={shared.rowTitle}>{t('usagePillStyleLabel')}</span>
+            </legend>
+            <p id={`${styleId}-hint`} className={`${shared.settingDesc} ${css.blockDesc}`}>{t(`appearancePillDesc_${selectedStyle}`)}</p>
             <div className={css.pillTray}>
               <div className={css.pillStage} style={themeStyle(tokens)} data-appearance-sandbox="">
                 <div className={css.stageBar}>
@@ -200,6 +196,7 @@ export function AppearanceSettings({ state, t, disabled, saving, onEdit, resetFi
                         monthly={sandboxWindows.monthly}
                         rollingShort={t('usageRollingShort')} weekShort={t('usageWeekShort')}
                         accountName={t('appearanceSandboxAccount')}
+                        measureKey={draftTheme}
                         className={css.appearanceSample} />
                       <span className={css.composerSend} aria-hidden="true">↑</span>
                     </span>
@@ -250,12 +247,10 @@ export function AppearanceSettings({ state, t, disabled, saving, onEdit, resetFi
           </div>
           <fieldset className={css.blockField} role="radiogroup" aria-labelledby={`${panelStyleId}-label`}
             aria-describedby={panelStyleDescribedBy} aria-invalid={state.usagePanelStyle?.invalid || undefined}>
-            <div className={shared.settingCopy}>
-              <legend className={css.panelLegend}>
-                <span id={`${panelStyleId}-label`} className={shared.rowTitle}>{t('usagePanelStyleLabel')}</span>
-              </legend>
-              <p id={`${panelStyleId}-hint`} className={shared.settingDesc}>{t('usagePanelStyleHint')}</p>
-            </div>
+            <legend className={css.panelLegend}>
+              <span id={`${panelStyleId}-label`} className={shared.rowTitle}>{t('usagePanelStyleLabel')}</span>
+            </legend>
+            <p id={`${panelStyleId}-hint`} className={`${shared.settingDesc} ${css.blockDesc}`}>{t('usagePanelStyleHint')}</p>
             <div className={css.panelTray}>
               <div className={css.previewStage} style={themeStyle(tokens)}>
                 <PanelStylePreview style={selectedPanelStyle} tokens={tokens} t={t} />

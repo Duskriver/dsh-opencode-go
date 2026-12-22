@@ -1479,9 +1479,11 @@ describe("conversation usage", () => {
     const progress = frame.querySelector(`.${triggerStyle.monthlyProgress}`)
     if (dash === 0) {
       expect(progress).toBeNull()
+      expect(trigger().title).not.toContain(`${en.usageMonthShort} 0%`)
     } else {
       expect(progress?.getAttribute('stroke-dasharray')).toBe(`${dash} 100`)
       expect(progress?.getAttribute('data-level')).toBe(level)
+      expect(trigger().title).toContain(`${en.usageMonthShort} ${dash}%`)
     }
   })
 
@@ -1523,15 +1525,32 @@ describe("conversation usage", () => {
     expect(track?.getAttribute('data-ghost') === 'true').toBe(ghostTrack)
   })
 
-  it('re-measures monthly border box on border toggle and late mount without collapsing', async () => {
+  it('re-measures monthly border box on border toggle, ResizeObserver updates, 0px radius, and cleans up on unmount', async () => {
     let box = rectOf(0, 0, 162, 32)
+    let radiusCss = '0px'
     vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
       return this.hasAttribute('data-pill-style') ? box : rectOf(0, 0, 0, 0)
     })
+    const realGetComputedStyle = window.getComputedStyle.bind(window)
+    vi.spyOn(window, 'getComputedStyle').mockImplementation((element, pseudo) => {
+      const style = realGetComputedStyle(element, pseudo)
+      if (element instanceof HTMLElement && element.hasAttribute('data-pill-style')) {
+        return new Proxy(style, {
+          get(target, prop) {
+            if (prop === 'borderTopLeftRadius') return radiusCss
+            const value = Reflect.get(target, prop, target)
+            return typeof value === 'function' ? value.bind(target) : value
+          },
+        })
+      }
+      return style
+    })
     const observe = vi.fn()
     const disconnect = vi.fn()
+    let resizeCallback: ResizeObserverCallback | undefined
     const originalRO = globalThis.ResizeObserver
     globalThis.ResizeObserver = class {
+      constructor(cb: ResizeObserverCallback) { resizeCallback = cb }
       observe = observe
       unobserve = vi.fn()
       disconnect = disconnect
@@ -1543,31 +1562,44 @@ describe("conversation usage", () => {
         render(<UsagePill settings={host.form} directory={directory('dsh-opencode-go')}
           usageStore={testUsageStore(vi.fn().mockResolvedValue(zeroUsage))} t={t} />)
       })
-      // Borderless at 0% does not mount the SVG yet.
       expect(trigger().parentElement!.querySelector(`.${triggerStyle.monthlyBorder}`)).toBeNull()
 
-      // Enabling border mounts the SVG and measures the actual 162x32 box via border-box observer (never stuck at 120x28).
       await act(async () => {
         host.publish({ value: { ...host.form.getSnapshot().value, usagePillBorder: true } })
       })
       const svg = () => trigger().parentElement!.querySelector(`.${triggerStyle.monthlyBorder}`) as SVGSVGElement
       expect(svg().getAttribute('viewBox')).toBe('0 0 162 32')
+      expect(svg().querySelector('path')?.getAttribute('d')).toContain('A 0.01 0.01')
       expect(observe).toHaveBeenCalledWith(trigger(), { box: 'border-box' })
 
-      // Switching while already mounted (38%) re-measures synchronously on border toggle even without ResizeObserver firing.
       const midHost = usageSettings({ usageDisplay: 'always', usagePillBorder: true, usagePillMonthlyBorder: 'always' })
       cleanup()
+      expect(disconnect).toHaveBeenCalled()
       box = rectOf(0, 0, 162, 32)
+      radiusCss = '8px'
+      let view!: ReturnType<typeof render>
       await act(async () => {
-        render(<UsagePill settings={midHost.form} directory={directory('dsh-opencode-go')}
+        view = render(<UsagePill settings={midHost.form} directory={directory('dsh-opencode-go')}
           usageStore={testUsageStore(vi.fn().mockResolvedValue({ ...usage, monthly: { ...usageWindow, percent: 38 } }))} t={t} />)
       })
       expect(svg().getAttribute('viewBox')).toBe('0 0 162 32')
+      expect(svg().querySelector('path')?.getAttribute('d')).toContain('A 7.5 7.5')
+
       box = rectOf(0, 0, 154, 28)
       await act(async () => {
         midHost.publish({ value: { ...midHost.form.getSnapshot().value, usagePillBorder: false } })
       })
       expect(svg().getAttribute('viewBox')).toBe('0 0 154 28')
+
+      box = rectOf(0, 0, 190, 30)
+      await act(async () => {
+        resizeCallback?.([], {} as ResizeObserver)
+      })
+      expect(svg().getAttribute('viewBox')).toBe('0 0 190 30')
+
+      const disconnectsBefore = disconnect.mock.calls.length
+      view.unmount()
+      expect(disconnect.mock.calls.length).toBeGreaterThan(disconnectsBefore)
     } finally {
       globalThis.ResizeObserver = originalRO
     }

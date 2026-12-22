@@ -2,7 +2,12 @@ import { useCallback, useLayoutEffect, useRef, useState } from 'react'
 import { clampPercent, usedPercent, windowTone, worstTone } from '../../shared/formatters.ts'
 import shared from './UsagePill.module.css'
 import css from './UsageTrigger.module.css'
-import type { UsagePillMonthlyBorderMode, UsagePillStyle, UsageWindow } from '../../shared/contracts.ts'
+import {
+  DEFAULT_USAGE_PILL_MONTHLY_BORDER,
+  type UsagePillMonthlyBorderMode,
+  type UsagePillStyle,
+  type UsageWindow,
+} from '../../shared/contracts.ts'
 import { usageLevel } from './usage-shared.tsx'
 
 function ringArc(radius: number, percent: number): { c: string; offset: string } {
@@ -102,13 +107,18 @@ function monthlyBorderPath(width: number, height: number, stroke: number, radius
   ].join(' ')
 }
 
-export function MonthlyBorder({ monthly, active, track }: {
+export function MonthlyBorder({ monthly, active, track, measureKey }: {
   monthly?: UsageWindow
   active: boolean
   track: boolean
+  measureKey?: string
 }) {
   const ref = useRef<SVGSVGElement>(null)
-  const [size, setSize] = useState({ width: 0, height: 0, radius: 0 })
+  const [size, setSize] = useState<{ width: number; height: number; radius: number | null }>({
+    width: 0,
+    height: 0,
+    radius: null,
+  })
   const percent = monthly ? usedPercent(monthly) : 0
   const visible = Boolean(active && monthly && (track || percent > 0))
   const measure = useCallback(() => {
@@ -130,7 +140,6 @@ export function MonthlyBorder({ monthly, active, track }: {
     const node = ref.current
     if (!node) return
     const target = node.parentElement?.querySelector<HTMLElement>('[data-pill-style]') ?? node
-    measure()
     const observer = typeof ResizeObserver === 'function' ? new ResizeObserver(measure) : undefined
     if (observer) {
       try {
@@ -147,11 +156,11 @@ export function MonthlyBorder({ monthly, active, track }: {
   }, [visible, measure])
   useLayoutEffect(() => {
     if (visible) measure()
-  })
+  }, [visible, track, measureKey, measure])
   if (!visible || !monthly) return null
   const width = size.width > 0 ? size.width : 120
   const height = size.height > 0 ? size.height : 28
-  const radius = size.radius > 0 ? size.radius : Math.min(width, height) / 2
+  const radius = size.radius ?? Math.min(width, height) / 2
   const trackPath = monthlyBorderPath(width, height, 1, radius)
   const progressPath = monthlyBorderPath(width, height, 1.5, radius)
   if (!progressPath || !trackPath) return null
@@ -257,7 +266,7 @@ const PREVIEW_WINDOWS = {
 }
 
 export function UsageTriggerPreview({
-  style, border, monthlyBorder = 'alert', rollingShort, weekShort, rolling, weekly, monthly, accountName, className,
+  style, border, monthlyBorder = DEFAULT_USAGE_PILL_MONTHLY_BORDER, rollingShort, weekShort, rolling, weekly, monthly, accountName, className, measureKey,
 }: {
   style: UsagePillStyle
   border: boolean
@@ -269,6 +278,7 @@ export function UsageTriggerPreview({
   monthly?: UsageWindow
   accountName?: string
   className?: string
+  measureKey?: string
 }) {
   const monthlyUsed = monthly ? usedPercent(monthly) : 0
   const monthlyBorderActive = Boolean(monthly && monthlyBorder !== 'off'
@@ -289,6 +299,7 @@ export function UsageTriggerPreview({
         accountName={accountName}
       />
     </span>
-    <MonthlyBorder monthly={monthly} active={monthlyBorderActive} track={border} />
+    <MonthlyBorder monthly={monthly} active={monthlyBorderActive} track={border}
+      measureKey={`${style}:${String(border)}:${measureKey ?? ''}`} />
   </span>
 }

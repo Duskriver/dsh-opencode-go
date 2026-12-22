@@ -80,6 +80,12 @@ export type UsagePillMonthlyBorderMode = typeof USAGE_PILL_MONTHLY_BORDER_MODES[
 
 export const DEFAULT_USAGE_PILL_MONTHLY_BORDER: UsagePillMonthlyBorderMode = 'alert'
 
+export function resolveUsagePillMonthlyBorder(value: unknown): UsagePillMonthlyBorderMode {
+  return typeof value === 'string' && (USAGE_PILL_MONTHLY_BORDER_MODES as readonly string[]).includes(value)
+    ? value as UsagePillMonthlyBorderMode
+    : DEFAULT_USAGE_PILL_MONTHLY_BORDER
+}
+
 export const DEFAULT_SHOW_MODEL_MULTIPLIER = true
 
 export const DEFAULT_SHOW_SIDEBAR_QUOTA = false

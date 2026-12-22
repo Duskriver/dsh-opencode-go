@@ -80,7 +80,9 @@
 }
 
 .switchRow + .switchRow,
+.switchRow + .fieldRow,
 .fieldRow + .switchRow,
+.fieldRow + .blockField,
 .switchRow + .zone,
 .blockField + .switchRow,
 .switchRow + .blockField,
@@ -124,6 +126,10 @@
 
 .panelLegend {
   padding: 0;
+}
+
+.blockDesc {
+  margin-top: -7px;
 }
 
 .modeSeg {
@@ -629,7 +635,7 @@
 .panelChipTag {
   font-size: var(--go-fs-2xs);
   line-height: 1.35;
-  color: var(--go-muted-soft);
+  color: var(--go-muted);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -1474,7 +1480,7 @@
 
 .quotaStyleCompactRows > span:not(.quotaStyleCycle) {
   display: grid;
-  grid-template-columns: 16px minmax(0, 1fr) 22px;
+  grid-template-columns: minmax(16px, auto) minmax(0, 1fr) 24px;
   align-items: center;
   gap: 4px;
 }
@@ -1592,5 +1598,16 @@
   }
   .composerModelChip {
     display: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .zone,
+  .modeSegBtn,
+  .pickCard,
+  .pillChip,
+  .panelChip,
+  .choiceCheck {
+    transition: none;
   }
 }

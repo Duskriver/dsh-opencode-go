@@ -13,7 +13,7 @@ import {
   PROVIDER_ID,
   DEFAULT_USAGE_PILL_STYLE,
   DEFAULT_USAGE_PILL_BORDER,
-  DEFAULT_USAGE_PILL_MONTHLY_BORDER,
+  resolveUsagePillMonthlyBorder,
   type UsagePillMonthlyBorderMode,
   resolveUsagePanelStyle,
   type GoAccount,
@@ -85,7 +85,7 @@ export function UsagePill({
       pillStyle={config.value?.usagePillStyle ?? DEFAULT_USAGE_PILL_STYLE}
       panelStyle={resolveUsagePanelStyle(config.value?.usagePanelStyle)}
       pillBorder={config.value?.usagePillBorder ?? DEFAULT_USAGE_PILL_BORDER}
-      pillBorderMode={config.value?.usagePillMonthlyBorder ?? DEFAULT_USAGE_PILL_MONTHLY_BORDER}
+      pillBorderMode={resolveUsagePillMonthlyBorder(config.value?.usagePillMonthlyBorder)}
       appearanceTheme={appearanceTheme}
       onAnalyticsOpenChange={openAnalytics} />
     {props.readAnalytics ? <AnalyticsDialog open={analyticsOpen} onClose={() => { setAnalyticsOpen(false) }}
@@ -336,8 +336,9 @@ function ComposerUsagePill({
   const monthlyBorderActive = Boolean(usage && pillBorderMode !== 'off'
     && (pillBorderMode === 'always' || monthlyUsed > 50))
   const monthlyStrokeDrawn = Boolean(monthlyBorderActive && (pillBorder || monthlyUsed > 0))
+  const showMonthlyLabel = monthlyAlert || (monthlyBorderActive && monthlyUsed > 0)
   const label = usage
-    ? `${t('usageRollingShort')} ${usage.rolling.percent}% · ${t('usageWeekShort')} ${usage.weekly.percent}%${monthlyAlert ? ` · ${t('usageMonthShort')} ${Math.round(monthlyUsed)}%` : ''}${failure || stale ? ` · ${t('usageStaleShort')}` : ''}${staleUpdated}${notice ? ` · ${t('usageFallbackShort')}` : ''}${accounts.length > 0 ? ` · ${accountName}` : ''}`
+    ? `${t('usageRollingShort')} ${usage.rolling.percent}% · ${t('usageWeekShort')} ${usage.weekly.percent}%${showMonthlyLabel ? ` · ${t('usageMonthShort')} ${Math.round(monthlyUsed)}%` : ''}${failure || stale ? ` · ${t('usageStaleShort')}` : ''}${staleUpdated}${notice ? ` · ${t('usageFallbackShort')}` : ''}${accounts.length > 0 ? ` · ${accountName}` : ''}`
     : `${failure ? t('usageUnavailable') : '…'}${notice ? ` · ${t('usageFallbackShort')}` : ''}${accounts.length > 0 ? ` · ${accountName}` : ''}`
 
   const showPillAccount = accounts.length > 1
@@ -448,7 +449,8 @@ function ComposerUsagePill({
           : unavailableSegments}
       </span>
     </button>
-    <MonthlyBorder monthly={usage?.monthly} active={monthlyBorderActive} track={pillBorder} />
+    <MonthlyBorder monthly={usage?.monthly} active={monthlyBorderActive} track={pillBorder}
+      measureKey={`${pillStyle}:${String(pillBorder)}:${appearanceTheme}`} />
     {panel}
     {accountPopover}
   </span>

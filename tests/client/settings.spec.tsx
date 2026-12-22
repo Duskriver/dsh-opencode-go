@@ -244,6 +244,15 @@ describe("settings page and catalog capacities", () => {
       expect(preview.parentElement!.querySelector('path[stroke-dasharray]')).toBeNull()
     })
 
+    it('previews monthly progress even in normal mode when monthly border is set to always', () => {
+      renderSection(stateOf({ usagePillStyle: field('rings'), usagePillMonthlyBorder: field('always') }), actions(), { foldedModels: true })
+      selectTab('appearance')
+      const group = screen.getByRole('radiogroup', { name: en.usagePillStyleLabel })
+      const preview = group.querySelector('[data-pill-style="rings"]') as HTMLElement
+      expect(preview.getAttribute('data-monthly-border')).toBe('')
+      expect(preview.parentElement!.querySelector('path[stroke-dasharray="38 100"]')).not.toBeNull()
+    })
+
     it('restores visual previews for every sidebar quota layout', () => {
       renderSection(stateOf({ showSidebarQuota: field('true') }), actions(), { foldedModels: true })
       selectTab('appearance')
@@ -276,16 +285,20 @@ describe("settings page and catalog capacities", () => {
         showSidebarQuota: field('true', { overridden: true }),
         usagePillStyle: field('concentric', { overridden: true }),
         usagePillBorder: field('false', { overridden: true }),
+        usagePillMonthlyBorder: field('always', { overridden: true }),
       })
       const store = renderSection(state, reading)
       selectTab('appearance')
       const styleGroup = screen.getByRole('radiogroup', { name: en.usagePillStyleLabel })
       expect(Array.from(styleGroup.querySelectorAll('[data-pill-border]')).every(node => node.getAttribute('data-pill-border') === 'false')).toBe(true)
       fireEvent.click(screen.getByRole('button', { name: en.usageAppearanceReset }))
-      expect(reading.resetField.mock.calls).toEqual([['appearanceTheme'], ['showSidebarQuota'], ['usagePillStyle'], ['usagePillBorder']])
+      expect(reading.resetField.mock.calls).toEqual([['appearanceTheme'], ['showSidebarQuota'], ['usagePillStyle'], ['usagePillBorder'], ['usagePillMonthlyBorder']])
       act(() => { store.set({ ...state, writable: false }) })
       expect(screen.getByRole<HTMLButtonElement>('switch', { name: en.showSidebarQuotaLabel }).disabled).toBe(true)
       expect(screen.getByRole<HTMLButtonElement>('switch', { name: en.usagePillBorderLabel }).disabled).toBe(true)
+      for (const radio of within(screen.getByRole('radiogroup', { name: en.usagePillMonthlyBorderLabel })).getAllByRole<HTMLButtonElement>('radio')) {
+        expect(radio.disabled).toBe(true)
+      }
       for (const radio of within(screen.getByRole('radiogroup', { name: en.appearanceThemeLabel })).getAllByRole<HTMLInputElement>('radio')) {
         expect(radio.disabled).toBe(true)
       }
