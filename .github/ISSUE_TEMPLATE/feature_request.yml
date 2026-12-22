@@ -1,0 +1,29 @@
+name: 功能建议
+description: 提出新功能想法或现有体验改进建议
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: 想解决的痛点 / 使用场景
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: 期望的功能或交互方式
+    validations:
+      required: true
+  - type: input
+    id: plugin_version
+    attributes:
+      label: 当前插件版本（选填）
+      placeholder: 例如：v0.7.6
+    validations:
+      required: false
+  - type: textarea
+    id: context
+    attributes:
+      label: 补充说明或参考截图（选填）
+    validations:
+      required: false
