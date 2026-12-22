@@ -136,12 +136,13 @@ describe("model availability and picker visibility", () => {
       expect(checked('Future Model')).toBe(true)
     })
 
-    it('shows only catalog capacities and ignores retired overrides', async () => {
+    it('shows catalog capacities and ignores retired overrides in the new model budget', async () => {
       const { host } = await mountOpen({ value: { modelLimits: { same: { contextWindow: 10000, maxTokens: 1000 } } },
         catalog: { stale: false, models: [{ id: 'same', name: 'Same Go', contextWindow: 100000, maxTokens: 17500 }] } })
       expect(screen.getByText('100,000')).toBeTruthy()
       expect(screen.getByText('17,500')).toBeTruthy()
-      expect(screen.queryByRole('spinbutton')).toBeNull()
+      expect(screen.getByRole('spinbutton', { name: en.modelBudgetContextLabel })).toHaveProperty('value', '')
+      expect(screen.getByRole('spinbutton', { name: en.modelBudgetContextLabel }).getAttribute('placeholder')).toBe('Catalog: 100,000')
       expect(host.set).not.toHaveBeenCalled()
     })
 
@@ -157,7 +158,7 @@ describe("model availability and picker visibility", () => {
       await flip('Beta')
       expect(host.mutate).toHaveBeenLastCalledWith([{ op: 'set', path: ['modelVisibility', 'beta'], value: false }], 0)
       expect(checked('Beta')).toBe(false)
-      expect(within(screen.getByRole('region', { name: en.modelDetails })).getByRole('heading').textContent).toBe('Alpha')
+      expect(within(screen.getByRole('region', { name: en.modelDetails })).getByRole('heading', { level: 3 }).textContent).toBe('Alpha')
       await flip('Old')
       expect(host.mutate).toHaveBeenLastCalledWith([{ op: 'set', path: ['modelVisibility', 'old'], value: true }], 1)
       expect(checked('Old')).toBe(true)
@@ -506,7 +507,7 @@ describe("model availability and picker visibility", () => {
       expect(checked('missing-model')).toBe(false)
       expect(screen.getAllByText('Configuration missing').length).toBeGreaterThan(0)
       const details = screen.getByRole('region', { name: en.modelDetails })
-      expect(within(details).getByRole('heading').textContent).toBe('missing-model')
+      expect(within(details).getByRole('heading', { level: 3 }).textContent).toBe('missing-model')
       expect(within(details).queryByRole('spinbutton')).toBeNull()
       await flip('missing-model')
       expect(host.set).not.toHaveBeenCalled()
@@ -694,7 +695,7 @@ describe("model availability and picker visibility", () => {
       expect(details.querySelector('[data-state="upstream"]')?.textContent).toBe(en.modalityPdf)
       expect(details.querySelectorAll('[data-state="forwarded"]').length).toBe(2)
 
-      expect(within(details).queryByRole('spinbutton')).toBeNull()
+      expect(within(details).getByRole('spinbutton', { name: en.modelBudgetContextLabel }).getAttribute('placeholder')).toBe('Catalog: 64,000')
       expect(within(details).queryByRole('button', { name: '+4K' })).toBeNull()
     })
 

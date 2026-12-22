@@ -68,13 +68,17 @@ function ModelsBody({ models, t }: {
     {models.count === 0 ? <p className={shared.hint}>{t('modelsEmpty')}</p> : null}</>
 }
 
-export function ModelsSettings({ state, t, locale, disabled, setAutoEnableNewModels, setModelEnabled, loadModels, surface = 'settings' }: {
+export function ModelsSettings({ state, t, locale, disabled, setAutoEnableNewModels, setModelEnabled, loadModels, surface = 'settings',
+  setModelContextWindow, setModelCompactionRatio, refreshModelCompaction }: {
   state: OpencodeGoSectionState
   t: Translate
   locale?: string
   disabled: boolean
   setAutoEnableNewModels: (next: boolean) => void
   setModelEnabled: (id: string | readonly string[], next: boolean) => Promise<boolean>
+  setModelContextWindow: (id: string, value: number | null) => Promise<boolean>
+  setModelCompactionRatio: (id: string, ratio: number | null) => Promise<boolean>
+  refreshModelCompaction: () => void
   loadModels: () => void
   surface?: 'settings' | 'page'
 }) {
@@ -164,6 +168,10 @@ export function ModelsSettings({ state, t, locale, disabled, setAutoEnableNewMod
         {state.pickerFailed ? <p className={shared.failedNote} role="alert">{t('pickerFailed')}</p> : null}
         <ModelEditor t={t} locale={locale} disabled={disabled}
           enabledModels={enabledModels} visibilitySaving={state.pickerSaving || state.saving}
+          contextWindows={state.modelContextWindows} compaction={state.modelCompaction}
+          budgetBusy={state.modelBudgetSaving || state.modelCompaction.saving}
+          onSetContextWindow={setModelContextWindow} onSetCompactionRatio={setModelCompactionRatio}
+          onRefreshCompaction={refreshModelCompaction}
           view={viewState}
           onModelEnabled={setModelEnabled} />
       </div>

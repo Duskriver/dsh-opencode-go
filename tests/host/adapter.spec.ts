@@ -808,6 +808,27 @@ describe("requests and deadlines", () => {
       expect(adapter.providerInfo(PROVIDER_ID)).toEqual({ id: PROVIDER_ID, name: 'DSH OpenCode Go' })
     })
 
+    it('applies a live per-model context override to model metadata and the request budget', async () => {
+      const gateway = await mockGateway({ status: 200, body: modelsDocument({
+        'deepseek-v4.1-flash': modelEntry({ limit: { context: 1_000_000, output: 384_000 } }),
+      }) })
+      let config = configOf(gateway.url)
+      const adapter = new OpencodeGoAdapter({ config: () => config, resolveApiKey: async () => 'test-key' })
+      expect((await adapter.resolveModel(PROVIDER_ID, 'deepseek-v4.1-flash')).context?.contextWindow).toBe(1_000_000)
+      expect((await adapter.prepareCall(PROVIDER_ID, 'deepseek-v4.1-flash')).model.context?.contextWindow).toBe(1_000_000)
+
+      config = { ...config, modelContextWindows: { 'deepseek-v4.1-flash': 200_000 } }
+      expect((await adapter.resolveModel(PROVIDER_ID, 'deepseek-v4.1-flash')).context?.contextWindow).toBe(200_000)
+      const prepared = await adapter.prepareCall(PROVIDER_ID, 'deepseek-v4.1-flash')
+      expect(prepared.model.context?.contextWindow).toBe(200_000)
+      gateway.pushCompletions({ events: textEvents })
+      await drain(prepared.stream(requestOf()))
+      expect(gateway.bodies.at(-1)).toMatchObject({ model: 'deepseek-v4.1-flash', max_tokens: 200_000 - 1 - 4_096 })
+
+      config = { ...config, modelContextWindows: { 'deepseek-v4.1-flash': 5_000_000 } }
+      expect((await adapter.resolveModel(PROVIDER_ID, 'deepseek-v4.1-flash')).context?.contextWindow).toBe(1_000_000)
+    })
+
     it('publishes each Go model quota badge on the catalog, republishes when a tariff window flips', async () => {
       vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] })
       vi.setSystemTime(Date.parse('2026-11-16T00:59:30Z'))

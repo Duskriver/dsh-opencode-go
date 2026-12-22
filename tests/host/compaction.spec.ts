@@ -1,0 +1,125 @@
+import { describe, expect, it, vi } from 'vitest'
+import type { ConfigEditor } from '@deepseek-ai/dsh-config-editor'
+import {
+  COMPACTION_BASIC_PLUGIN_NAME, GoCompactionService, compactionPolicyFromConfig,
+  readCompactionPolicy, updateThresholdRatio,
+} from '../../src/host/compaction.ts'
+import { PROVIDER_ID } from '../../src/shared/contracts.ts'
+import { context, invokeRemote, mountRemotes } from '../support/host.ts'
+
+function fakeEditor(config: Record<string, unknown> = {}, name = COMPACTION_BASIC_PLUGIN_NAME) {
+  const entry = { options: { name, config: structuredClone(config) } }
+  const rows = () => [{ entry, inherited: {}, override: entry.options.config, inserted: false }]
+  const edit = vi.fn(async (_entry: unknown, change: (current: Record<string, unknown>, inherited: Record<string, unknown>) => Record<string, unknown>) => {
+    entry.options.config = change(structuredClone(entry.options.config), {})
+  })
+  return {
+    editor: { configuration: rows, edit } as unknown as ConfigEditor,
+    entry, edit,
+  }
+}
+
+describe('DSH compaction policy bridge', () => {
+  it('reports missing editor, missing plugin, duplicate plugin, and unreadable configuration separately', () => {
+    expect(readCompactionPolicy(undefined)).toMatchObject({ available: false, reason: 'editor-unavailable' })
+    expect(readCompactionPolicy(fakeEditor({}, 'another-plugin').editor)).toMatchObject({ available: false, reason: 'compaction-unavailable' })
+    const duplicateRows = [1, 2].map(() => ({ entry: { options: { name: COMPACTION_BASIC_PLUGIN_NAME, config: {} } } }))
+    const duplicate = { configuration: () => duplicateRows } as unknown as ConfigEditor
+    expect(readCompactionPolicy(duplicate)).toMatchObject({ available: false, reason: 'compaction-ambiguous' })
+    const unreadable = { configuration: () => { throw new Error('boom') } } as unknown as ConfigEditor
+    expect(readCompactionPolicy(unreadable)).toMatchObject({ available: false, reason: 'unreadable' })
+  })
+
+  it('projects global defaults, model overrides, and ignores other providers', () => {
+    expect(compactionPolicyFromConfig({})).toMatchObject({
+      available: true, thresholdRatio: 0.8, headroomTokens: 65_536, retainRatio: 0.16, models: {},
+    })
+    const snapshot = compactionPolicyFromConfig({
+      thresholdRatio: 0.7, headroomTokens: 100_000, retainRatio: 0.2,
+      modelPolicies: [
+        { provider: 'other', model: 'ignored', thresholdRatio: 0.3 },
+        { provider: PROVIDER_ID, model: 'alpha', thresholdRatio: 0.5, headroomTokens: 10_000 },
+        { provider: PROVIDER_ID, model: 'beta' },
+      ],
+    })
+    expect(snapshot).toMatchObject({
+      thresholdRatio: 0.7, headroomTokens: 100_000, retainRatio: 0.2,
+      models: {
+        alpha: { thresholdRatio: 0.5, headroomTokens: 10_000 },
+        beta: { headroomTokens: 100_000 },
+      },
+    })
+    expect(snapshot.models).not.toHaveProperty('ignored')
+  })
+
+  it('changes only this provider/model thresholdRatio and preserves unrelated settings', () => {
+    const other = { provider: 'another-provider', model: 'alpha', thresholdRatio: 0.4, maxTokens: 8_000 }
+    const alpha = { provider: PROVIDER_ID, model: 'alpha', headroomTokens: 12_000, maxTokens: 9_000 }
+    const raw = { thresholdRatio: 0.8, modelPolicies: [other, alpha] }
+    const updated = updateThresholdRatio(raw, 'alpha', 0.62)
+    expect(updated).not.toBe(raw)
+    expect(raw).toMatchObject({ modelPolicies: [other, alpha] })
+    expect(updated).toMatchObject({ thresholdRatio: 0.8, modelPolicies: [other, {
+      ...alpha, thresholdRatio: 0.62,
+    }] })
+    expect(updateThresholdRatio(updated, 'alpha', 0.62)).toBe(updated)
+    expect(updateThresholdRatio(updated, 'beta', 0.55)).toMatchObject({ modelPolicies: [other, {
+      ...alpha, thresholdRatio: 0.62,
+    }, { provider: PROVIDER_ID, model: 'beta', thresholdRatio: 0.55 }] })
+
+    const cleared = updateThresholdRatio(updated, 'alpha', null)
+    expect(cleared).toMatchObject({ modelPolicies: [other, alpha] })
+    expect(updateThresholdRatio(cleared, 'alpha', null)).toBe(cleared)
+  })
+
+  it('removes a model policy when only the plugin-added ratio remains', () => {
+    const raw = { modelPolicies: [{ provider: PROVIDER_ID, model: 'alpha', thresholdRatio: 0.6 }] }
+    const cleared = updateThresholdRatio(raw, 'alpha', null)
+    expect(cleared).toEqual({})
+    expect(cleared).not.toHaveProperty('modelPolicies')
+    expect(updateThresholdRatio({ modelPolicies: [] }, 'missing', null)).toEqual({ modelPolicies: [] })
+  })
+
+  it('reads and updates through the config editor and returns the fresh snapshot', async () => {
+    const fake = fakeEditor({ thresholdRatio: 0.8, modelPolicies: [] })
+    const service = new GoCompactionService(context(), { editor: () => fake.editor })
+    expect(await service.read()).toMatchObject({ available: true, thresholdRatio: 0.8, models: {} })
+    const saved = await service.setRatio({ model: 'alpha', ratio: 0.6 })
+    expect(saved.models.alpha).toEqual({ thresholdRatio: 0.6, headroomTokens: 65_536 })
+    expect(fake.entry.options.config.modelPolicies).toEqual([
+      { provider: PROVIDER_ID, model: 'alpha', thresholdRatio: 0.6 },
+    ])
+    expect(fake.edit).toHaveBeenCalledOnce()
+    await service.setRatio({ model: 'alpha', ratio: 0.6 })
+    expect(fake.edit).toHaveBeenCalledOnce()
+    const cleared = await service.setRatio({ model: 'alpha', ratio: null })
+    expect(cleared.models).toEqual({})
+    expect(fake.entry.options.config).not.toHaveProperty('modelPolicies')
+  })
+
+  it('registers the typed remote namespace and serves read/setRatio over the gateway', async () => {
+    const ctx = context()
+    await mountRemotes(ctx)
+    const fake = fakeEditor({ thresholdRatio: 0.8, modelPolicies: [] })
+    await ctx.plugin(GoCompactionService, { editor: () => fake.editor })
+    const read = await invokeRemote(ctx, { namespace: 'opencodeGoCompaction', method: 'read', args: {} }) as { available: boolean }
+    expect(read).toMatchObject({ available: true, thresholdRatio: 0.8 })
+    const saved = await invokeRemote(ctx, { namespace: 'opencodeGoCompaction', method: 'setRatio',
+      args: { input: { model: 'alpha', ratio: 0.6 } } }) as { available: boolean; models: Record<string, unknown> }
+    expect(saved).toMatchObject({ available: true, models: { alpha: { thresholdRatio: 0.6 } } })
+    expect(fake.edit).toHaveBeenCalledOnce()
+  })
+
+  it('rejects invalid ratios and editor failures without writing a partial value', async () => {
+    const fake = fakeEditor()
+    const service = new GoCompactionService(context(), { editor: () => fake.editor })
+    await expect(service.setRatio({ model: 'alpha', ratio: 1.2 })).rejects.toMatchObject({ code: 'gateway/bad-request' })
+    expect(fake.edit).not.toHaveBeenCalled()
+    fake.edit.mockRejectedValueOnce(new Error('BasicCompactionConfig: retainRatio must be less than thresholdRatio'))
+    await expect(service.setRatio({ model: 'alpha', ratio: 0.1 })).rejects.toMatchObject({
+      code: 'gateway/bad-request', message: expect.stringContaining('retainRatio'),
+    })
+    const noEditor = new GoCompactionService(context(), { editor: () => undefined })
+    await expect(noEditor.setRatio({ model: 'alpha', ratio: 0.6 })).rejects.toMatchObject({ code: 'gateway/bad-request' })
+  })
+})

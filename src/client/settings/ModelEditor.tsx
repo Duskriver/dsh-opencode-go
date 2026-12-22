@@ -12,6 +12,8 @@ import { isNewModel, type GoModel } from '../../shared/contracts.ts'
 import { modelPriceMultiplier } from '../../shared/pricing.ts'
 import { resolveModelMultiplierBadge } from '../models/quota-badge.ts'
 import { ModelDetails } from './ModelDetails.tsx'
+import { ModelBudget } from './ModelBudget.tsx'
+import type { ModelCompactionState } from './controller.ts'
 
 export type ModelSortMode = 'default' | 'multiplier' | 'context' | 'release'
 export type ModelFilterMode = 'all' | 'enabled' | 'disabled' | 'new' | 'deprecated'
@@ -100,13 +102,20 @@ export function useDisclosurePopover(open: boolean, onClose: () => void) {
   return { wrapRef, triggerRef }
 }
 
-export function ModelEditor({ enabledModels, t, locale, disabled, visibilitySaving, onModelEnabled, view }: {
+export function ModelEditor({ enabledModels, t, locale, disabled, visibilitySaving, onModelEnabled, view,
+  contextWindows, compaction, budgetBusy, onSetContextWindow, onSetCompactionRatio, onRefreshCompaction }: {
   enabledModels: ReadonlySet<GoModel>
   t: Translate
   locale?: string
   disabled: boolean
   visibilitySaving: boolean
   onModelEnabled: (id: string | readonly string[], enabled: boolean) => Promise<boolean>
+  contextWindows: Readonly<Record<string, number>>
+  compaction: ModelCompactionState
+  budgetBusy: boolean
+  onSetContextWindow: (id: string, value: number | null) => Promise<boolean>
+  onSetCompactionRatio: (id: string, ratio: number | null) => Promise<boolean>
+  onRefreshCompaction: () => void
   view: ModelViewState
 }) {
   const { all, entries, now, query, setQuery, filter, setFilter, sortMode, setSortMode, batchUndo, setBatchUndo } = view
@@ -139,8 +148,11 @@ export function ModelEditor({ enabledModels, t, locale, disabled, visibilitySavi
     }
   }, [selectedModelId])
   const visibilityDisabled = disabled || visibilitySaving
+  const hasBudgetOverride = (entry: GoModel) => contextWindows[entry.id] !== undefined
+    || compaction.snapshot?.available === true && compaction.snapshot.models[entry.id]?.thresholdRatio !== undefined
   const badges = (entry: GoModel) => <>
     {entry.configurationMissing ? <Tag tone="warning">{t('configurationMissing')}</Tag> : null}
+    {hasBudgetOverride(entry) ? <Tag tone="neutral">{t('overridden')}</Tag> : null}
     {isNewModel(entry, now) ? <span className={css.newBadge} title={t('newHint')}>{t('newBadge')}</span> : null}
     {entry.deprecated ? <Tag tone="warning">{t('deprecatedBadge')}</Tag> : null}
   </>
@@ -214,7 +226,7 @@ export function ModelEditor({ enabledModels, t, locale, disabled, visibilitySavi
           <div ref={listRef} className={css.modelList} role="group" aria-label={t('modelsLabel')}>
             {entries.map(entry => {
               const multiplierBadge = resolveModelMultiplierBadge({ model: entry, t, locale, nowMs: now })
-              const hasBadges = Boolean(entry.configurationMissing || isNewModel(entry, now) || entry.deprecated)
+              const hasBadges = Boolean(entry.configurationMissing || isNewModel(entry, now) || entry.deprecated || hasBudgetOverride(entry))
               const hasRowMeta = Boolean(multiplierBadge || hasBadges)
               return <div key={entry.id}
                 className={entry.id === model.id ? `${css.modelRow} ${css.modelRowSelected}` : css.modelRow}>
@@ -248,6 +260,11 @@ export function ModelEditor({ enabledModels, t, locale, disabled, visibilitySavi
             {model.configurationMissing ? <p className={shared.hint}>{t('configurationMissingHint')}</p> : <>
               {model.deprecated ? <p className={shared.hint}>{t('deprecatedHint')}</p> : null}
               <ModelDetails model={model} t={t} locale={locale} now={now} />
+              <ModelBudget model={model} contextWindow={contextWindows[model.id]} compaction={compaction}
+                disabled={disabled} busy={budgetBusy}
+                onSetContextWindow={value => onSetContextWindow(model.id, value)}
+                onSetCompactionRatio={ratio => onSetCompactionRatio(model.id, ratio)}
+                onRefreshCompaction={onRefreshCompaction} t={t} locale={locale} />
             </>}
           </section>
         </div>

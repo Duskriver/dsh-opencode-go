@@ -5,6 +5,7 @@ import {
   isModelEnabled,
   assertProxyURL,
   defaultGoRetryPolicy,
+  effectiveContextWindow,
 } from '../../shared/contracts.ts'
 import { isFreePrice, nextCatalogMultiplierTransitionMs, resolveModelCatalogBadge, type CatalogBadge, type PriceMultiplier } from '../../shared/pricing.ts'
 import { observe, OpencodeGoRequestExecutor, type OpencodeGoRequestExecutorOptions } from './request.ts'
@@ -67,6 +68,8 @@ interface OpencodeGoAdapterOptions extends OpencodeGoRequestExecutorOptions {
 interface OpencodeGoModelSnapshot {
   config: OpencodeGoConfig
   model: DirectoryModel
+  /** Catalog window tightened by the per-model override; all budget math and DSH metadata use this value. */
+  contextWindow: number
 }
 
 interface OpencodeGoDispatchSnapshot extends OpencodeGoModelSnapshot {
@@ -202,7 +205,7 @@ export class OpencodeGoAdapter extends LlmAdapter {
     signal?: AbortSignal,
   ): Promise<LlmResolvedModelInfo> {
     const snapshot = await this.modelSnapshot(model, signal)
-    return this.modelInfo(snapshot.model)
+    return this.modelInfo(snapshot)
   }
 
   private async modelSnapshot(model: string, signal?: AbortSignal,
@@ -219,7 +222,10 @@ export class OpencodeGoAdapter extends LlmAdapter {
     if (resolved === undefined) {
       throw new LlmError(`opencode-go has no model "${model}"`, 'UNKNOWN_MODEL')
     }
-    return { config, model: resolved }
+    return {
+      config, model: resolved,
+      contextWindow: effectiveContextWindow(resolved.contextWindow, config.modelContextWindows?.[model]) ?? resolved.contextWindow,
+    }
   }
 
   override async prepareCall(provider: string, model: string, signal?: AbortSignal): Promise<{
@@ -229,19 +235,20 @@ export class OpencodeGoAdapter extends LlmAdapter {
     assertGoProvider(provider)
     const snapshot = await this.modelSnapshot(model, signal)
     return {
-      model: this.modelInfo(snapshot.model),
+      model: this.modelInfo(snapshot),
       stream: options => this.dispatch(options, snapshot),
     }
   }
 
-  private modelInfo(model: DirectoryModel): LlmResolvedModelInfo {
+  private modelInfo(snapshot: OpencodeGoModelSnapshot): LlmResolvedModelInfo {
+    const { model } = snapshot
     const efforts = model.efforts.map(id => ({ id: ReasoningEffortId(id), name: id }))
     return {
       provider: PROVIDER_ID,
       id: model.id,
       name: model.name,
       inputModalities: [...model.input],
-      context: { contextWindow: model.contextWindow },
+      context: { contextWindow: snapshot.contextWindow },
       ...efforts.length ? { reasoning: { efforts } } : {},
     }
   }
@@ -363,7 +370,8 @@ export class OpencodeGoAdapter extends LlmAdapter {
         for await (const chunk of this.requestExecutor.stream(options, {
           // Model limits are prepared, but credential lookup must use the roster that selected this ref.
           config: { ...snapshot.config, accounts: routeConfig.accounts, apiKeyEnv: ref },
-          model: snapshot.model, credentialVersion: candidateVersion, sessionId: snapshot.sessionId,
+          model: snapshot.model, contextWindow: snapshot.contextWindow,
+          credentialVersion: candidateVersion, sessionId: snapshot.sessionId,
           checkApiKey: key => {
             fingerprint = credentialFingerprint(key)
             check(ref, candidateVersion, fingerprint)

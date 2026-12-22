@@ -36,6 +36,7 @@ export interface OpencodeGoRequestExecutorOptions {
 interface OpencodeGoRequestSnapshot {
   config: OpencodeGoConfig
   model: DirectoryModel
+  contextWindow: number
   credentialVersion: number
   sessionId: string
   checkApiKey: (key: string) => void
@@ -57,7 +58,7 @@ export class OpencodeGoRequestExecutor {
   async dispose(): Promise<void> { await Promise.all([this.inference.dispose(), this.processor.dispose()]) }
 
   async *stream(options: GenerateOptions, snapshot: OpencodeGoRequestSnapshot): AsyncIterable<StreamChunk> {
-    const { config, model, sessionId } = snapshot
+    const { config, model, sessionId, contextWindow } = snapshot
     const title = options.purpose === 'session-title'
     const thinkingBudget = title ? model.titleThinkingBudget : undefined
     const requested = options.maxTokens ?? (title ? TITLE_OUTPUT_RESERVE + (thinkingBudget ?? 0) : undefined)
@@ -82,7 +83,7 @@ export class OpencodeGoRequestExecutor {
     }
     const usesResponses = transport === 'websocket' || model.api === 'responses' || model.api === 'compatible-responses'
     const minRoom = usesResponses ? Math.min(RESPONSES_MIN_OUTPUT_TOKENS, model.maxTokens) : 1
-    const room = Math.max(minRoom, model.contextWindow - budget.tokens - CONTEXT_MARGIN)
+    const room = Math.max(minRoom, contextWindow - budget.tokens - CONTEXT_MARGIN)
     const maxTokens = Math.min(reservedMaxTokens ?? model.maxTokens, room)
     if (usesResponses && maxTokens < RESPONSES_MIN_OUTPUT_TOKENS) {
       throw new LlmError(
@@ -126,7 +127,7 @@ export class OpencodeGoRequestExecutor {
       watchdog.signal.throwIfAborted()
       const diagnostics = {
         provider: String(options.provider), model: model.id, apiKey, proxyURL: config.proxyURL,
-        contextWindow: model.contextWindow, maxTokens, estimatedContextTokens: budget.tokens,
+        contextWindow, maxTokens, estimatedContextTokens: budget.tokens,
         reservedMaxTokens,
         inputChars: budget.chars, signal: watchdog.signal,
       }
@@ -140,7 +141,7 @@ export class OpencodeGoRequestExecutor {
       const events = this.inference.stream({
         timing, config, model, apiKey, credentialVersion: snapshot.credentialVersion,
         context,
-        budget: { contextWindow: model.contextWindow, reservedMaxTokens, estimatedContextTokens: budget.tokens },
+        budget: { contextWindow, reservedMaxTokens, estimatedContextTokens: budget.tokens },
         delivery, effort, thinkingBudget, signal: watchdog.signal, beforeSend,
         transport,
         projectImages: imageRequest && (async (protocol, failure) => {

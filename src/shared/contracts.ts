@@ -8,6 +8,7 @@ export * from './usage.ts'
 export * from './session-usage.ts'
 export * from './analytics.ts'
 export * from './rpc.ts'
+export * from './compaction.ts'
 
 export const PROVIDER_ID = 'dsh-opencode-go'
 
@@ -208,6 +209,8 @@ export interface OpencodeGoConfig {
   knownModelIds?: string[]
   deferredModelIds?: string[]
   modelVisibility?: Record<string, boolean>
+  /** Per-model effective context window overrides. Missing entries inherit the catalog value. */
+  modelContextWindows?: Record<string, number>
   apiKeyEnv: string
   accounts: GoAccount[]
   baseURL: string

@@ -9,6 +9,7 @@ import {
   createAnalyticsReport,
   testHostTheme, testUsageStore, sectionController, acceptFormWrites, bindSnapshotSelector, createConfigForm, defaultClientSettings, field, modelsOf as listing,
   openBatchMenu, openFilterSortMenu, sectionActions as actions, sectionStateOf as stateOf, translator,
+  compactionPolicy,
 } from '../support/client.ts'
 import * as store from '@deepseek-ai/dsh-client-store'
 import { createSnapshotStore } from '@deepseek-ai/dsh-client-store'
@@ -308,16 +309,31 @@ describe("settings page and catalog capacities", () => {
     })
 
     it.each((['en', 'zh'] as const).flatMap(locale => [384_000, 65_536, 32_768, undefined].map(maxTokens => ({ locale, maxTokens }))))(
-      'shows read-only catalog capacities in $locale for $maxTokens tokens', ({ locale, maxTokens }) => {
+      'shows catalog capacities beside the editable model budget in $locale for $maxTokens tokens', ({ locale, maxTokens }) => {
         const translate = translator(locale)
         renderSection(stateOf({ models: listing([{ id: 'capacity', name: 'Capacity', contextWindow: 1_000_000, maxTokens }]) }), {}, { locale })
         const details = within(screen.getByRole('region', { name: translate('modelDetails') }))
         expect(details.getByText(translate('limitsOutput'))).toBeTruthy()
         expect(details.getByText(maxTokens?.toLocaleString(locale) ?? translate('capacityMissing'))).toBeTruthy()
         expect(details.getByText((1_000_000).toLocaleString(locale))).toBeTruthy()
-        expect(details.queryByRole('spinbutton')).toBeNull()
+        expect(details.getByRole('spinbutton', { name: translate('modelBudgetContextLabel') })).toHaveProperty('value', '')
       },
     )
+
+    it('shows saved per-model context and compaction values and marks the model as overridden', () => {
+      const snapshot = compactionPolicy({ models: { capacity: { thresholdRatio: 0.6, headroomTokens: 65_536 } } })
+      renderSection(stateOf({
+        models: listing([{ id: 'capacity', name: 'Capacity', contextWindow: 1_000_000 }]),
+        modelContextWindows: { capacity: 200_000 },
+        modelCompaction: { loading: false, failed: false, saving: false, snapshot },
+      }))
+      const details = within(screen.getByRole('region', { name: en.modelDetails }))
+      expect(details.getByLabelText(en.modelBudgetContextLabel)).toHaveProperty('value', '200000')
+      expect(details.getByLabelText(en.modelBudgetRatioLabel)).toHaveProperty('value', '60')
+      expect(details.getByText(en.modelBudgetTrigger.replace('{tokens}', '120,000').replace('{percent}', '60'))).toBeTruthy()
+      const row = within(screen.getByRole('group', { name: en.modelsLabel })).getByRole('button', { name: /Capacity/ })
+      expect(row.textContent).toContain(en.overridden)
+    })
 
     it('shows the WebSocket default and stages an HTTP override in advanced settings', () => {
       const reading = actions()
@@ -655,7 +671,7 @@ describe("settings page and catalog capacities", () => {
       fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'Second' } })
       expect(screen.getByText('262,144')).toBeTruthy()
       expect(screen.queryByText('131,072')).toBeNull()
-      expect(screen.queryByRole('spinbutton')).toBeNull()
+      expect(screen.getByRole('spinbutton', { name: en.modelBudgetContextLabel }).getAttribute('placeholder')).toBe('Catalog: 262,144')
     })
 
     it('keeps the model editor on its own tab', () => {

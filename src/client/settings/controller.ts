@@ -4,7 +4,8 @@ import { createSnapshotStore, type SnapshotStore } from '@deepseek-ai/dsh-client
 import type { ConfigForm } from '@deepseek-ai/dsh-client-ui-settings/client'
 import {
   autoEnableModelOps, DEFAULT_OPENCODE_GO_THEME, SETTINGS_NAMESPACE, type OpencodeGoConfig,
-  type OpencodeGoSettings, type OpencodeGoTheme,
+  type GoCompactionPolicySnapshot, type OpencodeGoSettings, type OpencodeGoTheme,
+  type SetModelCompactionRatioInput,
 } from '../../shared/contracts.ts'
 import {
   editDraft, isImmediateTextField, parseField, planDraft,
@@ -43,8 +44,18 @@ interface FormShell {
 
 export type { OpencodeGoModels } from '../models/model-catalog-store.ts'
 
+export interface ModelCompactionState {
+  loading: boolean
+  failed: boolean
+  saving: boolean
+  error?: string
+  snapshot?: GoCompactionPolicySnapshot
+}
+
 export interface SectionServices extends AccountServices {
   catalog: SharedModelCatalog
+  readCompactionPolicy: () => Promise<GoCompactionPolicySnapshot>
+  setCompactionRatio: (input: SetModelCompactionRatioInput) => Promise<GoCompactionPolicySnapshot>
 }
 
 export interface OpencodeGoSectionState extends FormShell, Record<TextField, FieldState> {
@@ -58,6 +69,9 @@ export interface OpencodeGoSectionState extends FormShell, Record<TextField, Fie
   knownModelIds: readonly string[]
   deferredModelIds: readonly string[]
   modelVisibility: Readonly<Record<string, boolean>>
+  modelContextWindows: Readonly<Record<string, number>>
+  modelCompaction: ModelCompactionState
+  modelBudgetSaving: boolean
   pickerSaving: boolean
   pickerFailed: boolean
   enabledFailed: boolean
@@ -72,6 +86,9 @@ export interface OpencodeGoSectionFace extends FormActions, GoAccountsActions {
   setSidebarEntry(next: boolean): void
   setAutoEnableNewModels(next: boolean): void
   setModelEnabled(id: string | readonly string[], next: boolean): Promise<boolean>
+  setModelContextWindow(id: string, value: number | null): Promise<boolean>
+  setModelCompactionRatio(id: string, ratio: number | null): Promise<boolean>
+  refreshModelCompaction(): void
 }
 
 export class OpencodeGoSectionController {
@@ -86,6 +103,9 @@ export class OpencodeGoSectionController {
   private sidebarEntryFailed = false
   private writeFailed: ImmediateTextField | undefined
   private immediateSaving = 0
+  private modelBudgetSaving = false
+  private modelCompaction: ModelCompactionState = { loading: true, failed: false, saving: false }
+  private compactionEpoch = 0
   private face: OpencodeGoSectionFace | undefined
   private syncing = false
   private disposed = false
@@ -109,6 +129,7 @@ export class OpencodeGoSectionController {
       this.publish()
     })
     this.unsubscribe = () => { stopSettings(); stopCatalog(); stopUsage() }
+    void this.refreshModelCompaction()
   }
 
   dispose(): void {
@@ -120,7 +141,9 @@ export class OpencodeGoSectionController {
   }
 
   private publish(): void { if (!this.disposed && !this.syncing) this.store.set(this.projection()) }
-  private blocked(): boolean { return this.saving || this.pickerSaving || this.immediateSaving > 0 }
+  private blocked(): boolean {
+    return this.saving || this.pickerSaving || this.immediateSaving > 0 || this.modelBudgetSaving || this.modelCompaction.saving
+  }
   private projection(): OpencodeGoSectionState {
     const snapshot = this.scope.getSnapshot()
     const plan = planDraft(snapshot, this.drafts)
@@ -138,6 +161,8 @@ export class OpencodeGoSectionController {
       knownModelIds: snapshot.value?.knownModelIds ?? [],
       deferredModelIds: snapshot.value?.deferredModelIds ?? [],
       modelVisibility: snapshot.value?.modelVisibility ?? {}, pickerSaving: this.pickerSaving, pickerFailed: this.pickerFailed,
+      modelContextWindows: snapshot.value?.modelContextWindows ?? {},
+      modelCompaction: this.modelCompaction, modelBudgetSaving: this.modelBudgetSaving,
       enabledFailed: this.enabledFailed,
       models: this.services.catalog.getSnapshot(),
     }
@@ -242,6 +267,59 @@ export class OpencodeGoSectionController {
     return this.writePickerSetting('modelVisibility', () => this.scope.mutate(ops, revision))
   }
 
+  async setModelContextWindow(id: string, value: number | null): Promise<boolean> {
+    const { value: settings, revision, writable } = this.scope.getSnapshot()
+    if (this.disposed || !writable || !settings || revision === undefined || this.blocked() || this.accounts.busy) return false
+    if (id.length === 0 || value !== null && (!Number.isSafeInteger(value) || value <= 0)) return false
+    this.modelBudgetSaving = true
+    this.publish()
+    try {
+      return await this.scope.mutate([value === null
+        ? { op: 'unset', path: ['modelContextWindows', id] }
+        : { op: 'set', path: ['modelContextWindows', id], value }], revision)
+    } catch { return false }
+    finally { this.modelBudgetSaving = false; this.publish() }
+  }
+
+  async refreshModelCompaction(): Promise<void> {
+    if (this.disposed) return
+    const epoch = ++this.compactionEpoch
+    this.modelCompaction = { loading: true, failed: false, saving: false }
+    this.publish()
+    try {
+      const snapshot = await this.services.readCompactionPolicy()
+      if (this.disposed || epoch !== this.compactionEpoch) return
+      this.modelCompaction = { loading: false, failed: false, saving: false, snapshot }
+    } catch (error) {
+      if (this.disposed || epoch !== this.compactionEpoch) return
+      this.modelCompaction = { loading: false, failed: true, saving: false,
+        error: error instanceof Error ? error.message : String(error) }
+    }
+    this.publish()
+  }
+
+  async setModelCompactionRatio(id: string, ratio: number | null): Promise<boolean> {
+    if (this.disposed || !this.scope.getSnapshot().writable || this.blocked() || this.accounts.busy) return false
+    if (id.length === 0) return false
+    const epoch = ++this.compactionEpoch
+    this.modelCompaction = { ...this.modelCompaction, loading: false, failed: false, saving: true, error: undefined }
+    this.publish()
+    try {
+      const snapshot = await this.services.setCompactionRatio({ model: id, ratio })
+      if (this.disposed || epoch !== this.compactionEpoch) return false
+      this.modelCompaction = { loading: false, failed: false, saving: false, snapshot }
+      this.publish()
+      return true
+    } catch (error) {
+      if (!this.disposed && epoch === this.compactionEpoch) {
+        this.modelCompaction = { ...this.modelCompaction, loading: false, saving: false,
+          error: error instanceof Error ? error.message : String(error) }
+        this.publish()
+      }
+      return false
+    }
+  }
+
   private async writePickerSetting(
     field: 'enabled' | 'sidebarEntry' | 'modelVisibility', write: () => Promise<boolean>,
   ): Promise<boolean> {
@@ -274,6 +352,9 @@ export class OpencodeGoSectionController {
       setSidebarEntry: next => { void this.setSidebarEntry(next) },
       setAutoEnableNewModels: next => { void this.setAutoEnableNewModels(next) },
       setModelEnabled: (id, next) => this.setModelEnabled(id, next),
+      setModelContextWindow: (id, value) => this.setModelContextWindow(id, value),
+      setModelCompactionRatio: (id, ratio) => this.setModelCompactionRatio(id, ratio),
+      refreshModelCompaction: () => { void this.refreshModelCompaction() },
       edit: (field, text) => this.edit(field, text),
       resetField: field => this.resetField(field), save: () => { void this.save() },
       discard: () => { this.drafts.clear(); this.failed = false; this.publish() },
