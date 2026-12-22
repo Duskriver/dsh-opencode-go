@@ -6,11 +6,23 @@ import {
 import { redact } from '../redaction.ts'
 
 const MAX_BODY_BYTES = 16 * 1024
+const LARGE_CONTEXT_HINT_TOKENS = 200_000
 
-interface ContextBudget {
+export interface ContextBudget {
   contextWindow?: number
   reservedMaxTokens?: number
   estimatedContextTokens?: number
+}
+
+function largeContextServerHint(status: number | undefined, code: string, options: ContextBudget): string {
+  if (code !== 'SERVER' || status === undefined || status < 500) return ''
+  const { estimatedContextTokens, contextWindow } = options
+  if (estimatedContextTokens === undefined || !Number.isFinite(estimatedContextTokens)) return ''
+  const high = estimatedContextTokens >= LARGE_CONTEXT_HINT_TOKENS
+    || (contextWindow !== undefined && Number.isFinite(contextWindow) && contextWindow > 0
+      && estimatedContextTokens >= contextWindow * 0.5)
+  if (!high) return ''
+  return ` [Large context (~${Math.round(estimatedContextTokens / 1000)}k tokens). If this persists, try /compact or start a new session.]`
 }
 
 export interface GatewayDiagnostics extends ContextBudget {
@@ -145,7 +157,10 @@ function retryDelay(headers: Readonly<Record<string, string>>, retryAfterMs?: nu
 export function gatewayFailure(options: GatewayDiagnostics, error: unknown): LlmError['failure'] {
   const raw = error instanceof Error ? error.message : String(error)
   let message = options.provider + '/' + options.model + ': ' + redact(raw, options)
-  if (error instanceof LlmError) return { ...error.failure, message }
+  if (error instanceof LlmError) {
+    const hint = largeContextServerHint(error.failure.status, error.failure.code, options)
+    return { ...error.failure, message: message + hint }
+  }
   if (!(error instanceof AIError)) return { code: untypedCode(raw), message }
 
   const { http, body } = error.reason
@@ -168,6 +183,8 @@ export function gatewayFailure(options: GatewayDiagnostics, error: unknown): Llm
     const allowance = typeof maxTokens === 'number' ? `max_tokens=${maxTokens}` : 'output allowance unavailable'
     const window = typeof contextWindow === 'number' ? `; context window=${contextWindow}` : ''
     message += ` [${allowance}${window}. For context capacity failures, compact the conversation (/compact), then retry.]`
+  } else if (status >= 500) {
+    message += largeContextServerHint(status, code, options)
   }
   return { code, message, status, ...retryAfter }
 }

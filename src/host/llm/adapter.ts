@@ -132,6 +132,8 @@ export class OpencodeGoAdapter extends LlmAdapter {
   }
 
   clearImageLimits(session: string): void { this.requestExecutor.imageLimits.clearSession(opencodeSessionValue(session)) }
+  clearSessionFallback(session: string): void { this.requestExecutor.inference.clearSessionFallback(opencodeSessionValue(session)) }
+  drainSession(session: string): void { this.requestExecutor.inference.drainSession(opencodeSessionValue(session)) }
   closeSession(session: string): void {
     this.clearImageLimits(session)
     this.requestExecutor.inference.closeSession(opencodeSessionValue(session))
@@ -273,7 +275,7 @@ export class OpencodeGoAdapter extends LlmAdapter {
       const request = { ...options, signal: whole.signal }
       yield* this.streamGoAccounts(request, call, routeConfig, seq)
     } catch (error) {
-      if (error instanceof LlmError && error.code === 'AMBIGUOUS_DELIVERY') throw error
+      if (error instanceof LlmError && (error.code === 'AMBIGUOUS_DELIVERY' || error.code === 'STREAM_CLOSED')) throw error
       if (timeoutOf(whole.signal, 'LLM_REQUEST_TIMEOUT')) {
         throw new LlmError('opencode-go whole request timeout', 'TIMEOUT', { cause: error })
       }
@@ -403,7 +405,7 @@ export class OpencodeGoAdapter extends LlmAdapter {
         }
         if (!retry) { yield* pendingBlocks; if (usage) yield usage; return }
       } catch (error) {
-        if (error instanceof LlmError && error.code === 'AMBIGUOUS_DELIVERY') throw error
+        if (error instanceof LlmError && (error.code === 'AMBIGUOUS_DELIVERY' || error.code === 'STREAM_CLOSED')) throw error
         options.signal?.throwIfAborted()
         if (error instanceof GoAttemptSkipped) {
           if (typeof error.reason === 'object') bestCooldown = preferCooldown(bestCooldown, error.reason.cooldown)

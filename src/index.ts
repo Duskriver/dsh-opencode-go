@@ -56,7 +56,7 @@ export function apply(ctx: Context, raw?: OpencodeGoConfig | LiveConfig): void {
   registerGoRemotes(ctx)
   const affinity = new SessionAffinity()
   ctx.effect(() => () => affinity.flush())
-  const accountManager = new GoAccountManager(current, ctx.logger, new GoAccountHealth(), id => adapter.closeSession(id), affinity)
+  const accountManager = new GoAccountManager(current, ctx.logger, new GoAccountHealth(), id => adapter.drainSession(id), affinity)
   ctx.on('api-session/removed', sessionId => { accountManager.removeSession(String(sessionId)); adapter.closeSession(String(sessionId)) })
   ctx.plugin(GoAccountsService, { manager: accountManager })
   ctx.inject(['settings', 'credentials'], ready => {
@@ -124,7 +124,10 @@ export function apply(ctx: Context, raw?: OpencodeGoConfig | LiveConfig): void {
   })
   ctx.on('session/event', (session, event) => {
     // Compaction events are supplied by an optional DSH plugin.
-    if (String(event.type) === 'compaction/end') adapter.clearImageLimits(session.id)
+    if (String(event.type) === 'compaction/end') {
+      adapter.clearImageLimits(session.id)
+      adapter.clearSessionFallback(session.id)
+    }
   })
   const refreshPickers = installRouteSync(ctx, { current, adapter, accountManager, catalogs })
   ctx.plugin(GoModelsService, {
