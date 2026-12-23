@@ -1,4 +1,4 @@
-import type { GoCompactionPolicySnapshot } from '../../shared/compaction.ts'
+import { ownEntry, type GoCompactionPolicySnapshot } from '../../shared/compaction.ts'
 import { isNewModel, type GoModel } from '../../shared/contracts.ts'
 import { modelPriceMultiplier } from '../../shared/pricing.ts'
 
@@ -18,9 +18,10 @@ export function emptyModelFilters(): ModelFilterState {
 
 export function hasModelBudgetOverride(modelId: string, contextWindows: Readonly<Record<string, number>>,
   compactionSnapshot?: GoCompactionPolicySnapshot): boolean {
-  return contextWindows[modelId] !== undefined
-    || compactionSnapshot?.available === true
-      && compactionSnapshot.models[modelId]?.thresholdRatio !== undefined
+  if (ownEntry(contextWindows, modelId) !== undefined) return true
+  if (compactionSnapshot?.available !== true) return false
+  const entry = ownEntry(compactionSnapshot.models, modelId)
+  return entry?.thresholdRatio !== undefined || entry?.headroomOverridden === true
 }
 
 export interface ModelFilterInput {

@@ -543,7 +543,7 @@ describe('console sub-pages', () => {
     render(<SettingsPage tab="models" {...props} />)
     expect(screen.getAllByText(GO_MODEL.name)).toHaveLength(2)
     openModelBudgetTab()
-    expect(screen.getByRole('spinbutton', { name: en.modelBudgetContextLabel })).toBeTruthy()
+    expect(screen.getByRole('textbox', { name: en.modelBudgetContextLabel })).toBeTruthy()
     expect(screen.queryByText('The gateway supplies model details and limits. Visibility is saved in your settings.')).toBeNull()
     expect(screen.getByText(en.visibilityHint)).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: en.modelsRefresh }))

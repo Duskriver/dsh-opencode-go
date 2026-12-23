@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest'
 import type { ConfigEditor } from '@deepseek-ai/dsh-config-editor'
 import {
   COMPACTION_BASIC_PLUGIN_NAME, GoCompactionService, compactionPolicyFromConfig,
-  readCompactionPolicy, updateThresholdRatio,
+  readCompactionPolicy, updateCompactionPolicy, updateThresholdRatio,
 } from '../../src/host/compaction.ts'
 import { PROVIDER_ID } from '../../src/shared/contracts.ts'
 import { context, invokeRemote, mountRemotes } from '../support/host.ts'
@@ -45,7 +45,7 @@ describe('DSH compaction policy bridge', () => {
     expect(snapshot).toMatchObject({
       thresholdRatio: 0.7, headroomTokens: 100_000, retainRatio: 0.2,
       models: {
-        alpha: { thresholdRatio: 0.5, headroomTokens: 10_000 },
+        alpha: { thresholdRatio: 0.5, headroomTokens: 10_000, headroomOverridden: true },
         beta: { headroomTokens: 100_000 },
       },
     })
@@ -110,16 +110,80 @@ describe('DSH compaction policy bridge', () => {
     expect(fake.edit).toHaveBeenCalledOnce()
   })
 
-  it('rejects invalid ratios and editor failures without writing a partial value', async () => {
+  it('rejects invalid ratios and editor failures before writing or triggering reload', async () => {
     const fake = fakeEditor()
     const service = new GoCompactionService(context(), { editor: () => fake.editor })
     await expect(service.setRatio({ model: 'alpha', ratio: 1.2 })).rejects.toMatchObject({ code: 'gateway/bad-request' })
     expect(fake.edit).not.toHaveBeenCalled()
-    fake.edit.mockRejectedValueOnce(new Error('BasicCompactionConfig: retainRatio must be less than thresholdRatio'))
+    // Pre-validates retainRatio < thresholdRatio on host without calling editor.edit.
     await expect(service.setRatio({ model: 'alpha', ratio: 0.1 })).rejects.toMatchObject({
       code: 'gateway/bad-request', message: expect.stringContaining('retainRatio'),
     })
+    expect(fake.edit).not.toHaveBeenCalled()
+    fake.edit.mockRejectedValueOnce(new Error('ConfigEditor: write failed'))
+    await expect(service.setRatio({ model: 'alpha', ratio: 0.6 })).rejects.toMatchObject({
+      code: 'gateway/bad-request', message: expect.stringContaining('write failed'),
+    })
     const noEditor = new GoCompactionService(context(), { editor: () => undefined })
     await expect(noEditor.setRatio({ model: 'alpha', ratio: 0.6 })).rejects.toMatchObject({ code: 'gateway/bad-request' })
+  })
+
+  it('pins summary maxTokens with explicit ownership so manual maxTokens is preserved and zombie maxTokens is cleaned after global changes', () => {
+    const raw = { thresholdRatio: 0.8 }
+    const lowered = updateCompactionPolicy(raw, { model: 'alpha', ratio: 0.8, headroomTokens: 40_000 })
+    expect(lowered).toEqual({
+      thresholdRatio: 0.8,
+      modelPolicies: [{ provider: PROVIDER_ID, model: 'alpha', thresholdRatio: 0.8, headroomTokens: 40_000, maxTokens: 65_536 }],
+    })
+    expect(updateCompactionPolicy(lowered, { model: 'alpha', ratio: 0.8, headroomTokens: 40_000 })).toBe(lowered)
+
+    // Zero headroom (100% ratio) keeps positive maxTokens so DSH validation passes.
+    const zeroHeadroom = updateCompactionPolicy(raw, { model: 'alpha', ratio: 1, headroomTokens: 0 })
+    expect(zeroHeadroom).toEqual({
+      thresholdRatio: 0.8,
+      modelPolicies: [{ provider: PROVIDER_ID, model: 'alpha', thresholdRatio: 1, headroomTokens: 0, maxTokens: 65_536 }],
+    })
+
+    // Global headroomTokens = 0 without explicit global maxTokens is rejected instead of falling back to 65,536.
+    expect(() => updateCompactionPolicy({ headroomTokens: 0 }, { model: 'alpha', headroomTokens: 0 }))
+      .toThrow(/global headroomTokens is 0/)
+
+    // Clearing with explicit managedMaxTokens cleans the auto-pinned maxTokens even if global config changed later!
+    const afterGlobalChanged = { ...lowered, headroomTokens: 32_768, maxTokens: 32_000 }
+    const clearedAfterChange = updateCompactionPolicy(afterGlobalChanged, {
+      model: 'alpha', ratio: null, headroomTokens: null, managedMaxTokens: 65_536,
+    })
+    expect(clearedAfterChange).toEqual({ thresholdRatio: 0.8, headroomTokens: 32_768, maxTokens: 32_000 })
+    expect(clearedAfterChange).not.toHaveProperty('modelPolicies')
+
+    // Without managedMaxTokens (user manually wrote maxTokens: 65_536), clearing headroom preserves the manual maxTokens!
+    const manual65k = { modelPolicies: [{ provider: PROVIDER_ID, model: 'alpha', headroomTokens: 40_000, maxTokens: 65_536 }] }
+    expect(updateCompactionPolicy(manual65k, { model: 'alpha', headroomTokens: null })).toEqual({
+      modelPolicies: [{ provider: PROVIDER_ID, model: 'alpha', maxTokens: 65_536 }],
+    })
+
+    // Preserves a custom model maxTokens and respects explicit global maxTokens.
+    const customMax = { modelPolicies: [{ provider: PROVIDER_ID, model: 'alpha', maxTokens: 9_000 }] }
+    const withHeadroom = updateCompactionPolicy(customMax, { model: 'alpha', headroomTokens: 20_000 })
+    expect(withHeadroom).toEqual({
+      modelPolicies: [{ provider: PROVIDER_ID, model: 'alpha', maxTokens: 9_000, headroomTokens: 20_000 }],
+    })
+    expect(updateCompactionPolicy(withHeadroom, { model: 'alpha', headroomTokens: null, managedMaxTokens: 65_536 })).toEqual(customMax)
+    expect(updateCompactionPolicy({ maxTokens: 32_000 }, { model: 'alpha', headroomTokens: 12_800 })).toEqual({
+      maxTokens: 32_000,
+      modelPolicies: [{ provider: PROVIDER_ID, model: 'alpha', headroomTokens: 12_800 }],
+    })
+  })
+
+  it('flags duplicate modelPolicies entries as ambiguous on read and rejects them on write (matching DSH)', () => {
+    const raw = {
+      modelPolicies: [
+        { provider: PROVIDER_ID, model: 'alpha', thresholdRatio: 0.5 },
+        { provider: 'other', model: 'beta', thresholdRatio: 0.4 },
+        { provider: PROVIDER_ID, model: 'alpha', thresholdRatio: 0.7 },
+      ],
+    }
+    expect(compactionPolicyFromConfig(raw)).toMatchObject({ available: false, reason: 'compaction-ambiguous' })
+    expect(() => updateCompactionPolicy(raw, { model: 'alpha', ratio: 0.6 })).toThrow(/duplicate model policy/)
   })
 })

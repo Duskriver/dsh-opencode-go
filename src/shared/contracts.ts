@@ -9,6 +9,7 @@ export * from './session-usage.ts'
 export * from './analytics.ts'
 export * from './rpc.ts'
 export * from './compaction.ts'
+import type { GoManagedCompactionEntry } from './compaction.ts'
 
 export const PROVIDER_ID = 'dsh-opencode-go'
 
@@ -231,6 +232,8 @@ export interface OpencodeGoConfig {
   modelVisibility?: Record<string, boolean>
   /** Per-model effective context window overrides. Missing entries inherit the catalog value. */
   modelContextWindows?: Record<string, number>
+  /** Internal ownership metadata for DSH compaction-basic fields written by this plugin. */
+  modelCompactionManaged?: Record<string, GoManagedCompactionEntry>
   apiKeyEnv: string
   accounts: GoAccount[]
   baseURL: string

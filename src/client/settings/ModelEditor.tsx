@@ -8,7 +8,7 @@ import {
 } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { en, Translate } from '../i18n/index.ts'
 import { useEffect, useRef, useState, type Dispatch, type KeyboardEvent as ReactKeyboardEvent, type SetStateAction } from 'react'
-import { isNewModel, type GoModel } from '../../shared/contracts.ts'
+import { isNewModel, ownEntry, type GoManagedCompactionEntry, type GoModel } from '../../shared/contracts.ts'
 import { resolveModelMultiplierBadge } from '../models/quota-badge.ts'
 import { ModelDetails } from './ModelDetails.tsx'
 import { ModelBudget, ModelBudgetSummary } from './ModelBudget.tsx'
@@ -89,7 +89,7 @@ export function useDisclosurePopover(open: boolean, onClose: () => void, onEscap
 }
 
 export function ModelEditor({ enabledModels, t, locale, disabled, visibilitySaving, onModelEnabled, view,
-  contextWindows, compaction, budgetBusy, onSetContextWindow, onSetCompactionRatio, onRefreshCompaction }: {
+  contextWindows, compactionManaged = {}, compaction, budgetBusy, onSetContextWindow, onSetCompactionRatio, onRefreshCompaction }: {
   enabledModels: ReadonlySet<GoModel>
   t: Translate
   locale?: string
@@ -97,10 +97,13 @@ export function ModelEditor({ enabledModels, t, locale, disabled, visibilitySavi
   visibilitySaving: boolean
   onModelEnabled: (id: string | readonly string[], enabled: boolean) => Promise<boolean>
   contextWindows: Readonly<Record<string, number>>
+  compactionManaged?: Readonly<Record<string, GoManagedCompactionEntry>>
   compaction: ModelCompactionState
   budgetBusy: boolean
-  onSetContextWindow: (id: string, value: number | null) => Promise<boolean>
-  onSetCompactionRatio: (id: string, ratio: number | null) => Promise<boolean>
+  onSetContextWindow: (id: string, value: number | null | undefined, managed?: GoManagedCompactionEntry | null) => Promise<boolean>
+  onSetCompactionRatio: (
+    id: string, ratio: number | null | undefined, headroomTokens?: number | null, managedMaxTokens?: number,
+  ) => Promise<boolean>
   onRefreshCompaction: () => void
   view: ModelViewState
 }) {
@@ -306,15 +309,17 @@ export function ModelEditor({ enabledModels, t, locale, disabled, visibilitySavi
                     aria-labelledby="opencode-go-model-overview-tab" hidden={detailTab !== 'overview'}>
                     {model.deprecated ? <p className={shared.hint}>{t('deprecatedHint')}</p> : null}
                     <ModelDetails model={model} t={t} locale={locale} now={now} />
-                    <ModelBudgetSummary model={model} contextWindow={contextWindows[model.id]} compaction={compaction}
+                    <ModelBudgetSummary model={model} contextWindow={ownEntry(contextWindows, model.id)} compaction={compaction}
                       overridden={detailCustomized} dirty={budgetDirty} onEdit={() => { setDetailTab('budget') }} t={t} locale={locale} />
                   </div>
                   <div id="opencode-go-model-budget-panel" role="tabpanel" className={css.modelTabPanel}
                     aria-labelledby="opencode-go-model-budget-tab" hidden={detailTab !== 'budget'}>
-                    <ModelBudget model={model} contextWindow={contextWindows[model.id]} compaction={compaction}
+                    <ModelBudget key={model.id} model={model} contextWindow={ownEntry(contextWindows, model.id)}
+                      managed={ownEntry(compactionManaged, model.id)} compaction={compaction}
                       disabled={disabled} busy={budgetBusy}
-                      onSetContextWindow={value => onSetContextWindow(model.id, value)}
-                      onSetCompactionRatio={ratio => onSetCompactionRatio(model.id, ratio)}
+                      onSetContextWindow={(value, managed) => onSetContextWindow(model.id, value, managed)}
+                      onSetCompactionRatio={(ratio, headroomTokens, managedMaxTokens) =>
+                        onSetCompactionRatio(model.id, ratio, headroomTokens, managedMaxTokens)}
                       onRefreshCompaction={onRefreshCompaction} onDirtyChange={setBudgetDirty} t={t} locale={locale} />
                   </div>
                 </div>

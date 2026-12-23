@@ -88,10 +88,10 @@ An empty `knownModelIds` list keeps no models enabled by default. To preserve an
 
 In **Settings → OpenCode Go → Models**, select a model to use **Custom model budget**:
 
-- **Effective context** tightens the model's working context window. Leave it empty to use the catalog value; a value cannot exceed the catalog context.
-- **Auto-compaction ratio** sets the trigger ratio for DSH built-in compaction for this model. Leave it empty to follow the DSH global value.
+- **Effective context** tightens the working context window used for DSH's local context meter and auto-compaction in `K` units (accepts shorthand like `200`, `200K`, `0.5M`, or quick presets) without capping the upstream model's real capacity. Leave it empty to use the catalog value.
+- **Auto-compaction ratio** sets the trigger ratio for DSH built-in compaction for this model (with `50% / 60% / 70% / 80% / 90%` quick presets). Leave it empty to follow the DSH global value.
 
-Select **Save model budget** to apply changes. The card shows the expected trigger token count using DSH's compaction formula. This preview **does not change DSH `headroomTokens`**, so DSH's safety headroom may trigger earlier than the entered ratio. If no editable DSH auto-compaction configuration is available, the ratio field is disabled with an explanation. This preview **does not include** max-output overrides or per-model proxy routing, and the DSH Go native panel does not yet expose these inputs.
+Select **Save budget** to apply changes. The card previews retained context, trigger point, and headroom with a segmented bar. When a target trigger exceeds DSH's default headroom cap, saving also adjusts that model's `headroomTokens` (while keeping the summary `maxTokens` budget intact) so the chosen ratio takes effect as shown, and resetting cleans both up. If no editable DSH auto-compaction configuration is available, the ratio field is disabled with an explanation. This preview **does not include** max-output overrides or per-model proxy routing, and the DSH Go native panel does not yet expose these inputs.
 
 The model list's **Filter & sort** menu lets **Customized** stack with **New (7d)** and **Deprecated**, and with **All / On / Off** and search. Counts update with the current search and other active conditions. When auto-compaction settings cannot be read, **Customized** only counts saved custom context windows and shows a note.
 

@@ -166,8 +166,8 @@ describe("model availability and picker visibility", () => {
       expect(screen.getAllByText('100,000').length).toBeGreaterThan(0)
       expect(screen.getByText('17,500')).toBeTruthy()
       openModelBudgetTab()
-      expect(screen.getByRole('spinbutton', { name: en.modelBudgetContextLabel })).toHaveProperty('value', '')
-      expect(screen.getByRole('spinbutton', { name: en.modelBudgetContextLabel }).getAttribute('placeholder')).toBe('Catalog: 100,000')
+      expect(screen.getByRole('textbox', { name: en.modelBudgetContextLabel })).toHaveProperty('value', '')
+      expect(screen.getByRole('textbox', { name: en.modelBudgetContextLabel }).getAttribute('placeholder')).toBe('Default 100')
       expect(host.set).not.toHaveBeenCalled()
     })
 
@@ -734,7 +734,7 @@ describe("model availability and picker visibility", () => {
       expect(details.querySelectorAll('[data-state="forwarded"]').length).toBe(2)
 
       openModelBudgetTab()
-      expect(within(details).getByRole('spinbutton', { name: en.modelBudgetContextLabel }).getAttribute('placeholder')).toBe('Catalog: 64,000')
+      expect(within(details).getByRole('textbox', { name: en.modelBudgetContextLabel }).getAttribute('placeholder')).toBe('Default 64')
       expect(within(details).queryByRole('button', { name: '+4K' })).toBeNull()
     })
 

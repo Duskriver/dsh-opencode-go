@@ -12,7 +12,7 @@ import { formatDateTime } from '../format.ts'
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type RefObject } from 'react'
 import { reasoningMemory } from '../models/reasoning-memory.ts'
 import type { OpencodeGoModels, OpencodeGoSectionState } from './controller.ts'
-import { isModelEnabled, sortModels } from '../../shared/contracts.ts'
+import { isModelEnabled, sortModels, type GoManagedCompactionEntry } from '../../shared/contracts.ts'
 import { useScheduledTransitionClock } from '../models/quota-badge.ts'
 import {
   ModelEditor,
@@ -86,8 +86,10 @@ export function ModelsSettings({ state, t, locale, disabled, setAutoEnableNewMod
   disabled: boolean
   setAutoEnableNewModels: (next: boolean) => void
   setModelEnabled: (id: string | readonly string[], next: boolean) => Promise<boolean>
-  setModelContextWindow: (id: string, value: number | null) => Promise<boolean>
-  setModelCompactionRatio: (id: string, ratio: number | null) => Promise<boolean>
+  setModelContextWindow: (id: string, value: number | null | undefined, managed?: GoManagedCompactionEntry | null) => Promise<boolean>
+  setModelCompactionRatio: (
+    id: string, ratio: number | null | undefined, headroomTokens?: number | null, managedMaxTokens?: number,
+  ) => Promise<boolean>
   refreshModelCompaction: () => void
   loadModels: () => void
   surface?: 'settings' | 'page'
@@ -139,51 +141,52 @@ export function ModelsSettings({ state, t, locale, disabled, setAutoEnableNewMod
   return <section className={surface === 'page' ? css.cardModelsPage : shared.cardModels}>
     <div id="opencode-go-models" className={shared.cardBody + ' ' + css.modelsBody}>
       <div className={css.modelToolbar}>
-        <div className={css.modelHeadline}>
+        <div className={css.modelToolbarTop}>
           <div className={css.modelTitleRow}>
             <h3 className={css.modelTitle}>{t('modelsGoTab')}</h3>
             {models.status === 'ready' ? <span className={css.modelCountPill}>{models.count}</span> : null}
           </div>
-          <p className={css.modelSubtitle}>{t('modelsCatalogSubtitle')}</p>
-        </div>
-        <div className={css.modelTools}>
-          <ModelSyncStatus models={models} t={t} locale={locale} />
-          <Button variant="outline" size="sm"
-            icon={<RefreshIcon size={14} />}
-            disabled={state.models.status === 'loading' || state.models.status === 'ready' && state.models.refreshing}
-            onClick={loadModels}>{t('modelsRefresh')}</Button>
-          <PreferencesControl t={t} autoEnableNewModels={autoEnableNewModels}
-            autoEnableDisabled={Boolean(visibilityDisabled || state.saving || models.status !== 'ready' || models.refreshing || models.stale)}
-            setAutoEnableNewModels={setAutoEnableNewModels} />
-          <div ref={batchPopover.wrapRef} className={css.popoverWrap}>
-            <button ref={batchPopover.triggerRef} type="button" className={css.modelBatchTrigger}
-              aria-expanded={batchMenuOpen} aria-controls="opencode-go-model-batch-menu"
-              aria-label={t('modelsBatchMenuLabel')}
-              onClick={() => { setBatchMenuOpen(open => !open) }}>
-              <span>{t('modelsBatchMenu')}</span>
-              <ChevronDown className={batchMenuOpen ? css.popoverChevronOpen : css.popoverChevron} />
-            </button>
-            {batchMenuOpen ? <div id="opencode-go-model-batch-menu" className={css.modelPopover} role="group" aria-label={t('modelsBatchMenuLabel')}>
-              <button type="button" className={css.popoverItem} aria-label={t('modelsEnableAll')} disabled={!canEnableAll}
-                onClick={() => { void applyBatch(true) }}>
-                <span>{t('modelsEnableAll')}</span>
-                <span className={css.popoverCount} aria-hidden="true">{enableTargets.length}</span>
+          <div className={css.modelTools}>
+            <ModelSyncStatus models={models} t={t} locale={locale} />
+            <Button variant="outline" size="sm"
+              icon={<RefreshIcon size={14} />}
+              disabled={state.models.status === 'loading' || state.models.status === 'ready' && state.models.refreshing}
+              onClick={loadModels}>{t('modelsRefresh')}</Button>
+            <PreferencesControl t={t} autoEnableNewModels={autoEnableNewModels}
+              autoEnableDisabled={Boolean(visibilityDisabled || state.saving || models.status !== 'ready' || models.refreshing || models.stale)}
+              setAutoEnableNewModels={setAutoEnableNewModels} />
+            <div ref={batchPopover.wrapRef} className={css.popoverWrap}>
+              <button ref={batchPopover.triggerRef} type="button" className={css.modelBatchTrigger}
+                aria-expanded={batchMenuOpen} aria-controls="opencode-go-model-batch-menu"
+                aria-label={t('modelsBatchMenuLabel')}
+                onClick={() => { setBatchMenuOpen(open => !open) }}>
+                <span>{t('modelsBatchMenu')}</span>
+                <ChevronDown className={batchMenuOpen ? css.popoverChevronOpen : css.popoverChevron} />
               </button>
-              <button type="button" className={css.popoverItem} aria-label={t('modelsDisableAll')} disabled={!canDisableAll}
-                onClick={() => { void applyBatch(false) }}>
-                <span>{t('modelsDisableAll')}</span>
-                <span className={css.popoverCount} aria-hidden="true">{disableTargets.length}</span>
-              </button>
-            </div> : null}
+              {batchMenuOpen ? <div id="opencode-go-model-batch-menu" className={css.modelPopover} role="group" aria-label={t('modelsBatchMenuLabel')}>
+                <button type="button" className={css.popoverItem} aria-label={t('modelsEnableAll')} disabled={!canEnableAll}
+                  onClick={() => { void applyBatch(true) }}>
+                  <span>{t('modelsEnableAll')}</span>
+                  <span className={css.popoverCount} aria-hidden="true">{enableTargets.length}</span>
+                </button>
+                <button type="button" className={css.popoverItem} aria-label={t('modelsDisableAll')} disabled={!canDisableAll}
+                  onClick={() => { void applyBatch(false) }}>
+                  <span>{t('modelsDisableAll')}</span>
+                  <span className={css.popoverCount} aria-hidden="true">{disableTargets.length}</span>
+                </button>
+              </div> : null}
+            </div>
           </div>
         </div>
+        <p className={css.modelSubtitle}>{t('modelsCatalogSubtitle')}</p>
       </div>
       <div className={css.modelPanel}>
         <ModelsBody models={models} t={t} />
         {state.pickerFailed ? <p className={shared.failedNote} role="alert">{t('pickerFailed')}</p> : null}
         <ModelEditor t={t} locale={locale} disabled={disabled}
           enabledModels={enabledModels} visibilitySaving={state.pickerSaving || state.saving}
-          contextWindows={state.modelContextWindows} compaction={state.modelCompaction}
+          contextWindows={state.modelContextWindows} compactionManaged={state.modelCompactionManaged}
+          compaction={state.modelCompaction}
           budgetBusy={state.modelBudgetSaving || state.modelCompaction.saving}
           onSetContextWindow={setModelContextWindow} onSetCompactionRatio={setModelCompactionRatio}
           onRefreshCompaction={refreshModelCompaction}

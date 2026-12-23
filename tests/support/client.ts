@@ -174,6 +174,7 @@ export function sectionStateOf(overrides: Partial<OpencodeGoSectionState> = {}):
     deferredModelIds: [],
     modelVisibility: {},
     modelContextWindows: {},
+    modelCompactionManaged: {},
     modelCompaction: { loading: false, failed: false, saving: false, snapshot: unavailableCompactionPolicy() },
     modelBudgetSaving: false,
     pickerSaving: false,

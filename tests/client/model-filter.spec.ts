@@ -40,20 +40,23 @@ describe('model budget override detection', () => {
     available: true, thresholdRatio: 0.8, headroomTokens: 65_536, retainRatio: 0.16,
     models: {
       'ratio-only': { thresholdRatio: 0.6, headroomTokens: 65_536 },
-      'headroom-only': { headroomTokens: 32_000 },
+      'headroom-only': { headroomTokens: 32_000, headroomOverridden: true },
+      'inherited-entry': { headroomTokens: 65_536 },
     },
   }
 
-  it('counts an explicit context window or per-model threshold ratio as customized', () => {
+  it('counts an explicit context window, threshold ratio, or headroom override as customized', () => {
     expect(hasModelBudgetOverride('context-only', { 'context-only': 200_000 }, snapshot)).toBe(true)
     expect(hasModelBudgetOverride('ratio-only', {}, snapshot)).toBe(true)
+    expect(hasModelBudgetOverride('headroom-only', {}, snapshot)).toBe(true)
     expect(hasModelBudgetOverride('ratio-only', {}, undefined)).toBe(false)
     expect(hasModelBudgetOverride('context-only', { 'context-only': 200_000 }, undefined)).toBe(true)
   })
 
-  it('ignores global ratios and headroom-only policy entries', () => {
-    expect(hasModelBudgetOverride('headroom-only', {}, snapshot)).toBe(false)
+  it('ignores global ratios, non-overridden policy rows, and prototype keys', () => {
+    expect(hasModelBudgetOverride('inherited-entry', {}, snapshot)).toBe(false)
     expect(hasModelBudgetOverride('global-only', {}, { ...snapshot, thresholdRatio: 0.55 })).toBe(false)
+    expect(hasModelBudgetOverride('toString', {}, snapshot)).toBe(false)
     expect(hasModelBudgetOverride('ratio-only', {}, {
       ...snapshot, available: false, reason: 'compaction-unavailable',
     })).toBe(false)

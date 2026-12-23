@@ -5,6 +5,7 @@ import {
   isModelEnabled,
   assertProxyURL,
   effectiveContextWindow,
+  ownEntry,
   resolveGoRetryPolicyInput,
 } from '../../shared/contracts.ts'
 import { isFreePrice, nextCatalogMultiplierTransitionMs, resolveModelCatalogBadge, type CatalogBadge, type PriceMultiplier } from '../../shared/pricing.ts'
@@ -68,7 +69,7 @@ interface OpencodeGoAdapterOptions extends OpencodeGoRequestExecutorOptions {
 interface OpencodeGoModelSnapshot {
   config: OpencodeGoConfig
   model: DirectoryModel
-  /** Catalog window tightened by the per-model override; all budget math and DSH metadata use this value. */
+  /** Catalog window tightened by the per-model override for DSH metadata and compaction. */
   contextWindow: number
 }
 
@@ -224,7 +225,7 @@ export class OpencodeGoAdapter extends LlmAdapter {
     }
     return {
       config, model: resolved,
-      contextWindow: effectiveContextWindow(resolved.contextWindow, config.modelContextWindows?.[model]) ?? resolved.contextWindow,
+      contextWindow: effectiveContextWindow(resolved.contextWindow, ownEntry(config.modelContextWindows, model)) ?? resolved.contextWindow,
     }
   }
 
@@ -371,7 +372,7 @@ export class OpencodeGoAdapter extends LlmAdapter {
         for await (const chunk of this.requestExecutor.stream(options, {
           // Model limits are prepared, but credential lookup must use the roster that selected this ref.
           config: { ...snapshot.config, accounts: routeConfig.accounts, apiKeyEnv: ref },
-          model: snapshot.model, contextWindow: snapshot.contextWindow,
+          model: snapshot.model,
           credentialVersion: candidateVersion, sessionId: snapshot.sessionId,
           checkApiKey: key => {
             fingerprint = credentialFingerprint(key)
