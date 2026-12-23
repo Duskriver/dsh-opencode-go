@@ -1052,21 +1052,21 @@ export async function createDshGoSimulator(initialScenario = 'multi-healthy') {
     const dshRange = manifest.engines?.dsh ?? ''
     const nodeRange = manifest.engines?.node ?? ''
 
-    // 1. Check the pinned development host alongside stable 0.3.x versions.
+    // 1. Check the pinned development host alongside the stable 0.4.x line.
     const devHost = manifest.devDependencies['@deepseek-ai/dsh-llm']
     const fitsDevHost = dshRange ? satisfies(devHost, dshRange, { includePrerelease: true }) : true
-    const fits030 = dshRange ? satisfies('0.3.0', dshRange, { includePrerelease: true }) : true
-    const fits031 = dshRange ? satisfies('0.3.1', dshRange, { includePrerelease: true }) : true
+    const fits040 = dshRange ? satisfies('0.4.0', dshRange, { includePrerelease: true }) : true
+    const fits041 = dshRange ? satisfies('0.4.1', dshRange, { includePrerelease: true }) : true
     const nodeFits = nodeRange ? satisfies('24.22.3', nodeRange) : true
-    const compatible = fitsDevHost && fits030 && fits031 && nodeFits
+    const compatible = fitsDevHost && fits040 && fits041 && nodeFits
 
     checks.push({
       level: compatible ? 'ok' : 'error',
       area: 'enable',
       title: compatible
-        ? `版本声明兼容 DSH ${devHost}、0.3.0 和 0.3.1`
-        : 'DSH 0.3.0 / 0.3.x 兼容性未完全满足',
-      detail: `engines.dsh="${dshRange}" (${devHost}=${fitsDevHost}, 0.3.0=${fits030}, 0.3.1=${fits031}), engines.node="${nodeRange}"`,
+        ? `版本声明兼容 DSH ${devHost}、0.4.0 和 0.4.1`
+        : 'DSH 0.4.0 / 0.4.x 兼容性未完全满足',
+      detail: `engines.dsh="${dshRange}" (${devHost}=${fitsDevHost}, 0.4.0=${fits040}, 0.4.1=${fits041}), engines.node="${nodeRange}"`,
     })
 
     // 2. cordis.patch.yml & peerDependencies check

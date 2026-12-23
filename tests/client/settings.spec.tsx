@@ -1901,13 +1901,13 @@ describe('client registration and remote lifecycle', () => {
       configForms,
       inject: (services: string[], install: (ready: unknown) => void) => {
         serviceRequests.push([...services])
-        if (!services.every(path => path.split('.').reduce<unknown>((value, key) =>
+        if (!services.every(path => path.split(/[.:]/).reduce<unknown>((value, key) =>
           value && typeof value === 'object' ? (value as Record<string, unknown>)[key] : undefined, ctx))) return
-        if (deferAnalytics && services.includes('remote.opencodeGoAnalytics')) {
+        if (deferAnalytics && services.includes('remote:opencodeGoAnalytics')) {
           deferredAnalytics.push(() => install(ctx))
           return
         }
-        if (!guardAccountNamespace || services.includes('remote.opencodeGoAccounts')) {
+        if (!guardAccountNamespace || services.includes('remote:opencodeGoAccounts')) {
           install(ctx)
           return
         }
@@ -2025,14 +2025,14 @@ describe('client registration and remote lifecycle', () => {
   it('declares only the client services the browser half actually uses', async () => {
     const harness = conversationHarness()
     try {
-      expect(clientInject).toEqual(['slots', 'locale', 'remote', 'remote.credentials', 'theme'])
+      expect(clientInject).toEqual(['slots', 'locale', 'remote', 'remote:credentials', 'theme'])
       const nested = [...new Set(harness.serviceRequests.map(services => [...services].sort().join(',')))].sort()
       expect(nested).toEqual([
-        'configForms,remote.opencodeGoAccounts,remote.opencodeGoModels,remote.opencodeGoUsage',
+        'configForms,remote:opencodeGoAccounts,remote:opencodeGoModels,remote:opencodeGoUsage',
         'layout',
         'modelDirectories,sessions',
-        'remote.opencodeGoAnalytics',
-        'remote.opencodeGoSessionUsage',
+        'remote:opencodeGoAnalytics',
+        'remote:opencodeGoSessionUsage',
       ].sort())
       const declared = new Set<string>([...clientInject, ...harness.serviceRequests.flat()])
       const sources = ['index.ts', 'remotes.ts', 'usage/ConversationUsage.tsx', 'settings/controller.ts', 'settings/Section.tsx', 'usage/UsagePill.tsx', 'usage/AnalyticsDialog.tsx', 'theme/host-scheme.ts']
@@ -2040,7 +2040,11 @@ describe('client registration and remote lifecycle', () => {
         .map(text => text.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/[^\n]*/g, ''))
         .join('\n')
       for (const service of declared) {
-        expect(sources.split(service).length - 1, `${service} must be read, not only injected`).toBeGreaterThanOrEqual(2)
+        // Associated service keys use `:` while property access keeps the dotted form.
+        const property = service.replaceAll(':', '.')
+        const reads = sources.split(service).length - 1
+          + (property === service ? 0 : sources.split(property).length - 1)
+        expect(reads, `${service} must be read, not only injected`).toBeGreaterThanOrEqual(2)
       }
     } finally { await harness.dispose() }
   })

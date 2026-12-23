@@ -54,14 +54,14 @@ export type { PageTab } from './pages/types.ts'
 
 export { setPageTab } from './pages/nav.ts'
 
-export const inject = ['slots', 'locale', 'remote', 'remote.credentials', 'theme']
+export const inject = ['slots', 'locale', 'remote', 'remote:credentials', 'theme']
 
 export function apply(ctx: Context): void {
   ctx.effect(() => mountPluginStyles(), 'llm-opencode-go: plugin styles')
   ctx.effect(() => ctx.locale.register(NS, { zh, en }), 'llm-opencode-go: copy dictionaries')
   const mounted = ctx.remote.$mount(goRemote)
   ctx.effect(async () => await mounted)
-  ctx.inject(['configForms', 'remote.opencodeGoModels', 'remote.opencodeGoAccounts', 'remote.opencodeGoUsage'], child => {
+  ctx.inject(['configForms', 'remote:opencodeGoModels', 'remote:opencodeGoAccounts', 'remote:opencodeGoUsage'], child => {
     if (!isDshGoIslandContext()) mountWeb(child, child.configForms.get<OpencodeGoSettings>(PROFILE_ENTRY_ID), mounted)
   })
 }
@@ -73,7 +73,7 @@ function mountWeb(ctx: Context, settings: ConfigForm<OpencodeGoSettings>, mounte
   const controller = new OpencodeGoSectionController(settings, remote)
   ctx.effect(() => () => controller.dispose())
 
-  ctx.effect(() => ctx.remote.$on('credentials/reference-updated', ref => {
+  ctx.effect(() => ctx.remote.$on('credentials/reference-updated', (ref: string) => {
     forgetQuotaPeriod(ref)
     controller.accounts.refreshCredential(ref)
   }))
@@ -147,7 +147,7 @@ function mountWeb(ctx: Context, settings: ConfigForm<OpencodeGoSettings>, mounte
       return () => { placement.setOverlayReady(false); dispose() }
     }),
   ])
-  ctx.inject(['remote.opencodeGoSessionUsage'], child => {
+  ctx.inject(['remote:opencodeGoSessionUsage'], child => {
     if (isDshGoIslandContext()) return
     const watchSessionUsage = createUsageWatcher(child, mounted)
     const readSessionUsage = async (sessionId: string) => {

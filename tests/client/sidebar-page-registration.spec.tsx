@@ -84,7 +84,7 @@ function harness(options: { installSidebar?: boolean; sidebarEntry?: boolean; us
     layout,
     configForms: { get: vi.fn(() => settings.form) },
     inject: (services: string[], install: (ready: unknown) => void) => {
-      const ready = services.every(path => path.split('.').reduce<unknown>((value, key) =>
+      const ready = services.every(path => path.split(/[.:]/).reduce<unknown>((value, key) =>
         value && typeof value === 'object' ? (value as Record<string, unknown>)[key] : undefined, ctx))
       if (ready) install(ctx)
     },
@@ -153,7 +153,7 @@ describe('console page slot contract', () => {
       const original = ctx.inject as (names: string[], mount: (scope: unknown) => void) => void
       let ready!: () => void
       ctx.inject = (names: string[], mount: (scope: unknown) => void) => {
-        if (names.includes('remote.opencodeGoSessionUsage')) ready = () => mount(ctx)
+        if (names.includes('remote:opencodeGoSessionUsage')) ready = () => mount(ctx)
         else original(names, mount)
       }
       apply(ctx as never)
@@ -169,7 +169,7 @@ describe('console page slot contract', () => {
   })
 
   it('keeps the top-level client inject list unchanged', () => {
-    expect(clientInject).toEqual(['slots', 'locale', 'remote', 'remote.credentials', 'theme'])
+    expect(clientInject).toEqual(['slots', 'locale', 'remote', 'remote:credentials', 'theme'])
   })
 
   it('registers the sidebar row and the main panel as one pair under the same id', async () => {

@@ -55,7 +55,7 @@ export function createGoRemotes(ctx: Context, mounted: Promise<unknown>, setting
 
   const analyticsReady = createSnapshotStore(false)
   let analytics: Context['remote']['opencodeGoAnalytics'] | undefined
-  ctx.inject(['remote.opencodeGoAnalytics'], child => {
+  ctx.inject(['remote:opencodeGoAnalytics'], child => {
     analytics = child.remote.opencodeGoAnalytics
     analyticsReady.set(true)
     child.effect(() => () => {

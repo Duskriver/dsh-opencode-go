@@ -4,7 +4,7 @@
 
 本地开发和发布使用 [`.nvmrc`](../.nvmrc) 指定的 Node.js 26.15.1。在仓库根目录运行 `nvm install` 即可安装并切换版本。CI 在 Node.js 24.22.3 和 26.15.1 上验证构建、测试和插件安装。宿主代码以 Node.js 24 为编译目标，使用 `@types/node` 24.x。
 
-开发依赖锁定 DSH `0.3.0-rc.4` 和 Cordis `4.2.1`。CI 分别在 DSH `0.3.0-rc.1`、`0.3.0-rc.2` 和 `0.3.0-rc.4` 上安装并验证打包产物。插件和这三版 DSH CLI 的 Node.js 运行要求一致，均为 `^24.22.3 || >=26.13.1`。
+开发依赖锁定 DSH `0.4.0-alpha.1` 和 Cordis `4.2.2-alpha.3`。CI 在 DSH `0.4.0-alpha.1` 上安装并验证打包产物。插件和这版 DSH CLI 的 Node.js 运行要求一致，均为 `^24.22.3 || >=26.13.1`。
 
 类型检查、声明生成和源码检查均使用 TypeScript 7。`rolldown-plugin-dts` 通过 `tsgo` 生成声明，Rolldown 分别打包宿主和客户端的两个入口。`npm run check:types` 检查这两个入口的公开类型，`npm run check:hygiene` 通过 `typescript/sync` 和 `typescript/ast` 检查源码。
 
