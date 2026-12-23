@@ -41,22 +41,19 @@ describe('DSH native catalog badge', () => {
     name: 'Unpriced Model',
   }
 
-  it('matches the settings badge across pricing transitions', () => {
-    const toneOf = { free: 'success', normal: 'neutral', peak: 'warning' } as const
-    const moments = [Date.parse('2026-11-16T00:59:30Z'), Date.parse('2026-11-16T02:00:00Z'), Date.parse('2026-11-22T12:00:00Z')]
+  it('matches the settings badge for free and Go models', () => {
+    const toneOf = { free: 'success', normal: 'neutral' } as const
     for (const model of [deepseekPro, deepseekFlash, goFree, unpriced]) {
-      for (const nowMs of moments) {
-        const live = resolveModelMultiplierBadge({ model, t, locale: 'en', nowMs })
-        expect(resolveModelCatalogBadge({ model, nowMs })).toEqual(live === undefined ? undefined : {
-          tone: toneOf[live.tone],
-          text: live.kind === 'free' ? { en: enCopy.modelMultiplierFreeBadge, zh: zhCopy.modelMultiplierFreeBadge } : live.text,
-        })
-      }
+      const live = resolveModelMultiplierBadge({ model, t })
+      expect(resolveModelCatalogBadge({ model })).toEqual(live === undefined ? undefined : {
+        tone: toneOf[live.tone],
+        text: live.kind === 'free' ? { en: enCopy.modelMultiplierFreeBadge, zh: zhCopy.modelMultiplierFreeBadge } : live.text,
+      })
     }
     expect([enCopy.modelMultiplierFreeBadge, zhCopy.modelMultiplierFreeBadge]).toEqual(['Free', '免费'])
   })
 
-  it('computes the post-expiry tooltip rate from the unadjusted base when a dated surcharge ends', () => {
+  it('shows one plan rate regardless of official time-based pricing rules', () => {
     const ending: GoModel = {
       id: 'ending-promo',
       name: 'Ending Surcharge',
@@ -64,14 +61,12 @@ describe('DSH native catalog badge', () => {
       goMonthlyUsage: 15,
       pricingMultipliers: [{ when: { date: { lt: '2026-12-20' } }, factor: 2 }],
     }
-    const during = resolveModelMultiplierBadge({ model: ending, t, locale: 'en', nowMs: Date.parse('2026-12-15T12:00:00Z') })!
-    const after = resolveModelMultiplierBadge({ model: ending, t, locale: 'en', nowMs: Date.parse('2026-12-20T00:00:00Z') })!
-    expect(during.text).toBe('16.8×')
-    expect(after.text).toBe('8.40×')
-    expect(during.lines).toContain(`From 2026-12-20: 1× (${after.text})`)
+    const live = resolveModelMultiplierBadge({ model: ending, t })!
+    expect(live).toMatchObject({ kind: 'go', text: '0.67×', tone: 'normal' })
+    expect(live.lines).toEqual([t('modelMultiplierTooltip', { rate: '0.67×' })])
   })
 
-  it('renders active and upcoming factor: 0 promotions cleanly in en and zh without empty parentheses', () => {
+  it('renders one localized plan multiplier tooltip without additional time or tier notes', () => {
     const tZh = translator('zh')
     const promo: GoModel = {
       id: 'promo-zero',
@@ -80,21 +75,12 @@ describe('DSH native catalog badge', () => {
       goMonthlyUsage: 15,
       pricingMultipliers: [{ when: { date: { gte: '2026-05-01', lt: '2026-05-08' } }, factor: 0 }],
     }
-    const beforeMs = Date.parse('2026-04-30T12:00:00Z')
-    const duringMs = Date.parse('2026-05-02T12:00:00Z')
 
-    const beforeEn = resolveModelMultiplierBadge({ model: promo, t, locale: 'en', nowMs: beforeMs })!
-    const beforeZh = resolveModelMultiplierBadge({ model: promo, t: tZh, locale: 'zh', nowMs: beforeMs })!
-    expect(beforeEn.lines).toContain('From 2026-05-01: 0× (Free)')
-    expect(beforeZh.lines).toContain('自 2026-05-01 起 0×（免费）')
-
-    const duringEn = resolveModelMultiplierBadge({ model: promo, t, locale: 'en', nowMs: duringMs })!
-    const duringZh = resolveModelMultiplierBadge({ model: promo, t: tZh, locale: 'zh', nowMs: duringMs })!
-    expect(duringEn).toMatchObject({ kind: 'go', text: '0×', tone: 'normal' })
-    expect(duringEn.lines).toContain('Relative price 0× (fixed token weights)')
-    expect(duringEn.lines).toContain('From 2026-05-08: 1× (8.40×)')
-    expect(duringZh).toMatchObject({ kind: 'go', text: '0×', tone: 'normal' })
-    expect(duringZh.lines).toContain('相对价格系数 0×（按固定权重计算）')
-    expect(duringZh.lines).toContain('自 2026-05-08 起 1×（8.40×）')
+    const en = resolveModelMultiplierBadge({ model: promo, t })!
+    const zh = resolveModelMultiplierBadge({ model: promo, t: tZh })!
+    expect(en).toMatchObject({ kind: 'go', text: '0.67×', tone: 'normal' })
+    expect(en.lines).toEqual(['OpenCode Go plan multiplier 0.67× (monthly plan price ÷ model monthly allowance)'])
+    expect(zh).toMatchObject({ kind: 'go', text: '0.67×', tone: 'normal' })
+    expect(zh.lines).toEqual(['OpenCode Go 套餐倍率 0.67×（套餐月费 ÷ 模型月额度）'])
   })
 })

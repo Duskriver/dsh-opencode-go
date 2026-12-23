@@ -323,7 +323,7 @@ export function installDshGoConsole(ctx: Context, options: PanelOptions): void {
         accountRows: rows,
         focusedAccount: details,
         focusedEnabled: focused?.enabled === true,
-        ...modelData(state, locale, cfg, catalog.get('catalog'), currentNow),
+        ...modelData(state, locale, cfg, catalog.get('catalog')),
         ...settingsFields,
         form: {
           add: { name: '', key: '' },

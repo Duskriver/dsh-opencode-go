@@ -201,7 +201,6 @@
   white-space: nowrap;
   color: var(--go-muted);
 }
-.modelMultiplier[data-tone='peak'] { color: var(--go-warning); font-weight: 500; }
 .modelMultiplier[data-tone='free'] { color: var(--go-success); font-weight: 500; }
 .modelDetails { overflow-y: auto; min-height: 0; overscroll-behavior-x: contain; overscroll-behavior-y: auto; scrollbar-gutter: stable; scroll-padding-block: 6px; padding: 14px; display: flex; flex-direction: column; gap: 11px; background: var(--go-surface-elevated); }
 .modelDetails h3 { font-family: var(--go-display-font); font-size: var(--go-fs-lg); font-weight: var(--go-display-weight); margin: 0; overflow-wrap: anywhere; }

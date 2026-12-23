@@ -1,24 +1,21 @@
 import { useEffect, useState } from 'react'
-import type { GoModel, PriceMultiplier } from '../../shared/contracts.ts'
-import { modelPriceMultiplier, formatQuotaMultiplier, nextCatalogMultiplierTransitionMs } from '../../shared/pricing.ts'
-import { formatTokenCount } from '../format.ts'
+import type { GoModel } from '../../shared/contracts.ts'
+import { modelPriceMultiplier, formatQuotaMultiplier } from '../../shared/pricing.ts'
 import type { Translate } from '../i18n/index.ts'
 
 interface ModelMultiplierBadge {
   kind: 'free' | 'go'
   text: string
   lines: string[]
-  tone: 'free' | 'normal' | 'peak'
+  tone: 'free' | 'normal'
 }
 
 export function resolveModelMultiplierBadge(input: {
   model: GoModel
   t: Translate
-  locale?: string
-  nowMs?: number
 }): ModelMultiplierBadge | undefined {
-  const { model, t, locale, nowMs = Date.now() } = input
-  const price = modelPriceMultiplier(model, nowMs)
+  const { model, t } = input
+  const price = modelPriceMultiplier(model)
   if (!price) return undefined
   if (price.kind === 'free') {
     return {
@@ -31,33 +28,11 @@ export function resolveModelMultiplierBadge(input: {
   const text = formatQuotaMultiplier(price.multiplier)
   if (!text) return undefined
   const lines = [t('modelMultiplierTooltip', { rate: text })]
-  if (price.peakFactor !== undefined) {
-    const offPeak = formatQuotaMultiplier(price.base)
-    const peak = formatQuotaMultiplier(price.base * price.peakFactor)
-    lines.push(t(
-      price.isPeak ? 'modelMultiplierPeakActiveNote' : 'modelMultiplierPeakScheduleNote',
-      { factor: price.peakFactor, offPeak, peak },
-    ))
-  }
-  if (price.upcomingDateChange !== undefined) {
-    const upcomingRate = price.unadjusted * price.upcomingDateChange.factor
-    lines.push(t('modelMultiplierDateChangeNote', {
-      date: price.upcomingDateChange.date,
-      factor: price.upcomingDateChange.factor,
-      rate: upcomingRate === 0 ? t('modelMultiplierFreeBadge') : formatQuotaMultiplier(upcomingRate),
-    }))
-  }
-  const firstTier = model.price?.tiers?.[0]
-  if (firstTier) {
-    lines.push(t('modelMultiplierTierNote', {
-      context: formatTokenCount(firstTier.inputTokensAbove, locale),
-    }))
-  }
   return {
     kind: 'go',
     text,
     lines,
-    tone: price.isPeak ? 'peak' : 'normal',
+    tone: 'normal',
   }
 }
 
@@ -68,21 +43,12 @@ function nextUtcMidnightMs(nowMs: number): number {
   return Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + 1)
 }
 
-export function useScheduledTransitionClock(
-  schedules: readonly (readonly PriceMultiplier[] | undefined)[],
-  includeUtcMidnight = false,
-): number {
+export function useUtcMidnightClock(): number {
   const [now, setNow] = useState(Date.now)
-  const scheduleKey = JSON.stringify(schedules.filter(Boolean))
   useEffect(() => {
     let timer: ReturnType<typeof setTimeout> | undefined
     const scheduleNext = (currentMs: number): void => {
-      const ruleNext = nextCatalogMultiplierTransitionMs(schedules, currentMs)
-      const midnightNext = includeUtcMidnight ? nextUtcMidnightMs(currentMs) : undefined
-      const target = ruleNext !== undefined && midnightNext !== undefined
-        ? Math.min(ruleNext, midnightNext)
-        : ruleNext ?? midnightNext
-      if (target === undefined) return
+      const target = nextUtcMidnightMs(currentMs)
       const delay = Math.min(Math.max(100, target - currentMs + 50), MAX_DELAY_MS)
       timer = setTimeout(() => {
         const nextMs = Date.now()
@@ -103,6 +69,6 @@ export function useScheduledTransitionClock(
       if (timer !== undefined) clearTimeout(timer)
       if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', onVisible)
     }
-  }, [scheduleKey, includeUtcMidnight])
+  }, [])
   return now
 }

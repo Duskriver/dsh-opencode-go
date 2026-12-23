@@ -450,39 +450,19 @@ export function isFreePrice(price: GoModelPrice | undefined): boolean {
     rates.input === 0 && rates.output === 0 && rates.cacheRead === 0 && rates.cacheWrite === 0)
 }
 
-// Fixed token weights keep model comparisons independent of the selected account.
-// One unit costs 1/50,000 of the monthly Go allowance at per-million token rates.
-const WEIGHTS = { input: 1_000, cacheRead: 44_000, output: 450 }
-const REFERENCE_SHARE = 1 / 50_000
+// Official monthly price of the OpenCode Go plan. Only the Go allowance is
+// supported, so the ratio uses go.monthly_usage.go regardless of the account.
+const GO_MONTHLY_PRICE_USD = 10
 
-export function modelPriceMultiplier(model: GoModel, nowMs = Date.now()) {
+export function modelPriceMultiplier(model: GoModel) {
   const { price } = model
   if (isFreePrice(price)) return { kind: 'free' } as const
   const goMonthlyUsage = parseGoMonthlyUsage(model.goMonthlyUsage)
   if (!price || goMonthlyUsage === undefined) return undefined
 
-  const context = WEIGHTS.input + WEIGHTS.cacheRead
-  let rates = price
-  for (const tier of price.tiers ?? []) {
-    if (context > tier.inputTokensAbove) rates = tier
-  }
-  const weighted = WEIGHTS.input * rates.input + WEIGHTS.cacheRead * (rates.cacheRead || rates.input)
-    + WEIGHTS.output * rates.output
-  if (!Number.isFinite(weighted) || weighted <= 0) return undefined
-
-  const { dated, recurring, maxRecurringPeak: peakFactor, upcomingDateChange } =
-    evaluateMultiplierBreakdown(model.pricingMultipliers, nowMs)
-  const unadjusted = weighted / (1_000_000 * goMonthlyUsage * REFERENCE_SHARE)
-  const base = unadjusted * dated
-  return {
-    kind: 'go' as const,
-    multiplier: base * recurring,
-    base,
-    unadjusted,
-    isPeak: recurring > 1,
-    peakFactor,
-    upcomingDateChange,
-  }
+  // The model's monthly limit is the list-price usage covered by the plan.
+  // Show the plan discount only; time-based pricing never changes this rate.
+  return { kind: 'go' as const, multiplier: GO_MONTHLY_PRICE_USD / goMonthlyUsage }
 }
 
 type CatalogBadgeTone = 'neutral' | 'info' | 'success' | 'warning'
@@ -494,13 +474,10 @@ export interface CatalogBadge {
 
 export const FREE_BADGE_TEXT: { readonly en: string; readonly zh: string } = { en: 'Free', zh: '免费' }
 
-export function resolveModelCatalogBadge({ model, nowMs }: {
-  model: GoModel
-  nowMs?: number
-}): CatalogBadge | undefined {
-  const price = modelPriceMultiplier(model, nowMs)
+export function resolveModelCatalogBadge({ model }: { model: GoModel }): CatalogBadge | undefined {
+  const price = modelPriceMultiplier(model)
   if (!price) return undefined
   if (price.kind === 'free') return { text: FREE_BADGE_TEXT, tone: 'success' }
   const value = formatQuotaMultiplier(price.multiplier)
-  return value ? { text: value, tone: price.isPeak ? 'warning' : 'neutral' } : undefined
+  return value ? { text: value, tone: 'neutral' } : undefined
 }

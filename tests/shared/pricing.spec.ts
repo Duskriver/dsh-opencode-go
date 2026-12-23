@@ -388,39 +388,42 @@ describe('TTL-keyed cache write pricing', () => {
   })
 })
 
-describe('relative model price', () => {
+describe('Go plan multiplier', () => {
   const price = { input: 0.66, output: 1.98, cacheRead: 0.022, cacheWrite: 0 }
   const model = { id: 'priced', price, goMonthlyUsage: 15, pricingMultipliers: peakMultipliers }
 
-  it('uses fixed weights, normalizes to Go and stacks date and peak factors', () => {
-    const before = Date.parse('2026-11-15T02:00:00Z')
-    const peak = Date.parse('2026-11-16T02:00:00Z')
+  it('uses only the Go plan fee and monthly allowance', () => {
     const scheduled = { ...model, pricingMultipliers: [
       ...peakMultipliers, { when: { date: { gte: '2026-11-16' } }, factor: 3 },
     ] }
-    const base = (1_000 * 0.66 + 44_000 * 0.022 + 450 * 1.98) / 1_000_000 * 50_000 / 15
-    expect(modelPriceMultiplier(scheduled, before)).toMatchObject({
-      kind: 'go', isPeak: false, multiplier: expect.closeTo(base, 8), peakFactor: 2,
-      upcomingDateChange: { date: '2026-11-16', factor: 3 },
-    })
-    expect(modelPriceMultiplier(scheduled, peak)).toMatchObject({
-      isPeak: true, base: expect.closeTo(base * 3, 8), multiplier: expect.closeTo(base * 6, 8),
-    })
+    expect(modelPriceMultiplier(scheduled)).toEqual({ kind: 'go', multiplier: expect.closeTo(10 / 15, 8) })
   })
 
-  it('uses the input rate without a cache price and applies tiers strictly above their threshold', () => {
+  it('matches the official Go allowance example for DeepSeek Flash', () => {
+    const flash = {
+      id: 'deepseek-v4.1-flash', goMonthlyUsage: 100, pricingMultipliers: peakMultipliers,
+      price: { input: 0.15, output: 0.6, cacheRead: 0.003, cacheWrite: 0, multipliers: true },
+    }
+    expect(modelPriceMultiplier(flash)).toEqual({ kind: 'go', multiplier: expect.closeTo(0.1, 8) })
+  })
+
+  it('ignores token rates and context tiers when calculating the plan multiplier', () => {
     const tier = { input: 2, output: 3, cacheRead: 0, cacheWrite: 0 }
-    const resolve = (inputTokensAbove: number) => modelPriceMultiplier({
-      id: 'tiered', goMonthlyUsage: 15, price: { ...price, tiers: [{ ...tier, inputTokensAbove }] },
+    const tiered = modelPriceMultiplier({
+      id: 'tiered', goMonthlyUsage: 15, price: { ...price, tiers: [{ ...tier, inputTokensAbove: 45_000 }] },
     })
-    expect(resolve(44_999)).toMatchObject({ multiplier: expect.closeTo((45_000 * 2 + 450 * 3) / 300, 8) })
-    expect(resolve(45_000)).toMatchObject({ multiplier: expect.closeTo(8.39666667, 8) })
+    const differentlyPriced = modelPriceMultiplier({
+      id: 'different-price', goMonthlyUsage: 15, price: { input: 100, output: 200, cacheRead: 50, cacheWrite: 0 },
+    })
+    expect(tiered).toEqual({ kind: 'go', multiplier: expect.closeTo(10 / 15, 8) })
+    expect(differentlyPriced).toEqual({ kind: 'go', multiplier: expect.closeTo(10 / 15, 8) })
   })
 
   it('formats quota multipliers with compact precision tiers', () => {
     expect(formatQuotaMultiplier(0)).toBe('0×')
     expect(formatQuotaMultiplier(-1)).toBe('')
     expect(formatQuotaMultiplier(0.004)).toBe('<0.01×')
+    expect(formatQuotaMultiplier(0.1)).toBe('0.10×')
     expect(formatQuotaMultiplier(0.304)).toBe('0.30×')
     expect(formatQuotaMultiplier(8.396)).toBe('8.40×')
     expect(formatQuotaMultiplier(9.996)).toBe('10.0×')
@@ -428,7 +431,7 @@ describe('relative model price', () => {
     expect(formatQuotaMultiplier(99.96)).toBe('100×')
   })
 
-  it('round-trips factor: 0 pricingMultipliers through parseGoModelCatalog and evaluates active and upcoming windows', () => {
+  it('keeps time-based pricing for usage accounting without changing the plan multiplier', () => {
     const schedule = [{ when: { date: { gte: '2026-05-01', lt: '2026-05-08' } }, factor: 0 }]
     const parsed = readModelCost({
       text: { input: { price: 0.66, cache: { read: 0.022 } }, output: { price: 1.98 } },
@@ -449,17 +452,6 @@ describe('relative model price', () => {
     const promo = catalog.models[0]!
     expect(promo.pricingMultipliers).toEqual(schedule)
 
-    expect(modelPriceMultiplier(promo, Date.parse('2026-04-30T12:00:00Z'))).toMatchObject({
-      kind: 'go',
-      isPeak: false,
-      upcomingDateChange: { date: '2026-05-01', factor: 0 },
-    })
-    expect(modelPriceMultiplier(promo, Date.parse('2026-05-02T12:00:00Z'))).toMatchObject({
-      kind: 'go',
-      isPeak: false,
-      multiplier: 0,
-      base: 0,
-      upcomingDateChange: { date: '2026-05-08', factor: 1 },
-    })
+    expect(modelPriceMultiplier(promo)).toEqual({ kind: 'go', multiplier: expect.closeTo(10 / 15, 8) })
   })
 })

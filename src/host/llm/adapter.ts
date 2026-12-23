@@ -6,7 +6,7 @@ import {
   assertProxyURL,
   defaultGoRetryPolicy,
 } from '../../shared/contracts.ts'
-import { isFreePrice, nextCatalogMultiplierTransitionMs, resolveModelCatalogBadge, type CatalogBadge, type PriceMultiplier } from '../../shared/pricing.ts'
+import { isFreePrice, resolveModelCatalogBadge, type CatalogBadge } from '../../shared/pricing.ts'
 import { observe, OpencodeGoRequestExecutor, type OpencodeGoRequestExecutorOptions } from './request.ts'
 import {
   LlmError,
@@ -19,7 +19,7 @@ import {
   type LlmModelInfo,
   type LlmResolvedModelInfo,
 } from '@deepseek-ai/dsh-llm'
-import { deadline, MAX_TIMER_DELAY_MS, timeoutOf } from '@deepseek-ai/dsh-timeout'
+import { deadline, timeoutOf } from '@deepseek-ai/dsh-timeout'
 import type { ImageAttachmentRef, ImageRequestTarget } from '@deepseek-ai/dsh-attachment'
 import { imageTarget } from './image-policy.ts'
 import type { DirectoryModel } from './directory.ts'
@@ -60,7 +60,6 @@ interface OpencodeGoAdapterOptions extends OpencodeGoRequestExecutorOptions {
   onOmitted?: (ids: readonly string[]) => void
   onCatalogWarning?: (warning: string) => void
   onCatalogRefresh?: () => void
-  onBadgeStale?: () => void
   accountRouter?: GoAccountRouter
 }
 
@@ -95,9 +94,6 @@ export class OpencodeGoAdapter extends LlmAdapter {
 
   private callSeq = 0
 
-  private badgeClock: ReturnType<typeof setTimeout> | undefined
-  private badgeSchedules: readonly (readonly PriceMultiplier[] | undefined)[] = []
-
   constructor(private readonly options: OpencodeGoAdapterOptions) {
     super()
     this.accountHealth = options.accountRouter?.health ?? new GoAccountHealth()
@@ -123,8 +119,6 @@ export class OpencodeGoAdapter extends LlmAdapter {
   }
 
   async dispose(): Promise<void> {
-    if (this.badgeClock !== undefined) clearTimeout(this.badgeClock)
-    this.badgeClock = undefined
     await Promise.all([
       this.ownsTransport ? this.transport.dispose() : Promise.resolve(),
       this.requestExecutor.dispose(),
@@ -161,7 +155,6 @@ export class OpencodeGoAdapter extends LlmAdapter {
     const listed = [...snapshot.models.values()]
       .filter(model => isModelEnabled({ id: model.id, ...snapshot.details.get(model.id) }, config))
     const badgeOf = this.badgePublisherOf(config, snapshot)
-    this.armBadgeClock(badgeOf === undefined ? [] : listed.map(model => snapshot.details.get(model.id)?.pricingMultipliers))
     return listed.map(model => ({
       provider: PROVIDER_ID,
       id: model.id,
@@ -174,26 +167,10 @@ export class OpencodeGoAdapter extends LlmAdapter {
   private badgePublisherOf(config: OpencodeGoConfig, snapshot: CatalogSnapshot):
     ((model: DirectoryModel) => { badge: CatalogBadge } | undefined) | undefined {
     if (config.showModelMultiplier === false) return undefined
-    const nowMs = Date.now()
     return model => {
-      const badge = resolveModelCatalogBadge({ model: catalogGoModel(snapshot, model), nowMs })
+      const badge = resolveModelCatalogBadge({ model: catalogGoModel(snapshot, model) })
       return badge === undefined ? undefined : { badge }
     }
-  }
-
-  private armBadgeClock(schedules?: readonly (readonly PriceMultiplier[] | undefined)[]): void {
-    if (this.badgeClock !== undefined) clearTimeout(this.badgeClock)
-    this.badgeClock = undefined
-    if (schedules !== undefined) this.badgeSchedules = schedules
-    if (this.options.onBadgeStale === undefined) return
-    const next = nextCatalogMultiplierTransitionMs(this.badgeSchedules, Date.now())
-    if (next === undefined) return
-    const clock = this.badgeClock = setTimeout(() => {
-      if (this.badgeClock === clock) this.badgeClock = undefined
-      this.armBadgeClock()
-      try { this.options.onBadgeStale?.() } catch {}
-    }, Math.min(Math.max(1_000, next - Date.now() + 50), MAX_TIMER_DELAY_MS))
-    clock.unref()
   }
 
   override async resolveModel(

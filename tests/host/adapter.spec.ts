@@ -808,9 +808,7 @@ describe("requests and deadlines", () => {
       expect(adapter.providerInfo(PROVIDER_ID)).toEqual({ id: PROVIDER_ID, name: 'DSH OpenCode Go' })
     })
 
-    it('publishes each Go model quota badge on the catalog, republishes when a tariff window flips', async () => {
-      vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] })
-      vi.setSystemTime(Date.parse('2026-11-16T00:59:30Z'))
+    it('publishes each Go model quota badge on the catalog without time-based changes', async () => {
       const document = modelsDocument({
         priced: pricedGoEntry({ name: 'Priced' }),
         free: modelEntry({ name: 'Zero Cost' }),
@@ -820,23 +818,17 @@ describe("requests and deadlines", () => {
         async () => Response.json(document))
       const config = (overrides: Partial<OpencodeGoConfig> = {}) => configOf('https://gateway.example/v1', overrides)
       const key = () => Promise.resolve('test-key')
-      const onBadgeStale = vi.fn()
-      const go = new OpencodeGoAdapter({ config, resolveApiKey: key, catalog: () => listing, onBadgeStale })
+      const go = new OpencodeGoAdapter({ config, resolveApiKey: key, catalog: () => listing })
       const badges = (models: readonly { id: string; badge?: unknown }[]) =>
         Object.fromEntries(models.flatMap(model => model.badge === undefined ? [] : [[model.id, model.badge]]))
       try {
         const models = await go.listModels(PROVIDER_ID)
         expect(badges(models)).toEqual({
           free: { text: { en: 'Free', zh: '免费' }, tone: 'success' },
-          priced: { text: '8.40×', tone: 'neutral' },
+          priced: { text: '0.67×', tone: 'neutral' },
         })
         expect(models.find(model => model.id === 'unpriced')).not.toHaveProperty('badge')
         expect(models.some(model => model.badge === null)).toBe(false)
-
-        expect(onBadgeStale).not.toHaveBeenCalled()
-        await vi.advanceTimersByTimeAsync(30_050)
-        expect(onBadgeStale).toHaveBeenCalledExactlyOnceWith()
-        expect(badges(await go.listModels(PROVIDER_ID)).priced).toEqual({ text: '16.8×', tone: 'warning' })
 
         const quiet = new OpencodeGoAdapter({ config: () => config({ showModelMultiplier: false }), resolveApiKey: key, catalog: () => listing })
         expect(badges(await quiet.listModels(PROVIDER_ID))).toEqual({})
@@ -844,8 +836,6 @@ describe("requests and deadlines", () => {
       } finally {
         await go.dispose()
       }
-      await vi.advanceTimersByTimeAsync(3 * 60 * 60_000)
-      expect(onBadgeStale).toHaveBeenCalledTimes(1)
     })
 
     it('bounds rejection and credential-version bookkeeping without changing cooldowns', async () => {

@@ -8,7 +8,7 @@ import { useMemo, useState, useSyncExternalStore } from 'react'
 import { reasoningMemory } from '../models/reasoning-memory.ts'
 import type { OpencodeGoModels, OpencodeGoSectionState } from './controller.ts'
 import { isModelEnabled, sortModels } from '../../shared/contracts.ts'
-import { useScheduledTransitionClock } from '../models/quota-badge.ts'
+import { useUtcMidnightClock } from '../models/quota-badge.ts'
 import {
   ModelEditor,
   filterAndSortModels,
@@ -87,11 +87,7 @@ export function ModelsSettings({ state, t, locale, disabled, setAutoEnableNewMod
   const models = state.models
 
   const modelEntries = models.status === 'ready' ? models.entries : undefined
-  const schedules = useMemo(
-    () => (modelEntries ?? []).map(entry => entry.pricingMultipliers),
-    [modelEntries],
-  )
-  const now = useScheduledTransitionClock(schedules, true)
+  const now = useUtcMidnightClock()
   const all = useMemo(() => sortModels(modelEntries ?? [], now), [modelEntries, now])
   const { autoEnableNewModels, knownModelIds, deferredModelIds, modelVisibility } = state
   const enabledModels = useMemo(() => {

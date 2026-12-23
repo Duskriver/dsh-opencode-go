@@ -1461,7 +1461,7 @@ describe("independent provider identity and durable continuation", () => {
     }
   })
 
-  it('asks open pickers to reread the catalog when a tariff window flips or the multiplier switch changes', async () => {
+  it('asks open pickers to reread the catalog when the multiplier switch changes, not when a tariff window flips', async () => {
     vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] })
     vi.setSystemTime(Date.parse('2026-11-16T00:59:30Z'))
     vi.stubEnv('OPENCODE_API_KEY', 'test-key')
@@ -1485,23 +1485,23 @@ describe("independent provider identity and durable continuation", () => {
 
       expect(stale).not.toHaveBeenCalled()
       await vi.advanceTimersByTimeAsync(30_050)
-      expect(stale).toHaveBeenCalledExactlyOnceWith('dsh-opencode-go')
+      expect(stale).not.toHaveBeenCalled()
 
       const before = refreshed.mock.calls.length
       ctx.emit('loader/volatile-update', [['streamIdleTimeoutMs']])
       expect(refreshed).toHaveBeenCalledTimes(before)
       showModelMultiplier = false
       ctx.emit('loader/volatile-update', [['showModelMultiplier']])
-      expect(stale).toHaveBeenCalledTimes(2)
+      expect(stale).toHaveBeenCalledExactlyOnceWith('dsh-opencode-go')
       showModelMultiplier = true
       ctx.emit('loader/volatile-update', [['showModelMultiplier']])
-      expect(stale).toHaveBeenCalledTimes(3)
+      expect(stale).toHaveBeenCalledTimes(2)
       expect(refreshed).toHaveBeenCalledTimes(before)
     } finally {
       await ctx.fiber.dispose()
     }
     await vi.advanceTimersByTimeAsync(3 * 60 * 60_000)
-    expect(stale).toHaveBeenCalledTimes(3)
+    expect(stale).toHaveBeenCalledTimes(2)
   })
 })
 

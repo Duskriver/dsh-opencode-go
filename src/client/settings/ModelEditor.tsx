@@ -65,7 +65,7 @@ export function filterAndSortModels(input: {
     return filtered.sort((a, b) => (b.releaseDate ?? '').localeCompare(a.releaseDate ?? ''))
   }
   const rateOf = (entry: GoModel): number => {
-    const price = modelPriceMultiplier(entry, now)
+    const price = modelPriceMultiplier(entry)
     if (!price) return Number.POSITIVE_INFINITY
     return price.kind === 'free' ? 0 : price.multiplier
   }
@@ -213,7 +213,7 @@ export function ModelEditor({ enabledModels, t, locale, disabled, visibilitySavi
         <div className={css.modelLayout}>
           <div ref={listRef} className={css.modelList} role="group" aria-label={t('modelsLabel')}>
             {entries.map(entry => {
-              const multiplierBadge = resolveModelMultiplierBadge({ model: entry, t, locale, nowMs: now })
+              const multiplierBadge = resolveModelMultiplierBadge({ model: entry, t })
               const hasBadges = Boolean(entry.configurationMissing || isNewModel(entry, now) || entry.deprecated)
               const hasRowMeta = Boolean(multiplierBadge || hasBadges)
               return <div key={entry.id}
@@ -247,7 +247,7 @@ export function ModelEditor({ enabledModels, t, locale, disabled, visibilitySavi
             </div>
             {model.configurationMissing ? <p className={shared.hint}>{t('configurationMissingHint')}</p> : <>
               {model.deprecated ? <p className={shared.hint}>{t('deprecatedHint')}</p> : null}
-              <ModelDetails model={model} t={t} locale={locale} now={now} />
+              <ModelDetails model={model} t={t} locale={locale} />
             </>}
           </section>
         </div>

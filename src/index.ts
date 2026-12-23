@@ -120,7 +120,6 @@ export function apply(ctx: Context, raw?: OpencodeGoConfig | LiveConfig): void {
     onReplayDegrade: reason => {
       ctx.logger.warn(`llm-opencode-go: unusable replay state on assistant history; sending provider-neutral content (${reason})`)
     },
-    onBadgeStale: () => refreshPickers(),
   })
   ctx.on('session/event', (session, event) => {
     // Compaction events are supplied by an optional DSH plugin.

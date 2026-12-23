@@ -17,13 +17,12 @@ const MODALITY_COPY = {
   video: 'modalityVideo', pdf: 'modalityPdf',
 } as const satisfies Record<InputModality, keyof typeof en>
 
-export function ModelDetails({ model, t, locale, now }: {
+export function ModelDetails({ model, t, locale }: {
   model: GoModel
   t: Translate
   locale?: string
-  now: number
 }) {
-  const badge = resolveModelMultiplierBadge({ model, nowMs: now, t, locale })
+  const badge = resolveModelMultiplierBadge({ model, t })
   return <>
     <div className={css.stats}>
       <div className={css.capacityGrid}>

@@ -176,14 +176,14 @@ export const modelPage = (
 }
 
 export const modelData = (
-  state: ModelState, locale: Locale, cfg: OpencodeGoConfig, catalog: CatalogEntry, nowMs: number,
+  state: ModelState, locale: Locale, cfg: OpencodeGoConfig, catalog: CatalogEntry,
 ) => {
   const t = COPY[locale]
   const { filtered, page, pageCount, pageModels } = modelPage(state, catalog, cfg)
   state.modelPage = page
   const modelOptions: SelectOption[] = pageModels.map(model => {
     const enabled = isModelEnabled(model, cfg)
-    const badge = resolveModelCatalogBadge({ model, nowMs })
+    const badge = resolveModelCatalogBadge({ model })
     const multiplier = typeof badge?.text === 'string' ? badge.text : badge?.text[locale]
     return {
       label: (enabled ? '✓ ' : '○ ') + modelName(model),

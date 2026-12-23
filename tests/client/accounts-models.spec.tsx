@@ -330,7 +330,7 @@ describe("model availability and picker visibility", () => {
       expect(freeCard.getByText(en.priceFree)).toBeTruthy()
     })
 
-    it('renders the live relative price and peak schedule in model details', async () => {
+    it('renders one Go plan multiplier in model details at peak hours', async () => {
       const deepseek: GoModel = {
         id: 'deepseek-v4-pro',
         name: 'DeepSeek V4 Pro',
@@ -342,29 +342,29 @@ describe("model availability and picker visibility", () => {
         }],
       }
       vi.useFakeTimers({ toFake: ['Date'] })
-      vi.setSystemTime(Date.parse('2026-11-16T00:59:30Z'))
+      vi.setSystemTime(Date.parse('2026-11-16T02:00:00Z'))
       try {
         await mountOpen({
           catalog: { models: [deepseek], stale: false },
         })
         const list = screen.getByRole('group', { name: en.modelsLabel })
         const rowButton = within(list).getByRole('button', { name: /^DeepSeek V4 Pro\b/ })
-        expect(rowButton.textContent).toContain('8.40×')
+        expect(rowButton.textContent).toContain('0.67×')
+        expect(rowButton.querySelector('[data-tone="normal"]')).toBeTruthy()
         expect(rowButton.querySelector('[class*="modelMultiplier"]')?.getAttribute('title')).toBeNull()
 
         const card = within(screen.getByRole('region', { name: en.modelDetails }))
-        expect(card.getByText(t('modelMultiplierTooltip', { rate: '8.40×' }))).toBeTruthy()
-        expect(card.getByText(t('modelMultiplierPeakScheduleNote', { factor: 2, offPeak: '8.40×', peak: '16.8×' }))).toBeTruthy()
+        expect(card.getByText(t('modelMultiplierTooltip', { rate: '0.67×' }))).toBeTruthy()
         expect(card.getByText(en.priceLabel)).toBeTruthy()
       } finally {
         vi.useRealTimers()
       }
     })
 
-    it('shows Free badge in Go catalog, hides missing monthly_usage, and refreshes peak transitions in the list', async () => {
-      vi.useFakeTimers()
+    it('shows Free badge in Go catalog, hides missing monthly_usage, and keeps one rate during peak hours', async () => {
+      vi.useFakeTimers({ toFake: ['Date'] })
       try {
-        vi.setSystemTime(Date.parse('2026-11-16T00:59:30Z'))
+        vi.setSystemTime(Date.parse('2026-11-16T02:00:00Z'))
         const paidPeak: GoModel = {
           id: 'deepseek-v4-pro',
           name: 'DeepSeek V4 Pro',
@@ -388,7 +388,7 @@ describe("model availability and picker visibility", () => {
         await mountOpen({ catalog: { models: [paidPeak, goFree, noUsage], stale: false } })
         const list = screen.getByRole('group', { name: en.modelsLabel })
         const proBtn = within(list).getByRole('button', { name: /^DeepSeek V4 Pro\b/ })
-        expect(proBtn.textContent).toContain('8.40×')
+        expect(proBtn.textContent).toContain('0.67×')
         expect(proBtn.querySelector('[data-tone="normal"]')).toBeTruthy()
 
         const freeBtn = within(list).getByRole('button', { name: /^Beam Free\b/ })
@@ -396,10 +396,6 @@ describe("model availability and picker visibility", () => {
         expect(freeBtn.querySelector('[data-tone="free"]')).toBeTruthy()
 
         expect(within(list).getByRole('button', { name: /^Unmetered$/ })).toBeTruthy()
-
-        await act(async () => { await vi.advanceTimersByTimeAsync(31_000) })
-        expect(proBtn.textContent).toContain('16.8×')
-        expect(proBtn.querySelector('[data-tone="peak"]')).toBeTruthy()
       } finally {
         vi.useRealTimers()
       }
