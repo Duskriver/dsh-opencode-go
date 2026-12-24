@@ -313,6 +313,7 @@ export const en = {
   modelBudgetContextAboveCatalog: 'Cannot exceed the catalog limit ({value}).',
   modelBudgetRatioLabel: 'Auto-compaction ratio',
   modelBudgetRatioHelpAria: 'About auto-compaction ratio',
+  modelBudgetRatioHintNoRatio: 'Share of the effective context that triggers DSH auto-compaction. When needed, saving also adjusts this model’s DSH headroom.',
   modelBudgetRatioHint: 'Share of the effective context that triggers DSH auto-compaction. Must exceed the retained-tail ratio ({retain}%). When needed, saving also adjusts this model’s DSH headroom.',
   modelBudgetRatioGlobal: 'Global {value}%',
   modelBudgetRatioPlaceholder: 'Default {value}',

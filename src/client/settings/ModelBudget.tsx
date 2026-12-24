@@ -585,9 +585,9 @@ export function ModelBudget({ model, contextWindow, managed, compaction, disable
           <div className={css.budgetFieldTop}>
             <span className={css.budgetFieldLabelWrap}>
               <label htmlFor={ratioId}>{t('modelBudgetRatioLabel')}</label>
-              {available ? <Tooltip label={t('modelBudgetRatioHint', {
-                retain: percentText(retention?.kind === 'ratio' ? retention.ratio : snapshot.retainRatio),
-              })} side="top" maxWidth={260}>
+              {available ? <Tooltip label={retention?.kind === 'ratio'
+                ? t('modelBudgetRatioHint', { retain: percentText(retention.ratio) })
+                : t('modelBudgetRatioHintNoRatio')} side="top" maxWidth={260}>
                 <button type="button" className={css.budgetHelpBtn} aria-label={t('modelBudgetRatioHelpAria')}>?</button>
               </Tooltip> : null}
             </span>

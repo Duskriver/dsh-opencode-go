@@ -15,9 +15,9 @@
 
 ## 安装与配置
 
-准备好 **DSH 0.3.x**（从 0.3.0-rc.1 起）和 **OpenCode Go API Key**。
+准备好 **DSH 0.3.x**（从 0.3.0-rc.1 起）或 **DSH 0.4.0-alpha.1**，以及 **OpenCode Go API Key**。
 
-1. 下载 [dsh-opencode-go-0.7.7.tgz](dsh-opencode-go-0.7.7.tgz)，无需解压。
+1. 下载 [dsh-opencode-go-0.7.8-alpha.2.tgz](dsh-opencode-go-0.7.8-alpha.2.tgz)，无需解压。
 2. 在 DSH 桌面端、网页版或 DS Bot 中打开 **插件 → 添加插件**，填入安装包的完整本地路径。点击 **安装 → 立即启用**，然后完全退出并重启客户端或 `dsh web`。
 3. 打开 **设置 → OpenCode Go → 常规**，点击 **添加账号**，填写账号名称和 API Key。
 4. 回到对话，在模型选择器的 **DSH OpenCode Go** 分组中选择模型，即可开始聊天。默认会在输入栏旁显示额度。
@@ -48,8 +48,8 @@
 在安装包所在目录，按需运行其中一条命令。
 
 ```sh
-dsh plugin --profile web add ./dsh-opencode-go-0.7.7.tgz
-dsh plugin --profile headless add ./dsh-opencode-go-0.7.7.tgz
+dsh plugin --profile web add ./dsh-opencode-go-0.7.8-alpha.2.tgz
+dsh plugin --profile headless add ./dsh-opencode-go-0.7.8-alpha.2.tgz
 ```
 
 Headless 用户请参考[账号与默认模型配置示例](examples/headless.patch.yml)。若旧配置只设置了 `apiKeyEnv`，请按示例补充 `accounts`。

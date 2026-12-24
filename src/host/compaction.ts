@@ -1,4 +1,5 @@
 import type { Context } from '@deepseek-ai/cordis'
+import { APP_IDENTITY } from '@deepseek-ai/dsh-llm'
 import type { ConfigEditor } from '@deepseek-ai/dsh-config-editor'
 import { RemoteError, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
 import {
@@ -14,6 +15,14 @@ import {
 import { PROVIDER_ID } from '../shared/contracts.ts'
 
 export const COMPACTION_BASIC_PLUGIN_NAME = '@deepseek-ai/dsh-compaction-basic'
+
+// DSH 0.3 always retains the tail. In 0.4 retention is opt-in and model policies can override it.
+const defaultRetainTail = !APP_IDENTITY.version.startsWith('0.4.')
+
+function retainsTail(config: Record<string, unknown>, model?: Record<string, unknown>): boolean {
+  const enabled = model?.retainTail ?? config.retainTail
+  return typeof enabled === 'boolean' ? enabled : defaultRetainTail
+}
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -63,6 +72,7 @@ export function compactionPolicyFromConfig(raw: unknown): GoCompactionPolicySnap
   const headroomTokens = headroomOr(config.headroomTokens, COMPACTION_DEFAULT_HEADROOM_TOKENS)
   const retainRatio = ratioOr(config.retainRatio, COMPACTION_DEFAULT_RETAIN_RATIO)
   const retainTokens = optionalNonNegativeInt(config.retainTokens)
+  const retainTail = retainsTail(config)
   const models: Array<[string, GoCompactionPolicyModel]> = []
   if (Array.isArray(config.modelPolicies)) {
     const seen = new Set<string>()
@@ -78,6 +88,7 @@ export function compactionPolicyFromConfig(raw: unknown): GoCompactionPolicySnap
       const modelRetainRatio = optionalRatio(row.retainRatio)
       const modelRetainTokens = optionalNonNegativeInt(row.retainTokens)
       models.push([row.model, {
+        ...(typeof row.retainTail === 'boolean' ? { retainTail: row.retainTail } : {}),
         ...(modelRatio === undefined ? {} : { thresholdRatio: modelRatio }),
         headroomTokens: explicitHeadroom ?? headroomTokens,
         ...(explicitHeadroom === undefined ? {} : { headroomOverridden: true }),
@@ -89,6 +100,7 @@ export function compactionPolicyFromConfig(raw: unknown): GoCompactionPolicySnap
   }
   return {
     available: true, thresholdRatio, headroomTokens, retainRatio,
+    ...(retainTail ? {} : { retainTail }),
     ...(retainTokens === undefined ? {} : { retainTokens }),
     ...(optionalPositiveInt(config.maxTokens) !== undefined ? { explicitGlobalMaxTokens: true } : {}),
     models: Object.fromEntries(models),
@@ -120,7 +132,7 @@ function validateUpdatedEntry(raw: Record<string, unknown>, entry: Record<string
       : hasGlobalRetainTokens ? undefined
         : ratioOr(raw.retainRatio, COMPACTION_DEFAULT_RETAIN_RATIO)
 
-  if (effectiveRetainRatio !== undefined && effectiveRetainRatio >= effectiveThreshold) {
+  if (retainsTail(raw, entry) && effectiveRetainRatio !== undefined && effectiveRetainRatio >= effectiveThreshold) {
     throw new Error(
       `BasicCompactionConfig: retainRatio (${effectiveRetainRatio}) must be less than the resolved thresholdRatio (${effectiveThreshold})`,
     )

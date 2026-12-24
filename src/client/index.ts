@@ -10,7 +10,7 @@ import { forgetQuotaPeriod } from './usage/SidebarQuotaCard.tsx'
 import { createConversationUsage } from './usage/ConversationUsage.tsx'
 import { cleanDelistedModels } from './models/reasoning-memory.ts'
 import { hostSchemeOf } from './theme/host-scheme.ts'
-import { createGoRemotes, createUsageWatcher } from './remotes.ts'
+import { createGoRemotes, createUsageWatcher, remoteKeys } from './remotes.ts'
 import { PROFILE_ENTRY_ID, goRemote } from '../shared/contracts.ts'
 import type { SessionId } from '@deepseek-ai/dsh-api-remotes/client'
 import { OpencodeGoSection, type OpencodeGoSectionInjected } from './settings/Section.tsx'
@@ -54,14 +54,16 @@ export type { PageTab } from './pages/types.ts'
 
 export { setPageTab } from './pages/nav.ts'
 
-export const inject = ['slots', 'locale', 'remote', 'remote.credentials', 'theme']
+export const inject = ['slots', 'locale', 'remote', ...remoteKeys('remote.credentials'), 'theme']
 
 export function apply(ctx: Context): void {
   ctx.effect(() => mountPluginStyles(), 'llm-opencode-go: plugin styles')
   ctx.effect(() => ctx.locale.register(NS, { zh, en }), 'llm-opencode-go: copy dictionaries')
   const mounted = ctx.remote.$mount(goRemote)
   ctx.effect(async () => await mounted)
-  ctx.inject(['configForms', 'remote.opencodeGoModels', 'remote.opencodeGoAccounts', 'remote.opencodeGoUsage', 'remote.opencodeGoCompaction'], child => {
+  ctx.inject(['configForms', ...remoteKeys(
+    'remote.opencodeGoModels', 'remote.opencodeGoAccounts', 'remote.opencodeGoUsage', 'remote.opencodeGoCompaction',
+  )], child => {
     if (!isDshGoIslandContext()) mountWeb(child, child.configForms.get<OpencodeGoSettings>(PROFILE_ENTRY_ID), mounted)
   })
 }
@@ -73,7 +75,7 @@ function mountWeb(ctx: Context, settings: ConfigForm<OpencodeGoSettings>, mounte
   const controller = new OpencodeGoSectionController(settings, remote)
   ctx.effect(() => () => controller.dispose())
 
-  ctx.effect(() => ctx.remote.$on('credentials/reference-updated', ref => {
+  ctx.effect(() => ctx.remote.$on('credentials/reference-updated', (ref: string) => {
     forgetQuotaPeriod(ref)
     controller.accounts.refreshCredential(ref)
   }))
@@ -147,7 +149,7 @@ function mountWeb(ctx: Context, settings: ConfigForm<OpencodeGoSettings>, mounte
       return () => { placement.setOverlayReady(false); dispose() }
     }),
   ])
-  ctx.inject(['remote.opencodeGoSessionUsage'], child => {
+  ctx.inject(remoteKeys('remote.opencodeGoSessionUsage'), child => {
     if (isDshGoIslandContext()) return
     const watchSessionUsage = createUsageWatcher(child, mounted)
     const readSessionUsage = async (sessionId: string) => {

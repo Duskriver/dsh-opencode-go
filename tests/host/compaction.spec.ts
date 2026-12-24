@@ -4,6 +4,7 @@ import {
   COMPACTION_BASIC_PLUGIN_NAME, GoCompactionService, compactionPolicyFromConfig,
   readCompactionPolicy, updateCompactionPolicy, updateThresholdRatio,
 } from '../../src/host/compaction.ts'
+import { effectiveRetainTokens, parseGoCompactionPolicySnapshot } from '../../src/shared/compaction.ts'
 import { PROVIDER_ID } from '../../src/shared/contracts.ts'
 import { context, invokeRemote, mountRemotes } from '../support/host.ts'
 
@@ -20,6 +21,22 @@ function fakeEditor(config: Record<string, unknown> = {}, name = COMPACTION_BASI
 }
 
 describe('DSH compaction policy bridge', () => {
+  it.each([false, true])('honors retainTail=%s and opposite model overrides across the RPC boundary', retainTail => {
+    const raw = { retainTail, retainRatio: 0.2, modelPolicies: [
+      { provider: PROVIDER_ID, model: 'override', retainTail: !retainTail },
+    ] }
+    const snapshot = parseGoCompactionPolicySnapshot(compactionPolicyFromConfig(raw))
+    for (const model of ['inherited', 'override']) {
+      const enabled = model === 'override' ? !retainTail : retainTail
+      expect(effectiveRetainTokens(snapshot, model, 100_000, 10_000)).toBe(enabled ? 18_000 : 0)
+      const save = () => updateThresholdRatio(raw, model, 0.1)
+      if (enabled) expect(save).toThrow(/retainRatio/)
+      else expect(save()).toMatchObject({ retainTail, modelPolicies: expect.arrayContaining([
+        expect.objectContaining({ model, thresholdRatio: 0.1 }),
+      ]) })
+    }
+  })
+
   it('reports missing editor, missing plugin, duplicate plugin, and unreadable configuration separately', () => {
     expect(readCompactionPolicy(undefined)).toMatchObject({ available: false, reason: 'editor-unavailable' })
     expect(readCompactionPolicy(fakeEditor({}, 'another-plugin').editor)).toMatchObject({ available: false, reason: 'compaction-unavailable' })
