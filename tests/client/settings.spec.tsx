@@ -1,7 +1,6 @@
 import { usageRemote } from '../../src/shared/rpc.ts'
 import { sessionTransport } from '../support/session-stream.ts'
 import { createGoRemotes } from '../../src/client/remotes.ts'
-import { reasoningMemory } from '../../src/client/models/reasoning-memory.ts'
 import { apply, inject as clientInject } from '../../src/client/index.ts'
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi, beforeEach } from 'vitest'
@@ -9,7 +8,7 @@ import {
   createAnalyticsReport,
   testHostTheme, testUsageStore, sectionController, acceptFormWrites, bindSnapshotSelector, createConfigForm, defaultClientSettings, field, modelsOf as listing,
   openBatchMenu, openFilterSortMenu, sectionActions as actions, sectionStateOf as stateOf, translator,
-  compactionPolicy, openModelBudgetTab,
+  openModelBudgetTab,
 } from '../support/client.ts'
 import * as store from '@deepseek-ai/dsh-client-store'
 import { createSnapshotStore } from '@deepseek-ai/dsh-client-store'
@@ -322,20 +321,15 @@ describe("settings page and catalog capacities", () => {
       },
     )
 
-    it('shows saved per-model context and compaction values and marks the model as overridden', () => {
-      const snapshot = compactionPolicy({ models: { capacity: { thresholdRatio: 0.6, headroomTokens: 65_536 } } })
+    it('shows saved per-model context value and marks the model as overridden', () => {
       renderSection(stateOf({
         models: listing([{ id: 'capacity', name: 'Capacity', contextWindow: 1_000_000 }]),
         modelContextWindows: { capacity: 200_000 },
-        modelCompaction: { loading: false, failed: false, saving: false, snapshot },
       }))
       const details = within(screen.getByRole('region', { name: en.modelDetails }))
       openModelBudgetTab()
       const budget = within(details.getByRole('region', { name: en.modelBudgetTitle }))
       expect(budget.getByLabelText(en.modelBudgetContextLabel)).toHaveProperty('value', '200')
-      expect(budget.getByLabelText(en.modelBudgetRatioLabel)).toHaveProperty('value', '60')
-      expect(budget.getByText('120K')).toBeTruthy()
-      expect(budget.getByText('(120,000 tokens · 60%)')).toBeTruthy()
       const row = within(screen.getByRole('group', { name: en.modelsLabel })).getByRole('button', { name: /Capacity/ })
       expect(row.textContent).toContain(en.overridden)
     })
@@ -345,7 +339,6 @@ describe("settings page and catalog capacities", () => {
         models: listing([{ id: 'capacity', name: 'Capacity', contextWindow: 1_000_000 },
           { id: 'other', name: 'Other', contextWindow: 200_000 }]),
         modelContextWindows: { capacity: 200_000 },
-        modelCompaction: { loading: false, failed: false, saving: false, snapshot: compactionPolicy() },
       }))
       const details = within(screen.getByRole('region', { name: en.modelDetails }))
       const overviewTab = () => details.getByRole('tab', { name: en.modelTabOverviewLabel })
@@ -357,8 +350,7 @@ describe("settings page and catalog capacities", () => {
 
       const summary = within(details.getByRole('region', { name: en.modelCurrentBudget }))
       expect(summary.getByText('200K')).toBeTruthy()
-      expect(summary.getByText('80%')).toBeTruthy()
-      expect(summary.getByText('134.5K')).toBeTruthy()
+      expect(summary.getByText('1,000K')).toBeTruthy()
       expect(budgetTab().textContent).toContain(en.overridden)
 
       fireEvent.click(summary.getByRole('button', { name: en.modelBudgetAdjust }))
@@ -386,7 +378,6 @@ describe("settings page and catalog capacities", () => {
       renderSection(stateOf({
         models: listing([{ id: 'capacity', name: 'Capacity', contextWindow: 1_000_000 }]),
         modelContextWindows: { capacity: 200_000 },
-        modelCompaction: { loading: false, failed: false, saving: false, snapshot: compactionPolicy() },
       }))
       const details = within(screen.getByRole('region', { name: en.modelDetails }))
       const overview = details.getByRole('tab', { name: en.modelTabOverviewLabel })
@@ -1351,6 +1342,7 @@ describe("advanced settings reset", () => {
       await controller.save()
       await controller.setEnabled(false)
       await controller.setModelEnabled('model-a', false)
+      await controller.setModelDefaultEffort('model-a', 'high')
       expect(host.mutate).not.toHaveBeenCalled()
       expect(host.set).toHaveBeenCalledTimes(1)
 
@@ -1363,6 +1355,50 @@ describe("advanced settings reset", () => {
       // Finish the pending immediate write; model switch becomes enabled again.
       await act(async () => { gate.resolve(true); await Promise.resolve() })
       expect(screen.getByRole<HTMLButtonElement>('switch', { name: modelSwitchLabel }).disabled).toBe(false)
+    } finally { controller.dispose() }
+  })
+
+  it('validates and writes nested modelDefaultEffort paths including clearing base overrides', async () => {
+    const host = createConfigForm<OpencodeGoSettings>()
+    host.publish({
+      status: 'ready', writable: true, revision: 1,
+      base: { modelDefaultEffort: { alpha: 'low' } },
+      user: {},
+      value: { modelDefaultEffort: { alpha: 'low' } },
+    })
+    const controller = sectionController(host.form, {
+      readModels: async () => ({
+        ok: true,
+        value: {
+          models: [
+            { id: 'alpha', name: 'Alpha', efforts: ['off', 'low', 'high'] },
+            { id: 'beta', name: 'Beta', efforts: ['low', 'high'] },
+            { id: 'missing', name: 'Missing', configurationMissing: true },
+          ],
+          stale: false,
+        },
+      }),
+    })
+    try {
+      controller.loadModels()
+      await vi.waitFor(() => expect(controller.inject().hooks.opencodeGo.getSnapshot().models.status).toBe('ready'))
+
+      // Rejects unsupported effort, unknown model, or configurationMissing model.
+      expect(await controller.setModelDefaultEffort('alpha', 'extreme')).toBe(false)
+      expect(await controller.setModelDefaultEffort('unknown', 'high')).toBe(false)
+      expect(await controller.setModelDefaultEffort('missing', 'high')).toBe(false)
+      expect(host.mutate).not.toHaveBeenCalled()
+
+      // Sets supported effort on a model without a base entry, then unsets it cleanly.
+      expect(await controller.setModelDefaultEffort('beta', 'high')).toBe(true)
+      expect(host.mutate).toHaveBeenLastCalledWith([{ op: 'set', path: ['modelDefaultEffort', 'beta'], value: 'high' }], 1)
+      expect(await controller.setModelDefaultEffort('beta', undefined)).toBe(true)
+      expect(host.mutate).toHaveBeenLastCalledWith([{ op: 'unset', path: ['modelDefaultEffort', 'beta'] }], 2)
+
+      // Clearing a model that has a non-empty base effort writes '' so the base value does not shine back through.
+      expect(await controller.setModelDefaultEffort('alpha', undefined)).toBe(true)
+      expect(host.mutate).toHaveBeenLastCalledWith([{ op: 'set', path: ['modelDefaultEffort', 'alpha'], value: '' }], 3)
+      expect(controller.inject().hooks.opencodeGo.getSnapshot().modelDefaultEffort).toEqual({ alpha: '' })
     } finally { controller.dispose() }
   })
 })
@@ -2002,7 +2038,7 @@ describe('typed ConfigForm immediate writes and advanced drafts', () => {
 })
 
 describe('client registration and remote lifecycle', () => {
-  function clientHarness({ guardAccountNamespace = false, guardCompactionNamespace = false, deferAnalytics = false } = {}) {
+  function clientHarness({ guardAccountNamespace = false, deferAnalytics = false } = {}) {
     const settings = createConfigForm<OpencodeGoSettings>({})
     const effects: unknown[] = []
     const listeners = new Set<(ref: string) => void>()
@@ -2017,7 +2053,6 @@ describe('client registration and remote lifecycle', () => {
     const analyticsRead = vi.fn(async (query: AnalyticsQuery, _signal?: AbortSignal) => ({ ok: true, value: createAnalyticsReport(query) }))
     const configForms = { get: vi.fn(() => settings.form) }
     const serviceRequests: string[][] = []
-    const unavailableCompaction = compactionPolicy({ available: false, reason: 'compaction-unavailable' })
     const ctx = {
       ...testHostTheme(),
       configForms,
@@ -2031,7 +2066,6 @@ describe('client registration and remote lifecycle', () => {
         }
         const guarded = new Set<string>()
         if (guardAccountNamespace && !services.includes('remote.opencodeGoAccounts')) guarded.add('opencodeGoAccounts')
-        if (guardCompactionNamespace && !services.includes('remote.opencodeGoCompaction')) guarded.add('opencodeGoCompaction')
         if (guarded.size === 0) {
           install(ctx)
           return
@@ -2052,10 +2086,6 @@ describe('client registration and remote lifecycle', () => {
         opencodeGoModels: { read: vi.fn(async () => ({ ok: true, value: { models: [], stale: false } })) },
         opencodeGoUsage: { read: vi.fn(), readAccount: vi.fn() },
         opencodeGoAccounts: { execute: vi.fn(async () => ({ ok: true, value: 'applied' })) },
-        opencodeGoCompaction: {
-          read: vi.fn(async () => ({ ok: true, value: unavailableCompaction })),
-          setRatio: vi.fn(async () => ({ ok: true, value: unavailableCompaction })),
-        },
         opencodeGoAnalytics: { read: analyticsRead },
         credentials: { describe: vi.fn(async (refs: string[]) => ({ ok: true, value: Object.fromEntries(
       refs.map(ref => [ref, { configured: true, writable: true }]),
@@ -2078,7 +2108,7 @@ describe('client registration and remote lifecycle', () => {
       groups: [], failures: [], status: 'ready', error: null })
     const window = { status: 'ok', percent: 10, resetsAt: '2026-12-01T00:00:00Z' }
     const read = vi.fn(async () => ({ ok: true, value: { rolling: window, weekly: window, monthly: window } }))
-    Object.assign(harness.ctx, { sessions: { subagentAddress: () => undefined }, modelDirectories: { directoryFor: () => ({ store: directory }) } })
+    Object.assign(harness.ctx, { modelDirectories: { directoryFor: () => ({ store: directory }) } })
     Object.assign(harness.ctx.remote, { opencodeGoUsage: { read, readAccount: read } })
     apply(harness.ctx as never)
     const entries = harness.slotsRegister.mock.calls as unknown as Array<[{ id: string; inject: (session: string) => UsagePillProps }]>
@@ -2109,57 +2139,15 @@ describe('client registration and remote lifecycle', () => {
     expect(harness.settings.listenerCount()).toBe(0)
   })
 
-  it('attaches to main chats even with quota hidden, skips subagents and releases on unmount', async () => {
-    const harness = clientHarness()
-    const provider = 'dsh-opencode-go'
-    const current = { provider, model: 'alpha' }
-    const models = [{ id: 'alpha', name: 'Alpha', reasoning: { efforts: [{ id: 'high', name: 'High' }] } }]
-    const directory = {
-      store: createSnapshotStore<ModelDirectoryState>({
-        current, groups: [{ id: provider, name: 'Go', models }], routable: true,
-        status: 'ready', error: null, failures: [], pending: null,
-      }),
-      select: vi.fn(async () => ({ ok: true, value: undefined })),
-    }
-    const original = directory.select
-    Object.assign(harness.ctx, {
-      sessions: { subagentAddress: (id: string) => id === 'child' ? { mode: 'continuable' } : undefined },
-      modelDirectories: { directoryFor: () => directory },
-    })
-    harness.settings.publish({ status: 'ready', writable: true, value: {
-      usageDisplay: 'off', showSidebarQuota: false, showComposerUsage: false,
-    } })
-    apply(harness.ctx as never)
-    const entries = harness.slotsRegister.mock.calls as unknown as Array<[
-      { id: string; inject: (id: string) => UsagePillProps }, React.ComponentType<UsagePillProps>,
-    ]>
-    const [seat, Composer] = entries.find(([entry]) => entry.id === 'opencode-go-usage')!
-    try {
-      const child = render(<Composer {...seat.inject('child')} />)
-      expect(directory.select).toBe(original)
-      child.unmount()
-      const main = render(<Composer {...seat.inject('main')} />)
-      expect(directory.select).not.toBe(original)
-      await directory.select({ ...current, reasoningEffort: 'high' })
-      expect(reasoningMemory.get('alpha')).toBe('high')
-      main.unmount()
-      expect(directory.select).toBe(original)
-    } finally {
-      cleanup()
-      reasoningMemory.clear()
-      await harness.dispose()
-    }
-  })
-
   it('declares only the client services the browser half actually uses', async () => {
     const harness = conversationHarness()
     try {
       expect(clientInject).toEqual(['slots', 'locale', 'remote', 'remote.credentials', 'theme'])
       const nested = [...new Set(harness.serviceRequests.map(services => [...services].sort().join(',')))].sort()
       expect(nested).toEqual([
-        'configForms,remote.opencodeGoAccounts,remote.opencodeGoCompaction,remote.opencodeGoModels,remote.opencodeGoUsage',
+        'configForms,remote.opencodeGoAccounts,remote.opencodeGoModels,remote.opencodeGoUsage',
         'layout',
-        'modelDirectories,sessions',
+        'modelDirectories',
         'remote.opencodeGoAnalytics',
         'remote.opencodeGoSessionUsage',
       ].sort())
@@ -2172,13 +2160,6 @@ describe('client registration and remote lifecycle', () => {
         expect(sources.split(service).length - 1, `${service} must be read, not only injected`).toBeGreaterThanOrEqual(2)
       }
     } finally { await harness.dispose() }
-  })
-
-  it('injects the compaction remote namespace before the settings page can read it', async () => {
-    const harness = clientHarness({ guardCompactionNamespace: true })
-    apply(harness.ctx as never)
-    expect(harness.serviceRequests.some(services => services.includes('remote.opencodeGoCompaction'))).toBe(true)
-    await harness.dispose()
   })
 
   it('forwards account-scoped history queries with cancellation through the conversation pill', async () => {
@@ -2261,7 +2242,7 @@ describe('client registration and remote lifecycle', () => {
     const sample = { status: 'ok', percent: 10, resetsAt: '2026-12-01T00:00:00Z' }
     const quota = { rolling: sample, weekly: sample, monthly: sample }
     const read = vi.fn(async () => ({ ok: true, value: quota }))
-    Object.assign(harness.ctx, { sessions: {}, modelDirectories: { directoryFor: vi.fn(() => ({ store: directory })) } })
+    Object.assign(harness.ctx, { modelDirectories: { directoryFor: vi.fn(() => ({ store: directory })) } })
     Object.assign(harness.ctx.remote, { session: {}, opencodeGoUsage: { read } })
     apply(harness.ctx as never)
     const registrations = harness.slotsRegister.mock.calls as unknown as Array<[{ id: string; inject: (sessionId: string) => UsagePillProps }]>
@@ -2401,7 +2382,7 @@ describe('client registration and remote lifecycle', () => {
     const read = vi.fn(async () => ({ ok: true, value: { rolling: quota, weekly: quota, monthly: quota } }))
     const transport = sessionTransport()
     const { selectSession } = transport.accounts
-    Object.assign(harness.ctx, { sessions: { subagentAddress: () => undefined }, modelDirectories: { directoryFor: () => ({ store: directory }) } })
+    Object.assign(harness.ctx, { modelDirectories: { directoryFor: () => ({ store: directory }) } })
     Object.assign(harness.ctx.remote, { $stream: transport.$stream })
     Object.assign(harness.ctx.remote.opencodeGoAccounts, transport.accounts)
     Object.assign(harness.ctx.remote, { opencodeGoUsage: { read, readAccount: read } })

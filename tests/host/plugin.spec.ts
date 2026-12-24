@@ -1063,21 +1063,31 @@ describe('profile forms and live configuration', () => {
     expect(entry.fiber).toBe(fiber)
   })
 
-  it('refreshes the picker and effective DSH metadata when a model context window override changes', async () => {
+  it('refreshes the picker and effective DSH metadata when model context window or default effort overrides change', async () => {
     const gateway = await mockGateway({ status: 200, body: modelsDocument({
-      'deepseek-v4.1-flash': modelEntry({ limit: { context: 1_000_000, output: 384_000 } }),
+      'deepseek-v4.1-flash': modelEntry({
+        limit: { context: 1_000_000, output: 384_000 },
+        capabilities: { reasoning: { supported: true, toggle: true, effort: ['low', 'high'] } },
+      }),
     }) })
     const { ctx, view } = await profile(gateway.url)
     await expect.poll(() => ctx.llm.listProviders()).toHaveLength(1)
     expect((await ctx.llm.resolveModelInfo('dsh-opencode-go', 'deepseek-v4.1-flash')).context?.contextWindow).toBe(1_000_000)
+    expect((await ctx.llm.resolveModelInfo('dsh-opencode-go', 'deepseek-v4.1-flash')).reasoning?.defaultEffort).toBeUndefined()
     const updated = vi.fn()
     ctx.on('llm/models-updated', updated)
-    const { revision } = view()
     await ctx.settings.mutate('opencode-go', [
       { op: 'set', path: ['modelContextWindows', 'deepseek-v4.1-flash'], value: 200_000 },
-    ], revision)
+    ], view().revision)
     expect(updated).toHaveBeenCalledWith('dsh-opencode-go')
     expect((await ctx.llm.resolveModelInfo('dsh-opencode-go', 'deepseek-v4.1-flash')).context?.contextWindow).toBe(200_000)
+
+    updated.mockClear()
+    await ctx.settings.mutate('opencode-go', [
+      { op: 'set', path: ['modelDefaultEffort', 'deepseek-v4.1-flash'], value: 'high' },
+    ], view().revision)
+    expect(updated).toHaveBeenCalledWith('dsh-opencode-go')
+    expect((await ctx.llm.resolveModelInfo('dsh-opencode-go', 'deepseek-v4.1-flash')).reasoning?.defaultEffort).toBe('high')
   })
 
   it('keeps catalog pricing intact for session USD cost calculation when refreshMinutes changes', async () => {

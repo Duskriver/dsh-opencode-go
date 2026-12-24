@@ -218,8 +218,13 @@ function listingError(snapshot: CatalogSnapshot): LlmError {
 }
 
 export function catalogGoModel(snapshot: CatalogSnapshot, model: DirectoryModel): GoModel {
-  const { id, name, price } = model
-  return { id, name, ...(price && { price }), ...snapshot.details.get(id) }
+  const { id, name, price, efforts } = model
+  return {
+    id, name,
+    ...(price && { price }),
+    ...(efforts.length > 0 ? { efforts: [...efforts] } : {}),
+    ...snapshot.details.get(id),
+  }
 }
 
 function describeCatalog(snapshot: CatalogSnapshot): GoModel[] {

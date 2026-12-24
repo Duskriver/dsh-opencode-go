@@ -1,5 +1,6 @@
 import shared from './Section.module.css'
 import css from './Models.module.css'
+import { useId } from 'react'
 import { Tooltip } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { en, Translate } from '../i18n/index.ts'
 import { formatTokenCount, formatTokenPrice } from '../format.ts'
@@ -17,13 +18,18 @@ const MODALITY_COPY = {
   video: 'modalityVideo', pdf: 'modalityPdf',
 } as const satisfies Record<InputModality, keyof typeof en>
 
-export function ModelDetails({ model, t, locale, now }: {
+export function ModelDetails({ model, t, locale, now, defaultEffort, effortDisabled = false, onDefaultEffort }: {
   model: GoModel
   t: Translate
   locale?: string
   now: number
+  defaultEffort?: string
+  effortDisabled?: boolean
+  onDefaultEffort?: (effort: string | undefined) => Promise<boolean>
 }) {
   const badge = resolveModelMultiplierBadge({ model, nowMs: now, t, locale })
+  const effortId = useId()
+  const effortHintId = `${effortId}-hint`
   return <>
     <section className={css.detailSection} aria-label={t('modelCapabilitiesSection')}>
       <div className={css.sectionHead}>
@@ -44,6 +50,22 @@ export function ModelDetails({ model, t, locale, now }: {
         <span className={css.statLabel}>{t('modalityLabel')}</span>
         <Modalities model={model} t={t} />
       </div>
+      {model.efforts && model.efforts.length > 0 && onDefaultEffort ? <div className={css.stat}>
+        <label htmlFor={effortId} className={css.statLabel}>{t('modelDefaultEffortLabel')}</label>
+        <select
+          id={effortId}
+          name="modelDefaultEffort"
+          className={css.effortSelect}
+          value={defaultEffort ?? ''}
+          disabled={effortDisabled}
+          aria-describedby={effortHintId}
+          onChange={event => { void onDefaultEffort(event.target.value || undefined) }}
+        >
+          <option value="">{t('modelDefaultEffortProvider')}</option>
+          {model.efforts.map(level => <option key={level} value={level}>{level}</option>)}
+        </select>
+        <span id={effortHintId} className={css.priceNote}>{t('modelDefaultEffortHint')}</span>
+      </div> : null}
     </section>
     <section className={css.detailSection} aria-label={t('modelPricingSection')}>
       <div className={css.sectionHead}>

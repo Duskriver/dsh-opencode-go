@@ -8,15 +8,15 @@ import {
 } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { en, Translate } from '../i18n/index.ts'
 import { useEffect, useRef, useState, type Dispatch, type KeyboardEvent as ReactKeyboardEvent, type SetStateAction } from 'react'
-import { isNewModel, ownEntry, type GoManagedCompactionEntry, type GoModel } from '../../shared/contracts.ts'
+import { isNewModel, modelDefaultEffortOf, ownEntry, type GoModel } from '../../shared/contracts.ts'
 import { resolveModelMultiplierBadge } from '../models/quota-badge.ts'
 import { ModelDetails } from './ModelDetails.tsx'
 import { ModelBudget, ModelBudgetSummary } from './ModelBudget.tsx'
-import type { ModelCompactionState } from './controller.ts'
 import {
   MODEL_ATTRIBUTE_FILTERS,
   emptyModelFilters,
   hasModelBudgetOverride,
+  isModelCustomized,
   type ModelAttributeFilter,
   type ModelFilterCounts,
   type ModelFilterState,
@@ -89,23 +89,18 @@ export function useDisclosurePopover(open: boolean, onClose: () => void, onEscap
 }
 
 export function ModelEditor({ enabledModels, t, locale, disabled, visibilitySaving, onModelEnabled, view,
-  contextWindows, compactionManaged = {}, compaction, budgetBusy, onSetContextWindow, onSetCompactionRatio, onRefreshCompaction }: {
+  modelDefaultEffort, contextWindows, budgetBusy, onModelDefaultEffort, onSetContextWindow }: {
   enabledModels: ReadonlySet<GoModel>
   t: Translate
   locale?: string
   disabled: boolean
   visibilitySaving: boolean
   onModelEnabled: (id: string | readonly string[], enabled: boolean) => Promise<boolean>
+  modelDefaultEffort: Readonly<Record<string, string>>
   contextWindows: Readonly<Record<string, number>>
-  compactionManaged?: Readonly<Record<string, GoManagedCompactionEntry>>
-  compaction: ModelCompactionState
   budgetBusy: boolean
-  onSetContextWindow: (id: string, value: number | null | undefined, managed?: GoManagedCompactionEntry | null) => Promise<boolean>
-  onSetCompactionRatio: (
-    id: string, ratio: number | null | undefined, headroomTokens?: number | null, managedMaxTokens?: number,
-    options?: { restoreHeadroom?: boolean; expectedHeadroomTokens?: number | null },
-  ) => Promise<boolean>
-  onRefreshCompaction: () => void
+  onModelDefaultEffort: (id: string, effort: string | undefined) => Promise<boolean>
+  onSetContextWindow: (id: string, value: number | null) => Promise<boolean>
   view: ModelViewState
 }) {
   const { all, entries, counts, now, query, setQuery, filters, setFilters, sortMode, setSortMode, batchUndo, setBatchUndo } = view
@@ -133,7 +128,7 @@ export function ModelEditor({ enabledModels, t, locale, disabled, visibilitySavi
   }, [selectedModelId, detailTab])
   useEffect(() => { setBudgetDirty(false) }, [selectedModelId])
   const visibilityDisabled = disabled || visibilitySaving
-  const isCustomized = (entry: GoModel): boolean => hasModelBudgetOverride(entry.id, contextWindows, compaction.snapshot)
+  const isCustomized = (entry: GoModel): boolean => isModelCustomized(entry, contextWindows, modelDefaultEffort)
   const badges = (entry: GoModel) => <>
     {entry.configurationMissing ? <Tag tone="warning">{t('configurationMissing')}</Tag> : null}
     {isCustomized(entry) ? <Tag tone="neutral">{t('overridden')}</Tag> : null}
@@ -154,9 +149,8 @@ export function ModelEditor({ enabledModels, t, locale, disabled, visibilitySavi
   const filterSortLabel = filterSortActive
     ? `${t('modelsFilterSortLabel')}: ${fullFilterSortSummary}`
     : t('modelsFilterSortLabel')
-  const customizedPartial = !compaction.loading && compaction.snapshot?.available !== true
-  const detailCustomized = Boolean(model && isCustomized(model))
-  const budgetTabFlag = budgetDirty ? t('modelBudgetUnsaved') : detailCustomized ? t('overridden') : undefined
+  const detailBudgetCustomized = Boolean(model && hasModelBudgetOverride(model.id, contextWindows))
+  const budgetTabFlag = budgetDirty ? t('modelBudgetUnsaved') : detailBudgetCustomized ? t('overridden') : undefined
   const toggleAttribute = (attribute: ModelAttributeFilter): void => {
     setFilters(current => {
       const attributes = new Set(current.attributes)
@@ -206,13 +200,11 @@ export function ModelEditor({ enabledModels, t, locale, disabled, visibilitySavi
             {MODEL_ATTRIBUTE_FILTERS.map(attribute => <button key={attribute} type="button" className={css.popoverItem}
               aria-pressed={filters.attributes.has(attribute)}
               aria-label={`${t(ATTRIBUTE_LABEL_KEYS[attribute])} ${counts.attributes[attribute]}`}
-              aria-describedby={attribute === 'customized' && customizedPartial ? 'opencode-go-model-filter-customized-note' : undefined}
               title={attribute === 'customized' ? t('filterCustomizedHint') : undefined}
               onClick={() => { toggleAttribute(attribute) }}>
               <span>{t(ATTRIBUTE_LABEL_KEYS[attribute])}</span>
               <span className={css.popoverCount}>{counts.attributes[attribute]}</span>
             </button>)}
-            {customizedPartial ? <p id="opencode-go-model-filter-customized-note" className={css.popoverHint} role="status">{t('filterCustomizedPartial')}</p> : null}
             <hr className={css.popoverDivider} />
             <div className={css.popoverSectionTitle}>{t('modelSortLabel')}</div>
             {sortOptions.map(([mode, labelKey]) => <button key={mode} type="button" className={css.popoverItem}
@@ -247,8 +239,9 @@ export function ModelEditor({ enabledModels, t, locale, disabled, visibilitySavi
           <div ref={listRef} className={css.modelList} role="group" aria-label={t('modelsLabel')}>
             {entries.map(entry => {
               const multiplierBadge = resolveModelMultiplierBadge({ model: entry, t, locale, nowMs: now })
+              const configuredEffort = modelDefaultEffortOf(entry, { modelDefaultEffort })
               const hasBadges = Boolean(entry.configurationMissing || isNewModel(entry, now) || entry.deprecated || isCustomized(entry))
-              const hasRowMeta = Boolean(multiplierBadge || hasBadges)
+              const hasRowMeta = Boolean(multiplierBadge || configuredEffort || hasBadges)
               return <div key={entry.id}
                 className={entry.id === model.id ? `${css.modelRow} ${css.modelRowSelected}` : css.modelRow}>
                 <button type="button" className={css.modelChoice}
@@ -258,6 +251,8 @@ export function ModelEditor({ enabledModels, t, locale, disabled, visibilitySavi
                     {multiplierBadge ? <Tooltip label={multiplierBadge.lines.join('\n')} side="left" maxWidth={280}>
                       <span className={css.modelMultiplier} data-tone={multiplierBadge.tone}>{multiplierBadge.text}</span>
                     </Tooltip> : null}
+                    {configuredEffort ? <span className={css.modelEffortBadge}
+                      title={t('modelDefaultEffortBadgeTitle', { effort: configuredEffort })}>{configuredEffort}</span> : null}
                     {hasBadges ? badges(entry) : null}
                   </span></> : null}
                 </button>
@@ -309,19 +304,24 @@ export function ModelEditor({ enabledModels, t, locale, disabled, visibilitySavi
                   <div id="opencode-go-model-overview-panel" role="tabpanel" className={css.modelTabPanel}
                     aria-labelledby="opencode-go-model-overview-tab" hidden={detailTab !== 'overview'}>
                     {model.deprecated ? <p className={shared.hint}>{t('deprecatedHint')}</p> : null}
-                    <ModelDetails model={model} t={t} locale={locale} now={now} />
-                    <ModelBudgetSummary model={model} contextWindow={ownEntry(contextWindows, model.id)} compaction={compaction}
-                      overridden={detailCustomized} dirty={budgetDirty} onEdit={() => { setDetailTab('budget') }} t={t} locale={locale} />
+                    <ModelDetails
+                      model={model}
+                      t={t}
+                      locale={locale}
+                      now={now}
+                      defaultEffort={modelDefaultEffortOf(model, { modelDefaultEffort })}
+                      effortDisabled={visibilityDisabled}
+                      onDefaultEffort={effort => onModelDefaultEffort(model.id, effort)}
+                    />
+                    <ModelBudgetSummary model={model} contextWindow={ownEntry(contextWindows, model.id)}
+                      overridden={detailBudgetCustomized} dirty={budgetDirty} onEdit={() => { setDetailTab('budget') }} t={t} locale={locale} />
                   </div>
                   <div id="opencode-go-model-budget-panel" role="tabpanel" className={css.modelTabPanel}
                     aria-labelledby="opencode-go-model-budget-tab" hidden={detailTab !== 'budget'}>
                     <ModelBudget key={model.id} model={model} contextWindow={ownEntry(contextWindows, model.id)}
-                      managed={ownEntry(compactionManaged, model.id)} compaction={compaction}
                       disabled={disabled} busy={budgetBusy}
-                      onSetContextWindow={(value, managed) => onSetContextWindow(model.id, value, managed)}
-                      onSetCompactionRatio={(ratio, headroomTokens, managedMaxTokens, options) =>
-                        onSetCompactionRatio(model.id, ratio, headroomTokens, managedMaxTokens, options)}
-                      onRefreshCompaction={onRefreshCompaction} onDirtyChange={setBudgetDirty} t={t} locale={locale} />
+                      onSetContextWindow={value => onSetContextWindow(model.id, value)}
+                      onDirtyChange={setBudgetDirty} t={t} locale={locale} />
                   </div>
                 </div>
               </>}

@@ -88,11 +88,17 @@ function inspectModule(path, text) {
       if (method === 'set' && first && ts.isStringLiteralLikeNode(first) && ['accounts', 'modelVisibility'].includes(first.text)) {
         problem(node, 'Use an account command or a nested modelVisibility path')
       }
+      if (method === 'set' && first && ts.isStringLiteralLikeNode(first) && first.text === 'modelDefaultEffort') {
+        problem(node, 'Use a nested modelDefaultEffort path')
+      }
     }
     if (ts.isPropertyAssignment(node) && node.name.getText(source) === 'path' && ts.isArrayLiteralExpression(node.initializer)) {
       const keys = node.initializer.elements
       if (keys.length === 1 && ts.isStringLiteralLikeNode(keys[0]) && keys[0].text === 'modelVisibility') {
         problem(node, 'Write visibility by model ID')
+      }
+      if (keys.length === 1 && ts.isStringLiteralLikeNode(keys[0]) && keys[0].text === 'modelDefaultEffort') {
+        problem(node, 'Write default effort by model ID')
       }
     }
     if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name)) {

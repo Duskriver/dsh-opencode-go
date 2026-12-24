@@ -1,6 +1,6 @@
 import { LlmError, attributionHeaders, type GenerateOptions, type StreamChunk } from '@deepseek-ai/dsh-llm'
 import { deadline, idleWatchdog, timeoutOf } from '@deepseek-ai/dsh-timeout'
-import { DEFAULT_REQUEST_PREPARATION_TIMEOUT_MS, type OpencodeGoConfig } from '../../shared/contracts.ts'
+import { DEFAULT_REQUEST_PREPARATION_TIMEOUT_MS, modelDefaultEffortOf, type OpencodeGoConfig } from '../../shared/contracts.ts'
 import type { DirectoryModel } from './directory.ts'
 import { waitWithSignal, type ProxyTransport } from '../transport.ts'
 import { toContext, toStreamChunks } from './conversion.ts'
@@ -69,7 +69,7 @@ export class OpencodeGoRequestExecutor {
     const title = options.purpose === 'session-title'
     const thinkingBudget = title ? model.titleThinkingBudget : undefined
     const requested = options.maxTokens ?? (title ? TITLE_OUTPUT_RESERVE + (thinkingBudget ?? 0) : undefined)
-    const effort = options.reasoningEffort ?? (title ? titleEffort(model) : undefined)
+    const effort = options.reasoningEffort ?? (title ? titleEffort(model) : modelDefaultEffortOf(model, config))
     if (options.reasoningEffort !== undefined && !model.efforts.includes(options.reasoningEffort)) {
       throw new LlmError(`opencode-go model "${model.id}" does not support reasoning effort "${effort}"`, 'UNSUPPORTED_REASONING_EFFORT')
     }

@@ -6,7 +6,6 @@ import { resolveImageAttachmentAccess } from '@deepseek-ai/dsh-llm'
 import { registerGoRemotes } from './host/remotes.ts'
 import { SessionAffinity } from './host/accounts/affinity.ts'
 import { OpencodeGoAdapter } from './host/llm/adapter.ts'
-import { GoCompactionService } from './host/compaction.ts'
 import type {} from '@deepseek-ai/dsh-session'
 import { GoSessionUsageService, type SessionModelPrice } from './host/session-usage.ts'
 import { catalogGoModel, GoModelsService, GoCatalogManager } from './host/llm/catalog.ts'
@@ -136,7 +135,6 @@ export function apply(ctx: Context, raw?: OpencodeGoConfig | LiveConfig): void {
     config: current,
     onRefresh: refreshPickers,
   })
-  ctx.plugin(GoCompactionService, { editor: () => ctx.get('configEditor') })
   ctx.plugin(GoAnalyticsService, accountServiceOptions)
   const priceOf = (modelId: string): SessionModelPrice | undefined => {
     const snapshot = catalogs.forConfig(current()).peek()

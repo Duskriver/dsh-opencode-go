@@ -1,9 +1,10 @@
 import { describe, expect, it } from 'vitest'
-import type { GoCompactionPolicySnapshot, GoModel } from '../../src/shared/contracts.ts'
+import type { GoModel } from '../../src/shared/contracts.ts'
 import {
   emptyModelFilters,
   filterAndSortModels,
   hasModelBudgetOverride,
+  isModelCustomized,
   modelFilterCounts,
   type ModelAttributeFilter,
   type ModelFilterInput,
@@ -35,31 +36,18 @@ function input(overrides: Partial<ModelFilterInput> = {}): ModelFilterInput {
 
 const ids = (entries: readonly GoModel[]): string[] => entries.map(model => model.id)
 
-describe('model budget override detection', () => {
-  const snapshot: GoCompactionPolicySnapshot = {
-    available: true, thresholdRatio: 0.8, headroomTokens: 65_536, retainRatio: 0.16,
-    models: {
-      'ratio-only': { thresholdRatio: 0.6, headroomTokens: 65_536 },
-      'headroom-only': { headroomTokens: 32_000, headroomOverridden: true },
-      'inherited-entry': { headroomTokens: 65_536 },
-    },
-  }
+describe('model customization detection', () => {
+  it('detects context window and valid default effort overrides while ignoring invalid values and prototype keys', () => {
+    expect(hasModelBudgetOverride('context-only', { 'context-only': 200_000 })).toBe(true)
+    expect(hasModelBudgetOverride('plain', { 'context-only': 200_000 })).toBe(false)
+    expect(hasModelBudgetOverride('toString', {})).toBe(false)
 
-  it('counts an explicit context window, threshold ratio, or headroom override as customized', () => {
-    expect(hasModelBudgetOverride('context-only', { 'context-only': 200_000 }, snapshot)).toBe(true)
-    expect(hasModelBudgetOverride('ratio-only', {}, snapshot)).toBe(true)
-    expect(hasModelBudgetOverride('headroom-only', {}, snapshot)).toBe(true)
-    expect(hasModelBudgetOverride('ratio-only', {}, undefined)).toBe(false)
-    expect(hasModelBudgetOverride('context-only', { 'context-only': 200_000 }, undefined)).toBe(true)
-  })
-
-  it('ignores global ratios, non-overridden policy rows, and prototype keys', () => {
-    expect(hasModelBudgetOverride('inherited-entry', {}, snapshot)).toBe(false)
-    expect(hasModelBudgetOverride('global-only', {}, { ...snapshot, thresholdRatio: 0.55 })).toBe(false)
-    expect(hasModelBudgetOverride('toString', {}, snapshot)).toBe(false)
-    expect(hasModelBudgetOverride('ratio-only', {}, {
-      ...snapshot, available: false, reason: 'compaction-unavailable',
-    })).toBe(false)
+    const effortModel: GoModel = { id: 'effort-only', name: 'Effort Only', efforts: ['low', 'high'] }
+    expect(isModelCustomized(effortModel, {}, { 'effort-only': 'high' })).toBe(true)
+    expect(isModelCustomized(effortModel, {}, { 'effort-only': 'unsupported' })).toBe(false)
+    expect(isModelCustomized({ id: 'no-efforts', name: 'No Efforts' }, {}, { 'no-efforts': 'high' })).toBe(false)
+    expect(isModelCustomized({ id: 'context-only', name: 'Context Only' }, { 'context-only': 200_000 }, {})).toBe(true)
+    expect(isModelCustomized({ id: 'toString', name: 'Proto', efforts: ['high'] }, {}, {})).toBe(false)
   })
 })
 

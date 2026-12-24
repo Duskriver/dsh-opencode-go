@@ -9,6 +9,7 @@ export interface GoModel {
   deprecated?: boolean
   releaseDate?: string
   inputModalities?: readonly InputModality[]
+  efforts?: readonly string[]
   price?: GoModelPrice
   goMonthlyUsage?: number
   pricingMultipliers?: readonly PriceMultiplier[]
@@ -93,6 +94,23 @@ export interface ModelVisibilitySettings {
   modelVisibility?: Readonly<Record<string, boolean>>
 }
 
+export interface ModelEffortSettings {
+  modelDefaultEffort?: Readonly<Record<string, string>>
+}
+
+export function modelDefaultEffortOf(
+  model: Pick<GoModel, 'id' | 'efforts'>,
+  settings?: ModelEffortSettings,
+): string | undefined {
+  const map = settings?.modelDefaultEffort
+  if (!map || !Object.hasOwn(map, model.id)) return undefined
+  const raw = map[model.id]
+  if (typeof raw !== 'string') return undefined
+  const effort = raw.trim()
+  if (!effort) return undefined
+  return model.efforts?.includes(effort) ? effort : undefined
+}
+
 export function isModelEnabled(
   model: Pick<GoModel, 'id' | 'deprecated' | 'configurationMissing'>,
   settings: ModelVisibilitySettings = {},
@@ -105,6 +123,20 @@ export function isModelEnabled(
   }
   if (model.deprecated || deferredModelIds?.includes(model.id)) return false
   return autoEnableNewModels !== false || knownModelIds?.includes(model.id) === true
+}
+
+export const MIN_CUSTOM_CONTEXT_WINDOW = 8_192
+
+export function ownEntry<T>(record: Readonly<Record<string, T>> | undefined, key: string): T | undefined {
+  if (record === undefined || !Object.hasOwn(record, key)) return undefined
+  return record[key]
+}
+
+export function minCustomContextWindow(catalogContextWindow?: number): number {
+  if (catalogContextWindow === undefined || !Number.isSafeInteger(catalogContextWindow) || catalogContextWindow <= 0) {
+    return MIN_CUSTOM_CONTEXT_WINDOW
+  }
+  return Math.min(MIN_CUSTOM_CONTEXT_WINDOW, catalogContextWindow)
 }
 
 /** Per-model effective context: an override can tighten the catalog window, never exceed it. */
@@ -181,6 +213,13 @@ function parseGoModels(value: unknown): GoModel[] {
     if (validReleaseDate(row.releaseDate)) model.releaseDate = row.releaseDate
     const modalities = normalizeInputModalities(row.inputModalities)
     if (modalities !== undefined) model.inputModalities = modalities
+    if (Array.isArray(row.efforts)) {
+      const efforts = [...new Set(row.efforts
+        .filter((item): item is string => typeof item === 'string')
+        .map(item => item.trim())
+        .filter(item => item.length > 0))]
+      if (efforts.length > 0) model.efforts = efforts
+    }
     const price = parseGoModelPrice(row.price)
     if (price !== undefined) model.price = price
     const goMonthlyUsage = parseGoMonthlyUsage(row.goMonthlyUsage)

@@ -84,18 +84,16 @@ An empty `knownModelIds` list keeps no models enabled by default. To preserve an
 
 ## Features
 
-## Model context and auto-compaction ratio
+## Model context and default reasoning effort
 
-In **Settings → OpenCode Go → Models**, select a model to use **Custom model budget**:
+In **Settings → OpenCode Go → Models**, select a model to configure per-model preferences:
 
-- **Effective context** tightens the working context window used for DSH's local context meter and auto-compaction in `K` units (accepts shorthand like `200`, `200K`, `0.5M`, or quick presets) without capping the upstream model's real capacity. Leave it empty to use the catalog value.
-- **Auto-compaction ratio** sets the trigger ratio for DSH built-in compaction for this model (with `50% / 60% / 70% / 80% / 90%` quick presets). Leave it empty to follow the DSH global value.
+- **Default reasoning effort** (**Overview** tab) sets a persistent default level for models that support reasoning effort, exposed natively through DSH's model metadata (`defaultEffort`). Leave it on **Provider default** to follow upstream behavior; you can still override effort per conversation in chat.
+- **Effective context** (**Custom budget** tab) tightens the working context window reported to DSH for its local context meter and auto-compaction baseline in `K` units (accepts shorthand like `200`, `200K`, `0.5M`, or quick presets) without capping the upstream model's real capacity. Leave it empty to use the catalog value. Auto-compaction trigger ratios and headroom remain managed by DSH's own compaction settings rather than edited cross-plugin. This release **does not include** max-output overrides or per-model proxy routing, and the DSH Go native panel does not yet expose these inputs.
 
-Select **Save budget** to apply changes. The card previews retained context, trigger point, and headroom with a segmented bar. When a target trigger exceeds DSH's default headroom cap, saving also adjusts that model's `headroomTokens` (while keeping the summary `maxTokens` budget intact and snapshotting any hand-authored headroom for lossless restore) so the chosen ratio takes effect as shown, and resetting restores everything cleanly. If no editable DSH auto-compaction configuration is available, the ratio field is disabled with an explanation. This release **does not include** max-output overrides or per-model proxy routing, and the DSH Go native panel does not yet expose these inputs.
+The model list's **Filter & sort** menu lets **Customized** (custom effective context or default reasoning effort) stack with **New (7d)** and **Deprecated**, and with **All / On / Off** and search. Counts update with the current search and other active conditions.
 
-The model list's **Filter & sort** menu lets **Customized** stack with **New (7d)** and **Deprecated**, and with **All / On / Off** and search. Counts update with the current search and other active conditions. When auto-compaction settings cannot be read, **Customized** only counts saved custom context windows and shows a note.
-
-When the Models page opens, the detail pane starts on **Overview**, showing capabilities, pricing and a summary of the current budget. Switch to **Custom budget** to edit the budget. Model preferences live in the **Preferences** popover in the header, and unsaved budget drafts survive tab switches.
+When the Models page opens, the detail pane starts on **Overview**, showing capabilities (including default reasoning effort), pricing, and a summary of the current budget. Switch to **Custom budget** to edit the effective context window. Model preferences live in the **Preferences** popover in the header, and unsaved budget drafts survive tab switches.
 
 Enable **Sidebar entry** in **Settings → OpenCode Go → Appearance → Sidebar** to open the console from the sidebar.
 
@@ -104,8 +102,7 @@ Enable **Sidebar entry** in **Settings → OpenCode Go → Appearance → Sideba
 - **Check your quota**. Click the indicator beside the composer to see usage and reset times for your 5-hour, weekly and monthly limits.
 - **Manage up to 20 accounts**. New chats and subagents share the load. Existing chats keep their account when possible. The plugin can switch accounts automatically when you hit a rate limit, or you can switch manually.
 - **Track usage and spending**. The inline bar below the composer aggregates task-wide Go usage across the main session, subagents, Agent Teams, and context compaction, showing peak-multiplier surcharges, coverage gaps, and in-popover branch drill-down. In **Usage**, compare official requests, tokens, cache hit rate and spending for today or the last 7, 30 or 90 days without switching your chat’s account.
-- **Choose models**. Compare prices, context windows and output limits. Hide models you rarely use and adjust reasoning effort in chat where supported.
-- **Remember reasoning effort**. By default, desktop and web clients remember your last choice per model locally. Switching models or reopening a main chat restores it and updates the DSH selection for new chats. Default restores the provider default. Off is a separate choice. Disable or clear these preferences under Models. Clearing leaves existing chats unchanged. A complete catalog refresh removes delisted models.
+- **Choose models and default reasoning effort**. Compare prices, context windows and output limits. Hide models you rarely use, set a persistent per-model default reasoning effort in model details (handled natively by DSH), and adjust effort in chat whenever needed.
 - **Customize the display**. Choose from two themes and five quota styles. You can also pop the sidebar quota card out and move it around the window.
 
 ## What's improved

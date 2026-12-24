@@ -2,14 +2,13 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { useState } from 'react'
 import { Modal } from '@deepseek-ai/dsh-client-ui-primitives/client'
-import { ACCOUNT_REF_PREFIX, accountsOf, type GoModel, type GoModelCatalog, type GoCompactionPolicySnapshot, type GoUsage, type AccountPoolStatus } from '../../src/shared/contracts.ts'
+import { ACCOUNT_REF_PREFIX, accountsOf, type GoModel, type GoModelCatalog, type GoUsage, type AccountPoolStatus } from '../../src/shared/contracts.ts'
 import { OpencodeGoSection } from '../../src/client/settings/Section.tsx'
 import { AccountsCard } from '../../src/client/settings/Accounts.tsx'
 import { en } from '../../src/client/i18n/index.ts'
 import { OpencodeGoSectionController, type OpencodeGoSettings } from '../../src/client/settings/controller.ts'
-import { sectionController, bindSnapshotSelector, compactionPolicy, createConfigForm, defaultClientSettings, openBatchMenu, openFilterSortMenu, openModelBudgetTab, openModelPreferences, translator } from '../support/client.ts'
+import { sectionController, bindSnapshotSelector, createConfigForm, defaultClientSettings, openBatchMenu, openFilterSortMenu, openModelBudgetTab, openModelPreferences, translator } from '../support/client.ts'
 import { accountHarness } from '../support/host.ts'
-import { reasoningMemory } from '../../src/client/models/reasoning-memory.ts'
 
 describe("model availability and picker visibility", () => {
 
@@ -28,16 +27,12 @@ describe("model availability and picker visibility", () => {
     { id: 'old', name: 'Old', deprecated: true },
   ]
 
-  async function mount(options: { value?: OpencodeGoSettings; writable?: boolean; catalog?: GoModelCatalog;
-    readCompactionPolicy?: () => Promise<GoCompactionPolicySnapshot> } = {}) {
+  async function mount(options: { value?: OpencodeGoSettings; writable?: boolean; catalog?: GoModelCatalog } = {}) {
     const host = createConfigForm<OpencodeGoSettings>()
     host.publish({ status: 'ready', writable: options.writable ?? true, value: { ...defaultClientSettings, ...(options.value ?? {}) }, base: {}, user: {} })
 
     const read = vi.fn(async () => ({ ok: true as const, value: options.catalog ?? { models, stale: false } }))
-    const controller = sectionController(host.form, {
-      readModels: read,
-      ...options.readCompactionPolicy ? { readCompactionPolicy: options.readCompactionPolicy } : {},
-    })
+    const controller = sectionController(host.form, { readModels: read })
     controllers.push(controller)
     const face = controller.inject()
     render(<OpencodeGoSection {...face} t={t} useOpencodeGo={bindSnapshotSelector(face.hooks.opencodeGo)} />)
@@ -59,36 +54,37 @@ describe("model availability and picker visibility", () => {
     return mounted
   }
 
-  it('controls local effort preferences without writing model visibility', async () => {
-    reasoningMemory.remember('alpha', 'high')
-      const { host } = await mountOpen()
-      try {
-        openModelPreferences()
-        const prefs = within(screen.getByRole('group', { name: en.modelPreferences }))
-      expect(prefs.getAllByRole('switch')).toHaveLength(2)
-      const toggle = prefs.getByRole('switch', { name: en.rememberEffort })
-      expect(toggle.getAttribute('aria-checked')).toBe('true')
-      fireEvent.click(toggle)
-      expect(reasoningMemory.enabled()).toBe(false)
-      fireEvent.click(screen.getByRole('button', { name: en.clearEffortMemory }))
-      expect(reasoningMemory.count()).toBe(1)
-      fireEvent.click(prefs.getByRole('button', { name: en.accountCancel }))
-      expect(reasoningMemory.count()).toBe(1)
-      fireEvent.click(prefs.getByRole('button', { name: en.clearEffortMemory }))
-      fireEvent.keyDown(document, { key: 'Escape' })
-      expect(prefs.queryByRole('button', { name: en.clearEffortConfirm })).toBeNull()
-      expect(document.activeElement).toBe(prefs.getByRole('button', { name: en.clearEffortMemory }))
-      fireEvent.click(prefs.getByRole('button', { name: en.clearEffortMemory }))
-      fireEvent.click(prefs.getByRole('button', { name: en.clearEffortConfirm }))
-      expect(reasoningMemory.count()).toBe(0)
-      expect(prefs.getByText(en.effortMemoryEmpty)).toBeTruthy()
-      expect(prefs.getByRole<HTMLButtonElement>('button', { name: en.clearEffortMemory }).disabled).toBe(true)
-      expect(host.set).not.toHaveBeenCalled()
-    } finally {
-      cleanup()
-      reasoningMemory.setEnabled(true)
-      reasoningMemory.clear()
-    }
+  it('persists per-model default reasoning effort via settings and hides the selector when unsupported', async () => {
+    const { host } = await mountOpen({
+      catalog: {
+        models: [
+          { id: 'alpha', name: 'Alpha', efforts: ['off', 'low', 'high'] },
+          { id: 'beta', name: 'Beta' },
+        ],
+        stale: false,
+      },
+    })
+    openModelPreferences()
+    const prefs = within(screen.getByRole('group', { name: en.modelPreferences }))
+    expect(prefs.getAllByRole('switch')).toHaveLength(1)
+    fireEvent.keyDown(document, { key: 'Escape' })
+
+    const details = screen.getByRole('region', { name: en.modelDetails })
+    const select = within(details).getByLabelText<HTMLSelectElement>(en.modelDefaultEffortLabel)
+    expect(select.value).toBe('')
+
+    await act(async () => { fireEvent.change(select, { target: { value: 'high' } }) })
+    expect(host.mutate).toHaveBeenLastCalledWith([{ op: 'set', path: ['modelDefaultEffort', 'alpha'], value: 'high' }], 0)
+    expect(select.value).toBe('high')
+    const alphaRow = within(screen.getByRole('group', { name: en.modelsLabel })).getByRole('button', { name: /Alpha/ })
+    expect(alphaRow.textContent).toContain('high')
+
+    await act(async () => { fireEvent.change(select, { target: { value: '' } }) })
+    expect(host.mutate).toHaveBeenLastCalledWith([{ op: 'unset', path: ['modelDefaultEffort', 'alpha'] }], 1)
+    expect(select.value).toBe('')
+
+    fireEvent.click(within(screen.getByRole('group', { name: en.modelsLabel })).getByRole('button', { name: /Beta/ }))
+    expect(within(details).queryByLabelText(en.modelDefaultEffortLabel)).toBeNull()
   })
 
   it('keeps model preferences in a header popover and restores focus when dismissed', async () => {
@@ -742,7 +738,7 @@ describe("model availability and picker visibility", () => {
       const today = new Date().toISOString().slice(0, 10)
       const filteredModels: GoModel[] = [
         { id: 'fresh-custom', name: 'Fresh Custom', releaseDate: today },
-        { id: 'ratio-custom', name: 'Ratio Custom' },
+        { id: 'effort-custom', name: 'Effort Custom', efforts: ['low', 'high'] },
         { id: 'deprecated-custom', name: 'Deprecated Custom', deprecated: true },
         { id: 'plain', name: 'Plain' },
       ]
@@ -750,12 +746,10 @@ describe("model availability and picker visibility", () => {
         catalog: { models: filteredModels, stale: false },
         value: {
           autoEnableNewModels: false,
-          modelVisibility: { 'fresh-custom': true, 'ratio-custom': false, 'deprecated-custom': true, plain: false },
+          modelVisibility: { 'fresh-custom': true, 'effort-custom': false, 'deprecated-custom': true, plain: false },
           modelContextWindows: { 'fresh-custom': 200_000, 'deprecated-custom': 100_000 },
+          modelDefaultEffort: { 'effort-custom': 'high' },
         },
-        readCompactionPolicy: async () => compactionPolicy({
-          models: { 'ratio-custom': { thresholdRatio: 0.6, headroomTokens: 65_536 } },
-        }),
       })
       const quick = (label: string, count: number) => screen.getByRole('button', { name: `${label} ${count}` })
       const menu = () => screen.getByRole('group', { name: en.modelsFilterSortLabel })
@@ -777,7 +771,7 @@ describe("model availability and picker visibility", () => {
       expect(screen.getByRole('group', { name: en.modelsFilterSortLabel })).toBeTruthy()
       expect(attribute(en.filterCustomized, 3).getAttribute('aria-pressed')).toBe('true')
       expect(list()).toHaveLength(3)
-      expect(list().join(' ')).toContain('Ratio Custom')
+      expect(list().join(' ')).toContain('Effort Custom')
       expect(quick(en.filterAll, 3)).toBeTruthy()
       expect(quick(en.filterEnabled, 2)).toBeTruthy()
       expect(quick(en.filterDisabled, 1)).toBeTruthy()
@@ -819,29 +813,12 @@ describe("model availability and picker visibility", () => {
       fireEvent.click(attribute(en.filterCustomized, 3))
       fireEvent.click(quick(en.filterDisabled, 1))
       expect(list()).toHaveLength(1)
-      expect(list()[0]).toContain('Ratio Custom')
+      expect(list()[0]).toContain('Effort Custom')
       openBatchMenu()
       await act(async () => { fireEvent.click(screen.getByRole('button', { name: en.modelsEnableAll })) })
-      expect(host.mutate).toHaveBeenLastCalledWith([{ op: 'set', path: ['modelVisibility', 'ratio-custom'], value: true }], 0)
+      expect(host.mutate).toHaveBeenLastCalledWith([{ op: 'set', path: ['modelVisibility', 'effort-custom'], value: true }], 0)
       expect(screen.queryByRole('group', { name: en.modelsLabel })).toBeNull()
       expect(screen.getByText(en.limitsNoFilterMatches)).toBeTruthy()
-    })
-
-    it('marks the customized filter count as partial when compaction policy is unavailable', async () => {
-      const menu = () => screen.getByRole('group', { name: en.modelsFilterSortLabel })
-      await mountOpen({
-        catalog: { models: [{ id: 'ctx', name: 'Context Only' }, { id: 'plain', name: 'Plain' }], stale: false },
-        value: { autoEnableNewModels: false, modelContextWindows: { ctx: 100_000 } },
-      })
-      openFilterSortMenu()
-      await waitFor(() => { expect(within(menu()).getByRole('status').textContent).toBe(en.filterCustomizedPartial) })
-      const customized = within(menu()).getByRole('button', { name: `${en.filterCustomized} 1` })
-      expect(customized.getAttribute('aria-describedby')).toBe(within(menu()).getByRole('status').id)
-      fireEvent.click(customized)
-      const rows = within(screen.getByRole('group', { name: en.modelsLabel })).getAllByRole('button')
-      expect(rows).toHaveLength(1)
-      expect(rows[0].textContent).toContain('Context Only')
-      expect(screen.getByRole('region', { name: en.modelDetails }).textContent).toContain(en.overridden)
     })
 
   })

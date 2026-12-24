@@ -336,8 +336,18 @@ describe('per-model context window overrides', () => {
     expect(() => validateGoConfig(config({ modelContextWindows: { '': 200_000 } }))).toThrow(/modelContextWindows/)
   })
 
-  it('keeps context overrides while cleaning retired fields', () => {
-    expect(removeRetiredSettings({ modelLimits: { alpha: { contextWindow: 1 } }, modelContextWindows: { alpha: 200_000 } }))
-      .toEqual({ modelContextWindows: { alpha: 200_000 } })
+  it('keeps context and default effort overrides while cleaning retired fields including modelCompactionManaged', () => {
+    expect(removeRetiredSettings({
+      modelLimits: { alpha: { contextWindow: 1 } },
+      modelCompactionManaged: { alpha: { headroomTokens: 40_000, maxTokens: 65_536 } },
+      modelContextWindows: { alpha: 200_000 },
+      modelDefaultEffort: { alpha: 'high' },
+    })).toEqual({
+      modelContextWindows: { alpha: 200_000 },
+      modelDefaultEffort: { alpha: 'high' },
+    })
+    expect(DEFAULT_CONFIG.modelDefaultEffort).toEqual({})
+    expect(PlainConfig({ modelDefaultEffort: { alpha: 'high', beta: '' } }).modelDefaultEffort)
+      .toEqual({ alpha: 'high', beta: '' })
   })
 })

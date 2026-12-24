@@ -304,10 +304,15 @@ describe('cache freshness and degradation', () => {
     expect(gateway.modelListings).toBe(8)
   })
   it('preserves mixed-row warnings and clears them on a clean refresh', async () => {
-    const body = modelsDocument({ valid: modelEntry() }); body.data.push(null as never)
+    const body = modelsDocument({
+      valid: modelEntry({ capabilities: { reasoning: { supported: true, toggle: true, effort: ['low', 'high'] } } }),
+    })
+    body.data.push(null as never)
     const gateway = await mockGateway({ status: 200, body })
     const onWarning = vi.fn(), instance = catalog(gateway.url, { onWarning })
-    expect((await discoverSettingsModels(instance)).warning).toContain('1 of 2')
+    const initial = await discoverSettingsModels(instance)
+    expect(initial.warning).toContain('1 of 2')
+    expect(initial.models[0]?.efforts).toEqual(['off', 'low', 'high'])
     expect(onWarning).toHaveBeenCalledOnce()
     gateway.setModelListing(200, listingBody(['valid']))
     expect((await discoverSettingsModels(instance)).warning).toBeUndefined()

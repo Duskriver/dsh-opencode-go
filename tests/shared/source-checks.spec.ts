@@ -46,6 +46,8 @@ it('reports source policy violations with their original file and line', () => {
     "settings.set('accounts', [])",
     "settings.set('modelVisibility', {})",
     "const change = { path: ['modelVisibility'] }",
+    "settings.set('modelDefaultEffort', {})",
+    "const effortChange = { path: ['modelDefaultEffort'] }",
   ].join('\n') + '\n')
   write('src/client/i18n.ts', 'const en = { title: 1 }, zh = { other: 1 }\n')
   write('src/host/dsh-go/shared.ts', 'const COPY = { en: { ok: 1 }, zh: { confirm: 1 } }\n')
@@ -65,6 +67,8 @@ it('reports source policy violations with their original file and line', () => {
     'Use an account command or a nested modelVisibility path',
     'Use an account command or a nested modelVisibility path',
     'Write visibility by model ID',
+    'Use a nested modelDefaultEffort path',
+    'Write default effort by model ID',
   ]
   messages.forEach((message, i) => expect(invalid.stderr).toContain(`src/client/view.tsx:${i + 3}: ${message}`))
   expect(invalid.stderr).toContain('web: missing zh translation for title')

@@ -1,5 +1,4 @@
-import { ownEntry, type GoCompactionPolicySnapshot } from '../../shared/compaction.ts'
-import { isNewModel, type GoModel } from '../../shared/contracts.ts'
+import { isNewModel, modelDefaultEffortOf, ownEntry, type GoModel } from '../../shared/contracts.ts'
 import { modelPriceMultiplier } from '../../shared/pricing.ts'
 
 export const MODEL_ATTRIBUTE_FILTERS = ['new', 'deprecated', 'customized'] as const
@@ -16,12 +15,17 @@ export function emptyModelFilters(): ModelFilterState {
   return { visibility: 'all', attributes: new Set() }
 }
 
-export function hasModelBudgetOverride(modelId: string, contextWindows: Readonly<Record<string, number>>,
-  compactionSnapshot?: GoCompactionPolicySnapshot): boolean {
-  if (ownEntry(contextWindows, modelId) !== undefined) return true
-  if (compactionSnapshot?.available !== true) return false
-  const entry = ownEntry(compactionSnapshot.models, modelId)
-  return entry?.thresholdRatio !== undefined || entry?.headroomOverridden === true
+export function hasModelBudgetOverride(modelId: string, contextWindows: Readonly<Record<string, number>>): boolean {
+  return ownEntry(contextWindows, modelId) !== undefined
+}
+
+export function isModelCustomized(
+  model: Pick<GoModel, 'id' | 'efforts'>,
+  contextWindows: Readonly<Record<string, number>>,
+  modelDefaultEffort?: Readonly<Record<string, string>>,
+): boolean {
+  return hasModelBudgetOverride(model.id, contextWindows)
+    || modelDefaultEffortOf(model, { modelDefaultEffort }) !== undefined
 }
 
 export interface ModelFilterInput {
