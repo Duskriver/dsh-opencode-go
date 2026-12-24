@@ -98,7 +98,12 @@ function readTarEntries(tgzBuffer) {
 
 assert.ok(REQUIRED_FILES.includes(pkg.icon), `package.json "icon" (${pkg.icon}) is not a required packed file`)
 
-const release = process.argv[2] === '--release'
+const mode = process.argv[2]
+if (mode !== undefined && mode !== '--release' && mode !== '--verify-tracked') {
+  throw new Error('Usage: node scripts/check-pack.mjs [--release | --verify-tracked]')
+}
+const release = mode === '--release'
+const verifyTracked = release || mode === '--verify-tracked'
 const args = ['pack', '--json', '--ignore-scripts']
 if (!release) args.push('--dry-run')
 const npmExecPath = process.env.npm_execpath
@@ -114,6 +119,11 @@ const packed = new Set(entry.files.map(file => typeof file === 'string' ? file :
 const missing = REQUIRED_FILES.filter(path => !packed.has(path))
 assert.deepEqual(missing, [], `Tarball is missing required files: ${missing.join(', ')}`)
 if (typeof entry.entryCount === 'number') assert.equal(packed.size, entry.entryCount, 'npm pack entry count does not match its file list')
+
+if (!verifyTracked) {
+  console.log(`PASS: ${packed.size} packed files include all ${REQUIRED_FILES.length} required paths (tracked tarball is refreshed on release tags)`)
+  process.exit(0)
+}
 
 const expectedTarball = `${pkg.name}-${pkg.version}.tgz`
 const tarballPattern = new RegExp(`^${pkg.name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}-.*\\.tgz$`)

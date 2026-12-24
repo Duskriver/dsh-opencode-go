@@ -104,12 +104,8 @@ const fields = {
   knownModelIds: z.array(z.string().required()).default([]),
   deferredModelIds: z.array(z.string().required()).default([]),
   modelVisibility: z.dict(z.boolean().required()).default({}),
+  modelDefaultEffort: z.dict(z.string().required()).default({}),
   modelContextWindows: z.dict(z.number().step(1).min(1).max(Number.MAX_SAFE_INTEGER)).default({}),
-  modelCompactionManaged: z.dict(z.object({
-    headroomTokens: z.number().step(1).min(0).max(Number.MAX_SAFE_INTEGER),
-    maxTokens: z.number().step(1).min(1).max(Number.MAX_SAFE_INTEGER),
-    previousHeadroomTokens: z.number().step(1).min(0).max(Number.MAX_SAFE_INTEGER),
-  })).default({}),
   apiKeyEnv: z.string().role('credential-ref').pattern(ACCOUNT_REF_PATTERN).default(DEFAULT_ACCOUNT_REF),
   accounts: z.array(z.object({
     id: z.string().required(), name: z.string().required(),
@@ -141,7 +137,7 @@ const DSH_GO_HIDDEN_FIELDS = new Set<keyof typeof fields>([
   'sidebarEntry', 'usageDisplay', 'showSidebarQuota', 'showComposerUsage', 'sidebarQuotaStyle', 'showModelMultiplier',
   'usagePillStyle', 'usagePanelStyle', 'usagePillBorder', 'usagePillMonthlyBorder', 'appearanceTheme',
   'apiKeyEnv', 'accounts', 'autoEnableNewModels', 'knownModelIds', 'deferredModelIds', 'modelVisibility',
-  'modelContextWindows', 'modelCompactionManaged',
+  'modelDefaultEffort', 'modelContextWindows',
   'retryPolicy',
 ])
 
@@ -197,12 +193,9 @@ export function validateGoConfig(value: OpencodeGoConfig): void {
       throw new Error(`llm-opencode-go: modelContextWindows has an invalid entry for "${id.slice(0, 64)}"`)
     }
   }
-  for (const [id, managed] of Object.entries(value.modelCompactionManaged ?? {})) {
-    if (id.length === 0 || id.length > 512
-      || managed.headroomTokens !== undefined && (!Number.isSafeInteger(managed.headroomTokens) || managed.headroomTokens < 0)
-      || managed.maxTokens !== undefined && (!Number.isSafeInteger(managed.maxTokens) || managed.maxTokens <= 0)
-      || managed.previousHeadroomTokens !== undefined && (!Number.isSafeInteger(managed.previousHeadroomTokens) || managed.previousHeadroomTokens < 0)) {
-      throw new Error(`llm-opencode-go: modelCompactionManaged has an invalid entry for "${id.slice(0, 64)}"`)
+  for (const [id, effort] of Object.entries(value.modelDefaultEffort ?? {})) {
+    if (id.length === 0 || id.length > 512 || typeof effort !== 'string' || effort.length > 64 || /[\r\n\0]/.test(effort)) {
+      throw new Error(`llm-opencode-go: modelDefaultEffort has an invalid entry for "${id.slice(0, 64)}"`)
     }
   }
   if (value.retryPolicy !== undefined) {

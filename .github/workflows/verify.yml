@@ -61,6 +61,29 @@ jobs:
       - run: npm run verify:built
       - if: matrix.os == 'ubuntu-latest'
         run: npm run check:dist
+      - if: matrix.os == 'ubuntu-latest'
+        name: Verify tracked release tarball when version or tarball changes
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          version="$(node -p "require('./package.json').version")"
+          expected="dsh-opencode-go-$version.tgz"
+          tarballs=(dsh-opencode-go-*.tgz)
+          verify=0
+          if [[ ! -f "$expected" || "${#tarballs[@]}" -ne 1 ]]; then
+            verify=1
+          elif [[ -n "${BASE_SHA:-}" && "$BASE_SHA" != 0000000000000000000000000000000000000000 ]]; then
+            git fetch --no-tags --depth=1 origin "$BASE_SHA"
+            base_version="$(git show "$BASE_SHA:package.json" | node -e "console.log(JSON.parse(require('fs').readFileSync(0, 'utf8')).version)")"
+            if [[ "$base_version" != "$version" ]] || git diff --name-only "$BASE_SHA" HEAD -- 'dsh-opencode-go-*.tgz' | grep -q .; then
+              verify=1
+            fi
+          fi
+          if [[ "$verify" == 1 ]]; then
+            node scripts/check-pack.mjs --verify-tracked
+          fi
 
   install-pnpm:
     needs: reuse
@@ -73,7 +96,8 @@ jobs:
         with:
           node-version-file: .nvmrc
           cache: npm
-      - run: npm run check:install:pnpm -- "./dsh-opencode-go-$(node -p "require('./package.json').version").tgz"
+      - run: npm ci --strict-peer-deps
+      - run: npm run check:install:pnpm
 
   installed-dsh:
     needs: reuse
@@ -81,7 +105,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        dsh: ['0.3.0-rc.1', '0.3.0-rc.2', '0.3.0-rc.4']
+        dsh: ['0.3.0-rc.1', '0.3.0-rc.2', '0.3.0-rc.4', '0.4.0-alpha.1']
         node: *node-versions
     env:
       DSH_VERSION: ${{ matrix.dsh }}
@@ -93,18 +117,27 @@ jobs:
         with:
           node-version: ${{ matrix.node }}
           cache: npm
+      - run: npm ci --strict-peer-deps
       - name: Install the packed plugin with DSH ${{ matrix.dsh }} into a temporary consumer
         run: |
           set -euo pipefail
           consumer="$(mktemp -d)"
           echo "CONSUMER=$consumer" >> "$GITHUB_ENV"
-          tarball="$PWD/dsh-opencode-go-$(node -p "require('./package.json').version").tgz"
+          tarball="$consumer/$(npm pack --ignore-scripts --pack-destination "$consumer" | tail -n 1)"
           cd "$consumer"
           npm init -y > /dev/null
+          cordis=~4.2.0
+          loader=~1.2.0
+          schemastery=~3.20.0
+          if [[ "$DSH_VERSION" == 0.4.0-alpha.1 ]]; then
+            cordis=4.2.2-alpha.3
+            loader=1.2.2-alpha.3
+            schemastery=3.20.2-alpha.3
+          fi
           npm install --save-exact --no-audit --no-fund --ignore-scripts --strict-peer-deps \
             "$tarball" \
-            @deepseek-ai/cordis@~4.2.0 \
-            @deepseek-ai/cordis-plugin-loader@~1.2.0 \
+            @deepseek-ai/cordis@"$cordis" \
+            @deepseek-ai/cordis-plugin-loader@"$loader" \
             @deepseek-ai/dsh@"$DSH_VERSION" \
             @deepseek-ai/dsh-llm@"$DSH_VERSION" \
             @deepseek-ai/dsh-typert-protocol@"$DSH_VERSION" \
@@ -119,7 +152,7 @@ jobs:
             @deepseek-ai/dsh-launch-environment@"$DSH_VERSION" \
             @deepseek-ai/dsh-settings@"$DSH_VERSION" \
             @deepseek-ai/dsh-timeout@"$DSH_VERSION" \
-            @deepseek-ai/schemastery@~3.20.0 @types/node@24
+            @deepseek-ai/schemastery@"$schemastery" @types/node@24
       - name: Run the installed-package smoke against the temporary consumer
         run: |
           node --expose-internals scripts/installed-smoke.mjs "$CONSUMER"
@@ -135,9 +168,11 @@ jobs:
             @deepseek-ai/dsh-client-store@"$DSH_VERSION" \
             @deepseek-ai/dsh-client-ui-slots@"$DSH_VERSION" \
             @deepseek-ai/dsh-client-ui-layout@"$DSH_VERSION" \
-            react@19.3.1 @types/react@19 typescript@"$typescript"
+            react@19.3.1 react-dom@19.3.1 zustand@~4.5.7 immer@^10.1.1 @types/react@19 typescript@"$typescript"
           ./node_modules/.bin/tsc --ignoreConfig --noEmit --strict --module NodeNext --target ES2024 \
             --types node --verbatimModuleSyntax public-api.mts
+      - name: Verify client service injection with the installed Cordis runtime
+        run: node scripts/client-smoke.mjs "$CONSUMER"
 
   verify-complete:
     if: always()

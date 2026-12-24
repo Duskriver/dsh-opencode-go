@@ -9,7 +9,7 @@ import { OpencodeGoSectionController, type SectionServices } from '../../src/cli
 import { createSharedModelCatalog, endpointKeyOf } from '../../src/client/models/model-catalog-store.ts'
 import { createSharedUsageStore } from '../../src/client/usage/usage-store.ts'
 import type { RemoteResult } from '@deepseek-ai/dsh-typert-protocol'
-import type { AnalyticsQuery, AnalyticsReport, AnalyticsTotals, GoCompactionPolicySnapshot, GoModel, GoModelCatalog, GoUsage, OpencodeGoSettings } from '../../src/shared/contracts.ts'
+import type { AnalyticsQuery, AnalyticsReport, AnalyticsTotals, GoModel, GoModelCatalog, GoUsage, OpencodeGoSettings } from '../../src/shared/contracts.ts'
 import type { GoAccountView, GoAccountsState, OpencodeGoModels, OpencodeGoSectionState } from '../../src/client/settings/controller.ts'
 import type { PageActions, PageReaders, PageShellProps, PageViewProps } from '../../src/client/pages/types.ts'
 import { en, zh } from '../../src/client/i18n/index.ts'
@@ -55,14 +55,6 @@ export function bindSnapshotSelector<T>(source: HostObservable<T>): SnapshotSele
 
 export const defaultClientSettings: OpencodeGoSettings = { sidebarEntry: true }
 
-export function unavailableCompactionPolicy(): GoCompactionPolicySnapshot {
-  return { available: false, reason: 'compaction-unavailable', thresholdRatio: 0.8, headroomTokens: 65_536, retainRatio: 0.16, models: {} }
-}
-
-export function compactionPolicy(overrides: Partial<GoCompactionPolicySnapshot> = {}): GoCompactionPolicySnapshot {
-  return { available: true, thresholdRatio: 0.8, headroomTokens: 65_536, retainRatio: 0.16, models: {}, ...overrides }
-}
-
 export function sectionController(form: ConfigForm<OpencodeGoSettings>, overrides: Partial<SectionServices> & {
   readModels?: () => Promise<RemoteResult<GoModelCatalog>>
   readUsage?: (ref: string) => Promise<GoUsage>
@@ -84,8 +76,6 @@ export function sectionController(form: ConfigForm<OpencodeGoSettings>, override
     describeCredentials: async () => ({ ok: true, value: {} }),
     readPool: async () => ({ ok: true, value: { accounts: [], eligibleRefs: [], configuredCount: 0, ready: false } }),
     execute: async () => 'unknown',
-    readCompactionPolicy: async () => unavailableCompactionPolicy(),
-    setCompactionRatio: async () => unavailableCompactionPolicy(),
     ...overrides,
   })
 }
@@ -125,12 +115,19 @@ export function acceptFormWrites<T>(host: ReturnType<typeof createConfigForm<T>>
       const field = op.path[0]!
       if (op.path.length === 2) {
         const key = op.path[1]!
-        for (const doc of [value, user]) {
-          const next = { ...doc[field] as object }
-          if (op.op === 'set') next[key] = structuredClone(op.value)
-          else delete next[key]
-          doc[field] = next
+        const nextUser = { ...user[field] as Record<string, unknown> }
+        const nextValue = { ...value[field] as Record<string, unknown> }
+        const baseMap = (snapshot.base as Record<string, unknown> | undefined)?.[field] as Record<string, unknown> | undefined
+        if (op.op === 'set') {
+          nextUser[key] = structuredClone(op.value)
+          nextValue[key] = structuredClone(op.value)
+        } else {
+          delete nextUser[key]
+          if (baseMap && Object.prototype.hasOwnProperty.call(baseMap, key)) nextValue[key] = structuredClone(baseMap[key])
+          else delete nextValue[key]
         }
+        user[field] = nextUser
+        value[field] = nextValue
         continue
       }
       if (op.path.length !== 1) throw new Error('Unsupported fixture path')
@@ -173,12 +170,12 @@ export function sectionStateOf(overrides: Partial<OpencodeGoSectionState> = {}):
     knownModelIds: [],
     deferredModelIds: [],
     modelVisibility: {},
+    modelDefaultEffort: {},
     modelContextWindows: {},
-    modelCompactionManaged: {},
-    modelCompaction: { loading: false, failed: false, saving: false, snapshot: unavailableCompactionPolicy() },
     modelBudgetSaving: false,
     pickerSaving: false,
     pickerFailed: false,
+    effortFailed: false,
     enabledFailed: false,
     usageDisplay: field('auto'),
     usagePillStyle: field('badge'),
@@ -246,9 +243,8 @@ export function sectionActions() {
     setSidebarEntry: vi.fn(),
     setAutoEnableNewModels: vi.fn(),
     setModelEnabled: vi.fn(),
+    setModelDefaultEffort: vi.fn(async () => true),
     setModelContextWindow: vi.fn(async () => true),
-    setModelCompactionRatio: vi.fn(async () => true),
-    refreshModelCompaction: vi.fn(),
     loadAccounts: vi.fn(),
     addAccount: vi.fn(async () => true),
     resetAddition: vi.fn(),

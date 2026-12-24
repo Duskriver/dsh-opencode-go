@@ -4,7 +4,7 @@
 
 本地开发和发布使用 [`.nvmrc`](../.nvmrc) 指定的 Node.js 26.15.1。在仓库根目录运行 `nvm install` 即可安装并切换版本。CI 在 Node.js 24.22.3 和 26.15.1 上验证构建、测试和插件安装。宿主代码以 Node.js 24 为编译目标，使用 `@types/node` 24.x。
 
-开发依赖锁定 DSH `0.3.0-rc.4` 和 Cordis `4.2.1`。CI 分别在 DSH `0.3.0-rc.1`、`0.3.0-rc.2` 和 `0.3.0-rc.4` 上安装并验证打包产物。插件和这三版 DSH CLI 的 Node.js 运行要求一致，均为 `^24.22.3 || >=26.13.1`。
+开发依赖锁定 DSH `0.3.0-rc.4` 和 Cordis `4.2.1`。CI 分别在 DSH `0.3.0-rc.1`、`0.3.0-rc.2`、`0.3.0-rc.4` 和 `0.4.0-alpha.1` 上安装并验证打包产物。插件要求 Node.js `^24.22.3 || >=26.13.1`。
 
 类型检查、声明生成和源码检查均使用 TypeScript 7。`rolldown-plugin-dts` 通过 `tsgo` 生成声明，Rolldown 分别打包宿主和客户端的两个入口。`npm run check:types` 检查这两个入口的公开类型，`npm run check:hygiene` 通过 `typescript/sync` 和 `typescript/ast` 检查源码。
 
@@ -13,16 +13,16 @@ npm ci --strict-peer-deps
 npm run verify:built
 ```
 
-`npm ci` 会自动生成 `lib/`，Git 忽略这个目录。`npm run verify:built` 复用刚生成的构建，执行类型检查、代码分层和双语词条等一致性检查、全量测试、插件加载验证和离线包比对。修改源码后运行 `npm run verify` 会先重新构建。
+`npm ci` 会自动生成 `lib/`，Git 忽略这个目录。`npm run verify:built` 复用刚生成的构建，执行类型检查、代码分层和双语词条等一致性检查、全量测试、插件加载验证和打包文件清单检查。修改源码后运行 `npm run verify` 会先重新构建。
 
-根目录只保留当前版本的离线安装包。修改源码或其他随包发布的文件后，运行以下命令，连同源码一起提交更新的 `.tgz`。
+根目录只保留已发布版本的离线安装包，普通开发提交和 PR 不再逐次刷新 `.tgz`。仅在准备发版提交 / 打 release tag 时，运行以下命令更新并核对根目录 `.tgz`：
 
 ```sh
 npm run pack:release
-npm run check:pack
+npm run check:pack:release
 ```
 
-`check:pack` 会重新构建，核对安装包内的文件清单，并逐个比对文件内容。
+`check:pack:release` 会重新构建，核对安装包内的文件清单，并逐字节比对根目录离线包与当前构建产物。
 
 ## 合并后复用验证结果
 
@@ -35,7 +35,7 @@ PR 和手动触发的 Verify 都会运行完整测试矩阵和安装检查。PR 
 ## 发布
 
 1. 同步更新 `package.json`、`package-lock.json`、`src/client/build-info.ts` 和中英文 README 中的版本号及安装包路径。已发布的版本请保留原有内容，使用新版本号打包。
-2. 运行 `npm run pack:release` 和 `npm run verify:built`，提交变更和新版离线包。通过 PR 合入 `main`，等待该提交的 Verify 全部通过。pnpm 和两版 DSH 直接安装仓库中的离线包。
+2. 在发版提交上运行 `npm run pack:release`、`npm run check:pack:release` 和 `npm run verify:built`，提交版本号变更与新版离线包。通过 PR 合入 `main`，等待该提交的 Verify 全部通过。普通开发 PR 仅在临时目录打包验证，当 PR 变更版本号或根目录 `.tgz` 时 Verify 会自动执行 `--verify-tracked`，发布流水线也会再次校验根目录离线包与当前构建逐字节一致。
 3. 在该提交上创建与版本一致的 `vX.Y.Z` 标签。先将同一份 `.tgz` 上传到 GitHub Release 草稿，再发布正式版本。Publish 会核对附件摘要和该提交在 `main` 上的 Verify 结果，然后将已验证的离线包发布到 npm。
 4. 如需重试，可重新运行 Publish，或执行 `gh workflow run publish.yml --ref vX.Y.Z`。已发布的版本仅在 npm 上的文件摘要一致时跳过。分支、预发布版本和缺少安装包的 Release 均无法发布。
 
@@ -63,7 +63,7 @@ src/
 │   ├── analytics.ts      历史用量读取与聚合
 │   ├── transport.ts      代理、响应体读取和错误诊断
 │   └── redaction.ts      凭据和网址脱敏
-├── shared/               跨端契约、设置范围、价格系数、格式化
+├── shared/               跨端契约、设置范围、额度消耗倍率、格式化
 └── client/
     ├── index.ts          浏览器入口，注册设置页与宿主界面组件
     ├── remotes.ts        挂载远程服务、校验响应和订阅会话
@@ -116,10 +116,10 @@ WebSocket 和 HTTP 都会自动处理用户附件和工具返回的图片，旧�
 - **超限恢复**仅在网关明确拒绝图片数量或请求体大小、尚无输出和正用量时缩减图片重试，最多四次。回退到 HTTP 后，本次请求的缩减重试继续走 HTTP。诊断日志中的 `imageRecoveries` 记录恢复次数。
 - **限制复用**仅在协议、模型和端点相同时复用网关明确给出的整次请求图片数量上限。针对新增图片、单条消息或单轮对话的限制只用于本次重试。只有缩减后仍带图且重试成功，才会在当前会话的对应路由保存推测的数量限制和字节预算，会话压缩后清除。
 
-## 模型价格系数
+## 模型额度消耗倍率
 
-所有模型统一按 1,000 个输入、44,000 个缓存读取和 450 个输出 Token 加权。插件按 45,000 个输入上下文 Token 选择阶梯单价。缓存读取单价缺失或为零时，使用输入单价。
+所有模型统一按 1,000 个输入、44,000 个缓存读取和 450 个输出 Token 估算典型单轮消耗。插件按 45,000 个输入上下文 Token 选择阶梯单价。缓存读取单价缺失或为零时，使用输入单价。
 
-加权费用等于网关公布的 Go 基准月额度（`go.monthly_usage.go`）的 1/50,000 时，系数为 `1.00×`。插件再叠加当前生效的 `cost.multipliers`。例如，平时为 `0.30×` 的模型在双倍高峰时段显示 `0.60×`，并以警示色标出。切换账号不会改变系数。
+加权费用等于网关公布的 Go 基准月额度（`go.monthly_usage.go`）的 1/50,000 时，倍率为 `1.00×`（约对应满月 5 万轮）。插件再叠加当前生效的 `cost.multipliers`。例如，平时为 `0.30×` 的模型在双倍高峰时段显示 `0.60×`，并以警示色标出。切换账号不会改变倍率。
 
 输入栏弹层显示官方 5 小时、每周和每月额度的使用百分比与重置时间。

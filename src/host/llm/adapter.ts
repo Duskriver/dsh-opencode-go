@@ -3,6 +3,7 @@ import {
   DEFAULT_REQUEST_PREPARATION_TIMEOUT_MS,
   DEFAULT_REQUEST_TIMEOUT_MS,
   isModelEnabled,
+  modelDefaultEffortOf,
   assertProxyURL,
   effectiveContextWindow,
   ownEntry,
@@ -242,15 +243,21 @@ export class OpencodeGoAdapter extends LlmAdapter {
   }
 
   private modelInfo(snapshot: OpencodeGoModelSnapshot): LlmResolvedModelInfo {
-    const { model } = snapshot
+    const { model, config } = snapshot
     const efforts = model.efforts.map(id => ({ id: ReasoningEffortId(id), name: id }))
+    const defaultEffort = modelDefaultEffortOf(model, config)
     return {
       provider: PROVIDER_ID,
       id: model.id,
       name: model.name,
       inputModalities: [...model.input],
       context: { contextWindow: snapshot.contextWindow },
-      ...efforts.length ? { reasoning: { efforts } } : {},
+      ...efforts.length ? {
+        reasoning: {
+          efforts,
+          ...defaultEffort === undefined ? {} : { defaultEffort: ReasoningEffortId(defaultEffort) },
+        },
+      } : {},
     }
   }
 

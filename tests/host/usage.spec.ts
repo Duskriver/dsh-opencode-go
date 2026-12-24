@@ -2,8 +2,8 @@ import { describe, afterEach, expect, it, vi } from 'vitest'
 import { createServer } from 'node:http'
 import { brotliCompressSync, deflateSync, gzipSync } from 'node:zlib'
 import { Context } from '@deepseek-ai/cordis'
-import { RemoteError } from '@deepseek-ai/dsh-typert-protocol'
-import { InvalidAccountProxy } from '../../src/host/account-access.ts'
+import { RemoteError, type PeerScope } from '@deepseek-ai/dsh-typert-protocol'
+import { AccountIdentityRegistry, InvalidAccountProxy } from '../../src/host/account-access.ts'
 import { GoUsageService } from '../../src/host/usage.ts'
 import { parseGoUsage, PROFILE_ENTRY_ID } from '../../src/shared/contracts.ts'
 import { fetchJsonResponse, readUsageError } from '../../src/host/transport.ts'
@@ -509,6 +509,46 @@ describe("official quota RPC", () => {
     const activeWithSwitch = await invokeRemote(ctx, { namespace: 'opencodeGoUsage', method: 'read', args: {} })
     expect(activeWithSwitch).toEqual({ ...usage, source: expect.any(String), lastSwitch: genuineSwitch })
   })
+
+  it('rejects non-owner RPC calls to read and readAccount before resolving credentials, while allowing owner and in-process calls', async () => {
+    const resolveApiKey = vi.fn(async () => 'fixture-key')
+    const server = createServer((_req, res) => {
+      res.writeHead(200, { 'Content-Type': 'application/json' })
+      res.end(JSON.stringify({ usage }))
+    })
+    await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
+    cleanups.push(() => new Promise<void>(resolve => server.close(() => resolve())))
+    const address = server.address()
+    if (!address || typeof address === 'string') throw new Error('missing address')
+    const ctx = new Context()
+    cleanups.push(() => ctx.fiber.dispose())
+    await mountRemotes(ctx)
+    await ctx.plugin(GoUsageService, {
+      baseURL: () => `http://127.0.0.1:${address.port}/v1`,
+      activeRef: () => 'ACCOUNT_A',
+      accountRefs: () => ['ACCOUNT_A'],
+      resolveApiKey,
+    })
+    const service = ctx.get('opencodeGoUsage') as GoUsageService
+    vi.spyOn(ctx.remoteAccess, 'decide').mockReturnValue({ kind: 'allow' })
+    const guestPeer: PeerScope = {
+      id: 'usage-guest' as PeerScope['id'], ctx, principal: { kind: 'guest' } as never,
+      signal: new AbortController().signal, interactions: 'none', dispose: () => ctx.fiber.dispose(),
+    }
+
+    await expect(ctx.typertGateway.invoke({
+      namespace: 'opencodeGoUsage', method: 'read', args: {}, peer: guestPeer,
+    })).rejects.toMatchObject({ code: 'gateway/bad-request', message: expect.stringMatching(/owner/) })
+    await expect(ctx.typertGateway.invoke({
+      namespace: 'opencodeGoUsage', method: 'readAccount', args: { ref: 'ACCOUNT_A' }, peer: guestPeer,
+    })).rejects.toMatchObject({ code: 'gateway/bad-request', message: expect.stringMatching(/owner/) })
+    expect(resolveApiKey).not.toHaveBeenCalled()
+
+    await expect(invokeRemote(ctx, { namespace: 'opencodeGoUsage', method: 'read', args: {} }))
+      .resolves.toMatchObject(usage)
+    await expect(service.read()).resolves.toMatchObject(usage)
+    await expect(service.readAccount('ACCOUNT_A')).resolves.toMatchObject(usage)
+  })
 })
 
 describe("safe upstream reasons", () => {
@@ -635,5 +675,44 @@ describe("safe upstream reasons", () => {
     controller.abort(new Error('private cancellation reason'))
     await expect(pending).resolves.toBeUndefined()
     expect(cancel).toHaveBeenCalledOnce()
+  })
+})
+
+describe('AccountIdentityRegistry lifecycle and pruning', () => {
+  it('prunes removed account refs after invalidation and after in-flight resolutions settle', async () => {
+    const ctx = new Context()
+    let refs = ['ACC_1', 'ACC_2']
+    const gate = Promise.withResolvers<string | undefined>()
+    const registry = new AccountIdentityRegistry(ctx, {
+      accountRefs: () => refs,
+      network: () => ({ baseURL: 'https://opencode.ai/inference/go/v1', proxyURL: '' }),
+      resolveApiKey: ref => ref === 'ACC_2' ? gate.promise : Promise.resolve('key-1'),
+      cancelled: source => new RemoteError('opencode-go/usage-unavailable', 'cancelled', { retryable: true, retainPrevious: false, ...(source ? { source } : {}) }),
+      missingCredential: () => new RemoteError('opencode-go/usage-unavailable', 'missing', { retryable: false, retainPrevious: false }),
+      verifyAfterResolve: (ref) => {
+        if (ref && !refs.includes(ref)) {
+          throw new RemoteError('opencode-go/usage-unavailable', 'removed', { retryable: true, retainPrevious: false })
+        }
+      },
+      onForget: () => {},
+    })
+    try {
+      await registry.resolve('ACC_1')
+      expect(registry.trackedRefCount()).toBe(1)
+
+      const pending = registry.resolve('ACC_2')
+      expect(registry.trackedRefCount()).toBe(2)
+
+      // Removing both accounts prunes idle ACC_1 immediately, while keeping ACC_2 until its in-flight resolve settles.
+      refs = []
+      registry.invalidateChanged()
+      expect(registry.trackedRefCount()).toBe(1)
+
+      gate.resolve('key-2')
+      await expect(pending).rejects.toMatchObject({ code: 'opencode-go/usage-unavailable' })
+      expect(registry.trackedRefCount()).toBe(0)
+    } finally {
+      await ctx.fiber.dispose()
+    }
   })
 })

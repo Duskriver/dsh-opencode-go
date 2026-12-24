@@ -9,10 +9,9 @@ import {
 } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { Translate } from '../i18n/index.ts'
 import { formatDateTime } from '../format.ts'
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type RefObject } from 'react'
-import { reasoningMemory } from '../models/reasoning-memory.ts'
+import { useMemo, useState } from 'react'
 import type { OpencodeGoModels, OpencodeGoSectionState } from './controller.ts'
-import { isModelEnabled, sortModels, type GoManagedCompactionEntry } from '../../shared/contracts.ts'
+import { isModelEnabled, sortModels } from '../../shared/contracts.ts'
 import { useScheduledTransitionClock } from '../models/quota-badge.ts'
 import {
   ModelEditor,
@@ -23,7 +22,7 @@ import {
 import {
   emptyModelFilters,
   filterAndSortModels,
-  hasModelBudgetOverride,
+  isModelCustomized,
   modelFilterCounts,
   type ModelFilterState,
   type ModelSortMode,
@@ -78,20 +77,16 @@ function ModelsBody({ models, t }: {
     {models.count === 0 ? <p className={shared.hint}>{t('modelsEmpty')}</p> : null}</>
 }
 
-export function ModelsSettings({ state, t, locale, disabled, setAutoEnableNewModels, setModelEnabled, loadModels, surface = 'settings',
-  setModelContextWindow, setModelCompactionRatio, refreshModelCompaction }: {
+export function ModelsSettings({ state, t, locale, disabled, setAutoEnableNewModels, setModelEnabled, setModelDefaultEffort, loadModels, surface = 'settings',
+  setModelContextWindow }: {
   state: OpencodeGoSectionState
   t: Translate
   locale?: string
   disabled: boolean
   setAutoEnableNewModels: (next: boolean) => void
   setModelEnabled: (id: string | readonly string[], next: boolean) => Promise<boolean>
-  setModelContextWindow: (id: string, value: number | null | undefined, managed?: GoManagedCompactionEntry | null) => Promise<boolean>
-  setModelCompactionRatio: (
-    id: string, ratio: number | null | undefined, headroomTokens?: number | null, managedMaxTokens?: number,
-    options?: { restoreHeadroom?: boolean; expectedHeadroomTokens?: number | null },
-  ) => Promise<boolean>
-  refreshModelCompaction: () => void
+  setModelDefaultEffort: (id: string, effort: string | undefined) => Promise<boolean>
+  setModelContextWindow: (id: string, value: number | null) => Promise<boolean>
   loadModels: () => void
   surface?: 'settings' | 'page'
 }) {
@@ -116,8 +111,8 @@ export function ModelsSettings({ state, t, locale, disabled, setAutoEnableNewMod
     return new Set(all.filter(model => isModelEnabled(model, settings)))
   }, [all, autoEnableNewModels, knownModelIds, deferredModelIds, modelVisibility])
   const customizedModelIds = useMemo(() => new Set(all.filter(model =>
-    hasModelBudgetOverride(model.id, state.modelContextWindows, state.modelCompaction.snapshot)
-  ).map(model => model.id)), [all, state.modelContextWindows, state.modelCompaction.snapshot])
+    isModelCustomized(model, state.modelContextWindows, state.modelDefaultEffort)
+  ).map(model => model.id)), [all, state.modelContextWindows, state.modelDefaultEffort])
   const filterInput = useMemo(() => ({ all, query, filters, now, enabledModels, customizedModelIds }),
     [all, query, filters, now, enabledModels, customizedModelIds])
   const filteredEntries = useMemo(() => filterAndSortModels({ ...filterInput, sortMode }), [filterInput, sortMode])
@@ -184,13 +179,14 @@ export function ModelsSettings({ state, t, locale, disabled, setAutoEnableNewMod
       <div className={css.modelPanel}>
         <ModelsBody models={models} t={t} />
         {state.pickerFailed ? <p className={shared.failedNote} role="alert">{t('pickerFailed')}</p> : null}
+        {state.effortFailed ? <p className={shared.failedNote} role="alert">{t('modelDefaultEffortFailed')}</p> : null}
         <ModelEditor t={t} locale={locale} disabled={disabled}
           enabledModels={enabledModels} visibilitySaving={state.pickerSaving || state.saving}
-          contextWindows={state.modelContextWindows} compactionManaged={state.modelCompactionManaged}
-          compaction={state.modelCompaction}
-          budgetBusy={state.modelBudgetSaving || state.modelCompaction.saving}
-          onSetContextWindow={setModelContextWindow} onSetCompactionRatio={setModelCompactionRatio}
-          onRefreshCompaction={refreshModelCompaction}
+          modelDefaultEffort={state.modelDefaultEffort}
+          contextWindows={state.modelContextWindows}
+          budgetBusy={state.modelBudgetSaving}
+          onModelDefaultEffort={setModelDefaultEffort}
+          onSetContextWindow={setModelContextWindow}
           view={viewState}
           onModelEnabled={setModelEnabled} />
       </div>
@@ -204,28 +200,12 @@ function PreferencesControl({ t, autoEnableNewModels, autoEnableDisabled, setAut
   autoEnableDisabled: boolean
   setAutoEnableNewModels: (next: boolean) => void
 }) {
-  const remember = useSyncExternalStore(reasoningMemory.subscribe, reasoningMemory.enabled, reasoningMemory.enabled)
-  const count = useSyncExternalStore(reasoningMemory.subscribe, reasoningMemory.count, reasoningMemory.count)
   const [open, setOpen] = useState(false)
-  const [confirming, setConfirming] = useState(false)
-  const confirmingRef = useRef(false)
-  const memoryTriggerRef = useRef<HTMLButtonElement | null>(null)
-  confirmingRef.current = confirming
-  useEffect(() => { setConfirming(false) }, [count])
-  const closePopover = () => { setOpen(false); setConfirming(false) }
-  const popover = useDisclosurePopover(open, closePopover, () => {
-    if (confirmingRef.current) {
-      setConfirming(false)
-      memoryTriggerRef.current?.focus()
-      return true
-    }
-    closePopover()
-    return false
-  })
+  const popover = useDisclosurePopover(open, () => { setOpen(false) })
   return <div ref={popover.wrapRef} className={css.popoverWrap + ' ' + css.preferencesWrap}>
     <Button ref={popover.triggerRef} variant="outline" size="sm" icon={<SlidersIcon size={14} />}
       aria-label={t('modelPreferences')} aria-expanded={open} aria-controls="opencode-go-model-preferences-menu"
-      onClick={() => { if (open) closePopover(); else setOpen(true) }}>
+      onClick={() => { setOpen(current => !current) }}>
       {t('modelPreferencesShort')}
     </Button>
     {open ? <div id="opencode-go-model-preferences-menu"
@@ -238,35 +218,6 @@ function PreferencesControl({ t, autoEnableNewModels, autoEnableDisabled, setAut
         <Switch label={t('autoEnableNewModels')} checked={autoEnableNewModels} disabled={autoEnableDisabled}
           onChange={setAutoEnableNewModels} />
       </div>
-      <div className={css.preferencePopoverRow}>
-        <div className={css.preferencePopoverCopy}>
-          <strong>{t('rememberEffort')}</strong>
-          <span>{t('rememberEffortHint')}</span>
-        </div>
-        <Switch label={t('rememberEffort')} checked={remember} onChange={reasoningMemory.setEnabled} />
-      </div>
-      <MemoryActions key={count} t={t} count={count} confirming={confirming} setConfirming={setConfirming} triggerRef={memoryTriggerRef} />
     </div> : null}
-  </div>
-}
-
-function MemoryActions({ t, count, confirming, setConfirming, triggerRef }: {
-  t: Translate
-  count: number
-  confirming: boolean
-  setConfirming: (next: boolean) => void
-  triggerRef: RefObject<HTMLButtonElement | null>
-}) {
-  return <div className={css.memoryActions}>
-    <span aria-live="polite">{confirming ? t('clearEffortPrompt', { count })
-      : count ? t('effortMemoryCount', { count }) : t('effortMemoryEmpty')}</span>
-    <div>
-      <button ref={triggerRef} type="button" className={shared.reset} disabled={!count}
-        onClick={() => setConfirming(!confirming)}>
-        {confirming ? t('accountCancel') : t('clearEffortMemory')}
-      </button>
-      {confirming ? <button type="button" className={css.confirmClear}
-        onClick={() => { setConfirming(false); reasoningMemory.clear() }}>{t('clearEffortConfirm')}</button> : null}
-    </div>
   </div>
 }

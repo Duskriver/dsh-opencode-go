@@ -42,8 +42,8 @@ export function hasSectionProps(props: OpencodeGoSectionProps): props is Section
     && typeof props.save === 'function' && typeof props.discard === 'function'
     && typeof props.loadModels === 'function' && typeof props.setEnabled === 'function' && typeof props.setSidebarEntry === 'function'
     && typeof props.setAutoEnableNewModels === 'function' && typeof props.setModelEnabled === 'function'
-    && typeof props.setModelContextWindow === 'function' && typeof props.setModelCompactionRatio === 'function'
-    && typeof props.refreshModelCompaction === 'function'
+    && typeof props.setModelDefaultEffort === 'function'
+    && typeof props.setModelContextWindow === 'function'
     && typeof props.loadAccounts === 'function' && typeof props.addAccount === 'function' && typeof props.renameAccount === 'function'
     && typeof props.removeAccount === 'function' && typeof props.setAccountEnabled === 'function'
     && typeof props.replaceAccountKey === 'function' && typeof props.refreshPool === 'function'
@@ -74,9 +74,8 @@ export function SettingsContent({ tab, state, actions, locale, surface }: {
       return <ModelsSettings state={state} t={t} locale={locale} disabled={disabled} surface={surface}
         setAutoEnableNewModels={actions.setAutoEnableNewModels}
         setModelEnabled={actions.setModelEnabled} loadModels={actions.loadModels}
+        setModelDefaultEffort={actions.setModelDefaultEffort}
         setModelContextWindow={actions.setModelContextWindow}
-        setModelCompactionRatio={actions.setModelCompactionRatio}
-        refreshModelCompaction={actions.refreshModelCompaction}
         />
     case 'appearance':
       return <AppearanceSettings state={state} t={t} disabled={disabled} saving={state.saving}
@@ -127,7 +126,7 @@ function Loaded(props: SectionProps) {
   const enabledSummary = state.enabled ? t('enabledHint') : t('enabledOff')
   const advancedOverridden = STAGED_TEXT_FIELDS.some(field => state[field].overridden)
   const advancedMarked = state.dirty || advancedOverridden
-  const modelsIssue = state.pickerFailed || state.models.status === 'failed' || state.models.status === 'ready' && state.models.stale
+  const modelsIssue = state.pickerFailed || state.effortFailed || state.models.status === 'failed' || state.models.status === 'ready' && state.models.stale
   const tabs: { id: SettingsTab; label: string; mark?: 'override' | 'issue' }[] = [
     { id: 'overview', label: t('settingsTabOverview') },
     { id: 'models', label: t('settingsTabModels'), mark: modelsIssue ? 'issue' : undefined },

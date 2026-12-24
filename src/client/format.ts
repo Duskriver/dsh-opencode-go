@@ -1,5 +1,6 @@
 const dateTimeFormatters = new Map<string, Intl.DateTimeFormat>()
 const priceFormatters = new Map<string, Intl.NumberFormat>()
+const usdAmountFormatters = new Map<string, Intl.NumberFormat>()
 const tokenFormatters = new Map<string, Intl.NumberFormat>()
 
 export function formatTokenPrice(rate: number, locale?: string): string {
@@ -10,6 +11,20 @@ export function formatTokenPrice(rate: number, locale?: string): string {
     priceFormatters.set(locale ?? '', formatter)
   }
   return formatter.format(rate)
+}
+
+export function formatUsdAmount(amount: number, locale?: string): string {
+  const whole = Number.isInteger(amount)
+  const key = `${locale ?? ''}:${whole ? '0' : '2'}`
+  let formatter = usdAmountFormatters.get(key)
+  if (!formatter) {
+    formatter = new Intl.NumberFormat(locale, {
+      style: 'currency', currency: 'USD', currencyDisplay: 'narrowSymbol',
+      minimumFractionDigits: whole ? 0 : 2, maximumFractionDigits: 2,
+    })
+    usdAmountFormatters.set(key, formatter)
+  }
+  return formatter.format(amount)
 }
 
 export function formatTokenCount(value: number, locale?: string): string {

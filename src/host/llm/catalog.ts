@@ -13,10 +13,11 @@ import { createReadStream } from 'node:fs'
 import { stat } from 'node:fs/promises'
 import { cachePath, writeCacheFile } from '../cache-file.ts'
 import { diagnosticURL } from '../redaction.ts'
+import { requireHostOwner } from '../rpc-auth.ts'
 import { fetchJsonResponse, ProxyTransport, transportFailure, waitWithSignal } from '../transport.ts'
 import { assertBaseURL } from '../config.ts'
 import type { Context } from '@deepseek-ai/cordis'
-import { RemoteError, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
+import { TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
 import { readModelDirectory, type DirectoryModel, type ModelDirectory } from './directory.ts'
 
 export const MODEL_LISTING_MAX_BYTES = 16 * 1024 * 1024
@@ -217,8 +218,13 @@ function listingError(snapshot: CatalogSnapshot): LlmError {
 }
 
 export function catalogGoModel(snapshot: CatalogSnapshot, model: DirectoryModel): GoModel {
-  const { id, name, price } = model
-  return { id, name, ...(price && { price }), ...snapshot.details.get(id) }
+  const { id, name, price, efforts } = model
+  return {
+    id, name,
+    ...(price && { price }),
+    ...(efforts.length > 0 ? { efforts: [...efforts] } : {}),
+    ...snapshot.details.get(id),
+  }
 }
 
 function describeCatalog(snapshot: CatalogSnapshot): GoModel[] {
@@ -329,17 +335,17 @@ export class GoModelsService extends TypertRemoteService {
   constructor(ctx: Context, private readonly options: {
     catalog: () => OpencodeGoCatalog
     config?: () => OpencodeGoConfig
-    transport?: ProxyTransport
     onRefresh?: () => void
   }) { super(ctx, 'opencodeGoModels') }
 
   async read(): Promise<GoModelCatalog> {
+    requireHostOwner(this.ctx, 'OpenCode Go model catalog access requires the host owner', { allowInProcess: true })
     try { return await discoverSettingsModels(this.options.catalog()) }
     finally { this.options.onRefresh?.() }
   }
 
   async probe(input: ConnectionProbeInput = {}): Promise<ProbeEndpointResult> {
-    this.requireOwner()
+    requireHostOwner(this.ctx, 'OpenCode Go gateway probing requires the host owner', { allowInProcess: true })
     const live = this.options.config?.()
     const rawProxy = input.proxyURL !== undefined ? input.proxyURL.trim() : (live?.proxyURL ?? '')
     let proxy: string
@@ -356,13 +362,6 @@ export class GoModelsService extends TypertRemoteService {
       return await probeGatewayEndpoint(baseURL, probeTransport.forProxy(proxy))
     } finally {
       await probeTransport.dispose()
-    }
-  }
-
-  private requireOwner(): void {
-    // Direct in-process host calls have no Remote invocation; any RPC caller must be the owner.
-    if (this.ctx.invocation !== undefined && this.ctx.invocation.peer.principal.kind !== 'owner') {
-      throw new RemoteError('gateway/bad-request', 'OpenCode Go gateway probing requires the host owner', {})
     }
   }
 }

@@ -8,7 +8,6 @@ import { mountPluginStyles } from './plugin-styles.ts'
 import { ComposerUsage } from './usage/ComposerUsage.tsx'
 import { forgetQuotaPeriod } from './usage/SidebarQuotaCard.tsx'
 import { createConversationUsage } from './usage/ConversationUsage.tsx'
-import { cleanDelistedModels } from './models/reasoning-memory.ts'
 import { hostSchemeOf } from './theme/host-scheme.ts'
 import { createGoRemotes, createUsageWatcher } from './remotes.ts'
 import { PROFILE_ENTRY_ID, goRemote } from '../shared/contracts.ts'
@@ -61,14 +60,13 @@ export function apply(ctx: Context): void {
   ctx.effect(() => ctx.locale.register(NS, { zh, en }), 'llm-opencode-go: copy dictionaries')
   const mounted = ctx.remote.$mount(goRemote)
   ctx.effect(async () => await mounted)
-  ctx.inject(['configForms', 'remote.opencodeGoModels', 'remote.opencodeGoAccounts', 'remote.opencodeGoUsage', 'remote.opencodeGoCompaction'], child => {
+  ctx.inject(['configForms', 'remote.opencodeGoModels', 'remote.opencodeGoAccounts', 'remote.opencodeGoUsage'], child => {
     if (!isDshGoIslandContext()) mountWeb(child, child.configForms.get<OpencodeGoSettings>(PROFILE_ENTRY_ID), mounted)
   })
 }
 
 function mountWeb(ctx: Context, settings: ConfigForm<OpencodeGoSettings>, mounted: Promise<unknown>): void {
   const remote = createGoRemotes(ctx, mounted, () => settings.getSnapshot().value)
-  ctx.effect(() => remote.catalog.subscribe(() => cleanDelistedModels(remote.catalog.getSnapshot())))
   const { readers, probeConnection } = remote
   const controller = new OpencodeGoSectionController(settings, remote)
   ctx.effect(() => () => controller.dispose())
@@ -162,19 +160,13 @@ function mountWeb(ctx: Context, settings: ConfigForm<OpencodeGoSettings>, mounte
     slots.add(dispose)
     child.effect(() => () => { slots.delete(dispose) })
   })
-  ctx.inject(['modelDirectories', 'sessions'], child => {
+  ctx.inject(['modelDirectories'], child => {
     if (isDshGoIslandContext()) return
     const dispose = child.slots.inject('conversation.input.right', () => child.slots.register({
       name: 'conversation.input.right', id: 'opencode-go-usage', order: 1000,
-      inject: sessionId => {
-        const directory = child.modelDirectories.directoryFor(sessionId as SessionId)
-        const sessions = (child as unknown as { sessions?: { subagentAddress?(id: SessionId): unknown } }).sessions
-        return {
-          ...usageProps, sessionId: String(sessionId), directory: directory.store,
-          selectionDirectory: sessions?.subagentAddress && sessions.subagentAddress(sessionId as SessionId) === undefined
-            ? directory : undefined,
-        }
-      },
+      inject: sessionId => ({
+        ...usageProps, sessionId: String(sessionId), directory: child.modelDirectories.directoryFor(sessionId as SessionId).store,
+      }),
     }, ConversationUsage))
     slots.add(dispose)
     child.effect(() => () => { slots.delete(dispose) })

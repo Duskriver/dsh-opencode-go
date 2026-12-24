@@ -332,7 +332,8 @@ describe('console page shell', () => {
   it('renders nothing when one required inject seat is missing', () => {
     const required = [
       'useOpencodeGo', 't', 'edit', 'resetField', 'save', 'discard',
-      'loadModels', 'setEnabled', 'setSidebarEntry', 'setAutoEnableNewModels', 'setModelEnabled', 'loadAccounts', 'addAccount',
+      'loadModels', 'setEnabled', 'setSidebarEntry', 'setAutoEnableNewModels', 'setModelEnabled',
+      'setModelDefaultEffort', 'setModelContextWindow', 'loadAccounts', 'addAccount',
       'renameAccount', 'removeAccount', 'setAccountEnabled', 'refreshPool',
       'replaceAccountKey',
     ]

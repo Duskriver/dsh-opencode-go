@@ -91,10 +91,12 @@ describe('DSH native catalog badge', () => {
     const duringEn = resolveModelMultiplierBadge({ model: promo, t, locale: 'en', nowMs: duringMs })!
     const duringZh = resolveModelMultiplierBadge({ model: promo, t: tZh, locale: 'zh', nowMs: duringMs })!
     expect(duringEn).toMatchObject({ kind: 'go', text: '0×', tone: 'normal' })
-    expect(duringEn.lines).toContain('Relative price 0× (fixed token weights)')
+    expect(duringEn.lines).toContain('Quota burn rate 0× (lower uses less Go quota)')
+    expect(duringEn.lines).toContain('Go monthly allowance $15 · based on 1K input + 44K cache read + 450 output per turn (1.00× ≈ 50K turns/mo)')
     expect(duringEn.lines).toContain('From 2026-05-08: 1× (8.40×)')
     expect(duringZh).toMatchObject({ kind: 'go', text: '0×', tone: 'normal' })
-    expect(duringZh.lines).toContain('相对价格系数 0×（按固定权重计算）')
+    expect(duringZh.lines).toContain('额度消耗倍率 0×（越低越省 Go 额度）')
+    expect(duringZh.lines).toContain('Go 月额度 $15 · 按典型单轮（1K 输入 + 44K 缓存读取 + 450 输出）估算（1.00× ≈ 满月 5 万轮）')
     expect(duringZh.lines).toContain('自 2026-05-08 起 1×（8.40×）')
   })
 })

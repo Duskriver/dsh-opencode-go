@@ -843,6 +843,67 @@ describe("requests and deadlines", () => {
       expect((await adapter.resolveModel(PROVIDER_ID, 'deepseek-v4.1-flash')).context?.contextWindow).toBe(1_000_000)
     })
 
+    it('exposes configured modelDefaultEffort via native DSH metadata and applies it on omitted requests', async () => {
+      const gateway = await mockGateway({ status: 200, body: modelsDocument({
+        'deepseek-v4.1-flash': modelEntry({
+          capabilities: { reasoning: { supported: true, toggle: true, effort: ['low', 'high'] } },
+        }),
+      }) })
+      let config = configOf(gateway.url, { modelDefaultEffort: { 'deepseek-v4.1-flash': 'high' } })
+      const adapter = new OpencodeGoAdapter({ config: () => config, resolveApiKey: async () => 'test-key' })
+
+      const resolved = await adapter.resolveModel(PROVIDER_ID, 'deepseek-v4.1-flash')
+      expect(resolved.reasoning?.defaultEffort).toBe(ReasoningEffortId('high'))
+
+      // DSH LlmRuntime validates defaultEffort against efforts and materializes it automatically.
+      const ctx = new Context()
+      await ctx.plugin(LlmRuntime)
+      const release = ctx.llm.registerAdapter([PROVIDER_ID], adapter)
+      try {
+        expect((await ctx.llm.resolveModelInfo(PROVIDER_ID, 'deepseek-v4.1-flash')).reasoning?.defaultEffort)
+          .toBe(ReasoningEffortId('high'))
+
+        // Through DSH LlmRuntime, omitted reasoningEffort materializes modelDefaultEffort automatically.
+        gateway.pushCompletions({ events: textEvents })
+        await drain(ctx.llm.stream(requestOf()))
+        expect(gateway.bodies.at(-1)).toMatchObject({ reasoning_effort: 'high' })
+
+        // Explicit per-request reasoningEffort overrides modelDefaultEffort through LlmRuntime.
+        gateway.pushCompletions({ events: textEvents })
+        await drain(ctx.llm.stream(requestOf({ reasoningEffort: ReasoningEffortId('low') })))
+        expect(gateway.bodies.at(-1)).toMatchObject({ reasoning_effort: 'low' })
+
+        // DSH session-title-llm selects efforts[0] in prepareCall(..., configure), overriding defaultEffort.
+        gateway.pushCompletions({ events: textEvents })
+        const titleCall = await ctx.llm.prepareCall(
+          { provider: PROVIDER_ID, model: 'deepseek-v4.1-flash', maxTokens: 64 },
+          undefined,
+          (controls, info) => ({ ...controls, reasoningEffort: info.reasoning?.efforts[0]?.id }),
+        )
+        expect(titleCall.config.reasoningEffort).toBe(ReasoningEffortId('off'))
+        await drain(titleCall.stream(requestOf({ ...titleCall.config, purpose: 'session-title' })))
+        expect(gateway.bodies.at(-1)).toMatchObject({ thinking: { type: 'disabled' } })
+        expect(gateway.bodies.at(-1)).not.toHaveProperty('reasoning_effort')
+
+        // Direct adapter.stream() calls also fall back to modelDefaultEffort for normal turns,
+        // while keeping minimal titleEffort for direct session-title calls without reasoningEffort.
+        gateway.pushCompletions({ events: textEvents })
+        await drain(adapter.stream(requestOf()))
+        expect(gateway.bodies.at(-1)).toMatchObject({ reasoning_effort: 'high' })
+
+        gateway.pushCompletions({ events: textEvents })
+        await drain(adapter.stream(requestOf({ purpose: 'session-title' })))
+        expect(gateway.bodies.at(-1)).not.toMatchObject({ reasoning_effort: 'high' })
+
+        // Unsupported configured effort is silently ignored so DSH never throws INVALID_MODEL_REASONING.
+        config = configOf(gateway.url, { modelDefaultEffort: { 'deepseek-v4.1-flash': 'nonexistent' } })
+        expect((await ctx.llm.resolveModelInfo(PROVIDER_ID, 'deepseek-v4.1-flash')).reasoning?.defaultEffort).toBeUndefined()
+      } finally {
+        release()
+        await ctx.fiber.dispose()
+      }
+    })
+
     it('publishes each Go model quota badge on the catalog, republishes when a tariff window flips', async () => {
       vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] })
       vi.setSystemTime(Date.parse('2026-11-16T00:59:30Z'))

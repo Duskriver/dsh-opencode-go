@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import type { GoModel, PriceMultiplier } from '../../shared/contracts.ts'
 import { modelPriceMultiplier, formatQuotaMultiplier, nextCatalogMultiplierTransitionMs } from '../../shared/pricing.ts'
-import { formatTokenCount } from '../format.ts'
+import { formatTokenCount, formatUsdAmount } from '../format.ts'
 import type { Translate } from '../i18n/index.ts'
 
 interface ModelMultiplierBadge {
@@ -31,6 +31,9 @@ export function resolveModelMultiplierBadge(input: {
   const text = formatQuotaMultiplier(price.multiplier)
   if (!text) return undefined
   const lines = [t('modelMultiplierTooltip', { rate: text })]
+  if (model.goMonthlyUsage !== undefined) {
+    lines.push(t('modelMultiplierBasisNote', { allowance: formatUsdAmount(model.goMonthlyUsage, locale) }))
+  }
   if (price.peakFactor !== undefined) {
     const offPeak = formatQuotaMultiplier(price.base)
     const peak = formatQuotaMultiplier(price.base * price.peakFactor)

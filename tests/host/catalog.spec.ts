@@ -304,10 +304,15 @@ describe('cache freshness and degradation', () => {
     expect(gateway.modelListings).toBe(8)
   })
   it('preserves mixed-row warnings and clears them on a clean refresh', async () => {
-    const body = modelsDocument({ valid: modelEntry() }); body.data.push(null as never)
+    const body = modelsDocument({
+      valid: modelEntry({ capabilities: { reasoning: { supported: true, toggle: true, effort: ['low', 'high'] } } }),
+    })
+    body.data.push(null as never)
     const gateway = await mockGateway({ status: 200, body })
     const onWarning = vi.fn(), instance = catalog(gateway.url, { onWarning })
-    expect((await discoverSettingsModels(instance)).warning).toContain('1 of 2')
+    const initial = await discoverSettingsModels(instance)
+    expect(initial.warning).toContain('1 of 2')
+    expect(initial.models[0]?.efforts).toEqual(['off', 'low', 'high'])
     expect(onWarning).toHaveBeenCalledOnce()
     gateway.setModelListing(200, listingBody(['valid']))
     expect((await discoverSettingsModels(instance)).warning).toBeUndefined()
@@ -812,14 +817,16 @@ describe('settings RPC and lifecycle', () => {
       await transport.dispose()
     }
   })
-  it('rejects non-owner RPC calls to probe without making any outbound HTTP requests, while allowing owner calls', async () => {
+  it('rejects non-owner RPC calls to read and probe without making any outbound HTTP requests, while allowing owner and in-process calls', async () => {
     const gateway = await mockGateway({ status: 200, body: modelsDocument({ alpha: modelEntry() }) })
     const ctx = context()
     await mountRemotes(ctx)
     const fetchSpy = vi.spyOn(globalThis, 'fetch')
+    const onRefresh = vi.fn()
     await ctx.plugin(GoModelsService, {
       catalog: () => catalog(gateway.url),
       config: () => configOf(gateway.url),
+      onRefresh,
     })
     const service = ctx.get('opencodeGoModels') as GoModelsService
     vi.spyOn(ctx.remoteAccess, 'decide').mockReturnValue({ kind: 'allow' })
@@ -829,6 +836,12 @@ describe('settings RPC and lifecycle', () => {
     }
 
     try {
+      await expect(ctx.typertGateway.invoke({
+        namespace: 'opencodeGoModels',
+        method: 'read',
+        args: {},
+        peer: guestPeer,
+      })).rejects.toMatchObject({ code: 'gateway/bad-request', message: expect.stringMatching(/owner/) })
       for (const input of [{ baseURL: gateway.url }, { baseURL: gateway.url, proxyURL: 'http://127.0.0.1:9999/' }]) {
         await expect(ctx.typertGateway.invoke({
           namespace: 'opencodeGoModels',
@@ -838,9 +851,16 @@ describe('settings RPC and lifecycle', () => {
         })).rejects.toMatchObject({ code: 'gateway/bad-request', message: expect.stringMatching(/owner/) })
       }
       expect(fetchSpy).not.toHaveBeenCalled()
+      expect(onRefresh).not.toHaveBeenCalled()
       expect(gateway.paths).toEqual([])
       expect(gateway.modelListings).toBe(0)
 
+      await expect(invokeRemote(ctx, {
+        namespace: 'opencodeGoModels',
+        method: 'read',
+        args: {},
+      })).resolves.toMatchObject({ models: [expect.objectContaining({ id: 'alpha' })] })
+      await expect(service.read()).resolves.toMatchObject({ models: [expect.objectContaining({ id: 'alpha' })] })
       await expect(invokeRemote(ctx, {
         namespace: 'opencodeGoModels',
         method: 'probe',
