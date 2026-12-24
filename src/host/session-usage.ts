@@ -1,6 +1,7 @@
 import type { Context } from '@deepseek-ai/cordis'
 import type { Session, SessionEvent, SessionLogOffset, SessionStore } from '@deepseek-ai/dsh-session'
 import { RemoteError, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
+import { requireHostOwner } from './rpc-auth.ts'
 import {
   PROVIDER_ID,
   parseSessionUsageReport,
@@ -947,9 +948,7 @@ export class GoSessionUsageService extends TypertRemoteService {
   }
 
   changes(sessionId: string, signal: AbortSignal): AsyncIterable<string> {
-    if (this.ctx.invocation?.peer.principal.kind !== 'owner') {
-      throw new RemoteError('gateway/bad-request', 'OpenCode Go usage updates require the host owner', {})
-    }
+    requireHostOwner(this.ctx, 'OpenCode Go usage updates require the host owner')
     return this.watch(sessionId, AbortSignal.any([signal, this.lifetime.signal]))
   }
 
@@ -1109,10 +1108,7 @@ export class GoSessionUsageService extends TypertRemoteService {
   }
 
   async read(sessionId: string): Promise<SessionUsageReport> {
-    // Direct in-process host calls have no Remote invocation; any RPC caller must be the owner.
-    if (this.ctx.invocation !== undefined && this.ctx.invocation.peer.principal.kind !== 'owner') {
-      throw new RemoteError('gateway/bad-request', 'OpenCode Go usage updates require the host owner', {})
-    }
+    requireHostOwner(this.ctx, 'OpenCode Go usage updates require the host owner', { allowInProcess: true })
     if (!isValidUsageText(sessionId, 512)) {
       throw new RemoteError('gateway/bad-request', 'Invalid OpenCode Go session id', {})
     }

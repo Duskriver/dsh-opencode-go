@@ -134,7 +134,6 @@ export function apply(ctx: Context, raw?: OpencodeGoConfig | LiveConfig): void {
   ctx.plugin(GoModelsService, {
     catalog: () => catalogs.forConfig(current()),
     config: current,
-    transport,
     onRefresh: refreshPickers,
   })
   ctx.plugin(GoCompactionService, { editor: () => ctx.get('configEditor') })

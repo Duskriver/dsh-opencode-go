@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
+import type { PeerScope } from '@deepseek-ai/dsh-typert-protocol'
 import { context, mountRemotes, invokeRemote } from '../support/host.ts'
 import { ANALYTICS_MAX_BYTES, GoAnalyticsService, type AnalyticsOptions } from '../../src/host/analytics.ts'
 import {
@@ -585,15 +586,31 @@ describe('bounded and cancellable official history requests', () => {
 })
 
 describe('official analytics RPC contracts', () => {
-  it('registers read with the actual Host gateway', async () => {
+  it('registers read with the actual Host gateway and rejects non-owner RPC callers', async () => {
     const h = harness()
     const ctx = context()
     await mountRemotes(ctx)
     await ctx.plugin(GoAnalyticsService, h.config)
+    const service = ctx.get('opencodeGoAnalytics') as GoAnalyticsService
+    vi.spyOn(ctx.remoteAccess, 'decide').mockReturnValue({ kind: 'allow' })
+    const guestPeer: PeerScope = {
+      id: 'analytics-guest' as PeerScope['id'], ctx, principal: { kind: 'guest' } as never,
+      signal: new AbortController().signal, interactions: 'none', dispose: () => ctx.fiber.dispose(),
+    }
+
+    await expect(ctx.typertGateway.invoke({
+      namespace: 'opencodeGoAnalytics', method: 'read', args: { query: QUERY }, peer: guestPeer,
+    })).rejects.toMatchObject({ code: 'gateway/bad-request', message: expect.stringMatching(/owner/) })
+    expect(h.fetcher).not.toHaveBeenCalled()
+    expect(h.resolveApiKey).not.toHaveBeenCalled()
+
     const invoke = (method: string) => invokeRemote(ctx, { namespace: 'opencodeGoAnalytics', method, args: { query: QUERY } })
     const report = await invoke('read') as AnalyticsReport
     expect(report.totals.requests).toBe('3')
     expect(h.fetcher).toHaveBeenCalledTimes(1)
+
+    const inProcess = await service.read(QUERY)
+    expect(inProcess.totals.requests).toBe('3')
   })
 
   it.each([{}, { ...QUERY, accountRef: '../account' }, { ...QUERY, range: '365d' }, { ...QUERY, refresh: 'yes' }])('rejects invalid queries before I/O: %j', async query => {

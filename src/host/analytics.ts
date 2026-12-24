@@ -11,6 +11,7 @@ import {
   accountKey, accountNetwork, AccountResolutionTracker, accountTransport, InvalidAccountProxy, sameNetwork, temporaryStatus,
   type AccountConnection, type AccountNetwork,
 } from './account-access.ts'
+import { requireHostOwner } from './rpc-auth.ts'
 import { type ProxyTransport, readBoundedBody, readUsageError, transportFailure, waitWithSignal } from './transport.ts'
 
 export const ANALYTICS_MAX_BYTES = 16 * 1024 * 1024
@@ -185,6 +186,7 @@ export class GoAnalyticsService extends TypertRemoteService {
   }
 
   async read(raw: AnalyticsQuery, signal?: AbortSignal): Promise<AnalyticsReport> {
+    requireHostOwner(this.ctx, 'OpenCode Go analytics access requires the host owner', { allowInProcess: true })
     let query: AnalyticsQuery
     try { query = parseAnalyticsQuery(raw) }
     catch { throw this.failure('invalid-query', 'Invalid official usage history query', false) }

@@ -2,7 +2,7 @@ import { describe, afterEach, expect, it, vi } from 'vitest'
 import { createServer } from 'node:http'
 import { brotliCompressSync, deflateSync, gzipSync } from 'node:zlib'
 import { Context } from '@deepseek-ai/cordis'
-import { RemoteError } from '@deepseek-ai/dsh-typert-protocol'
+import { RemoteError, type PeerScope } from '@deepseek-ai/dsh-typert-protocol'
 import { InvalidAccountProxy } from '../../src/host/account-access.ts'
 import { GoUsageService } from '../../src/host/usage.ts'
 import { parseGoUsage, PROFILE_ENTRY_ID } from '../../src/shared/contracts.ts'
@@ -508,6 +508,46 @@ describe("official quota RPC", () => {
     hostSwitch = genuineSwitch
     const activeWithSwitch = await invokeRemote(ctx, { namespace: 'opencodeGoUsage', method: 'read', args: {} })
     expect(activeWithSwitch).toEqual({ ...usage, source: expect.any(String), lastSwitch: genuineSwitch })
+  })
+
+  it('rejects non-owner RPC calls to read and readAccount before resolving credentials, while allowing owner and in-process calls', async () => {
+    const resolveApiKey = vi.fn(async () => 'fixture-key')
+    const server = createServer((_req, res) => {
+      res.writeHead(200, { 'Content-Type': 'application/json' })
+      res.end(JSON.stringify({ usage }))
+    })
+    await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
+    cleanups.push(() => new Promise<void>(resolve => server.close(() => resolve())))
+    const address = server.address()
+    if (!address || typeof address === 'string') throw new Error('missing address')
+    const ctx = new Context()
+    cleanups.push(() => ctx.fiber.dispose())
+    await mountRemotes(ctx)
+    await ctx.plugin(GoUsageService, {
+      baseURL: () => `http://127.0.0.1:${address.port}/v1`,
+      activeRef: () => 'ACCOUNT_A',
+      accountRefs: () => ['ACCOUNT_A'],
+      resolveApiKey,
+    })
+    const service = ctx.get('opencodeGoUsage') as GoUsageService
+    vi.spyOn(ctx.remoteAccess, 'decide').mockReturnValue({ kind: 'allow' })
+    const guestPeer: PeerScope = {
+      id: 'usage-guest' as PeerScope['id'], ctx, principal: { kind: 'guest' } as never,
+      signal: new AbortController().signal, interactions: 'none', dispose: () => ctx.fiber.dispose(),
+    }
+
+    await expect(ctx.typertGateway.invoke({
+      namespace: 'opencodeGoUsage', method: 'read', args: {}, peer: guestPeer,
+    })).rejects.toMatchObject({ code: 'gateway/bad-request', message: expect.stringMatching(/owner/) })
+    await expect(ctx.typertGateway.invoke({
+      namespace: 'opencodeGoUsage', method: 'readAccount', args: { ref: 'ACCOUNT_A' }, peer: guestPeer,
+    })).rejects.toMatchObject({ code: 'gateway/bad-request', message: expect.stringMatching(/owner/) })
+    expect(resolveApiKey).not.toHaveBeenCalled()
+
+    await expect(invokeRemote(ctx, { namespace: 'opencodeGoUsage', method: 'read', args: {} }))
+      .resolves.toMatchObject(usage)
+    await expect(service.read()).resolves.toMatchObject(usage)
+    await expect(service.readAccount('ACCOUNT_A')).resolves.toMatchObject(usage)
   })
 })
 

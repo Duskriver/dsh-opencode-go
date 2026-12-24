@@ -8,6 +8,7 @@ import {
   type AccountConnection, type AccountNetwork,
 } from './account-access.ts'
 import { diagnosticURL } from './redaction.ts'
+import { requireHostOwner } from './rpc-auth.ts'
 import { fetchJsonResponse, transportFailure, type ProxyTransport, readUsageError } from './transport.ts'
 
 const USAGE_MAX_BYTES = 1024 * 1024
@@ -88,6 +89,7 @@ export class GoUsageService extends TypertRemoteService {
   }
 
   async read(): Promise<GoUsage> {
+    requireHostOwner(this.ctx, 'OpenCode Go usage access requires the host owner', { allowInProcess: true })
     try {
       const usage = await this.readRef(this.options.activeRef?.())
       const lastSwitch = this.options.lastSwitch?.()
@@ -103,6 +105,7 @@ export class GoUsageService extends TypertRemoteService {
   }
 
   async readAccount(ref: string): Promise<GoUsage> {
+    requireHostOwner(this.ctx, 'OpenCode Go usage access requires the host owner', { allowInProcess: true })
     if (!this.options.accountRefs?.().includes(ref)) {
       throw new RemoteError('gateway/bad-request', 'Unknown OpenCode Go account', {})
     }
