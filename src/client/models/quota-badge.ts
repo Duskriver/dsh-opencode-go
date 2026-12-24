@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import type { GoModel } from '../../shared/contracts.ts'
-import { modelPriceMultiplier, formatQuotaMultiplier } from '../../shared/pricing.ts'
+import { GO_MONTHLY_PRICE_USD, modelPriceMultiplier, formatQuotaMultiplier } from '../../shared/pricing.ts'
 import type { Translate } from '../i18n/index.ts'
 
 interface ModelMultiplierBadge {
@@ -27,7 +27,7 @@ export function resolveModelMultiplierBadge(input: {
   }
   const text = formatQuotaMultiplier(price.multiplier)
   if (!text) return undefined
-  const lines = [t('modelMultiplierTooltip', { rate: text })]
+  const lines = [t('modelMultiplierTooltip', { rate: text, fee: GO_MONTHLY_PRICE_USD, allowance: model.goMonthlyUsage })]
   return {
     kind: 'go',
     text,

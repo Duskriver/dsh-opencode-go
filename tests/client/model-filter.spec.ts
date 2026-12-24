@@ -99,6 +99,18 @@ describe('combinable model filters', () => {
     })
   })
 
+  it('sorts by Go plan multiplier with free first and missing allowance last', () => {
+    const price = { input: 1, output: 2, cacheRead: 0, cacheWrite: 0 }
+    const all = [
+      { id: 'unknown', price },
+      { id: 'pro', price, goMonthlyUsage: 15 },
+      { id: 'free', price: { ...price, input: 0, output: 0 } },
+      { id: 'flash', price: { ...price, input: 50 }, goMonthlyUsage: 100 },
+    ]
+    expect(ids(filterAndSortModels({ ...input({ all }), sortMode: 'multiplier' })))
+      .toEqual(['free', 'flash', 'pro', 'unknown'])
+  })
+
   it('keeps sorting independent from combined filters', () => {
     const entries = filterAndSortModels({
       ...input({ filters: filters('all', ['customized']) }), sortMode: 'context',

@@ -452,7 +452,7 @@ export function isFreePrice(price: GoModelPrice | undefined): boolean {
 
 // Official monthly price of the OpenCode Go plan. Only the Go allowance is
 // supported, so the ratio uses go.monthly_usage.go regardless of the account.
-const GO_MONTHLY_PRICE_USD = 10
+export const GO_MONTHLY_PRICE_USD = 10
 
 export function modelPriceMultiplier(model: GoModel) {
   const { price } = model

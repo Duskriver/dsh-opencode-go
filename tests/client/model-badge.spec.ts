@@ -63,7 +63,7 @@ describe('DSH native catalog badge', () => {
     }
     const live = resolveModelMultiplierBadge({ model: ending, t })!
     expect(live).toMatchObject({ kind: 'go', text: '0.67×', tone: 'normal' })
-    expect(live.lines).toEqual([t('modelMultiplierTooltip', { rate: '0.67×' })])
+    expect(live.lines).toEqual([t('modelMultiplierTooltip', { rate: '0.67×', fee: 10, allowance: 15 })])
   })
 
   it('renders one localized plan multiplier tooltip without additional time or tier notes', () => {
@@ -79,8 +79,8 @@ describe('DSH native catalog badge', () => {
     const en = resolveModelMultiplierBadge({ model: promo, t })!
     const zh = resolveModelMultiplierBadge({ model: promo, t: tZh })!
     expect(en).toMatchObject({ kind: 'go', text: '0.67×', tone: 'normal' })
-    expect(en.lines).toEqual(['OpenCode Go plan multiplier 0.67× (monthly plan price ÷ model monthly allowance)'])
+    expect(en.lines).toEqual(['Go plan multiplier 0.67× ($10 monthly fee ÷ $15 monthly model allowance)'])
     expect(zh).toMatchObject({ kind: 'go', text: '0.67×', tone: 'normal' })
-    expect(zh.lines).toEqual(['OpenCode Go 套餐倍率 0.67×（套餐月费 ÷ 模型月额度）'])
+    expect(zh.lines).toEqual(['Go 套餐兑换倍率 0.67×（月费 $10 ÷ 模型月额度 $15）'])
   })
 })

@@ -389,7 +389,7 @@ describe("model availability and picker visibility", () => {
         expect(rowButton.querySelector('[class*="modelMultiplier"]')?.getAttribute('title')).toBeNull()
 
         const card = within(screen.getByRole('region', { name: en.modelDetails }))
-        expect(card.getByText(t('modelMultiplierTooltip', { rate: '0.67×' }))).toBeTruthy()
+        expect(card.getByText(t('modelMultiplierTooltip', { rate: '0.67×', fee: 10, allowance: 15 }))).toBeTruthy()
         expect(card.getByText(en.priceLabel)).toBeTruthy()
       } finally {
         vi.useRealTimers()
