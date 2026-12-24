@@ -4,7 +4,9 @@ import {
   DEFAULT_REQUEST_TIMEOUT_MS,
   isModelEnabled,
   assertProxyURL,
-  defaultGoRetryPolicy,
+  effectiveContextWindow,
+  ownEntry,
+  resolveGoRetryPolicyInput,
 } from '../../shared/contracts.ts'
 import { isFreePrice, nextCatalogMultiplierTransitionMs, resolveModelCatalogBadge, type CatalogBadge, type PriceMultiplier } from '../../shared/pricing.ts'
 import { observe, OpencodeGoRequestExecutor, type OpencodeGoRequestExecutorOptions } from './request.ts'
@@ -67,6 +69,8 @@ interface OpencodeGoAdapterOptions extends OpencodeGoRequestExecutorOptions {
 interface OpencodeGoModelSnapshot {
   config: OpencodeGoConfig
   model: DirectoryModel
+  /** Catalog window tightened by the per-model override for DSH metadata and compaction. */
+  contextWindow: number
 }
 
 interface OpencodeGoDispatchSnapshot extends OpencodeGoModelSnapshot {
@@ -152,7 +156,7 @@ export class OpencodeGoAdapter extends LlmAdapter {
 
   override providerRetryPolicy(_provider: string): ResolvedRetryPolicy | undefined {
     const config = this.options.config()
-    return resolveRetryPolicy(config.retryPolicy ?? defaultGoRetryPolicy(), 'llm-opencode-go.retryPolicy')
+    return resolveRetryPolicy(resolveGoRetryPolicyInput(config.retryPolicy), 'llm-opencode-go.retryPolicy')
   }
 
   override async listModels(_provider: string): Promise<readonly LlmModelInfo[]> {
@@ -202,7 +206,7 @@ export class OpencodeGoAdapter extends LlmAdapter {
     signal?: AbortSignal,
   ): Promise<LlmResolvedModelInfo> {
     const snapshot = await this.modelSnapshot(model, signal)
-    return this.modelInfo(snapshot.model)
+    return this.modelInfo(snapshot)
   }
 
   private async modelSnapshot(model: string, signal?: AbortSignal,
@@ -219,7 +223,10 @@ export class OpencodeGoAdapter extends LlmAdapter {
     if (resolved === undefined) {
       throw new LlmError(`opencode-go has no model "${model}"`, 'UNKNOWN_MODEL')
     }
-    return { config, model: resolved }
+    return {
+      config, model: resolved,
+      contextWindow: effectiveContextWindow(resolved.contextWindow, ownEntry(config.modelContextWindows, model)) ?? resolved.contextWindow,
+    }
   }
 
   override async prepareCall(provider: string, model: string, signal?: AbortSignal): Promise<{
@@ -229,19 +236,20 @@ export class OpencodeGoAdapter extends LlmAdapter {
     assertGoProvider(provider)
     const snapshot = await this.modelSnapshot(model, signal)
     return {
-      model: this.modelInfo(snapshot.model),
+      model: this.modelInfo(snapshot),
       stream: options => this.dispatch(options, snapshot),
     }
   }
 
-  private modelInfo(model: DirectoryModel): LlmResolvedModelInfo {
+  private modelInfo(snapshot: OpencodeGoModelSnapshot): LlmResolvedModelInfo {
+    const { model } = snapshot
     const efforts = model.efforts.map(id => ({ id: ReasoningEffortId(id), name: id }))
     return {
       provider: PROVIDER_ID,
       id: model.id,
       name: model.name,
       inputModalities: [...model.input],
-      context: { contextWindow: model.contextWindow },
+      context: { contextWindow: snapshot.contextWindow },
       ...efforts.length ? { reasoning: { efforts } } : {},
     }
   }
@@ -329,6 +337,7 @@ export class OpencodeGoAdapter extends LlmAdapter {
       let usage: UsageChunk | undefined
       let billed = false
       let emitted = false
+      let outputStarted = false
       let announced = false
       const pendingBlocks: StreamChunk[] = []
       let fingerprint: string | undefined
@@ -337,7 +346,7 @@ export class OpencodeGoAdapter extends LlmAdapter {
       let retry = false
       // Use the same instant for the cooldown and the gateway failure's retry deadline.
       const reject = (failure: LlmError['failure'], now: number): boolean => {
-        const reason = accountFallback({ failure, emitted, billed, aborted: options.signal?.aborted === true })
+        const reason = accountFallback({ failure, emitted: emitted || outputStarted, billed, aborted: options.signal?.aborted === true })
         if (!reason) return false
         const ttl = gatewayKeyRejectionTtlMs(failure)
         const current = this.options.config()
@@ -363,7 +372,8 @@ export class OpencodeGoAdapter extends LlmAdapter {
         for await (const chunk of this.requestExecutor.stream(options, {
           // Model limits are prepared, but credential lookup must use the roster that selected this ref.
           config: { ...snapshot.config, accounts: routeConfig.accounts, apiKeyEnv: ref },
-          model: snapshot.model, credentialVersion: candidateVersion, sessionId: snapshot.sessionId,
+          model: snapshot.model,
+          credentialVersion: candidateVersion, sessionId: snapshot.sessionId,
           checkApiKey: key => {
             fingerprint = credentialFingerprint(key)
             check(ref, candidateVersion, fingerprint)
@@ -374,6 +384,7 @@ export class OpencodeGoAdapter extends LlmAdapter {
             sent = true
             if (fingerprint !== undefined) attemptedKeys.add(fingerprint)
           },
+          onOutputStarted: () => { outputStarted = true },
         })) {
           options.signal?.throwIfAborted()
           if (chunk.type === 'usage') {

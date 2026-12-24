@@ -23,6 +23,7 @@ const REQUIRED_FILES = [
   'docs/state-sync.md',
   'docs/context-budget.zh.md',
   'docs/context-budget.en.md',
+  'docs/model-budgets-and-proxy.zh.md',
   'cordis.patch.yml',
   'assets/icon.svg',
   'assets/icon.png',

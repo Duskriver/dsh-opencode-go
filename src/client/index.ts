@@ -61,7 +61,7 @@ export function apply(ctx: Context): void {
   ctx.effect(() => ctx.locale.register(NS, { zh, en }), 'llm-opencode-go: copy dictionaries')
   const mounted = ctx.remote.$mount(goRemote)
   ctx.effect(async () => await mounted)
-  ctx.inject(['configForms', 'remote.opencodeGoModels', 'remote.opencodeGoAccounts', 'remote.opencodeGoUsage'], child => {
+  ctx.inject(['configForms', 'remote.opencodeGoModels', 'remote.opencodeGoAccounts', 'remote.opencodeGoUsage', 'remote.opencodeGoCompaction'], child => {
     if (!isDshGoIslandContext()) mountWeb(child, child.configForms.get<OpencodeGoSettings>(PROFILE_ENTRY_ID), mounted)
   })
 }

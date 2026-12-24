@@ -65,3 +65,48 @@ it('unsets proxyURL when cleared with an empty base and ignores whitespace-only 
   expect(spacePlan.fields.proxyURL).toMatchObject({ invalid: false, overridden: false })
   expect(spacePlan.dirty).toBe(false)
 })
+
+it('toggles STREAM_CLOSED inside retryableCodes, restores default order on re-enable, and blocks empty retryableCodes', () => {
+  const defaultSnapshot: ConfigFormSnapshot<OpencodeGoSettings> = {
+    status: 'ready', writable: true, revision: 1, user: {}, base: {}, value: {},
+  }
+  const disabledDraft = editDraft(new Map(), 'retryStreamClosed', { kind: 'text', text: 'false' })
+  const disabledPlan = planDraft(defaultSnapshot, disabledDraft)
+  expect(disabledPlan.dirty).toBe(true)
+  expect(disabledPlan.invalid).toBe(false)
+  expect(disabledPlan.fields.retryStreamClosed).toMatchObject({ text: 'false', overridden: true, invalid: false })
+  expect(disabledPlan.ops).toEqual([{ op: 'set', path: ['retryPolicy'], value: {
+    mode: 'normal',
+    maxRetries: 5,
+    retryableCodes: ['EMPTY_RESPONSE', 'INVALID_TOOL_ARGUMENTS', 'RATE_LIMIT', 'SERVER', 'TIMEOUT', 'TRANSPORT'],
+    backoff: { initialDelayMs: 500, maxDelayMs: 30_000, jitterRatio: 0.1 },
+  } }])
+
+  const storedDisabledSnapshot: ConfigFormSnapshot<OpencodeGoSettings> = {
+    status: 'ready', writable: true, revision: 2, base: {},
+    user: { retryPolicy: (disabledPlan.ops[0] as { value: OpencodeGoSettings['retryPolicy'] }).value },
+    value: { retryPolicy: (disabledPlan.ops[0] as { value: OpencodeGoSettings['retryPolicy'] }).value },
+  }
+  const reenabledDraft = editDraft(new Map(), 'retryStreamClosed', { kind: 'text', text: 'true' })
+  const reenabledPlan = planDraft(storedDisabledSnapshot, reenabledDraft)
+  expect(reenabledPlan.dirty).toBe(true)
+  expect(reenabledPlan.invalid).toBe(false)
+  expect(reenabledPlan.ops).toEqual([{ op: 'unset', path: ['retryPolicy'] }])
+
+  const customWithStreamClosed = editDraft(new Map(), 'retryStreamClosed', { kind: 'text', text: 'true' })
+  expect(planDraft(snapshot, customWithStreamClosed).ops).toEqual([{ op: 'set', path: ['retryPolicy'], value: {
+    mode: 'normal',
+    maxRetries: 5,
+    retryableCodes: ['RATE_LIMIT', 'STREAM_CLOSED'],
+    backoff: { initialDelayMs: 75, maxDelayMs: 1_000, jitterRatio: 0.3 },
+  } }])
+
+  const soleStreamClosedSnapshot: ConfigFormSnapshot<OpencodeGoSettings> = {
+    status: 'ready', writable: true, revision: 1, user: {}, base: {},
+    value: { retryPolicy: { mode: 'normal', retryableCodes: ['STREAM_CLOSED'] } },
+  }
+  const emptyPlan = planDraft(soleStreamClosedSnapshot, disabledDraft)
+  expect(emptyPlan.invalid).toBe(true)
+  expect(emptyPlan.fields.retryStreamClosed.invalid).toBe(true)
+  expect(emptyPlan.ops).toEqual([])
+})
