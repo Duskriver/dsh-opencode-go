@@ -1302,16 +1302,26 @@ describe('profile forms and live configuration', () => {
     for (const [name, range] of Object.entries<string>(ranges)) {
       if (name !== 'dsh' && !name.startsWith('@deepseek-ai/dsh-')) continue
       for (const includePrerelease of [true, false]) {
-        for (const version of ['0.3.0-rc.1', '0.3.0-rc.2', '0.3.0-rc.3', '0.3.0-rc.4', '0.3.0', '0.3.1']) {
+        for (const version of ['0.3.0-rc.1', '0.3.0-rc.2', '0.3.0-rc.3', '0.3.0-rc.4', '0.3.0', '0.3.1', '0.4.0-alpha.1']) {
           expect(satisfies(version, range, { includePrerelease }), `${name}@${version}`).toBe(true)
         }
-        for (const version of ['0.2.2-rc.1', '0.2.2', '0.3.0-rc.0', '0.4.0-rc.1', '0.4.0']) {
+        for (const version of ['0.2.2-rc.1', '0.2.2', '0.3.0-rc.0', '0.4.0-alpha.0', '0.4.0-alpha.2', '0.4.0-rc.1', '0.4.0']) {
           expect(satisfies(version, range, { includePrerelease }), `${name}@${version}`).toBe(false)
         }
       }
     }
-    expect(satisfies('4.1.0', pkg.peerDependencies['@deepseek-ai/cordis'])).toBe(false)
-    expect(satisfies('4.2.0', pkg.peerDependencies['@deepseek-ai/cordis'])).toBe(true)
+    for (const version of ['4.2.0', '4.2.1', '4.2.2-alpha.3', '4.2.2-alpha.4', '4.2.2']) {
+      expect(satisfies(version, pkg.peerDependencies['@deepseek-ai/cordis']), `cordis@${version}`).toBe(true)
+    }
+    for (const version of ['4.1.0', '4.2.2-alpha.2', '4.3.0-alpha.1', '4.3.0']) {
+      expect(satisfies(version, pkg.peerDependencies['@deepseek-ai/cordis']), `cordis@${version}`).toBe(false)
+    }
+    for (const version of ['3.20.0', '3.20.1', '3.20.2-alpha.3', '3.20.2-alpha.4', '3.20.2']) {
+      expect(satisfies(version, pkg.peerDependencies['@deepseek-ai/schemastery']), `schemastery@${version}`).toBe(true)
+    }
+    for (const version of ['3.19.0', '3.20.2-alpha.2', '3.21.0-alpha.1', '3.21.0']) {
+      expect(satisfies(version, pkg.peerDependencies['@deepseek-ai/schemastery']), `schemastery@${version}`).toBe(false)
+    }
     for (const entry of ['.', './client']) {
       expect(pkg.exports[entry]).toMatchObject({ types: expect.stringMatching(/\.d\.ts$/), default: expect.stringMatching(/\.js$/) })
       expect((await readFile(new URL('../../' + pkg.exports[entry].default, import.meta.url))).byteLength).toBeGreaterThan(0)
