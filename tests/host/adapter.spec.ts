@@ -863,17 +863,34 @@ describe("requests and deadlines", () => {
         expect((await ctx.llm.resolveModelInfo(PROVIDER_ID, 'deepseek-v4.1-flash')).reasoning?.defaultEffort)
           .toBe(ReasoningEffortId('high'))
 
-        // Direct adapter.stream() without explicit reasoningEffort falls back to modelDefaultEffort.
+        // Through DSH LlmRuntime, omitted reasoningEffort materializes modelDefaultEffort automatically.
+        gateway.pushCompletions({ events: textEvents })
+        await drain(ctx.llm.stream(requestOf()))
+        expect(gateway.bodies.at(-1)).toMatchObject({ reasoning_effort: 'high' })
+
+        // Explicit per-request reasoningEffort overrides modelDefaultEffort through LlmRuntime.
+        gateway.pushCompletions({ events: textEvents })
+        await drain(ctx.llm.stream(requestOf({ reasoningEffort: ReasoningEffortId('low') })))
+        expect(gateway.bodies.at(-1)).toMatchObject({ reasoning_effort: 'low' })
+
+        // DSH session-title-llm selects efforts[0] in prepareCall(..., configure), overriding defaultEffort.
+        gateway.pushCompletions({ events: textEvents })
+        const titleCall = await ctx.llm.prepareCall(
+          { provider: PROVIDER_ID, model: 'deepseek-v4.1-flash', maxTokens: 64 },
+          undefined,
+          (controls, info) => ({ ...controls, reasoningEffort: info.reasoning?.efforts[0]?.id }),
+        )
+        expect(titleCall.config.reasoningEffort).toBe(ReasoningEffortId('off'))
+        await drain(titleCall.stream(requestOf({ ...titleCall.config, purpose: 'session-title' })))
+        expect(gateway.bodies.at(-1)).toMatchObject({ thinking: { type: 'disabled' } })
+        expect(gateway.bodies.at(-1)).not.toHaveProperty('reasoning_effort')
+
+        // Direct adapter.stream() calls also fall back to modelDefaultEffort for normal turns,
+        // while keeping minimal titleEffort for direct session-title calls without reasoningEffort.
         gateway.pushCompletions({ events: textEvents })
         await drain(adapter.stream(requestOf()))
         expect(gateway.bodies.at(-1)).toMatchObject({ reasoning_effort: 'high' })
 
-        // Explicit per-request reasoningEffort overrides modelDefaultEffort.
-        gateway.pushCompletions({ events: textEvents })
-        await drain(adapter.stream(requestOf({ reasoningEffort: ReasoningEffortId('low') })))
-        expect(gateway.bodies.at(-1)).toMatchObject({ reasoning_effort: 'low' })
-
-        // session-title requests stay unaffected by modelDefaultEffort and keep minimal title effort.
         gateway.pushCompletions({ events: textEvents })
         await drain(adapter.stream(requestOf({ purpose: 'session-title' })))
         expect(gateway.bodies.at(-1)).not.toMatchObject({ reasoning_effort: 'high' })

@@ -199,6 +199,7 @@ export const zh: typeof en = {
   modelDefaultEffortProvider: '跟随服务商默认',
   modelDefaultEffortHint: '切换到该模型时由 DSH 自动选中此档位，在具体会话中仍可随时临时调整。',
   modelDefaultEffortBadgeTitle: '默认思考强度：{effort}',
+  modelDefaultEffortFailed: '默认思考强度未更新，请重试。',
   autoEnableNewModelsHint: '仅影响以后加入目录的模型。现有模型的开关保持不变。',
   modelsRefresh: '刷新',
   modelsBatchMenu: '批量',

@@ -155,7 +155,7 @@ export function ModelBudget({ model, contextWindow, disabled, busy, onSetContext
     contextError = t('modelBudgetContextInvalid')
   } else if (parsedContext.kind === 'unit-hint') {
     contextError = t('modelBudgetContextUnitHint', {
-      suggested: `${parsedContext.suggestedK}K`,
+      suggested: parsedContext.suggestedK,
       tokens: formatTokenCount(parsedContext.rawTokens, locale),
     })
   } else if (contextNumber !== undefined) {
@@ -191,6 +191,7 @@ export function ModelBudget({ model, contextWindow, disabled, busy, onSetContext
       const accepted = await onSetContextWindow(nextValue)
       if (!mountedRef.current) return
       if (accepted) {
+        setContextText(nextValue === null ? '' : contextTokensToKInput(nextValue))
         setNotice(nextValue === null ? t('modelBudgetResetDone') : t('modelBudgetSaved'))
       } else {
         setError(t('modelBudgetSaveFailed'))

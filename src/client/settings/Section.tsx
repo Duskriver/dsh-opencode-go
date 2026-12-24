@@ -126,7 +126,7 @@ function Loaded(props: SectionProps) {
   const enabledSummary = state.enabled ? t('enabledHint') : t('enabledOff')
   const advancedOverridden = STAGED_TEXT_FIELDS.some(field => state[field].overridden)
   const advancedMarked = state.dirty || advancedOverridden
-  const modelsIssue = state.pickerFailed || state.models.status === 'failed' || state.models.status === 'ready' && state.models.stale
+  const modelsIssue = state.pickerFailed || state.effortFailed || state.models.status === 'failed' || state.models.status === 'ready' && state.models.stale
   const tabs: { id: SettingsTab; label: string; mark?: 'override' | 'issue' }[] = [
     { id: 'overview', label: t('settingsTabOverview') },
     { id: 'models', label: t('settingsTabModels'), mark: modelsIssue ? 'issue' : undefined },

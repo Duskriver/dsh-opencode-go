@@ -310,7 +310,7 @@ export function ModelEditor({ enabledModels, t, locale, disabled, visibilitySavi
                       locale={locale}
                       now={now}
                       defaultEffort={modelDefaultEffortOf(model, { modelDefaultEffort })}
-                      effortDisabled={visibilityDisabled}
+                      effortDisabled={visibilityDisabled || budgetBusy}
                       onDefaultEffort={effort => onModelDefaultEffort(model.id, effort)}
                     />
                     <ModelBudgetSummary model={model} contextWindow={ownEntry(contextWindows, model.id)}

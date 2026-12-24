@@ -817,14 +817,16 @@ describe('settings RPC and lifecycle', () => {
       await transport.dispose()
     }
   })
-  it('rejects non-owner RPC calls to probe without making any outbound HTTP requests, while allowing owner calls', async () => {
+  it('rejects non-owner RPC calls to read and probe without making any outbound HTTP requests, while allowing owner and in-process calls', async () => {
     const gateway = await mockGateway({ status: 200, body: modelsDocument({ alpha: modelEntry() }) })
     const ctx = context()
     await mountRemotes(ctx)
     const fetchSpy = vi.spyOn(globalThis, 'fetch')
+    const onRefresh = vi.fn()
     await ctx.plugin(GoModelsService, {
       catalog: () => catalog(gateway.url),
       config: () => configOf(gateway.url),
+      onRefresh,
     })
     const service = ctx.get('opencodeGoModels') as GoModelsService
     vi.spyOn(ctx.remoteAccess, 'decide').mockReturnValue({ kind: 'allow' })
@@ -834,6 +836,12 @@ describe('settings RPC and lifecycle', () => {
     }
 
     try {
+      await expect(ctx.typertGateway.invoke({
+        namespace: 'opencodeGoModels',
+        method: 'read',
+        args: {},
+        peer: guestPeer,
+      })).rejects.toMatchObject({ code: 'gateway/bad-request', message: expect.stringMatching(/owner/) })
       for (const input of [{ baseURL: gateway.url }, { baseURL: gateway.url, proxyURL: 'http://127.0.0.1:9999/' }]) {
         await expect(ctx.typertGateway.invoke({
           namespace: 'opencodeGoModels',
@@ -843,9 +851,16 @@ describe('settings RPC and lifecycle', () => {
         })).rejects.toMatchObject({ code: 'gateway/bad-request', message: expect.stringMatching(/owner/) })
       }
       expect(fetchSpy).not.toHaveBeenCalled()
+      expect(onRefresh).not.toHaveBeenCalled()
       expect(gateway.paths).toEqual([])
       expect(gateway.modelListings).toBe(0)
 
+      await expect(invokeRemote(ctx, {
+        namespace: 'opencodeGoModels',
+        method: 'read',
+        args: {},
+      })).resolves.toMatchObject({ models: [expect.objectContaining({ id: 'alpha' })] })
+      await expect(service.read()).resolves.toMatchObject({ models: [expect.objectContaining({ id: 'alpha' })] })
       await expect(invokeRemote(ctx, {
         namespace: 'opencodeGoModels',
         method: 'probe',

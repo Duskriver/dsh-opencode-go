@@ -197,6 +197,7 @@ export const en = {
   modelDefaultEffortProvider: 'Provider default',
   modelDefaultEffortHint: 'Selected automatically by DSH when switching to this model. You can still override it per chat.',
   modelDefaultEffortBadgeTitle: 'Default reasoning effort: {effort}',
+  modelDefaultEffortFailed: 'Could not update the default reasoning effort. Please retry.',
   autoEnableNewModelsHint: 'Applies only to future catalog additions. Current models keep their settings.',
   modelsRefresh: 'Refresh',
   modelsBatchMenu: 'Batch',

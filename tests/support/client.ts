@@ -175,6 +175,7 @@ export function sectionStateOf(overrides: Partial<OpencodeGoSectionState> = {}):
     modelBudgetSaving: false,
     pickerSaving: false,
     pickerFailed: false,
+    effortFailed: false,
     enabledFailed: false,
     usageDisplay: field('auto'),
     usagePillStyle: field('badge'),

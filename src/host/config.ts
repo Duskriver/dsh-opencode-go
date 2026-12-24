@@ -193,6 +193,11 @@ export function validateGoConfig(value: OpencodeGoConfig): void {
       throw new Error(`llm-opencode-go: modelContextWindows has an invalid entry for "${id.slice(0, 64)}"`)
     }
   }
+  for (const [id, effort] of Object.entries(value.modelDefaultEffort ?? {})) {
+    if (id.length === 0 || id.length > 512 || typeof effort !== 'string' || effort.length > 64 || /[\r\n\0]/.test(effort)) {
+      throw new Error(`llm-opencode-go: modelDefaultEffort has an invalid entry for "${id.slice(0, 64)}"`)
+    }
+  }
   if (value.retryPolicy !== undefined) {
     resolveRetryPolicy(value.retryPolicy, 'llm-opencode-go.retryPolicy')
   }

@@ -179,6 +179,7 @@ export function ModelsSettings({ state, t, locale, disabled, setAutoEnableNewMod
       <div className={css.modelPanel}>
         <ModelsBody models={models} t={t} />
         {state.pickerFailed ? <p className={shared.failedNote} role="alert">{t('pickerFailed')}</p> : null}
+        {state.effortFailed ? <p className={shared.failedNote} role="alert">{t('modelDefaultEffortFailed')}</p> : null}
         <ModelEditor t={t} locale={locale} disabled={disabled}
           enabledModels={enabledModels} visibilitySaving={state.pickerSaving || state.saving}
           modelDefaultEffort={state.modelDefaultEffort}

@@ -63,6 +63,7 @@ export interface OpencodeGoSectionState extends FormShell, Record<TextField, Fie
   modelBudgetSaving: boolean
   pickerSaving: boolean
   pickerFailed: boolean
+  effortFailed: boolean
   enabledFailed: boolean
   models: OpencodeGoModels
   retryInitialDelayMs: number
@@ -87,6 +88,7 @@ export class OpencodeGoSectionController {
   private failed = false
   private pickerSaving = false
   private pickerFailed = false
+  private effortFailed = false
   private enabledFailed = false
   private sidebarEntryFailed = false
   private writeFailed: ImmediateTextField | undefined
@@ -146,7 +148,7 @@ export class OpencodeGoSectionController {
       knownModelIds: snapshot.value?.knownModelIds ?? [],
       deferredModelIds: snapshot.value?.deferredModelIds ?? [],
       modelVisibility: snapshot.value?.modelVisibility ?? {}, pickerSaving: this.pickerSaving, pickerFailed: this.pickerFailed,
-      modelDefaultEffort: snapshot.value?.modelDefaultEffort ?? {},
+      modelDefaultEffort: snapshot.value?.modelDefaultEffort ?? {}, effortFailed: this.effortFailed,
       modelContextWindows: snapshot.value?.modelContextWindows ?? {},
       modelBudgetSaving: this.modelBudgetSaving,
       enabledFailed: this.enabledFailed,
@@ -271,7 +273,7 @@ export class OpencodeGoSectionController {
       : hasBaseEffort
         ? { op: 'set' as const, path: ['modelDefaultEffort', id], value: '' }
         : { op: 'unset' as const, path: ['modelDefaultEffort', id] }
-    return this.writePickerSetting('modelVisibility', () => this.scope.mutate([op], revision))
+    return this.writePickerSetting('modelDefaultEffort', () => this.scope.mutate([op], revision))
   }
 
   async setModelContextWindow(id: string, value: number | null): Promise<boolean> {
@@ -291,24 +293,27 @@ export class OpencodeGoSectionController {
   }
 
   private async writePickerSetting(
-    field: 'enabled' | 'sidebarEntry' | 'modelVisibility', write: () => Promise<boolean>,
+    field: 'enabled' | 'sidebarEntry' | 'modelVisibility' | 'modelDefaultEffort', write: () => Promise<boolean>,
   ): Promise<boolean> {
     const { writable } = this.scope.getSnapshot()
-    if (this.blocked() || this.accounts.busy || !writable) return false
+    if (this.disposed || this.blocked() || this.accounts.busy || !writable) return false
     this.pickerSaving = true
     if (field === 'enabled') this.enabledFailed = false
     else if (field === 'sidebarEntry') this.sidebarEntryFailed = false
+    else if (field === 'modelDefaultEffort') this.effortFailed = false
     else this.pickerFailed = false
     this.publish()
     try {
       const accepted = await write()
       if (field === 'enabled') this.enabledFailed = !accepted
       else if (field === 'sidebarEntry') this.sidebarEntryFailed = !accepted
+      else if (field === 'modelDefaultEffort') this.effortFailed = !accepted
       else this.pickerFailed = !accepted
       return accepted
     } catch {
       if (field === 'enabled') this.enabledFailed = true
       else if (field === 'sidebarEntry') this.sidebarEntryFailed = true
+      else if (field === 'modelDefaultEffort') this.effortFailed = true
       else this.pickerFailed = true
       return false
     } finally { this.pickerSaving = false; this.publish() }

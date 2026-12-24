@@ -61,6 +61,29 @@ jobs:
       - run: npm run verify:built
       - if: matrix.os == 'ubuntu-latest'
         run: npm run check:dist
+      - if: matrix.os == 'ubuntu-latest'
+        name: Verify tracked release tarball when version or tarball changes
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          version="$(node -p "require('./package.json').version")"
+          expected="dsh-opencode-go-$version.tgz"
+          tarballs=(dsh-opencode-go-*.tgz)
+          verify=0
+          if [[ ! -f "$expected" || "${#tarballs[@]}" -ne 1 ]]; then
+            verify=1
+          elif [[ -n "${BASE_SHA:-}" && "$BASE_SHA" != 0000000000000000000000000000000000000000 ]]; then
+            git fetch --no-tags --depth=1 origin "$BASE_SHA"
+            base_version="$(git show "$BASE_SHA:package.json" | node -e "console.log(JSON.parse(require('fs').readFileSync(0, 'utf8')).version)")"
+            if [[ "$base_version" != "$version" ]] || git diff --name-only "$BASE_SHA" HEAD -- 'dsh-opencode-go-*.tgz' | grep -q .; then
+              verify=1
+            fi
+          fi
+          if [[ "$verify" == 1 ]]; then
+            node scripts/check-pack.mjs --verify-tracked
+          fi
 
   install-pnpm:
     needs: reuse

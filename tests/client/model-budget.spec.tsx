@@ -57,9 +57,9 @@ describe('K-unit context input helpers', () => {
 })
 
 describe('ModelBudget', () => {
-  it('uses locale-safe K placeholders, accepts 200K, and saves the soft context window', async () => {
+  it('uses locale-safe K placeholders, accepts 200K, normalizes after save, and stays synced with external updates', async () => {
     const setContext = vi.fn(async () => true)
-    render(<ModelBudget {...props({ onSetContextWindow: setContext })} />)
+    const { rerender } = render(<ModelBudget {...props({ onSetContextWindow: setContext })} />)
     const context = screen.getByLabelText(en.modelBudgetContextLabel)
     expect(context).toHaveProperty('value', '')
     expect(context.getAttribute('placeholder')).toBe('Default 1000')
@@ -69,7 +69,15 @@ describe('ModelBudget', () => {
     fireEvent.change(context, { target: { value: '200K' } })
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: en.modelBudgetSave })) })
     expect(setContext).toHaveBeenCalledExactlyOnceWith(200_000)
+    expect(context).toHaveProperty('value', '200')
     expect(screen.getByText(en.modelBudgetSaved)).toBeTruthy()
+
+    // Parent applies the saved value, then receives an external update: input must stay synced.
+    rerender(<ModelBudget {...props({ contextWindow: 200_000, onSetContextWindow: setContext })} />)
+    expect(context).toHaveProperty('value', '200')
+    rerender(<ModelBudget {...props({ contextWindow: 128_000, onSetContextWindow: setContext })} />)
+    expect(context).toHaveProperty('value', '128')
+    expect(screen.queryByText(en.modelBudgetUnsaved)).toBeNull()
   })
 
   it('uses floored upper bounds and ungrouped placeholders so de-DE/1,048,576 copy-back always passes validation', () => {
@@ -121,7 +129,7 @@ describe('ModelBudget', () => {
     const save = () => screen.getByRole<HTMLButtonElement>('button', { name: en.modelBudgetSave })
 
     fireEvent.change(context, { target: { value: '200000' } })
-    expect(screen.getByText(t('modelBudgetContextUnitHint', { suggested: '200K', tokens: '200,000' }))).toBeTruthy()
+    expect(screen.getByText(t('modelBudgetContextUnitHint', { suggested: '200', tokens: '200,000' }))).toBeTruthy()
     expect(save().disabled).toBe(true)
 
     fireEvent.change(context, { target: { value: '2000' } })
@@ -145,12 +153,13 @@ describe('ModelBudget', () => {
     expect(setContext).toHaveBeenCalledExactlyOnceWith(null)
     expect(screen.getByText(en.modelBudgetResetDone)).toBeTruthy()
 
-    // Clearing the field and saving also resets to null.
+    // Clearing the field (including whitespace) and saving resets to null and normalizes to empty.
     setContext.mockClear()
     rerender(<ModelBudget {...props({ contextWindow: 200_000, onSetContextWindow: setContext })} />)
-    fireEvent.change(screen.getByLabelText(en.modelBudgetContextLabel), { target: { value: '' } })
+    fireEvent.change(screen.getByLabelText(en.modelBudgetContextLabel), { target: { value: '   ' } })
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: en.modelBudgetSave })) })
     expect(setContext).toHaveBeenCalledExactlyOnceWith(null)
+    expect(screen.getByLabelText(en.modelBudgetContextLabel)).toHaveProperty('value', '')
 
     // Unsaved draft reset with no saved override clears locally without hitting settings.
     setContext.mockClear()

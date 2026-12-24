@@ -339,6 +339,7 @@ export class GoModelsService extends TypertRemoteService {
   }) { super(ctx, 'opencodeGoModels') }
 
   async read(): Promise<GoModelCatalog> {
+    requireHostOwner(this.ctx, 'OpenCode Go model catalog access requires the host owner', { allowInProcess: true })
     try { return await discoverSettingsModels(this.options.catalog()) }
     finally { this.options.onRefresh?.() }
   }

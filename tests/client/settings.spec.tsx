@@ -1399,6 +1399,11 @@ describe("advanced settings reset", () => {
       expect(await controller.setModelDefaultEffort('alpha', undefined)).toBe(true)
       expect(host.mutate).toHaveBeenLastCalledWith([{ op: 'set', path: ['modelDefaultEffort', 'alpha'], value: '' }], 3)
       expect(controller.inject().hooks.opencodeGo.getSnapshot().modelDefaultEffort).toEqual({ alpha: '' })
+
+      // Failed effort writes report effortFailed without misreporting a model visibility error.
+      host.mutate.mockResolvedValueOnce(false)
+      expect(await controller.setModelDefaultEffort('beta', 'low')).toBe(false)
+      expect(controller.inject().hooks.opencodeGo.getSnapshot()).toMatchObject({ effortFailed: true, pickerFailed: false })
     } finally { controller.dispose() }
   })
 })
