@@ -1,4 +1,4 @@
-import type { Context } from '@deepseek-ai/cordis'
+import { Inject, type Context } from '@deepseek-ai/cordis'
 import type { RemoteResult } from '@deepseek-ai/dsh-typert-protocol'
 import { createSnapshotStore } from '@deepseek-ai/dsh-client-store'
 import {
@@ -10,6 +10,11 @@ import type { PageReaders } from './pages/types.ts'
 import type { ExecuteAccountCommand } from './settings/account-actions.ts'
 import { createSharedModelCatalog, endpointKeyOf } from './models/model-catalog-store.ts'
 import { createSharedUsageStore } from './usage/usage-store.ts'
+
+// Cordis resolves associated services as remote.name on DSH 0.3 and remote:name on 0.4.
+export function remoteKeys(...names: `remote.${keyof Context['remote'] & string}`[]): string[] {
+  return Object.keys(Inject.resolve(names))
+}
 
 function unwrap<T>(result: RemoteResult<T>): T {
   if (!result.ok) throw result.error
@@ -64,7 +69,7 @@ export function createGoRemotes(ctx: Context, mounted: Promise<unknown>, setting
 
   const analyticsReady = createSnapshotStore(false)
   let analytics: Context['remote']['opencodeGoAnalytics'] | undefined
-  ctx.inject(['remote.opencodeGoAnalytics'], child => {
+  ctx.inject(remoteKeys('remote.opencodeGoAnalytics'), child => {
     analytics = child.remote.opencodeGoAnalytics
     analyticsReady.set(true)
     child.effect(() => () => {

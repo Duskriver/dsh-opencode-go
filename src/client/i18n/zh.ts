@@ -319,6 +319,7 @@ export const zh: typeof en = {
   modelBudgetContextAboveCatalog: '不能超过目录上限 {value}。',
   modelBudgetRatioLabel: '自动压缩比例',
   modelBudgetRatioHelpAria: '自动压缩比例说明',
+  modelBudgetRatioHintNoRatio: '有效上下文达到该比例时触发 DSH 自动压缩。保存时会按需调整该模型的安全余量。',
   modelBudgetRatioHint: '有效上下文达到该比例时触发 DSH 自动压缩；需大于保留比例（{retain}%）。当目标触发点高于 DSH 默认余量上限时，保存会同步调整该模型的安全余量。',
   modelBudgetRatioGlobal: '全局 {value}%',
   modelBudgetRatioPlaceholder: '默认 {value}',

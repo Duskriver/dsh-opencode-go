@@ -21,6 +21,7 @@ export interface GoManagedCompactionEntry {
 }
 
 export interface GoCompactionPolicyModel {
+  retainTail?: boolean
   /** Explicit thresholdRatio from this model's DSH modelPolicies entry. Absent means inherit thresholdRatio. */
   thresholdRatio?: number
   /** Effective headroom: the model override when present, otherwise the global default. */
@@ -36,6 +37,8 @@ export interface GoCompactionPolicyModel {
 }
 
 export interface GoCompactionPolicySnapshot {
+  /** Omitted by DSH 0.3 bridges, where tail retention is always enabled. */
+  retainTail?: boolean
   available: boolean
   reason?: CompactionUnavailableReason
   /** Effective global thresholdRatio of the mounted dsh-compaction-basic entry. */
@@ -120,6 +123,7 @@ export function parseGoCompactionPolicySnapshot(value: unknown): GoCompactionPol
   if (!isRatio(value.thresholdRatio) || !isNonNegativeInt(value.headroomTokens) || !isRatio(value.retainRatio)) {
     throw new Error('Invalid OpenCode Go compaction policy bounds')
   }
+  if (value.retainTail !== undefined && typeof value.retainTail !== 'boolean') throw new Error('Invalid OpenCode Go retainTail')
   if (value.retainTokens !== undefined && !isNonNegativeInt(value.retainTokens)) {
     throw new Error('Invalid OpenCode Go compaction retainTokens')
   }
@@ -134,6 +138,7 @@ export function parseGoCompactionPolicySnapshot(value: unknown): GoCompactionPol
     if (id.length === 0 || id.length > 512 || !isRecord(raw) || !isNonNegativeInt(raw.headroomTokens)) {
       throw new Error('Invalid OpenCode Go compaction model policy')
     }
+    if (raw.retainTail !== undefined && typeof raw.retainTail !== 'boolean') throw new Error('Invalid OpenCode Go model retainTail')
     const ratio = raw.thresholdRatio
     if (ratio !== undefined && !isRatio(ratio)) throw new Error('Invalid OpenCode Go compaction model ratio')
     if (raw.headroomOverridden !== undefined && typeof raw.headroomOverridden !== 'boolean') {
@@ -150,6 +155,7 @@ export function parseGoCompactionPolicySnapshot(value: unknown): GoCompactionPol
     }
     models.push([id, {
       headroomTokens: raw.headroomTokens,
+      ...(raw.retainTail === undefined ? {} : { retainTail: raw.retainTail }),
       ...(ratio === undefined ? {} : { thresholdRatio: ratio }),
       ...(raw.headroomOverridden ? { headroomOverridden: true } : {}),
       ...(raw.maxTokens === undefined ? {} : { maxTokens: raw.maxTokens }),
@@ -159,6 +165,7 @@ export function parseGoCompactionPolicySnapshot(value: unknown): GoCompactionPol
   }
   return {
     available: value.available,
+    ...(value.retainTail === undefined ? {} : { retainTail: value.retainTail }),
     ...(value.available ? {} : { reason: value.reason as CompactionUnavailableReason }),
     thresholdRatio: value.thresholdRatio,
     headroomTokens: value.headroomTokens,
@@ -227,6 +234,7 @@ export function isPluginManagedHeadroom(
 /** Effective retention rule for this model, matching DSH compaction-basic inheritance. */
 export function effectiveRetention(snapshot: GoCompactionPolicySnapshot, model: string): EffectiveCompactionRetention {
   const entry = ownEntry(snapshot.models, model)
+  if ((entry?.retainTail ?? snapshot.retainTail) === false) return { kind: 'tokens', tokens: 0 }
   if (entry?.retainTokens !== undefined) return { kind: 'tokens', tokens: entry.retainTokens }
   if (entry?.retainRatio !== undefined) return { kind: 'ratio', ratio: entry.retainRatio }
   if (snapshot.retainTokens !== undefined) return { kind: 'tokens', tokens: snapshot.retainTokens }

@@ -4,7 +4,7 @@
 
 本地开发和发布使用 [`.nvmrc`](../.nvmrc) 指定的 Node.js 26.15.1。在仓库根目录运行 `nvm install` 即可安装并切换版本。CI 在 Node.js 24.22.3 和 26.15.1 上验证构建、测试和插件安装。宿主代码以 Node.js 24 为编译目标，使用 `@types/node` 24.x。
 
-开发依赖锁定 DSH `0.3.0-rc.4` 和 Cordis `4.2.1`。CI 分别在 DSH `0.3.0-rc.1`、`0.3.0-rc.2` 和 `0.3.0-rc.4` 上安装并验证打包产物。插件和这三版 DSH CLI 的 Node.js 运行要求一致，均为 `^24.22.3 || >=26.13.1`。
+开发依赖锁定 DSH `0.3.0-rc.4` 和 Cordis `4.2.1`。CI 分别在 DSH `0.3.0-rc.1`、`0.3.0-rc.2`、`0.3.0-rc.4` 和 `0.4.0-alpha.1` 上安装并验证打包产物。插件要求 Node.js `^24.22.3 || >=26.13.1`。
 
 类型检查、声明生成和源码检查均使用 TypeScript 7。`rolldown-plugin-dts` 通过 `tsgo` 生成声明，Rolldown 分别打包宿主和客户端的两个入口。`npm run check:types` 检查这两个入口的公开类型，`npm run check:hygiene` 通过 `typescript/sync` 和 `typescript/ast` 检查源码。
 
@@ -35,7 +35,7 @@ PR 和手动触发的 Verify 都会运行完整测试矩阵和安装检查。PR 
 ## 发布
 
 1. 同步更新 `package.json`、`package-lock.json`、`src/client/build-info.ts` 和中英文 README 中的版本号及安装包路径。已发布的版本请保留原有内容，使用新版本号打包。
-2. 运行 `npm run pack:release` 和 `npm run verify:built`，提交变更和新版离线包。通过 PR 合入 `main`，等待该提交的 Verify 全部通过。pnpm 和两版 DSH 直接安装仓库中的离线包。
+2. 运行 `npm run pack:release` 和 `npm run verify:built`，提交变更和新版离线包。通过 PR 合入 `main`，等待该提交的 Verify 全部通过。pnpm 和各版 DSH 直接安装仓库中的离线包。
 3. 在该提交上创建与版本一致的 `vX.Y.Z` 标签。先将同一份 `.tgz` 上传到 GitHub Release 草稿，再发布正式版本。Publish 会核对附件摘要和该提交在 `main` 上的 Verify 结果，然后将已验证的离线包发布到 npm。
 4. 如需重试，可重新运行 Publish，或执行 `gh workflow run publish.yml --ref vX.Y.Z`。已发布的版本仅在 npm 上的文件摘要一致时跳过。分支、预发布版本和缺少安装包的 Release 均无法发布。
 
