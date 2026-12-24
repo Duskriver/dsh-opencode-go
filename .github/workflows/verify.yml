@@ -73,7 +73,8 @@ jobs:
         with:
           node-version-file: .nvmrc
           cache: npm
-      - run: npm run check:install:pnpm -- "./dsh-opencode-go-$(node -p "require('./package.json').version").tgz"
+      - run: npm ci --strict-peer-deps
+      - run: npm run check:install:pnpm
 
   installed-dsh:
     needs: reuse
@@ -93,12 +94,13 @@ jobs:
         with:
           node-version: ${{ matrix.node }}
           cache: npm
+      - run: npm ci --strict-peer-deps
       - name: Install the packed plugin with DSH ${{ matrix.dsh }} into a temporary consumer
         run: |
           set -euo pipefail
           consumer="$(mktemp -d)"
           echo "CONSUMER=$consumer" >> "$GITHUB_ENV"
-          tarball="$PWD/dsh-opencode-go-$(node -p "require('./package.json').version").tgz"
+          tarball="$consumer/$(npm pack --ignore-scripts --pack-destination "$consumer" | tail -n 1)"
           cd "$consumer"
           npm init -y > /dev/null
           npm install --save-exact --no-audit --no-fund --ignore-scripts --strict-peer-deps \

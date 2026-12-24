@@ -161,6 +161,7 @@
     "prepare": "npm run compile",
     "check:dist": "node scripts/build.mjs --check",
     "check:pack": "npm run compile && node scripts/check-pack.mjs",
+    "check:pack:release": "npm run compile && node scripts/check-pack.mjs --verify-tracked",
     "pack:release": "npm run compile && node scripts/check-pack.mjs --release",
     "check:install:pnpm": "node scripts/check-pnpm-install.mjs",
     "typecheck": "tsc",
