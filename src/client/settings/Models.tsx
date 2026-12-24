@@ -89,6 +89,7 @@ export function ModelsSettings({ state, t, locale, disabled, setAutoEnableNewMod
   setModelContextWindow: (id: string, value: number | null | undefined, managed?: GoManagedCompactionEntry | null) => Promise<boolean>
   setModelCompactionRatio: (
     id: string, ratio: number | null | undefined, headroomTokens?: number | null, managedMaxTokens?: number,
+    options?: { restoreHeadroom?: boolean; expectedHeadroomTokens?: number | null },
   ) => Promise<boolean>
   refreshModelCompaction: () => void
   loadModels: () => void

@@ -68,6 +68,24 @@ describe('model compaction policy helpers', () => {
     expect(planModelHeadroom(snapshot, 'missing', 1_000_000, 0.8, true)).toEqual({
       action: undefined, effectiveHeadroom: 65_536,
     })
+
+    // Hand-authored higher headroom is snapshotted when tightened and restored losslessly on relax/clear.
+    expect(planModelHeadroom(snapshot, 'alpha', 200_000, 0.8, false, undefined)).toEqual({
+      action: 40_000, effectiveHeadroom: 40_000, overridesManualHeadroom: true, previousHeadroomTokens: 50_000,
+    })
+    const tightenedSnapshot: GoCompactionPolicySnapshot = {
+      ...snapshot, models: { alpha: { headroomTokens: 40_000, headroomOverridden: true } },
+    }
+    const managedManual = { headroomTokens: 40_000, maxTokens: 65_536, previousHeadroomTokens: 50_000 }
+    expect(planModelHeadroom(tightenedSnapshot, 'alpha', 300_000, 0.8, false, managedManual)).toEqual({
+      action: 50_000, effectiveHeadroom: 50_000, restoresManualHeadroom: true, previousHeadroomTokens: 50_000,
+    })
+    expect(planModelHeadroom(tightenedSnapshot, 'alpha', 220_000, 0.8, false, managedManual)).toEqual({
+      action: 44_000, effectiveHeadroom: 44_000, previousHeadroomTokens: 50_000,
+    })
+    expect(planModelHeadroom(tightenedSnapshot, 'alpha', 1_000_000, 0.8, true, managedManual)).toEqual({
+      action: 50_000, effectiveHeadroom: 50_000, restoresManualHeadroom: true, previousHeadroomTokens: 50_000,
+    })
   })
 
   it('tightens context and computes a safe minimum floor', () => {
@@ -97,5 +115,15 @@ describe('model compaction policy helpers', () => {
     expect(() => parseSetModelCompactionRatioInput({ model: 'alpha', ratio: 1.1 })).toThrow()
     expect(() => parseSetModelCompactionRatioInput({ model: 'alpha', headroomTokens: -1 })).toThrow()
     expect(() => parseSetModelCompactionRatioInput({ model: 'alpha', headroomTokens: null, managedMaxTokens: 0 })).toThrow()
+    expect(parseSetModelCompactionRatioInput({
+      model: 'alpha', headroomTokens: 50_000, managedMaxTokens: 65_536, restoreHeadroom: true, expectedHeadroomTokens: 40_000,
+    })).toEqual({
+      model: 'alpha', headroomTokens: 50_000, managedMaxTokens: 65_536, restoreHeadroom: true, expectedHeadroomTokens: 40_000,
+    })
+    expect(parseSetModelCompactionRatioInput({
+      model: 'alpha', headroomTokens: 40_000, expectedHeadroomTokens: null,
+    })).toEqual({ model: 'alpha', headroomTokens: 40_000, expectedHeadroomTokens: null })
+    expect(() => parseSetModelCompactionRatioInput({ model: 'alpha', headroomTokens: 40_000, expectedHeadroomTokens: -1 })).toThrow()
+    expect(() => parseSetModelCompactionRatioInput({ model: 'alpha', headroomTokens: 40_000, restoreHeadroom: 'yes' })).toThrow()
   })
 })

@@ -161,7 +161,10 @@ export function ModelBudget({ model, contextWindow, managed, compaction, disable
   busy: boolean
   onSetContextWindow: (value: number | null | undefined, managed?: GoManagedCompactionEntry | null) => Promise<boolean>
   onSetCompactionRatio: (
-    ratio: number | null | undefined, headroomTokens?: number | null, managedMaxTokens?: number,
+    ratio: number | null | undefined,
+    headroomTokens?: number | null,
+    managedMaxTokens?: number,
+    options?: { restoreHeadroom?: boolean; expectedHeadroomTokens?: number | null },
   ) => Promise<boolean>
   onRefreshCompaction: () => void
   onDirtyChange?: (dirty: boolean) => void
@@ -224,8 +227,11 @@ export function ModelBudget({ model, contextWindow, managed, compaction, disable
   const ratioDirty = parsedRatio.kind === 'invalid'
     || (parsedRatio.kind === 'empty' ? savedRatio !== undefined : Math.abs(parsedRatio.ratio - (savedRatio ?? -1)) > 1e-9)
   const draftDirty = contextDirty || ratioDirty
-  const clearAll = parsedContext.kind === 'empty' && parsedRatio.kind === 'empty'
+  const clearAll = draftDirty && parsedContext.kind === 'empty' && parsedRatio.kind === 'empty'
   const workBusy = busy || saving
+  const compactionConfirmedAbsent = !compaction.loading && !compaction.failed
+    && snapshot?.available === false && snapshot.reason === 'compaction-unavailable'
+  const compactionUncertain = !available && !compactionConfirmedAbsent
   const effectiveContext = parsedContext.kind === 'invalid' || parsedContext.kind === 'unit-hint' ? undefined
     : effectiveContextWindow(model.contextWindow, contextNumber)
   const currentHeadroom = headroomOf(snapshot, model.id)
@@ -270,6 +276,11 @@ export function ModelBudget({ model, contextWindow, managed, compaction, disable
       value: formatContextKCeil(minContext, locale),
       tokens: formatTokenCount(minContext, locale),
     })
+  } else if (compactionUncertain && contextDirty && contextNumber !== undefined
+    && contextNumber <= COMPACTION_DEFAULT_HEADROOM_TOKENS) {
+    contextError = t('modelBudgetContextBlockedCompactionUnknown', {
+      min: formatContextKCeil(COMPACTION_DEFAULT_HEADROOM_TOKENS + 1, locale),
+    })
   }
 
   let ratioError: string | undefined
@@ -310,16 +321,20 @@ export function ModelBudget({ model, contextWindow, managed, compaction, disable
   const changeContext = (value: string) => { setContextText(value); setNotice(undefined); setError(undefined) }
   const changeRatio = (value: string) => { setRatioText(value); setNotice(undefined); setError(undefined) }
 
-  const computeNextManaged = (headroomAction: number | null | undefined): GoManagedCompactionEntry | null | undefined => {
-    if (headroomAction === undefined) return undefined
-    if (headroomAction === null) return null
+  const computeNextManaged = (
+    plan: typeof headroomPlan,
+  ): GoManagedCompactionEntry | null | undefined => {
+    if (plan === undefined || plan.action === undefined) return undefined
+    if (plan.action === null || plan.restoresManualHeadroom) return null
     const existingPinnedMax = managed?.maxTokens
     const willPinMax = existingPinnedMax === undefined && !snapshot?.explicitGlobalMaxTokens
       && modelPolicy?.maxTokens === undefined && snapshot !== undefined && snapshot.headroomTokens > 0
       ? snapshot.headroomTokens : existingPinnedMax
+    const previousHeadroomTokens = plan.previousHeadroomTokens ?? managed?.previousHeadroomTokens
     return {
-      headroomTokens: headroomAction,
+      headroomTokens: plan.action,
       ...(willPinMax === undefined ? {} : { maxTokens: willPinMax }),
+      ...(previousHeadroomTokens === undefined ? {} : { previousHeadroomTokens }),
     }
   }
 
@@ -327,7 +342,9 @@ export function ModelBudget({ model, contextWindow, managed, compaction, disable
     ratioArg: number | null | undefined,
     headroomArg: number | null | undefined,
     managedMaxTokens: number | undefined,
+    options?: { restoreHeadroom?: boolean; expectedHeadroomTokens?: number | null },
   ): Promise<boolean> => {
+    if (options !== undefined) return onSetCompactionRatio(ratioArg, headroomArg, managedMaxTokens, options)
     if (managedMaxTokens !== undefined) return onSetCompactionRatio(ratioArg, headroomArg, managedMaxTokens)
     if (headroomArg !== undefined) return onSetCompactionRatio(ratioArg, headroomArg)
     return onSetCompactionRatio(ratioArg)
@@ -336,12 +353,21 @@ export function ModelBudget({ model, contextWindow, managed, compaction, disable
   const save = async (): Promise<void> => {
     if (!canSave) return
     setSaving(true); setNotice(undefined); setError(undefined)
-    const headroomAction = available ? headroomPlan?.action : undefined
+    const plan = available ? headroomPlan : undefined
+    const headroomAction = plan?.action
     const needsCompactionWrite = available && (ratioDirty || headroomAction !== undefined)
     const ratioArg = ratioDirty ? (parsedRatio.kind === 'empty' ? null : ratioValue ?? null) : undefined
     const nextContext = parsedContext.kind === 'empty' ? null : contextNumber ?? null
-    const nextManaged = available ? computeNextManaged(headroomAction) : undefined
-    const clearPinnedMax = headroomAction === null ? managed?.maxTokens : undefined
+    const nextManaged = available ? computeNextManaged(plan) : undefined
+    const clearingOrRestoring = headroomAction === null || plan?.restoresManualHeadroom === true
+    const clearPinnedMax = clearingOrRestoring ? managed?.maxTokens : undefined
+    const expectedHeadroom = modelPolicy?.headroomOverridden ? currentHeadroom : null
+    const writeOptions = headroomAction !== undefined
+      ? {
+        ...(plan?.restoresManualHeadroom ? { restoreHeadroom: true } : {}),
+        expectedHeadroomTokens: expectedHeadroom,
+      }
+      : undefined
     const tighteningHeadroom = typeof headroomAction === 'number' && headroomAction < currentHeadroom
 
     let ok = true
@@ -349,7 +375,7 @@ export function ModelBudget({ model, contextWindow, managed, compaction, disable
 
     if (tighteningHeadroom && needsCompactionWrite) {
       // Lower headroom in DSH first so intermediate states always keep W > headroom.
-      ok = await callCompaction(ratioArg, headroomAction, clearPinnedMax)
+      ok = await callCompaction(ratioArg, headroomAction, clearPinnedMax, writeOptions)
       if (ok && (contextDirty || nextManaged !== undefined)) {
         const ctxVal = contextDirty ? nextContext : undefined
         const ctxOk = nextManaged === undefined
@@ -359,8 +385,13 @@ export function ModelBudget({ model, contextWindow, managed, compaction, disable
           ok = false
           const rollbackRatio = ratioDirty ? (savedRatio ?? null) : undefined
           const rollbackHeadroom = modelPolicy?.headroomOverridden ? currentHeadroom : null
-          const rollbackPinned = rollbackHeadroom === null ? nextManaged?.maxTokens : undefined
-          const rolledBack = await callCompaction(rollbackRatio, rollbackHeadroom, rollbackPinned)
+          const newlyPinnedMax = nextManaged?.maxTokens !== undefined && managed?.maxTokens === undefined
+            ? nextManaged.maxTokens : undefined
+          const rollbackOptions = {
+            ...(rollbackHeadroom !== null && newlyPinnedMax !== undefined ? { restoreHeadroom: true } : {}),
+            expectedHeadroomTokens: headroomAction,
+          }
+          const rolledBack = await callCompaction(rollbackRatio, rollbackHeadroom, newlyPinnedMax, rollbackOptions)
           failureKey = rolledBack ? 'modelBudgetSaveFailed' : 'modelBudgetPartialCompactionError'
         }
       }
@@ -374,14 +405,18 @@ export function ModelBudget({ model, contextWindow, managed, compaction, disable
         contextSaved = ok
       }
       if (ok && needsCompactionWrite) {
-        ok = await callCompaction(ratioArg, headroomAction, clearPinnedMax)
+        ok = await callCompaction(ratioArg, headroomAction, clearPinnedMax, writeOptions)
         if (!ok && contextSaved) {
           const rolledBack = await onSetContextWindow(contextWindow ?? null)
           failureKey = rolledBack
             ? 'modelBudgetSaveFailed'
             : ratioDirty ? 'modelBudgetPartialError' : 'modelBudgetPartialHeadroomError'
         } else if (ok && nextManaged !== undefined) {
-          await onSetContextWindow(undefined, nextManaged)
+          const managedOk = await onSetContextWindow(undefined, nextManaged)
+          if (!managedOk) {
+            ok = false
+            failureKey = 'modelBudgetPartialManagedError'
+          }
         }
       }
     }
@@ -403,10 +438,14 @@ export function ModelBudget({ model, contextWindow, managed, compaction, disable
     const clearRatio = available && savedRatioText !== ''
     const clearHeadroom = available && managedHeadroom
     const needsCompactionClear = clearRatio || clearHeadroom
+    const restorePrev = clearHeadroom ? managed?.previousHeadroomTokens : undefined
+    const headroomResetArg = clearHeadroom ? (restorePrev ?? null) : undefined
     let contextCleared = false
     let ok = true
+    let failureKey: OpencodeGoKey = 'modelBudgetSaveFailed'
     if (savedContextText !== '') {
-      ok = !needsCompactionClear && managed !== undefined
+      // Never clear managed ownership while compaction is unavailable; keep it so reset can finish once readable.
+      ok = available && !needsCompactionClear && managed !== undefined
         ? await onSetContextWindow(null, null)
         : await onSetContextWindow(null)
       contextCleared = ok
@@ -414,18 +453,29 @@ export function ModelBudget({ model, contextWindow, managed, compaction, disable
     if (ok && needsCompactionClear) {
       ok = await callCompaction(
         clearRatio ? null : undefined,
-        clearHeadroom ? null : undefined,
+        headroomResetArg,
         clearHeadroom ? managed?.maxTokens : undefined,
+        clearHeadroom ? {
+          ...(restorePrev !== undefined ? { restoreHeadroom: true } : {}),
+          expectedHeadroomTokens: currentHeadroom,
+        } : undefined,
       )
-      if (ok && managed !== undefined) {
-        await onSetContextWindow(undefined, null)
+      if (!ok) {
+        failureKey = contextCleared ? 'modelBudgetResetPartialError' : 'modelBudgetSaveFailed'
+      } else if (managed !== undefined) {
+        const managedCleared = await onSetContextWindow(undefined, null)
+        if (!managedCleared) {
+          ok = false
+          failureKey = 'modelBudgetResetPartialError'
+        }
       }
     }
     if (!mountedRef.current) return
     if (ok) {
-      setContextText(''); setRatioText(''); setNotice(t('modelBudgetResetDone'))
+      setContextText(''); setRatioText('')
+      setNotice(t(!available && managed !== undefined ? 'modelBudgetResetContextOnly' : 'modelBudgetResetDone'))
     } else {
-      setError(contextCleared ? t('modelBudgetResetPartialError') : t('modelBudgetSaveFailed'))
+      setError(t(failureKey))
     }
     setSaving(false)
   }
@@ -462,9 +512,16 @@ export function ModelBudget({ model, contextWindow, managed, compaction, disable
       })
       : undefined
   const syncNote = draftDirty && headroomPlan?.action !== undefined
-    ? headroomPlan.action === null
-      ? t('modelBudgetSyncReset')
-      : t('modelBudgetSyncAdjust', { headroom: formatContextK(headroomPlan.action, locale) })
+    ? headroomPlan.restoresManualHeadroom && headroomPlan.previousHeadroomTokens !== undefined
+      ? t('modelBudgetSyncRestoreManual', { headroom: formatContextK(headroomPlan.previousHeadroomTokens, locale) })
+      : headroomPlan.action === null
+        ? t('modelBudgetSyncReset')
+        : headroomPlan.overridesManualHeadroom && headroomPlan.previousHeadroomTokens !== undefined
+          ? t('modelBudgetSyncOverrideManual', {
+            from: formatContextK(headroomPlan.previousHeadroomTokens, locale),
+            to: formatContextK(headroomPlan.action, locale),
+          })
+          : t('modelBudgetSyncAdjust', { headroom: formatContextK(headroomPlan.action, locale) })
     : undefined
 
   return <section className={css.budgetCard} aria-labelledby={titleId}>
@@ -606,6 +663,7 @@ export function ModelBudget({ model, contextWindow, managed, compaction, disable
             </span>
             {syncNote ? <span className={css.budgetSyncPill}>· {syncNote}</span> : null}
           </div>}
+        <p className={css.budgetTriggerNote}>{t('modelBudgetTriggerOutputNote')}</p>
       </div> : null}
 
       {compaction.error ? <p className={shared.failedNote} role="alert">{t('modelBudgetHostError', { error: compaction.error })}</p> : null}

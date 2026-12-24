@@ -108,6 +108,7 @@ const fields = {
   modelCompactionManaged: z.dict(z.object({
     headroomTokens: z.number().step(1).min(0).max(Number.MAX_SAFE_INTEGER),
     maxTokens: z.number().step(1).min(1).max(Number.MAX_SAFE_INTEGER),
+    previousHeadroomTokens: z.number().step(1).min(0).max(Number.MAX_SAFE_INTEGER),
   })).default({}),
   apiKeyEnv: z.string().role('credential-ref').pattern(ACCOUNT_REF_PATTERN).default(DEFAULT_ACCOUNT_REF),
   accounts: z.array(z.object({
@@ -199,7 +200,8 @@ export function validateGoConfig(value: OpencodeGoConfig): void {
   for (const [id, managed] of Object.entries(value.modelCompactionManaged ?? {})) {
     if (id.length === 0 || id.length > 512
       || managed.headroomTokens !== undefined && (!Number.isSafeInteger(managed.headroomTokens) || managed.headroomTokens < 0)
-      || managed.maxTokens !== undefined && (!Number.isSafeInteger(managed.maxTokens) || managed.maxTokens <= 0)) {
+      || managed.maxTokens !== undefined && (!Number.isSafeInteger(managed.maxTokens) || managed.maxTokens <= 0)
+      || managed.previousHeadroomTokens !== undefined && (!Number.isSafeInteger(managed.previousHeadroomTokens) || managed.previousHeadroomTokens < 0)) {
       throw new Error(`llm-opencode-go: modelCompactionManaged has an invalid entry for "${id.slice(0, 64)}"`)
     }
   }

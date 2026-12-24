@@ -90,6 +90,7 @@ export interface OpencodeGoSectionFace extends FormActions, GoAccountsActions {
   setModelContextWindow(id: string, value: number | null | undefined, managed?: GoManagedCompactionEntry | null): Promise<boolean>
   setModelCompactionRatio(
     id: string, ratio: number | null | undefined, headroomTokens?: number | null, managedMaxTokens?: number,
+    options?: { restoreHeadroom?: boolean; expectedHeadroomTokens?: number | null },
   ): Promise<boolean>
   refreshModelCompaction(): void
 }
@@ -288,6 +289,7 @@ export class OpencodeGoSectionController {
       const managedRecord: Record<string, number> = {
         ...(managed?.headroomTokens === undefined ? {} : { headroomTokens: managed.headroomTokens }),
         ...(managed?.maxTokens === undefined ? {} : { maxTokens: managed.maxTokens }),
+        ...(managed?.previousHeadroomTokens === undefined ? {} : { previousHeadroomTokens: managed.previousHeadroomTokens }),
       }
       ops.push(managed === null || Object.keys(managedRecord).length === 0
         ? { op: 'unset', path: ['modelCompactionManaged', id] }
@@ -320,6 +322,7 @@ export class OpencodeGoSectionController {
 
   async setModelCompactionRatio(
     id: string, ratio: number | null | undefined, headroomTokens?: number | null, managedMaxTokens?: number,
+    options?: { restoreHeadroom?: boolean; expectedHeadroomTokens?: number | null },
   ): Promise<boolean> {
     if (this.disposed || !this.scope.getSnapshot().writable || this.blocked() || this.accounts.busy) return false
     if (id.length === 0 || ratio === undefined && headroomTokens === undefined) return false
@@ -332,6 +335,8 @@ export class OpencodeGoSectionController {
         ...(ratio === undefined ? {} : { ratio }),
         ...(headroomTokens === undefined ? {} : { headroomTokens }),
         ...(managedMaxTokens === undefined ? {} : { managedMaxTokens }),
+        ...(options?.restoreHeadroom ? { restoreHeadroom: true } : {}),
+        ...(options?.expectedHeadroomTokens === undefined ? {} : { expectedHeadroomTokens: options.expectedHeadroomTokens }),
       }
       const snapshot = await this.services.setCompactionRatio(input)
       if (this.disposed || epoch !== this.compactionEpoch) return false
@@ -381,8 +386,8 @@ export class OpencodeGoSectionController {
       setAutoEnableNewModels: next => { void this.setAutoEnableNewModels(next) },
       setModelEnabled: (id, next) => this.setModelEnabled(id, next),
       setModelContextWindow: (id, value, managed) => this.setModelContextWindow(id, value, managed),
-      setModelCompactionRatio: (id, ratio, headroomTokens, managedMaxTokens) =>
-        this.setModelCompactionRatio(id, ratio, headroomTokens, managedMaxTokens),
+      setModelCompactionRatio: (id, ratio, headroomTokens, managedMaxTokens, options) =>
+        this.setModelCompactionRatio(id, ratio, headroomTokens, managedMaxTokens, options),
       refreshModelCompaction: () => { void this.refreshModelCompaction() },
       edit: (field, text) => this.edit(field, text),
       resetField: field => this.resetField(field), save: () => { void this.save() },

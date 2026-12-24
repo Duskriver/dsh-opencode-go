@@ -156,6 +156,15 @@ export function updateCompactionPolicy(
   const index = matches[0] ?? -1
   const basePolicy = index >= 0 && isRecord(policies[index]) ? policies[index] : undefined
 
+  if (input.expectedHeadroomTokens !== undefined) {
+    const currentExplicit = optionalNonNegativeInt(basePolicy?.headroomTokens) ?? null
+    if (currentExplicit !== input.expectedHeadroomTokens) {
+      throw new Error(
+        `BasicCompactionConfig: headroomTokens for ${PROVIDER_ID}/${input.model} changed externally (expected ${String(input.expectedHeadroomTokens)}, found ${String(currentExplicit)}); refresh and retry`,
+      )
+    }
+  }
+
   const globalHeadroom = headroomOr(raw.headroomTokens, COMPACTION_DEFAULT_HEADROOM_TOKENS)
   const explicitGlobalMaxTokens = optionalPositiveInt(raw.maxTokens)
 
@@ -176,10 +185,14 @@ export function updateCompactionPolicy(
     }
   } else if (input.headroomTokens !== undefined) {
     nextPolicy.headroomTokens = input.headroomTokens
-    // DSH compaction-basic falls back policy.maxTokens to policy.headroomTokens when
-    // global maxTokens is omitted; pin maxTokens so lowering headroom never shrinks
-    // the summarization budget or fails DSH's positive-integer check when headroom is 0.
-    if (explicitGlobalMaxTokens === undefined && (!basePolicy || !Object.hasOwn(basePolicy, 'maxTokens'))) {
+    if (input.restoreHeadroom) {
+      if (input.managedMaxTokens !== undefined && nextPolicy.maxTokens === input.managedMaxTokens) {
+        delete nextPolicy.maxTokens
+      }
+    } else if (explicitGlobalMaxTokens === undefined && (!basePolicy || !Object.hasOwn(basePolicy, 'maxTokens'))) {
+      // DSH compaction-basic falls back policy.maxTokens to policy.headroomTokens when
+      // global maxTokens is omitted; pin maxTokens so lowering headroom never shrinks
+      // the summarization budget or fails DSH's positive-integer check when headroom is 0.
       if (globalHeadroom <= 0) {
         throw new Error('BasicCompactionConfig: global headroomTokens is 0 without explicit maxTokens')
       }

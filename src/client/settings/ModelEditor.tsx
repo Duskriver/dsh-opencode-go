@@ -103,6 +103,7 @@ export function ModelEditor({ enabledModels, t, locale, disabled, visibilitySavi
   onSetContextWindow: (id: string, value: number | null | undefined, managed?: GoManagedCompactionEntry | null) => Promise<boolean>
   onSetCompactionRatio: (
     id: string, ratio: number | null | undefined, headroomTokens?: number | null, managedMaxTokens?: number,
+    options?: { restoreHeadroom?: boolean; expectedHeadroomTokens?: number | null },
   ) => Promise<boolean>
   onRefreshCompaction: () => void
   view: ModelViewState
@@ -318,8 +319,8 @@ export function ModelEditor({ enabledModels, t, locale, disabled, visibilitySavi
                       managed={ownEntry(compactionManaged, model.id)} compaction={compaction}
                       disabled={disabled} busy={budgetBusy}
                       onSetContextWindow={(value, managed) => onSetContextWindow(model.id, value, managed)}
-                      onSetCompactionRatio={(ratio, headroomTokens, managedMaxTokens) =>
-                        onSetCompactionRatio(model.id, ratio, headroomTokens, managedMaxTokens)}
+                      onSetCompactionRatio={(ratio, headroomTokens, managedMaxTokens, options) =>
+                        onSetCompactionRatio(model.id, ratio, headroomTokens, managedMaxTokens, options)}
                       onRefreshCompaction={onRefreshCompaction} onDirtyChange={setBudgetDirty} t={t} locale={locale} />
                   </div>
                 </div>

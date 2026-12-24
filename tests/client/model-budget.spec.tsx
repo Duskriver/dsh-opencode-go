@@ -22,6 +22,7 @@ function props(overrides: {
   onSetContextWindow?: (value: number | null | undefined, managed?: GoManagedCompactionEntry | null) => Promise<boolean>
   onSetCompactionRatio?: (
     ratio: number | null | undefined, headroomTokens?: number | null, managedMaxTokens?: number,
+    options?: { restoreHeadroom?: boolean; expectedHeadroomTokens?: number | null },
   ) => Promise<boolean>
   onRefreshCompaction?: () => void
   locale?: string
@@ -118,7 +119,7 @@ describe('ModelBudget', () => {
     expect(screen.getByText(/Save syncs headroom → 40K/)).toBeTruthy()
 
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: en.modelBudgetSave })) })
-    expect(setRatio).toHaveBeenCalledWith(0.8, 40_000)
+    expect(setRatio).toHaveBeenCalledWith(0.8, 40_000, undefined, { expectedHeadroomTokens: null })
     expect(setContext).toHaveBeenCalledWith(200_000, { headroomTokens: 40_000, maxTokens: 65_536 })
     // Compaction headroom lowered BEFORE context tightened so intermediate state never bricks DSH.
     expect(setRatio.mock.invocationCallOrder[0]).toBeLessThan(setContext.mock.invocationCallOrder[0]!)
@@ -130,7 +131,7 @@ describe('ModelBudget', () => {
     render(<ModelBudget {...props({ onSetContextWindow: setContext2, onSetCompactionRatio: failRatio })} />)
     fireEvent.change(screen.getByLabelText(en.modelBudgetContextLabel), { target: { value: '64' } })
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: en.modelBudgetSave })) })
-    expect(failRatio).toHaveBeenCalledWith(undefined, 12_800)
+    expect(failRatio).toHaveBeenCalledWith(undefined, 12_800, undefined, { expectedHeadroomTokens: null })
     expect(setContext2).not.toHaveBeenCalled()
     expect(screen.getByText(en.modelBudgetSaveFailed)).toBeTruthy()
 
@@ -141,8 +142,8 @@ describe('ModelBudget', () => {
     render(<ModelBudget {...props({ onSetContextWindow: failContext, onSetCompactionRatio: rollbackRatio })} />)
     fireEvent.change(screen.getByLabelText(en.modelBudgetContextLabel), { target: { value: '64' } })
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: en.modelBudgetSave })) })
-    expect(rollbackRatio).toHaveBeenNthCalledWith(1, undefined, 12_800)
-    expect(rollbackRatio).toHaveBeenNthCalledWith(2, undefined, null, 65_536)
+    expect(rollbackRatio).toHaveBeenNthCalledWith(1, undefined, 12_800, undefined, { expectedHeadroomTokens: null })
+    expect(rollbackRatio).toHaveBeenNthCalledWith(2, undefined, null, 65_536, { expectedHeadroomTokens: 12_800 })
   })
 
   it('prevents stale async save callbacks from polluting a newly selected model and preserves dirty drafts on background refresh', async () => {
@@ -178,7 +179,7 @@ describe('ModelBudget', () => {
     const save = screen.getByRole<HTMLButtonElement>('button', { name: en.modelBudgetSave })
     expect(save.disabled).toBe(false)
     await act(async () => { fireEvent.click(save) })
-    expect(setRatio).toHaveBeenCalledWith(undefined, 40_000)
+    expect(setRatio).toHaveBeenCalledWith(undefined, 40_000, undefined, { expectedHeadroomTokens: null })
     expect(setContext).toHaveBeenCalledWith(undefined, { headroomTokens: 40_000, maxTokens: 65_536 })
 
     // Saved blocked state hides the segmented bar and shows blocked warning.
@@ -276,7 +277,7 @@ describe('ModelBudget', () => {
     expect(screen.getByLabelText(en.modelBudgetRatioLabel)).toHaveProperty('value', '80')
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: en.modelBudgetResetAria })) })
     expect(setContext).toHaveBeenNthCalledWith(1, null)
-    expect(setRatio).toHaveBeenCalledWith(null, null, 65_536)
+    expect(setRatio).toHaveBeenCalledWith(null, null, 65_536, { expectedHeadroomTokens: 40_000 })
     expect(setContext).toHaveBeenNthCalledWith(2, undefined, null)
     expect(screen.getByText(en.modelBudgetResetDone)).toBeTruthy()
 
@@ -318,6 +319,110 @@ describe('ModelBudget', () => {
     expect(screen.getByText(en.modelBudgetReadFailed)).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: en.modelBudgetRetry }))
     expect(refresh).toHaveBeenCalledOnce()
+  })
+
+  it('snapshots and restores hand-authored headroom on reset, guards unreadable small windows, checks managed writes, and syncs natively small models', async () => {
+    // P1-1: hand-authored 50K headroom overridden on 200K/80% save and restored on reset
+    const setContext = vi.fn(async () => true)
+    const setRatio = vi.fn(async () => true)
+    const manualSnapshot = compactionPolicy({
+      models: { [model.id]: { headroomTokens: 50_000, headroomOverridden: true } },
+    })
+    const { rerender } = render(<ModelBudget {...props({
+      compaction: { loading: false, failed: false, saving: false, snapshot: manualSnapshot },
+      onSetContextWindow: setContext, onSetCompactionRatio: setRatio,
+    })} />)
+    fireEvent.change(screen.getByLabelText(en.modelBudgetContextLabel), { target: { value: '200' } })
+    fireEvent.change(screen.getByLabelText(en.modelBudgetRatioLabel), { target: { value: '80' } })
+    expect(screen.getByText(/temporarily adjusts custom headroom \(50K → 40K\)/)).toBeTruthy()
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: en.modelBudgetSave })) })
+    expect(setRatio).toHaveBeenCalledWith(0.8, 40_000, undefined, { expectedHeadroomTokens: 50_000 })
+    expect(setContext).toHaveBeenCalledWith(200_000, {
+      headroomTokens: 40_000, maxTokens: 65_536, previousHeadroomTokens: 50_000,
+    })
+
+    // Reset restores exact 50K headroom with restoreHeadroom: true and removes plugin-pinned maxTokens
+    const afterOverride = compactionPolicy({
+      models: { [model.id]: { thresholdRatio: 0.8, headroomTokens: 40_000, headroomOverridden: true, maxTokens: 65_536 } },
+    })
+    setContext.mockClear(); setRatio.mockClear()
+    rerender(<ModelBudget {...props({
+      contextWindow: 200_000,
+      managed: { headroomTokens: 40_000, maxTokens: 65_536, previousHeadroomTokens: 50_000 },
+      compaction: { loading: false, failed: false, saving: false, snapshot: afterOverride },
+      onSetContextWindow: setContext, onSetCompactionRatio: setRatio,
+    })} />)
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: en.modelBudgetResetAria })) })
+    expect(setRatio).toHaveBeenCalledWith(null, 50_000, 65_536, { restoreHeadroom: true, expectedHeadroomTokens: 40_000 })
+    expect(setContext).toHaveBeenNthCalledWith(2, undefined, null)
+
+    // P1-2: unreadable compaction blocks <= 65,536 context window (e.g. 64K preset), while confirmed compaction-unavailable allows it
+    cleanup()
+    render(<ModelBudget {...props({
+      compaction: {
+        loading: false, failed: false, saving: false,
+        snapshot: { ...unavailableCompactionPolicy(), reason: 'editor-unavailable' },
+      },
+    })} />)
+    fireEvent.change(screen.getByLabelText(en.modelBudgetContextLabel), { target: { value: '64' } })
+    expect(screen.getByText(/Compaction policy is unreadable/)).toBeTruthy()
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: en.modelBudgetSave }).disabled).toBe(true)
+
+    cleanup()
+    render(<ModelBudget {...props({
+      compaction: {
+        loading: false, failed: false, saving: false,
+        snapshot: { ...unavailableCompactionPolicy(), reason: 'compaction-unavailable' },
+      },
+    })} />)
+    fireEvent.change(screen.getByLabelText(en.modelBudgetContextLabel), { target: { value: '64' } })
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: en.modelBudgetSave }).disabled).toBe(false)
+
+    // P1-3: reset while compaction unavailable must NOT clear managed ownership; managed write failure must report error
+    cleanup()
+    const resetContext = vi.fn(async () => true)
+    render(<ModelBudget {...props({
+      contextWindow: 200_000,
+      managed: { headroomTokens: 40_000, maxTokens: 65_536 },
+      compaction: { loading: false, failed: true, saving: false },
+      onSetContextWindow: resetContext,
+    })} />)
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: en.modelBudgetResetAria })) })
+    expect(resetContext).toHaveBeenCalledExactlyOnceWith(null)
+    expect(screen.getByText(en.modelBudgetResetContextOnly)).toBeTruthy()
+
+    // P1-3: relaxing headroom where trailing managed record write fails must NOT report Saved
+    cleanup()
+    const failManaged = vi.fn(async () => false)
+    const okCompaction = vi.fn(async () => true)
+    const tightManagedSnap = compactionPolicy({
+      models: { [model.id]: { thresholdRatio: 0.8, headroomTokens: 40_000, headroomOverridden: true, maxTokens: 65_536 } },
+    })
+    render(<ModelBudget {...props({
+      contextWindow: 200_000,
+      managed: { headroomTokens: 40_000, maxTokens: 65_536 },
+      compaction: { loading: false, failed: false, saving: false, snapshot: tightManagedSnap },
+      onSetContextWindow: failManaged, onSetCompactionRatio: okCompaction,
+    })} />)
+    fireEvent.change(screen.getByLabelText(en.modelBudgetRatioLabel), { target: { value: '60' } })
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: en.modelBudgetSave })) })
+    expect(okCompaction).toHaveBeenCalledWith(0.6, null, 65_536, { expectedHeadroomTokens: 40_000 })
+    expect(failManaged).toHaveBeenCalledWith(undefined, null)
+    expect(screen.getByText(en.modelBudgetPartialManagedError)).toBeTruthy()
+
+    // P2-2: natively small 64K model with empty defaults still enables Save to sync headroom
+    cleanup()
+    const nativeSmall: GoModel = { id: 'small-64k', name: 'Small 64K', contextWindow: 64_000, maxTokens: 8_192 }
+    const syncRatio = vi.fn(async () => true)
+    const syncCtx = vi.fn(async () => true)
+    render(<ModelBudget {...props({
+      model: nativeSmall,
+      onSetContextWindow: syncCtx, onSetCompactionRatio: syncRatio,
+    })} />)
+    const syncBtn = screen.getByRole<HTMLButtonElement>('button', { name: en.modelBudgetSave })
+    expect(syncBtn.disabled).toBe(false)
+    await act(async () => { fireEvent.click(syncBtn) })
+    expect(syncRatio).toHaveBeenCalledWith(undefined, 12_800, undefined, { expectedHeadroomTokens: null })
   })
 })
 

@@ -186,4 +186,27 @@ describe('DSH compaction policy bridge', () => {
     expect(compactionPolicyFromConfig(raw)).toMatchObject({ available: false, reason: 'compaction-ambiguous' })
     expect(() => updateCompactionPolicy(raw, { model: 'alpha', ratio: 0.6 })).toThrow(/duplicate model policy/)
   })
+
+  it('restores hand-authored headroom losslessly and rejects concurrent external headroom edits', () => {
+    const manual = { modelPolicies: [{ provider: PROVIDER_ID, model: 'alpha', headroomTokens: 50_000 }] }
+    const overridden = updateCompactionPolicy(manual, {
+      model: 'alpha', ratio: 0.8, headroomTokens: 40_000, expectedHeadroomTokens: 50_000,
+    })
+    expect(overridden).toEqual({
+      modelPolicies: [{ provider: PROVIDER_ID, model: 'alpha', headroomTokens: 40_000, thresholdRatio: 0.8, maxTokens: 65_536 }],
+    })
+    const restored = updateCompactionPolicy(overridden, {
+      model: 'alpha', ratio: null, headroomTokens: 50_000, managedMaxTokens: 65_536,
+      restoreHeadroom: true, expectedHeadroomTokens: 40_000,
+    })
+    expect(restored).toEqual(manual)
+
+    // External edit conflict must reject without modifying config.
+    expect(() => updateCompactionPolicy(manual, {
+      model: 'alpha', headroomTokens: 40_000, expectedHeadroomTokens: null,
+    })).toThrow(/changed externally/)
+    expect(() => updateCompactionPolicy(overridden, {
+      model: 'alpha', headroomTokens: null, expectedHeadroomTokens: 50_000,
+    })).toThrow(/changed externally/)
+  })
 })

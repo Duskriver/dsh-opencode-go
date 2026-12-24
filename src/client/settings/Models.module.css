@@ -370,6 +370,7 @@
 .budgetLegendDot[data-part='headroom'] { background: var(--go-border-strong); }
 .budgetSyncPill { color: var(--go-accent); }
 .budgetTriggerWarn { margin: 0; font-size: var(--go-fs-2xs); line-height: 1.45; color: var(--go-warning); }
+.budgetTriggerNote { margin: 0; font-size: var(--go-fs-2xs); line-height: 1.4; color: var(--go-muted-soft); }
 .budgetActions { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 8px; padding-top: 2px; }
 .budgetReset { margin-right: auto; padding: 4px 0; border: 0; border-radius: var(--go-radius-small); background: none; color: var(--go-muted); font: inherit; font-size: var(--go-fs-xs); line-height: 1.5; cursor: pointer; }
 .budgetReset:hover:not(:disabled) { color: var(--go-text); }

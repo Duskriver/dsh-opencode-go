@@ -151,6 +151,7 @@ export function apply(ctx: Context, raw?: OpencodeGoConfig | LiveConfig): void {
   }
   ctx.plugin(GoSessionUsageService, {
     sessions: () => ctx.get('sessions'),
+    sessionPersistence: () => (ctx as unknown as { get(name: string): unknown }).get('sessionPersistence') as never,
     priceOf,
   })
   installHostSettings(ctx)

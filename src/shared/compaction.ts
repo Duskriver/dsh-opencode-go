@@ -16,6 +16,8 @@ export interface GoManagedCompactionEntry {
   headroomTokens?: number
   /** Summary maxTokens guard value written by this plugin into DSH modelPolicies. */
   maxTokens?: number
+  /** Pre-existing hand-authored headroomTokens saved before plugin override, restored on reset/relax. */
+  previousHeadroomTokens?: number
 }
 
 export interface GoCompactionPolicyModel {
@@ -56,8 +58,12 @@ export interface SetModelCompactionRatioInput {
   ratio?: number | null
   /** Non-negative integer headroom override, null to remove headroomTokens, or undefined to leave unchanged. */
   headroomTokens?: number | null
-  /** Exact plugin-pinned maxTokens value to remove alongside headroomTokens: null. */
+  /** Exact plugin-pinned maxTokens value to remove alongside clearing or restoring headroomTokens. */
   managedMaxTokens?: number
+  /** True when restoring a saved hand-authored headroomTokens so plugin-pinned maxTokens is removed without re-pinning. */
+  restoreHeadroom?: boolean
+  /** Optimistic concurrency guard: expected explicit model headroomTokens (null = none) before applying changes. */
+  expectedHeadroomTokens?: number | null
 }
 
 export type EffectiveCompactionRetention =
@@ -69,6 +75,12 @@ export interface ModelHeadroomPlan {
   action: number | null | undefined
   /** Effective headroom that will be in force once the plan is saved. */
   effectiveHeadroom: number
+  /** True when saving temporarily tightens a hand-authored headroomTokens that will be restored later. */
+  overridesManualHeadroom?: boolean
+  /** True when saving restores a previously snapshotted hand-authored headroomTokens. */
+  restoresManualHeadroom?: boolean
+  /** Hand-authored headroomTokens value to snapshot into managed metadata (or restore). */
+  previousHeadroomTokens?: number
 }
 
 export function ownEntry<T>(record: Readonly<Record<string, T>> | undefined, key: string): T | undefined {
@@ -159,7 +171,7 @@ export function parseGoCompactionPolicySnapshot(value: unknown): GoCompactionPol
 
 export function parseSetModelCompactionRatioInput(value: unknown): SetModelCompactionRatioInput {
   if (!isRecord(value)) throw new Error('Invalid OpenCode Go compaction ratio input')
-  const { model, ratio, headroomTokens, managedMaxTokens } = value
+  const { model, ratio, headroomTokens, managedMaxTokens, restoreHeadroom, expectedHeadroomTokens } = value
   if (typeof model !== 'string' || model.length === 0 || model.length > 512 || /[\u0000-\u001f\u007f]/.test(model)) {
     throw new Error('Invalid OpenCode Go compaction model id')
   }
@@ -175,11 +187,19 @@ export function parseSetModelCompactionRatioInput(value: unknown): SetModelCompa
   if (managedMaxTokens !== undefined && !isPositiveInt(managedMaxTokens)) {
     throw new Error('Compaction managedMaxTokens must be a positive integer')
   }
+  if (restoreHeadroom !== undefined && typeof restoreHeadroom !== 'boolean') {
+    throw new Error('Compaction restoreHeadroom must be a boolean')
+  }
+  if (expectedHeadroomTokens !== undefined && expectedHeadroomTokens !== null && !isNonNegativeInt(expectedHeadroomTokens)) {
+    throw new Error('Compaction expectedHeadroomTokens must be a non-negative integer or null')
+  }
   return {
     model,
     ...(ratio === undefined ? {} : { ratio }),
     ...(headroomTokens === undefined ? {} : { headroomTokens }),
     ...(managedMaxTokens === undefined ? {} : { managedMaxTokens }),
+    ...(restoreHeadroom ? { restoreHeadroom: true } : {}),
+    ...(expectedHeadroomTokens === undefined ? {} : { expectedHeadroomTokens }),
   }
 }
 
@@ -230,8 +250,9 @@ export function effectiveRetainTokens(
 /**
  * Plan per-model headroom adjustment so DSH triggers at the user's target ratio
  * instead of being prematurely capped by the global 65,536-token default headroom.
- * Only relaxes or clears headroom values owned by this plugin; hand-authored lower
- * headroom values in cordis.patch.yml are preserved untouched.
+ * Hand-authored lower headroom values in cordis.patch.yml are preserved untouched;
+ * when a hand-authored higher headroom must be tightened to satisfy the user's budget,
+ * its original value is snapshotted so reset or relaxation restores it losslessly.
  */
 export function planModelHeadroom(
   snapshot: GoCompactionPolicySnapshot,
@@ -242,25 +263,55 @@ export function planModelHeadroom(
   managed?: GoManagedCompactionEntry,
   reservedOutputTokens = 0,
 ): ModelHeadroomPlan {
+  const entry = ownEntry(snapshot.models, model)
   const currentHeadroom = effectiveHeadroomTokens(snapshot, model)
   const managedHeadroom = isPluginManagedHeadroom(snapshot, model, managed)
+  const savedPrevious = managedHeadroom ? managed?.previousHeadroomTokens : undefined
+  const baselineHeadroom = savedPrevious ?? snapshot.headroomTokens
   if (clearAll) {
-    return {
-      action: managedHeadroom ? null : undefined,
-      effectiveHeadroom: managedHeadroom ? snapshot.headroomTokens : currentHeadroom,
+    if (!managedHeadroom) {
+      return { action: undefined, effectiveHeadroom: currentHeadroom }
     }
+    if (savedPrevious !== undefined) {
+      return {
+        action: savedPrevious,
+        effectiveHeadroom: savedPrevious,
+        restoresManualHeadroom: true,
+        previousHeadroomTokens: savedPrevious,
+      }
+    }
+    return { action: null, effectiveHeadroom: snapshot.headroomTokens }
   }
   const targetTokens = Math.floor(contextWindow * targetRatio)
   const maxAllowedHeadroom = Math.max(0, contextWindow - reservedOutputTokens - targetTokens)
   if (maxAllowedHeadroom < currentHeadroom) {
-    return { action: maxAllowedHeadroom, effectiveHeadroom: maxAllowedHeadroom }
+    const manualOverride = entry?.headroomOverridden === true && !managedHeadroom
+    const previous = manualOverride ? currentHeadroom : savedPrevious
+    return {
+      action: maxAllowedHeadroom,
+      effectiveHeadroom: maxAllowedHeadroom,
+      ...(manualOverride ? { overridesManualHeadroom: true } : {}),
+      ...(previous === undefined ? {} : { previousHeadroomTokens: previous }),
+    }
   }
-  if (managedHeadroom && currentHeadroom < snapshot.headroomTokens) {
-    if (maxAllowedHeadroom >= snapshot.headroomTokens) {
+  if (managedHeadroom && currentHeadroom < baselineHeadroom) {
+    if (maxAllowedHeadroom >= baselineHeadroom) {
+      if (savedPrevious !== undefined) {
+        return {
+          action: savedPrevious,
+          effectiveHeadroom: savedPrevious,
+          restoresManualHeadroom: true,
+          previousHeadroomTokens: savedPrevious,
+        }
+      }
       return { action: null, effectiveHeadroom: snapshot.headroomTokens }
     }
     if (maxAllowedHeadroom > currentHeadroom) {
-      return { action: maxAllowedHeadroom, effectiveHeadroom: maxAllowedHeadroom }
+      return {
+        action: maxAllowedHeadroom,
+        effectiveHeadroom: maxAllowedHeadroom,
+        ...(savedPrevious === undefined ? {} : { previousHeadroomTokens: savedPrevious }),
+      }
     }
   }
   return { action: undefined, effectiveHeadroom: currentHeadroom }
