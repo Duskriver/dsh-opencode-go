@@ -385,6 +385,7 @@ describe("model availability and picker visibility", () => {
 
         const card = within(screen.getByRole('region', { name: en.modelDetails }))
         expect(card.getByText(t('modelMultiplierTooltip', { rate: '8.40×' }))).toBeTruthy()
+        expect(card.getByText(t('modelMultiplierBasisNote', { allowance: '$15' }))).toBeTruthy()
         expect(card.getByText(t('modelMultiplierPeakScheduleNote', { factor: 2, offPeak: '8.40×', peak: '16.8×' }))).toBeTruthy()
         expect(card.getByText(en.priceLabel)).toBeTruthy()
       } finally {
