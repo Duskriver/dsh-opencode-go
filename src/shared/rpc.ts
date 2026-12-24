@@ -4,6 +4,7 @@ import { parseAnalyticsQuery, parseAnalyticsReport } from './analytics.ts'
 import { parseConnectionProbeInput, parseGoModelCatalog, parseProbeEndpointResult } from './models.ts'
 import { parseSessionUsageId, parseSessionUsageReport } from './session-usage.ts'
 import { parseGoUsage } from './usage.ts'
+import { parseGoCompactionPolicySnapshot, parseSetModelCompactionRatioInput } from './compaction.ts'
 
 // Typert validates arguments with schema.parse and unary results with decode.
 function strictCodec<T>(name: string, parse: (value: unknown) => T) {
@@ -13,6 +14,8 @@ function strictCodec<T>(name: string, parse: (value: unknown) => T) {
 const catalogCodec = strictCodec('GoModelCatalog', parseGoModelCatalog)
 const probeInputCodec = strictCodec('ConnectionProbeInput', parseConnectionProbeInput)
 const probeResultCodec = strictCodec('ProbeEndpointResult', parseProbeEndpointResult)
+const compactionPolicyCodec = strictCodec('GoCompactionPolicySnapshot', parseGoCompactionPolicySnapshot)
+const compactionRatioInputCodec = strictCodec('SetModelCompactionRatioInput', parseSetModelCompactionRatioInput)
 
 const modelsRemote: TypertRemoteContribution = {
   package: 'dsh-opencode-go',
@@ -103,8 +106,23 @@ export const sessionUsageRemote: TypertRemoteContribution = {
   }],
 }
 
+const compactionRemote: TypertRemoteContribution = {
+  package: 'dsh-opencode-go',
+  descriptors: [{
+    id: 'dsh-opencode-go#opencodeGoCompaction/read',
+    service: 'opencodeGoCompaction', namespace: 'opencodeGoCompaction', method: 'read',
+    invocation: { kind: 'direct' }, parameters: [], result: compactionPolicyCodec,
+  }, {
+    id: 'dsh-opencode-go#opencodeGoCompaction/setRatio',
+    service: 'opencodeGoCompaction', namespace: 'opencodeGoCompaction', method: 'setRatio',
+    invocation: { kind: 'direct' },
+    parameters: [{ name: 'input', wire: 'input', source: 'json', codec: compactionRatioInputCodec }],
+    result: compactionPolicyCodec,
+  }],
+}
+
 export const goRemote: TypertRemoteContribution = {
   package: 'dsh-opencode-go',
   descriptors: [...usageRemote.descriptors, ...modelsRemote.descriptors, ...accountsRemote.descriptors, ...analyticsRemote.descriptors,
-    ...sessionUsageRemote.descriptors],
+    ...sessionUsageRemote.descriptors, ...compactionRemote.descriptors],
 }

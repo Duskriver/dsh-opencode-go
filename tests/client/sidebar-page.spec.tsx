@@ -20,7 +20,7 @@ import {
   pagePropsOf,
   pageShellOf,
   pageStateOf,
-  readersOf, testUsageStore,
+  readersOf, testUsageStore, openModelBudgetTab, openModelPreferences,
 } from '../support/client.ts'
 
 const ACCOUNT = { id: 'primary', name: 'Primary', apiKeyEnv: 'OPENCODE_API_KEY' } as const
@@ -542,11 +542,13 @@ describe('console sub-pages', () => {
     const props = pagePropsOf({ state: { models: modelsOf([GO_MODEL]) } })
     render(<SettingsPage tab="models" {...props} />)
     expect(screen.getAllByText(GO_MODEL.name)).toHaveLength(2)
-    expect(screen.queryByRole('spinbutton')).toBeNull()
+    openModelBudgetTab()
+    expect(screen.getByRole('textbox', { name: en.modelBudgetContextLabel })).toBeTruthy()
     expect(screen.queryByText('The gateway supplies model details and limits. Visibility is saved in your settings.')).toBeNull()
     expect(screen.getByText(en.visibilityHint)).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: en.modelsRefresh }))
     expect(props.actions.loadModels).toHaveBeenCalledTimes(1)
+    openModelPreferences()
     fireEvent.click(screen.getByRole('switch', { name: en.autoEnableNewModels }))
     expect(props.actions.setAutoEnableNewModels).toHaveBeenCalledWith(false)
     const visible = en.modelVisibleLabel.replace('{name}', GO_MODEL.name)
@@ -569,11 +571,12 @@ describe('console sub-pages', () => {
     const list = screen.getByRole('group', { name: en.modelsLabel })
     expect(within(list).getAllByRole('switch')).toHaveLength(35)
     const details = screen.getByRole('region', { name: en.modelDetails })
-    details.scrollTop = 180
-    expect(details.scrollTop).toBe(180)
+    const detailScroll = details.querySelector<HTMLElement>('[data-model-detail-scroll]')!
+    detailScroll.scrollTop = 180
+    expect(detailScroll.scrollTop).toBe(180)
     fireEvent.click(within(list).getByRole('button', { name: 'Model 25' }))
     expect(within(details).getByRole('heading', { level: 3, name: 'Model 25' })).toBeTruthy()
-    expect(details.scrollTop).toBe(0)
+    expect(detailScroll.scrollTop).toBe(0)
 
     list.scrollTop = 240
     expect(list.scrollTop).toBe(240)

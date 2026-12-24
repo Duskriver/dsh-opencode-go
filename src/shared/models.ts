@@ -107,6 +107,16 @@ export function isModelEnabled(
   return autoEnableNewModels !== false || knownModelIds?.includes(model.id) === true
 }
 
+/** Per-model effective context: an override can tighten the catalog window, never exceed it. */
+export function effectiveContextWindow(
+  catalogContextWindow: number | undefined,
+  override: number | undefined,
+): number | undefined {
+  if (override === undefined) return catalogContextWindow
+  if (catalogContextWindow === undefined) return override
+  return Math.min(catalogContextWindow, override)
+}
+
 // Snapshot currently enabled models without turning automatic defaults into manual overrides.
 export function autoEnableModelOps(
   models: readonly GoModel[],

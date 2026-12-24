@@ -1,6 +1,6 @@
 import shared from './Section.module.css'
 import css from './Fields.module.css'
-import { Tooltip, IconQuestionOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives/client'
+import { Switch, Tooltip, IconQuestionOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { OpencodeGoSectionState } from './controller.ts'
 
 export function HintMark(props: { hint: string }) {
@@ -25,6 +25,7 @@ interface ValueFieldProps {
   resetAriaLabel?: string
   onReset?: () => void
   disabled: boolean
+  toggle?: boolean
   numeric?: boolean
   min?: number
   max?: number
@@ -44,7 +45,7 @@ export function ValueField(props: ValueFieldProps) {
   const describedBy = [props.field.invalid ? errorId : undefined, summaryId, hintId].filter(Boolean).join(' ')
   const hasMeta = Boolean(props.unitHint || props.defaultHint || props.onReset)
   const labelContent = <>
-    {options
+    {options || props.toggle
       ? <span id={labelId} className={shared.rowTitle}>{props.label}</span>
       : <label htmlFor={props.id} className={shared.rowTitle}>{props.label}</label>}
     {props.field.overridden && props.defaultHint
@@ -58,8 +59,16 @@ export function ValueField(props: ValueFieldProps) {
         <p id={summaryId} className={shared.settingDesc}>{props.summary}</p>
       </div> : <div className={shared.rowLabel}>{labelContent}</div>}
       <div className={css.rowControlCol}>
-        <div className={shared.rowControl}>
-          {options ? (
+        <div className={props.toggle ? `${shared.rowControl} ${css.rowSwitch}` : shared.rowControl}>
+          {props.toggle ? (
+            <Switch
+              checked={props.field.text !== 'false'}
+              label={props.label}
+              disabled={props.disabled}
+              describedBy={describedBy}
+              onChange={next => { props.onEdit(String(next)) }}
+            />
+          ) : options ? (
             <div
               className={css.seg}
               role="radiogroup"

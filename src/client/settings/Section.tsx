@@ -42,6 +42,8 @@ export function hasSectionProps(props: OpencodeGoSectionProps): props is Section
     && typeof props.save === 'function' && typeof props.discard === 'function'
     && typeof props.loadModels === 'function' && typeof props.setEnabled === 'function' && typeof props.setSidebarEntry === 'function'
     && typeof props.setAutoEnableNewModels === 'function' && typeof props.setModelEnabled === 'function'
+    && typeof props.setModelContextWindow === 'function' && typeof props.setModelCompactionRatio === 'function'
+    && typeof props.refreshModelCompaction === 'function'
     && typeof props.loadAccounts === 'function' && typeof props.addAccount === 'function' && typeof props.renameAccount === 'function'
     && typeof props.removeAccount === 'function' && typeof props.setAccountEnabled === 'function'
     && typeof props.replaceAccountKey === 'function' && typeof props.refreshPool === 'function'
@@ -72,6 +74,9 @@ export function SettingsContent({ tab, state, actions, locale, surface }: {
       return <ModelsSettings state={state} t={t} locale={locale} disabled={disabled} surface={surface}
         setAutoEnableNewModels={actions.setAutoEnableNewModels}
         setModelEnabled={actions.setModelEnabled} loadModels={actions.loadModels}
+        setModelContextWindow={actions.setModelContextWindow}
+        setModelCompactionRatio={actions.setModelCompactionRatio}
+        refreshModelCompaction={actions.refreshModelCompaction}
         />
     case 'appearance':
       return <AppearanceSettings state={state} t={t} disabled={disabled} saving={state.saving}

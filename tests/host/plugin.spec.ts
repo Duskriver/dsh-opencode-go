@@ -1063,6 +1063,23 @@ describe('profile forms and live configuration', () => {
     expect(entry.fiber).toBe(fiber)
   })
 
+  it('refreshes the picker and effective DSH metadata when a model context window override changes', async () => {
+    const gateway = await mockGateway({ status: 200, body: modelsDocument({
+      'deepseek-v4.1-flash': modelEntry({ limit: { context: 1_000_000, output: 384_000 } }),
+    }) })
+    const { ctx, view } = await profile(gateway.url)
+    await expect.poll(() => ctx.llm.listProviders()).toHaveLength(1)
+    expect((await ctx.llm.resolveModelInfo('dsh-opencode-go', 'deepseek-v4.1-flash')).context?.contextWindow).toBe(1_000_000)
+    const updated = vi.fn()
+    ctx.on('llm/models-updated', updated)
+    const { revision } = view()
+    await ctx.settings.mutate('opencode-go', [
+      { op: 'set', path: ['modelContextWindows', 'deepseek-v4.1-flash'], value: 200_000 },
+    ], revision)
+    expect(updated).toHaveBeenCalledWith('dsh-opencode-go')
+    expect((await ctx.llm.resolveModelInfo('dsh-opencode-go', 'deepseek-v4.1-flash')).context?.contextWindow).toBe(200_000)
+  })
+
   it('keeps catalog pricing intact for session USD cost calculation when refreshMinutes changes', async () => {
     const gateway = await mockGateway({ status: 200, body: modelsDocument({ 'deepseek-v4.1-flash': pricedGoEntry() }) })
     const { ctx } = await profile(gateway.url, { refreshMinutes: 60 })

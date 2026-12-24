@@ -6,7 +6,7 @@ import { pageTabStore, setPageTab } from '../../src/client/pages/nav.ts'
 import { GoPage } from '../../src/client/pages/Page.tsx'
 import { GoRowIcon } from '../../src/client/GoMark.tsx'
 import { OpencodeGoSection, type OpencodeGoSectionProps } from '../../src/client/settings/Section.tsx'
-import { testHostTheme, createAnalyticsReport, createConfigForm, defaultClientSettings } from '../support/client.ts'
+import { testHostTheme, createAnalyticsReport, createConfigForm, defaultClientSettings, compactionPolicy } from '../support/client.ts'
 import { createSnapshotStore } from '@deepseek-ai/dsh-client-store'
 import type { ModelDirectoryState } from '@deepseek-ai/dsh-client-ui-model-selection/client'
 import type { AnalyticsQuery } from '../../src/shared/contracts.ts'
@@ -79,6 +79,7 @@ function harness(options: { installSidebar?: boolean; sidebarEntry?: boolean; us
   })
   const window = { status: 'ok' as const, percent: 0, resetsAt: '2026-11-13T08:00:00Z' }
   const usage = { rolling: window, weekly: window, monthly: window }
+  const unavailableCompaction = compactionPolicy({ available: false, reason: 'compaction-unavailable' })
   const ctx: AnyContext = {
     ...testHostTheme(),
     layout,
@@ -99,6 +100,10 @@ function harness(options: { installSidebar?: boolean; sidebarEntry?: boolean; us
         readPool: vi.fn(async () => ({ ok: true, value: { accounts: [], eligibleRefs: [], configuredCount: 0, ready: false } })),
       },
       opencodeGoAnalytics: { read: analyticsRead },
+      opencodeGoCompaction: {
+        read: vi.fn(async () => ({ ok: true, value: unavailableCompaction })),
+        setRatio: vi.fn(async () => ({ ok: true, value: unavailableCompaction })),
+      },
       credentials: { describe: vi.fn(async () => ({ ok: true, value: {} })) },
       llm: { discoverModels: vi.fn(async () => ({ ok: true, value: [] })) },
       ...options.usage === false ? {} : {

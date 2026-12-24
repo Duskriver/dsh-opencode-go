@@ -24,26 +24,42 @@ export function ModelDetails({ model, t, locale }: {
 }) {
   const badge = resolveModelMultiplierBadge({ model, t })
   return <>
-    <div className={css.stats}>
+    <section className={css.detailSection} aria-label={t('modelCapabilitiesSection')}>
+      <div className={css.sectionHead}>
+        <span className={css.sectionTitle}>{t('modelCapabilitiesSection')}</span>
+        <span className={css.sectionRule} aria-hidden="true" />
+        <span className={css.sectionAside}>{t('modelCatalogSpecs')}</span>
+      </div>
       <div className={css.capacityGrid}>
-        {(['contextWindow', 'maxTokens'] as const).map(field => <div key={field} className={css.stat}>
+        {(['contextWindow', 'maxTokens'] as const).map(field => <div key={field} className={css.capacityCard}>
           <span className={css.statLabel}>{t(field === 'contextWindow' ? 'limitsContext' : 'limitsOutput')}</span>
-          <span className={css.capacityValue}>{model[field] === undefined ? t('capacityMissing') : formatTokenCount(model[field], locale)}</span>
+          <span className={css.capacityValue}>{model[field] === undefined ? t('capacityMissing') : <>
+            <span>{formatTokenCount(model[field], locale)}</span>
+            <span className={css.capacityUnit}>tokens</span>
+          </>}</span>
         </div>)}
       </div>
       <div className={css.stat}>
         <span className={css.statLabel}>{t('modalityLabel')}</span>
         <Modalities model={model} t={t} />
       </div>
-      {badge?.kind === 'go' ? <div className={css.stat}>
-        {badge.lines.map((line, index) =>
-          <span key={index} className={index === 0 ? css.priceLine : css.priceNote}>{line}</span>)}
-      </div> : null}
-      <div className={css.stat}>
-        <span className={css.statLabel}>{t('priceLabel')}</span>
-        <PriceDetails price={model.price} t={t} locale={locale} />
+    </section>
+    <section className={css.detailSection} aria-label={t('modelPricingSection')}>
+      <div className={css.sectionHead}>
+        <span className={css.sectionTitle}>{t('modelPricingSection')}</span>
+        <span className={css.sectionRule} aria-hidden="true" />
       </div>
-    </div>
+      <div className={css.priceCard}>
+        {badge?.kind === 'go' ? <div className={css.priceMultiplier}>
+          {badge.lines.map((line, index) =>
+            <span key={index} className={index === 0 ? css.priceLine : css.priceNote}>{line}</span>)}
+        </div> : null}
+        <div className={css.priceRates}>
+          <span className={css.priceLabel}>{t('priceLabel')}</span>
+          <PriceDetails price={model.price} t={t} locale={locale} />
+        </div>
+      </div>
+    </section>
   </>
 }
 
@@ -78,11 +94,23 @@ function priceRates(rates: GoModelPrice, t: Translate, locale?: string): string 
   return parts.join(' · ')
 }
 
+function PriceItem({ label, value }: { label: string; value: string }) {
+  return <div className={css.priceItem}>
+    <span className={css.priceItemLabel}>{label}</span>
+    <strong className={css.priceItemValue}>{value}</strong>
+  </div>
+}
+
 function PriceDetails({ price, t, locale }: { price: GoModelPrice | undefined; t: Translate; locale?: string }) {
   if (price === undefined) return <span className={css.priceNote}>{t('priceUnpublished')}</span>
   if (isFreePrice(price)) return <span className={css.priceFree}>{t('priceFree')}</span>
   return <>
-    <span className={css.priceLine}>{priceRates(price, t, locale)}</span>
+    <div className={css.priceGrid}>
+      <PriceItem label={t('priceInput')} value={formatTokenPrice(price.input, locale)} />
+      <PriceItem label={t('priceOutput')} value={formatTokenPrice(price.output, locale)} />
+      {price.cacheRead > 0 ? <PriceItem label={t('priceCacheRead')} value={formatTokenPrice(price.cacheRead, locale)} /> : null}
+      {price.cacheWrite > 0 ? <PriceItem label={t('priceCacheWrite')} value={formatTokenPrice(price.cacheWrite, locale)} /> : null}
+    </div>
     {(price.tiers ?? []).map(tier => <span key={tier.inputTokensAbove} className={css.priceTier}>
       {t('priceTier', { context: formatTokenCount(tier.inputTokensAbove, locale), rates: priceRates(tier, t, locale) })}
     </span>)}

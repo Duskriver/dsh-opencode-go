@@ -40,6 +40,7 @@ interface OpencodeGoRequestSnapshot {
   sessionId: string
   checkApiKey: (key: string) => void
   beforeSend: () => void
+  onOutputStarted?: () => void
 }
 
 export class OpencodeGoRequestExecutor {
@@ -82,6 +83,7 @@ export class OpencodeGoRequestExecutor {
     }
     const usesResponses = transport === 'websocket' || model.api === 'responses' || model.api === 'compatible-responses'
     const minRoom = usesResponses ? Math.min(RESPONSES_MIN_OUTPUT_TOKENS, model.maxTokens) : 1
+    // Keep upstream request protection and gateway error diagnostics anchored to the model's real catalog capacity.
     const room = Math.max(minRoom, model.contextWindow - budget.tokens - CONTEXT_MARGIN)
     const maxTokens = Math.min(reservedMaxTokens ?? model.maxTokens, room)
     if (usesResponses && maxTokens < RESPONSES_MIN_OUTPUT_TOKENS) {
@@ -107,7 +109,17 @@ export class OpencodeGoRequestExecutor {
     }
     let outcome = 'interrupted'
     let timedOutOutcome = false
-    const delivery = { pending: false, outputStarted: false }
+    let outputStarted = false
+    const delivery = {
+      pending: false,
+      get outputStarted() { return outputStarted },
+      set outputStarted(value: boolean) {
+        if (value && !outputStarted) {
+          outputStarted = true
+          snapshot.onOutputStarted?.()
+        }
+      },
+    }
     let sendRejection: { error: unknown } | undefined
 
     try {
@@ -211,8 +223,9 @@ export class OpencodeGoRequestExecutor {
         ? delivery.outputStarted ? 'STREAM_CLOSED' : delivery.pending ? 'AMBIGUOUS_DELIVERY' : 'TIMEOUT'
         : options.signal?.aborted ? 'aborted'
         : error instanceof LlmError ? error.code : 'error'
-      // TIMEOUT is retryable in DSH. A sent WebSocket turn may still be executing;
-      // once output has started, report STREAM_CLOSED so DSH offers Continue without auto-replay.
+      // TIMEOUT is always retryable in Normal mode. A sent WebSocket turn may still be
+      // executing; once output has started, report STREAM_CLOSED so retries obey the
+      // user's STREAM_CLOSED retry policy (auto-retried by default, or manual Continue if off).
       if (delivery.outputStarted && timedOut) {
         throw new LlmError('WebSocket stream timed out after partial output', 'STREAM_CLOSED', { cause: error })
       }

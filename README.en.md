@@ -17,7 +17,7 @@ Use **OpenCode Go** models in [DeepSeek Harness (DSH)](https://github.com/deepse
 
 You'll need **DSH 0.3.x** (starting with 0.3.0-rc.1) and an **OpenCode Go API key**.
 
-1. Download [dsh-opencode-go-0.7.6.tgz](dsh-opencode-go-0.7.6.tgz). Leave it compressed.
+1. Download [dsh-opencode-go-0.7.7.tgz](dsh-opencode-go-0.7.7.tgz). Leave it compressed.
 2. In DSH Desktop, DSH Web or DS Bot, open **Plugins → Add plugin** and enter the full local path to the package. Select **Install → Enable now**, then fully restart the app or `dsh web`.
 3. Go to **Settings → OpenCode Go → General**, select **Add account**, and enter an account name and your API key.
 4. In a conversation, select a model under **DSH OpenCode Go**. The quota indicator should appear beside the composer.
@@ -48,8 +48,8 @@ For DSH installed via npm, use Node.js 24.22.3 or later in the 24.x series, or 2
 From the download directory, run the command for your profile.
 
 ```sh
-dsh plugin --profile web add ./dsh-opencode-go-0.7.6.tgz
-dsh plugin --profile headless add ./dsh-opencode-go-0.7.6.tgz
+dsh plugin --profile web add ./dsh-opencode-go-0.7.7.tgz
+dsh plugin --profile headless add ./dsh-opencode-go-0.7.7.tgz
 ```
 
 For Headless, follow the [account and default model example](examples/headless.patch.yml). If your old profile only sets `apiKeyEnv`, add an `accounts` entry as shown.
@@ -84,13 +84,26 @@ An empty `knownModelIds` list keeps no models enabled by default. To preserve an
 
 ## Features
 
+## Model context and auto-compaction ratio
+
+In **Settings → OpenCode Go → Models**, select a model to use **Custom model budget**:
+
+- **Effective context** tightens the working context window used for DSH's local context meter and auto-compaction in `K` units (accepts shorthand like `200`, `200K`, `0.5M`, or quick presets) without capping the upstream model's real capacity. Leave it empty to use the catalog value.
+- **Auto-compaction ratio** sets the trigger ratio for DSH built-in compaction for this model (with `50% / 60% / 70% / 80% / 90%` quick presets). Leave it empty to follow the DSH global value.
+
+Select **Save budget** to apply changes. The card previews retained context, trigger point, and headroom with a segmented bar. When a target trigger exceeds DSH's default headroom cap, saving also adjusts that model's `headroomTokens` (while keeping the summary `maxTokens` budget intact and snapshotting any hand-authored headroom for lossless restore) so the chosen ratio takes effect as shown, and resetting restores everything cleanly. If no editable DSH auto-compaction configuration is available, the ratio field is disabled with an explanation. This release **does not include** max-output overrides or per-model proxy routing, and the DSH Go native panel does not yet expose these inputs.
+
+The model list's **Filter & sort** menu lets **Customized** stack with **New (7d)** and **Deprecated**, and with **All / On / Off** and search. Counts update with the current search and other active conditions. When auto-compaction settings cannot be read, **Customized** only counts saved custom context windows and shows a note.
+
+When the Models page opens, the detail pane starts on **Overview**, showing capabilities, pricing and a summary of the current budget. Switch to **Custom budget** to edit the budget. Model preferences live in the **Preferences** popover in the header, and unsaved budget drafts survive tab switches.
+
 Enable **Sidebar entry** in **Settings → OpenCode Go → Appearance → Sidebar** to open the console from the sidebar.
 
 ![DSH Desktop with the sidebar quota card and chat composer](assets/readme/dsh-desktop-overview.png)
 
 - **Check your quota**. Click the indicator beside the composer to see usage and reset times for your 5-hour, weekly and monthly limits.
 - **Manage up to 20 accounts**. New chats and subagents share the load. Existing chats keep their account when possible. The plugin can switch accounts automatically when you hit a rate limit, or you can switch manually.
-- **Track usage and spending**. In **Usage**, compare requests, tokens, cache hit rate and spending for today or the last 7, 30 or 90 days. Viewing another account’s report leaves your chat on its current account.
+- **Track usage and spending**. The inline bar below the composer aggregates task-wide Go usage across the main session, subagents, Agent Teams, and context compaction, showing peak-multiplier surcharges, coverage gaps, and in-popover branch drill-down. In **Usage**, compare official requests, tokens, cache hit rate and spending for today or the last 7, 30 or 90 days without switching your chat’s account.
 - **Choose models**. Compare prices, context windows and output limits. Hide models you rarely use and adjust reasoning effort in chat where supported.
 - **Remember reasoning effort**. By default, desktop and web clients remember your last choice per model locally. Switching models or reopening a main chat restores it and updates the DSH selection for new chats. Default restores the provider default. Off is a separate choice. Disable or clear these preferences under Models. Clearing leaves existing chats unchanged. A complete catalog refresh removes delisted models.
 - **Customize the display**. Choose from two themes and five quota styles. You can also pop the sidebar quota card out and move it around the window.
@@ -104,5 +117,6 @@ Enable **Sidebar entry** in **Settings → OpenCode Go → Appearance → Sideba
 ## Further reading
 
 - [Context budget and replay usage](docs/context-budget.en.md): how `max_tokens` is estimated and clamped from replayed usage, the post-pruning 400001 failure analysis, and long-session troubleshooting ([简体中文](docs/context-budget.zh.md)).
+ - [Model budgets and per-model proxy: requirements and design assessment (简体中文)](docs/model-budgets-and-proxy.zh.md): background, full design options, risks and open questions for issues #195 and #194.
 
 [Releases](https://github.com/Duskriver/dsh-opencode-go/releases) · [Report an issue](https://github.com/Duskriver/dsh-opencode-go/issues) · [MIT license](LICENSE)

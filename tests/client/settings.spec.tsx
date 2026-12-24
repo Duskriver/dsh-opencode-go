@@ -9,6 +9,7 @@ import {
   createAnalyticsReport,
   testHostTheme, testUsageStore, sectionController, acceptFormWrites, bindSnapshotSelector, createConfigForm, defaultClientSettings, field, modelsOf as listing,
   openBatchMenu, openFilterSortMenu, sectionActions as actions, sectionStateOf as stateOf, translator,
+  compactionPolicy, openModelBudgetTab,
 } from '../support/client.ts'
 import * as store from '@deepseek-ai/dsh-client-store'
 import { createSnapshotStore } from '@deepseek-ai/dsh-client-store'
@@ -308,16 +309,107 @@ describe("settings page and catalog capacities", () => {
     })
 
     it.each((['en', 'zh'] as const).flatMap(locale => [384_000, 65_536, 32_768, undefined].map(maxTokens => ({ locale, maxTokens }))))(
-      'shows read-only catalog capacities in $locale for $maxTokens tokens', ({ locale, maxTokens }) => {
+      'shows catalog capacities beside the editable model budget in $locale for $maxTokens tokens', ({ locale, maxTokens }) => {
         const translate = translator(locale)
         renderSection(stateOf({ models: listing([{ id: 'capacity', name: 'Capacity', contextWindow: 1_000_000, maxTokens }]) }), {}, { locale })
         const details = within(screen.getByRole('region', { name: translate('modelDetails') }))
-        expect(details.getByText(translate('limitsOutput'))).toBeTruthy()
-        expect(details.getByText(maxTokens?.toLocaleString(locale) ?? translate('capacityMissing'))).toBeTruthy()
-        expect(details.getByText((1_000_000).toLocaleString(locale))).toBeTruthy()
-        expect(details.queryByRole('spinbutton')).toBeNull()
+        const capabilities = within(details.getByRole('region', { name: translate('modelCapabilitiesSection') }))
+        expect(capabilities.getByText(translate('limitsOutput'))).toBeTruthy()
+        expect(capabilities.getByText(maxTokens?.toLocaleString(locale) ?? translate('capacityMissing'))).toBeTruthy()
+        expect(capabilities.getByText((1_000_000).toLocaleString(locale))).toBeTruthy()
+        openModelBudgetTab(translate('modelTabBudgetLabel'))
+        expect(details.getByRole('textbox', { name: translate('modelBudgetContextLabel') })).toHaveProperty('value', '')
       },
     )
+
+    it('shows saved per-model context and compaction values and marks the model as overridden', () => {
+      const snapshot = compactionPolicy({ models: { capacity: { thresholdRatio: 0.6, headroomTokens: 65_536 } } })
+      renderSection(stateOf({
+        models: listing([{ id: 'capacity', name: 'Capacity', contextWindow: 1_000_000 }]),
+        modelContextWindows: { capacity: 200_000 },
+        modelCompaction: { loading: false, failed: false, saving: false, snapshot },
+      }))
+      const details = within(screen.getByRole('region', { name: en.modelDetails }))
+      openModelBudgetTab()
+      const budget = within(details.getByRole('region', { name: en.modelBudgetTitle }))
+      expect(budget.getByLabelText(en.modelBudgetContextLabel)).toHaveProperty('value', '200')
+      expect(budget.getByLabelText(en.modelBudgetRatioLabel)).toHaveProperty('value', '60')
+      expect(budget.getByText('120K')).toBeTruthy()
+      expect(budget.getByText('(120,000 tokens · 60%)')).toBeTruthy()
+      const row = within(screen.getByRole('group', { name: en.modelsLabel })).getByRole('button', { name: /Capacity/ })
+      expect(row.textContent).toContain(en.overridden)
+    })
+
+    it('starts model details on overview, summarizes the effective budget, and keeps drafts across detail tabs', () => {
+      renderSection(stateOf({
+        models: listing([{ id: 'capacity', name: 'Capacity', contextWindow: 1_000_000 },
+          { id: 'other', name: 'Other', contextWindow: 200_000 }]),
+        modelContextWindows: { capacity: 200_000 },
+        modelCompaction: { loading: false, failed: false, saving: false, snapshot: compactionPolicy() },
+      }))
+      const details = within(screen.getByRole('region', { name: en.modelDetails }))
+      const overviewTab = () => details.getByRole('tab', { name: en.modelTabOverviewLabel })
+      const budgetTab = () => details.getByRole('tab', { name: en.modelTabBudgetLabel })
+      expect(overviewTab().getAttribute('aria-selected')).toBe('true')
+      expect(budgetTab().getAttribute('aria-selected')).toBe('false')
+      expect(details.queryByRole('textbox', { name: en.modelBudgetContextLabel })).toBeNull()
+      expect(details.queryByRole('button', { name: en.modelBudgetSave })).toBeNull()
+
+      const summary = within(details.getByRole('region', { name: en.modelCurrentBudget }))
+      expect(summary.getByText('200K')).toBeTruthy()
+      expect(summary.getByText('80%')).toBeTruthy()
+      expect(summary.getByText('134.5K')).toBeTruthy()
+      expect(budgetTab().textContent).toContain(en.overridden)
+
+      fireEvent.click(summary.getByRole('button', { name: en.modelBudgetAdjust }))
+      expect(overviewTab().getAttribute('aria-selected')).toBe('false')
+      expect(budgetTab().getAttribute('aria-selected')).toBe('true')
+      const context = details.getByRole('textbox', { name: en.modelBudgetContextLabel })
+      expect(context).toHaveProperty('value', '200')
+      fireEvent.change(context, { target: { value: '150' } })
+      expect(budgetTab().textContent).toContain(en.modelBudgetUnsaved)
+
+      fireEvent.click(overviewTab())
+      const dirtySummary = within(details.getByRole('region', { name: en.modelCurrentBudget }))
+      expect(dirtySummary.getByText(en.modelBudgetSummaryDirty)).toBeTruthy()
+      expect(dirtySummary.getByText(en.modelBudgetUnsaved)).toBeTruthy()
+      expect(dirtySummary.getByText('200K')).toBeTruthy()
+      fireEvent.click(dirtySummary.getByRole('button', { name: en.modelBudgetContinue }))
+      expect(details.getByRole('textbox', { name: en.modelBudgetContextLabel })).toHaveProperty('value', '150')
+      fireEvent.click(within(screen.getByRole('group', { name: en.modelsLabel })).getByRole('button', { name: /Other/ }))
+      expect(budgetTab().textContent).not.toContain(en.modelBudgetUnsaved)
+      expect(budgetTab().textContent).not.toContain(en.overridden)
+      expect(details.getByRole('textbox', { name: en.modelBudgetContextLabel })).toHaveProperty('value', '')
+    })
+
+    it('moves between detail tabs with roving focus and exposes budget state as a description', () => {
+      renderSection(stateOf({
+        models: listing([{ id: 'capacity', name: 'Capacity', contextWindow: 1_000_000 }]),
+        modelContextWindows: { capacity: 200_000 },
+        modelCompaction: { loading: false, failed: false, saving: false, snapshot: compactionPolicy() },
+      }))
+      const details = within(screen.getByRole('region', { name: en.modelDetails }))
+      const overview = details.getByRole('tab', { name: en.modelTabOverviewLabel })
+      const budget = details.getByRole('tab', { name: en.modelTabBudgetLabel })
+      expect(overview.tabIndex).toBe(0)
+      expect(budget.tabIndex).toBe(-1)
+      const flag = within(budget).getByText(en.overridden)
+      expect(budget.getAttribute('aria-describedby')).toBe(flag.id)
+
+      overview.focus()
+      fireEvent.keyDown(overview, { key: 'ArrowRight' })
+      expect(budget.getAttribute('aria-selected')).toBe('true')
+      expect(document.activeElement).toBe(budget)
+      expect(budget.tabIndex).toBe(0)
+      expect(overview.tabIndex).toBe(-1)
+
+      fireEvent.keyDown(budget, { key: 'Home' })
+      expect(overview.getAttribute('aria-selected')).toBe('true')
+      expect(document.activeElement).toBe(overview)
+      fireEvent.keyDown(overview, { key: 'End' })
+      expect(budget.getAttribute('aria-selected')).toBe('true')
+      expect(document.activeElement).toBe(budget)
+    })
 
     it('shows the WebSocket default and stages an HTTP override in advanced settings', () => {
       const reading = actions()
@@ -653,9 +745,12 @@ describe("settings page and catalog capacities", () => {
       renderSection(stateOf({ models: listing([{ id: 'a', name: 'First', contextWindow: 131072 },
         { id: 'b', name: 'Second', contextWindow: 262144 }]) }))
       fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'Second' } })
-      expect(screen.getByText('262,144')).toBeTruthy()
-      expect(screen.queryByText('131,072')).toBeNull()
-      expect(screen.queryByRole('spinbutton')).toBeNull()
+      const details = within(screen.getByRole('region', { name: en.modelDetails }))
+      const capabilities = within(details.getByRole('region', { name: en.modelCapabilitiesSection }))
+      expect(capabilities.getByText('262,144')).toBeTruthy()
+      expect(details.queryByText('131,072')).toBeNull()
+      openModelBudgetTab()
+      expect(details.getByRole('textbox', { name: en.modelBudgetContextLabel }).getAttribute('placeholder')).toBe('Default 262.1')
     })
 
     it('keeps the model editor on its own tab', () => {
@@ -913,12 +1008,14 @@ describe("settings page and catalog capacities", () => {
         .toEqual(['baseURL', 'showSidebarQuota', 'usageDisplay', 'usagePillBorder', 'usagePillStyle'])
     })
 
-    it('disables retryMaxRetries in the Advanced UI when retryMode is always', () => {
+    it('disables retryMaxRetries and retryStreamClosed in the Advanced UI when retryMode is always', () => {
       renderSection(stateOf({ retryMode: field('always') }))
       openAdvanced()
       const maxRetries = screen.getByLabelText(en.retryMaxRetriesLabel) as HTMLInputElement
       const maxDelay = screen.getByLabelText(en.retryMaxDelayMsLabel) as HTMLInputElement
+      const streamClosed = screen.getByRole('switch', { name: en.retryStreamClosedLabel }) as HTMLButtonElement
       expect(maxRetries.disabled).toBe(true)
+      expect(streamClosed.disabled).toBe(true)
       expect(maxDelay.disabled).toBe(false)
     })
 
@@ -1213,10 +1310,13 @@ describe("advanced settings reset", () => {
       await act(async () => { await Promise.resolve() })
       fireEvent.click(screen.getByRole('tab', { name: en.settingsTabAdvanced }))
       fireEvent.change(screen.getByLabelText(en.retryMaxRetriesLabel), { target: { value: '9' } })
+      fireEvent.click(screen.getByRole('switch', { name: en.retryStreamClosedLabel }))
+      expect(screen.getByRole('switch', { name: en.retryStreamClosedLabel }).getAttribute('aria-checked')).toBe('false')
       fireEvent.click(screen.getByRole('radio', { name: en.retryMode_always }))
       fireEvent.click(screen.getByRole('button', { name: en.advancedResetAll }))
       expect(screen.getByRole('radio', { name: en.retryMode_normal }).getAttribute('aria-checked')).toBe('true')
       expect(screen.getByLabelText<HTMLInputElement>(en.retryMaxRetriesLabel).value).toBe('5')
+      expect(screen.getByRole('switch', { name: en.retryStreamClosedLabel }).getAttribute('aria-checked')).toBe('true')
       expect(screen.getByRole<HTMLButtonElement>('button', { name: en.advancedResetAll }).disabled).toBe(true)
     } finally { controller.dispose() }
   })
@@ -1483,6 +1583,7 @@ describe('typed ConfigForm immediate writes and advanced drafts', () => {
     ['retryMode', 'normal'],
     ['retryMaxRetries', '8'],
     ['retryMaxDelayMs', '45000'],
+    ['retryStreamClosed', 'false'],
   ]
 
   it('writes every immediate field through settings.set and keeps no draft', async () => {
@@ -1801,6 +1902,26 @@ describe('typed ConfigForm immediate writes and advanced drafts', () => {
     expect(host.form.getSnapshot().user?.retryPolicy).toBeUndefined()
   })
 
+  it('defaults retryStreamClosed to on, persists opt-out in retryableCodes, and unsets retryPolicy when turned back on', async () => {
+    const { host, controller, actions, snapshot } = setup()
+    expect(snapshot().retryStreamClosed).toEqual({ text: 'true', overridden: false, invalid: false })
+
+    actions.edit('retryStreamClosed', 'false')
+    expect(snapshot().retryStreamClosed).toEqual({ text: 'false', overridden: true, invalid: false })
+    await controller.save()
+    expect(host.form.getSnapshot().user?.retryPolicy).toEqual({
+      mode: 'normal',
+      maxRetries: 5,
+      retryableCodes: ['EMPTY_RESPONSE', 'INVALID_TOOL_ARGUMENTS', 'RATE_LIMIT', 'SERVER', 'TIMEOUT', 'TRANSPORT'],
+      backoff: { initialDelayMs: 500, maxDelayMs: 30_000, jitterRatio: 0.1 },
+    })
+
+    actions.edit('retryStreamClosed', 'true')
+    await controller.save()
+    expect(host.mutate).toHaveBeenLastCalledWith([{ op: 'unset', path: ['retryPolicy'] }], 1)
+    expect(host.form.getSnapshot().user?.retryPolicy).toBeUndefined()
+  })
+
   it('projects the Host namespace status through loading, ready and unavailable', () => {
     const host = createConfigForm<OpencodeGoSettings>()
     const controller = sectionController(host.form)
@@ -1881,7 +2002,7 @@ describe('typed ConfigForm immediate writes and advanced drafts', () => {
 })
 
 describe('client registration and remote lifecycle', () => {
-  function clientHarness({ guardAccountNamespace = false, deferAnalytics = false } = {}) {
+  function clientHarness({ guardAccountNamespace = false, guardCompactionNamespace = false, deferAnalytics = false } = {}) {
     const settings = createConfigForm<OpencodeGoSettings>({})
     const effects: unknown[] = []
     const listeners = new Set<(ref: string) => void>()
@@ -1896,6 +2017,7 @@ describe('client registration and remote lifecycle', () => {
     const analyticsRead = vi.fn(async (query: AnalyticsQuery, _signal?: AbortSignal) => ({ ok: true, value: createAnalyticsReport(query) }))
     const configForms = { get: vi.fn(() => settings.form) }
     const serviceRequests: string[][] = []
+    const unavailableCompaction = compactionPolicy({ available: false, reason: 'compaction-unavailable' })
     const ctx = {
       ...testHostTheme(),
       configForms,
@@ -1907,13 +2029,16 @@ describe('client registration and remote lifecycle', () => {
           deferredAnalytics.push(() => install(ctx))
           return
         }
-        if (!guardAccountNamespace || services.includes('remote.opencodeGoAccounts')) {
+        const guarded = new Set<string>()
+        if (guardAccountNamespace && !services.includes('remote.opencodeGoAccounts')) guarded.add('opencodeGoAccounts')
+        if (guardCompactionNamespace && !services.includes('remote.opencodeGoCompaction')) guarded.add('opencodeGoCompaction')
+        if (guarded.size === 0) {
           install(ctx)
           return
         }
         const remote = new Proxy(ctx.remote, {
           get(target, key, receiver) {
-            if (key === 'opencodeGoAccounts') throw new Error('cannot get property "remote.opencodeGoAccounts" without inject')
+            if (typeof key === 'string' && guarded.has(key)) throw new Error(`cannot get property "remote.${key}" without inject`)
             return Reflect.get(target, key, receiver)
           },
         })
@@ -1927,6 +2052,10 @@ describe('client registration and remote lifecycle', () => {
         opencodeGoModels: { read: vi.fn(async () => ({ ok: true, value: { models: [], stale: false } })) },
         opencodeGoUsage: { read: vi.fn(), readAccount: vi.fn() },
         opencodeGoAccounts: { execute: vi.fn(async () => ({ ok: true, value: 'applied' })) },
+        opencodeGoCompaction: {
+          read: vi.fn(async () => ({ ok: true, value: unavailableCompaction })),
+          setRatio: vi.fn(async () => ({ ok: true, value: unavailableCompaction })),
+        },
         opencodeGoAnalytics: { read: analyticsRead },
         credentials: { describe: vi.fn(async (refs: string[]) => ({ ok: true, value: Object.fromEntries(
       refs.map(ref => [ref, { configured: true, writable: true }]),
@@ -2028,7 +2157,7 @@ describe('client registration and remote lifecycle', () => {
       expect(clientInject).toEqual(['slots', 'locale', 'remote', 'remote.credentials', 'theme'])
       const nested = [...new Set(harness.serviceRequests.map(services => [...services].sort().join(',')))].sort()
       expect(nested).toEqual([
-        'configForms,remote.opencodeGoAccounts,remote.opencodeGoModels,remote.opencodeGoUsage',
+        'configForms,remote.opencodeGoAccounts,remote.opencodeGoCompaction,remote.opencodeGoModels,remote.opencodeGoUsage',
         'layout',
         'modelDirectories,sessions',
         'remote.opencodeGoAnalytics',
@@ -2043,6 +2172,13 @@ describe('client registration and remote lifecycle', () => {
         expect(sources.split(service).length - 1, `${service} must be read, not only injected`).toBeGreaterThanOrEqual(2)
       }
     } finally { await harness.dispose() }
+  })
+
+  it('injects the compaction remote namespace before the settings page can read it', async () => {
+    const harness = clientHarness({ guardCompactionNamespace: true })
+    apply(harness.ctx as never)
+    expect(harness.serviceRequests.some(services => services.includes('remote.opencodeGoCompaction'))).toBe(true)
+    await harness.dispose()
   })
 
   it('forwards account-scoped history queries with cancellation through the conversation pill', async () => {

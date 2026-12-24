@@ -3,7 +3,8 @@ import type { RemoteResult } from '@deepseek-ai/dsh-typert-protocol'
 import { createSnapshotStore } from '@deepseek-ai/dsh-client-store'
 import {
   sessionAccountCodec,
-  type AnalyticsQuery, type ConnectionProbeInput, type GoSessionAccount, type OpencodeGoSettings,
+  type AnalyticsQuery, type ConnectionProbeInput, type GoCompactionPolicySnapshot, type GoSessionAccount,
+  type OpencodeGoSettings, type SetModelCompactionRatioInput,
 } from '../shared/contracts.ts'
 import type { PageReaders } from './pages/types.ts'
 import type { ExecuteAccountCommand } from './settings/account-actions.ts'
@@ -40,6 +41,14 @@ export function createGoRemotes(ctx: Context, mounted: Promise<unknown>, setting
   const probeConnection = async (input: ConnectionProbeInput) => {
     await ready()
     return unwrap(await ctx.remote.opencodeGoModels.probe(input))
+  }
+  const readCompactionPolicy = async (): Promise<GoCompactionPolicySnapshot> => {
+    await ready()
+    return unwrap(await ctx.remote.opencodeGoCompaction.read())
+  }
+  const setCompactionRatio = async (input: SetModelCompactionRatioInput): Promise<GoCompactionPolicySnapshot> => {
+    await ready()
+    return unwrap(await ctx.remote.opencodeGoCompaction.setRatio(input))
   }
   const usage = createSharedUsageStore({
     settings,
@@ -81,7 +90,8 @@ export function createGoRemotes(ctx: Context, mounted: Promise<unknown>, setting
   const describeCredentials: Context['remote']['credentials']['describe'] = refs => ctx.remote.credentials.describe(refs)
   return {
     readers, usage, catalog: createSharedModelCatalog(readModels, () => endpointKeyOf(settings())),
-    probeConnection, describeCredentials, readPool, execute, sessions: createSessionRemote(ctx, mounted),
+    probeConnection, readCompactionPolicy, setCompactionRatio,
+    describeCredentials, readPool, execute, sessions: createSessionRemote(ctx, mounted),
   }
 }
 

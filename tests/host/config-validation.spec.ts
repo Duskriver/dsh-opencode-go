@@ -212,7 +212,7 @@ describe('retry policy configuration', () => {
     expect(DEFAULT_CONFIG.retryPolicy).toEqual({
       mode: 'normal',
       maxRetries: 5,
-      retryableCodes: ['EMPTY_RESPONSE', 'INVALID_TOOL_ARGUMENTS', 'RATE_LIMIT', 'SERVER', 'TIMEOUT', 'TRANSPORT'],
+      retryableCodes: ['EMPTY_RESPONSE', 'INVALID_TOOL_ARGUMENTS', 'RATE_LIMIT', 'SERVER', 'STREAM_CLOSED', 'TIMEOUT', 'TRANSPORT'],
       backoff: {
         initialDelayMs: 500,
         maxDelayMs: 30_000,
@@ -220,6 +220,10 @@ describe('retry policy configuration', () => {
       },
     })
     expect(PlainConfig({}).retryPolicy).toEqual(DEFAULT_CONFIG.retryPolicy)
+    expect(PlainConfig({ retryPolicy: { mode: 'normal', maxRetries: 3 } }).retryPolicy).toEqual({
+      ...DEFAULT_CONFIG.retryPolicy,
+      maxRetries: 3,
+    })
   })
 
   it('accepts valid normal and always retry policies and rejects invalid bounds', () => {
@@ -318,5 +322,22 @@ describe('installHostSettings internal/config hook', () => {
     } finally {
       await root.fiber.dispose()
     }
+  })
+})
+
+describe('per-model context window overrides', () => {
+  it('defaults to an empty map and accepts only positive integer tokens', () => {
+    expect(DEFAULT_CONFIG.modelContextWindows).toEqual({})
+    expect(PlainConfig({}).modelContextWindows).toEqual({})
+    expect(PlainConfig({ modelContextWindows: { 'deepseek-v4.1-flash': 200_000 } }).modelContextWindows)
+      .toEqual({ 'deepseek-v4.1-flash': 200_000 })
+    expect(() => PlainConfig({ modelContextWindows: { alpha: 0 } })).toThrow()
+    expect(() => PlainConfig({ modelContextWindows: { alpha: 1.5 } })).toThrow()
+    expect(() => validateGoConfig(config({ modelContextWindows: { '': 200_000 } }))).toThrow(/modelContextWindows/)
+  })
+
+  it('keeps context overrides while cleaning retired fields', () => {
+    expect(removeRetiredSettings({ modelLimits: { alpha: { contextWindow: 1 } }, modelContextWindows: { alpha: 200_000 } }))
+      .toEqual({ modelContextWindows: { alpha: 200_000 } })
   })
 })

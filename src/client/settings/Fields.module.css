@@ -2,6 +2,7 @@
 .rowWithSummary { align-items: center; padding: 11px 0 13px; }
 .rowOverrideDot { flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--go-accent); }
 .rowControlCol { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.rowSwitch { min-height: 36px; }
 .rowMeta { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; font-size: var(--go-fs-2xs); line-height: 1.4; color: var(--go-muted); font-variant-numeric: tabular-nums; }
 .rowUnit { color: var(--go-accent); font-weight: 500; }
 .rowDefault { color: var(--go-muted-soft); overflow-wrap: anywhere; }

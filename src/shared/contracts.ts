@@ -8,6 +8,8 @@ export * from './usage.ts'
 export * from './session-usage.ts'
 export * from './analytics.ts'
 export * from './rpc.ts'
+export * from './compaction.ts'
+import type { GoManagedCompactionEntry } from './compaction.ts'
 
 export const PROVIDER_ID = 'dsh-opencode-go'
 
@@ -125,9 +127,21 @@ export const DEFAULT_RETRY_INITIAL_DELAY_MS = 500
 
 export const DEFAULT_RETRY_MAX_DELAY_MS = 30_000
 
-const DEFAULT_RETRY_JITTER_RATIO = 0.1
+export const DEFAULT_RETRY_JITTER_RATIO = 0.1
 
-const DEFAULT_RETRYABLE_CODES = ['EMPTY_RESPONSE', 'INVALID_TOOL_ARGUMENTS', 'RATE_LIMIT', 'SERVER', 'TIMEOUT', 'TRANSPORT'] as const
+export const STREAM_CLOSED_RETRY_CODE = 'STREAM_CLOSED'
+
+export const DEFAULT_RETRYABLE_CODES = [
+  'EMPTY_RESPONSE',
+  'INVALID_TOOL_ARGUMENTS',
+  'RATE_LIMIT',
+  'SERVER',
+  STREAM_CLOSED_RETRY_CODE,
+  'TIMEOUT',
+  'TRANSPORT',
+] as const
+
+export const DEFAULT_RETRY_STREAM_CLOSED = true
 
 export function defaultGoRetryPolicy(): RetryPolicyConfig {
   return {
@@ -140,6 +154,14 @@ export function defaultGoRetryPolicy(): RetryPolicyConfig {
       jitterRatio: DEFAULT_RETRY_JITTER_RATIO,
     },
   }
+}
+
+export function resolveGoRetryPolicyInput(policy?: RetryPolicyConfig): RetryPolicyConfig {
+  if (policy === undefined) return defaultGoRetryPolicy()
+  if (policy.mode === 'normal' && policy.retryableCodes === undefined) {
+    return { ...policy, retryableCodes: [...DEFAULT_RETRYABLE_CODES] }
+  }
+  return policy
 }
 
 interface ResolvedGoRetryFields {
@@ -208,6 +230,10 @@ export interface OpencodeGoConfig {
   knownModelIds?: string[]
   deferredModelIds?: string[]
   modelVisibility?: Record<string, boolean>
+  /** Per-model effective context window overrides. Missing entries inherit the catalog value. */
+  modelContextWindows?: Record<string, number>
+  /** Internal ownership metadata for DSH compaction-basic fields written by this plugin. */
+  modelCompactionManaged?: Record<string, GoManagedCompactionEntry>
   apiKeyEnv: string
   accounts: GoAccount[]
   baseURL: string
