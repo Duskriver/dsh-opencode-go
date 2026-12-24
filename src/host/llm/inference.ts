@@ -304,12 +304,39 @@ async function sendMessage(entry: Connection, channel: WebSocket.Channel, frame:
   if (timing) timing.wsSentBytes += bytes
 }
 
-export function initialTransport(config: OpencodeGoConfig, model: DirectoryModel, stableSession: boolean): ImageTransport {
-  return config.transport === 'websocket' && stableSession
-    && (model.api === 'responses' || model.api === 'compatible-responses' || model.api === 'chat-completions')
-    && assertBaseURL(config.baseURL) === DEFAULT_BASE_URL
-    && model.baseURL === modelBaseURL(model.api, DEFAULT_BASE_URL)
-    ? 'websocket' : 'http'
+export const RESPONSES_MIN_OUTPUT_TOKENS = 16
+
+export interface TransportRequestConstraints {
+  stableSession: boolean
+  reservedMaxTokens?: number
+  effort?: string
+  hasStop?: boolean
+}
+
+/**
+ * Whether a Chat Completions model request must use native HTTP because the
+ * OpenAI Responses WebSocket wire protocol cannot represent it faithfully.
+ */
+function requiresNativeChatHttp(model: DirectoryModel, req: TransportRequestConstraints): boolean {
+  if (model.api !== 'chat-completions') return false
+  return (req.reservedMaxTokens !== undefined && req.reservedMaxTokens < RESPONSES_MIN_OUTPUT_TOKENS)
+    || (Boolean(model.reasoningToggle) && req.effort === 'off')
+    || Boolean(req.hasStop)
+}
+
+export function selectTransport(
+  config: OpencodeGoConfig,
+  model: DirectoryModel,
+  req: TransportRequestConstraints,
+): ImageTransport {
+  if (config.transport !== 'websocket' || !req.stableSession) return 'http'
+  if (model.api !== 'responses' && model.api !== 'compatible-responses' && model.api !== 'chat-completions') return 'http'
+  if (assertBaseURL(config.baseURL) !== DEFAULT_BASE_URL || model.baseURL !== modelBaseURL(model.api, DEFAULT_BASE_URL)) return 'http'
+  return requiresNativeChatHttp(model, req) ? 'http' : 'websocket'
+}
+
+export function usesResponsesWire(model: DirectoryModel, transport: ImageTransport): boolean {
+  return transport === 'websocket' || model.api === 'responses' || model.api === 'compatible-responses'
 }
 
 function route(api: Api, req: Request) {

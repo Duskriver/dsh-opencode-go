@@ -7,7 +7,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { BlockAssembler, ReasoningEffortId, createToolResultMessage, createUserMessage, ToolCallId, type GenerateOptions } from '@deepseek-ai/dsh-llm'
 import { DEFAULT_BASE_URL } from '../../src/shared/contracts.ts'
 import { OpencodeGoAdapter } from '../../src/host/llm/adapter.ts'
-import { connectSocket, type SocketSettings } from '../../src/host/llm/inference.ts'
+import { connectSocket, selectTransport, usesResponsesWire, type SocketSettings } from '../../src/host/llm/inference.ts'
+import { modelBaseURL, type DirectoryModel } from '../../src/host/llm/directory.ts'
 import { ProxyTransport } from '../../src/host/transport.ts'
 import { configOf, drain, requestOf } from '../support/host.ts'
 import { modelsDocument, modelEntry, protocolEntry } from '../support/data.ts'
@@ -1302,5 +1303,41 @@ describe('WebSocket lifecycle and policy', () => {
     await g.answer()
     expect(g.history.at(-1)?.method).toBe('ws')
     expect(JSON.parse(g.timings.at(-1)!).wsSticky).toBeUndefined()
+  })
+})
+
+describe('selectTransport capability rules', () => {
+  const modelOf = (overrides: Partial<DirectoryModel> = {}): DirectoryModel => {
+    const api = overrides.api ?? 'chat-completions'
+    return {
+      id: 'test-model',
+      name: 'Test Model',
+      api,
+      endpoint: {},
+      baseURL: modelBaseURL(api, DEFAULT_BASE_URL),
+      input: ['text'],
+      contextWindow: 128_000,
+      maxTokens: 8192,
+      efforts: ['off', 'low', 'high'],
+      ...overrides,
+    }
+  }
+
+  it('selects HTTP when chat-completions requests require features unsupported on Responses WebSocket', () => {
+    const cfg = configOf(DEFAULT_BASE_URL)
+    const chatModel = modelOf({ api: 'chat-completions', reasoningToggle: true })
+    expect(selectTransport(cfg, chatModel, { stableSession: true })).toBe('websocket')
+    expect(selectTransport(cfg, chatModel, { stableSession: true, reservedMaxTokens: 15 })).toBe('http')
+    expect(selectTransport(cfg, chatModel, { stableSession: true, reservedMaxTokens: 16 })).toBe('websocket')
+    expect(selectTransport(cfg, chatModel, { stableSession: true, effort: 'off' })).toBe('http')
+    expect(selectTransport(cfg, chatModel, { stableSession: true, effort: 'high' })).toBe('websocket')
+    expect(selectTransport(cfg, chatModel, { stableSession: true, hasStop: true })).toBe('http')
+    expect(selectTransport(cfg, chatModel, { stableSession: false })).toBe('http')
+
+    const responsesModel = modelOf({ api: 'responses' })
+    expect(selectTransport(cfg, responsesModel, { stableSession: true, hasStop: true, reservedMaxTokens: 8 })).toBe('websocket')
+    expect(usesResponsesWire(chatModel, 'websocket')).toBe(true)
+    expect(usesResponsesWire(chatModel, 'http')).toBe(false)
+    expect(usesResponsesWire(responsesModel, 'http')).toBe(true)
   })
 })

@@ -7,12 +7,19 @@ import { toContext, toStreamChunks } from './conversion.ts'
 import { ImageProcessor } from './image-processor.ts'
 import { ImageLimits } from './image-limits.ts'
 import { imageContextForRequest, type OpencodeGoImageAccess } from './images.ts'
-import { ambiguousDelivery, Inference, initialTransport, TransportTiming, type SocketSettings } from './inference.ts'
+import {
+  ambiguousDelivery,
+  Inference,
+  RESPONSES_MIN_OUTPUT_TOKENS,
+  selectTransport,
+  TransportTiming,
+  usesResponsesWire,
+  type SocketSettings,
+} from './inference.ts'
 import { contextBudget } from './replay.ts'
 
 const CONTEXT_MARGIN = 4_096
 const TITLE_OUTPUT_RESERVE = 1024
-const RESPONSES_MIN_OUTPUT_TOKENS = 16
 
 function titleEffort(model: DirectoryModel): string | undefined {
   if (model.disableThinking) return 'off'
@@ -69,19 +76,18 @@ export class OpencodeGoRequestExecutor {
 
     const budget = contextBudget(options)
     const reservedMaxTokens = requested === undefined ? undefined : Math.min(requested, model.maxTokens)
-    let transport = initialTransport(config, model, Boolean(options.sessionId?.trim() && !options.purpose))
+    let transport = selectTransport(config, model, {
+      stableSession: Boolean(options.sessionId?.trim() && !options.purpose),
+      reservedMaxTokens,
+      effort,
+      hasStop: Boolean(options.stop?.length),
+    })
     let stickyReason: string | undefined
     if (transport === 'websocket') {
       stickyReason = this.inference.stickyFallback(sessionId, config, model)
       if (stickyReason !== undefined) transport = 'http'
     }
-    if (transport === 'websocket' && model.api === 'chat-completions'
-      && (reservedMaxTokens !== undefined && reservedMaxTokens < RESPONSES_MIN_OUTPUT_TOKENS
-        || model.reasoningToggle && effort === 'off'
-        || Boolean(options.stop?.length))) {
-      transport = 'http'
-    }
-    const usesResponses = transport === 'websocket' || model.api === 'responses' || model.api === 'compatible-responses'
+    const usesResponses = usesResponsesWire(model, transport)
     const minRoom = usesResponses ? Math.min(RESPONSES_MIN_OUTPUT_TOKENS, model.maxTokens) : 1
     // Keep upstream request protection and gateway error diagnostics anchored to the model's real catalog capacity.
     const room = Math.max(minRoom, model.contextWindow - budget.tokens - CONTEXT_MARGIN)
