@@ -1,0 +1,60 @@
+name: Bug 反馈
+description: 报告使用过程中遇到的报错、异常或功能缺陷
+labels: ["bug"]
+body:
+  - type: input
+    id: plugin_version
+    attributes:
+      label: 插件版本
+      placeholder: 例如：v0.7.6（若为升级后出现，可注明原版本）
+    validations:
+      required: true
+  - type: input
+    id: dsh_version
+    attributes:
+      label: DSH 版本与系统
+      placeholder: 例如：DSH 0.3.0 / Windows 11
+    validations:
+      required: true
+  - type: input
+    id: model_and_transport
+    attributes:
+      label: 模型与通道
+      placeholder: 例如：deepseek-v4.1-flash / WebSocket（或 HTTP）
+    validations:
+      required: true
+  - type: input
+    id: related_plugins
+    attributes:
+      label: 其他相关插件或代理（选填）
+      placeholder: 例如：billion-context 0.1.x / 本地 HTTP 代理
+    validations:
+      required: false
+  - type: textarea
+    id: description
+    attributes:
+      label: 问题现象
+      description: 请尽量贴出完整报错原文和实际表现
+    validations:
+      required: true
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: 复现步骤与对照尝试（选填）
+      description: 可补充触发步骤、升级前后对比，或切 HTTP/WS、换账号后的结果
+    validations:
+      required: false
+  - type: textarea
+    id: logs
+    attributes:
+      label: 日志或截图（推荐）
+      description: 可粘贴报错截图，或开启环境变量 DSH_GO_TIMING=1 后的相关日志（注意脱敏 API Key / Token）
+    validations:
+      required: false
+  - type: textarea
+    id: expected
+    attributes:
+      label: 期望行为 / 建议（选填）
+      description: 你期望的正常表现、修复建议，或目前使用的临时绕过方式
+    validations:
+      required: false

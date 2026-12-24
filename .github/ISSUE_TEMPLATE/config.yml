@@ -1,0 +1,5 @@
+blank_issues_enabled: false
+contact_links:
+  - name: 轻度建议 / 顺口反馈（#13）
+    url: https://github.com/Duskriver/dsh-opencode-go/issues/13
+    about: 简短想法、闲聊或非正式建议欢迎直接在置顶帖 #13 下留言
