@@ -602,4 +602,106 @@ describe('session usage summary', () => {
     expect(() => parseSessionUsageReport({ ...valid, gaps: [{ kind: 'missing-usage', count: 0 }] })).toThrow()
     expect(() => parseSessionUsageReport({ ...valid, gaps: [{ kind: 'unknown-gap', count: 1 }] })).toThrow()
   })
+
+  it('tolerates malformed optional plugin events without crashing read() and does not cache undefined persisted revisions', async () => {
+    const hugeInt = 8_640_000_000_000_001
+    const mk = (id: string, events: SessionUsageEvent[], header: Record<string, unknown> = {}) => ({
+      id,
+      header: { id, ...header },
+      seq: events.length,
+      isOwnSeq: () => true,
+      snapshotEvents: (from = 0, to = events.length) => events.slice(from, to),
+    })
+    const sessionsMap = new Map<string, ReturnType<typeof mk>>([
+      ['root', mk('root', [
+        // Float time + control char in model
+        {
+          seq: 0,
+          type: 'assistant/message',
+          time: 1_700_000_000_000.75,
+          data: {
+            turn: 1,
+            message: { source: { kind: 'model', provider: 'dsh-opencode-go', model: 'glm-5\nbad' } },
+            usage: { inputTokens: 100, outputTokens: 50 },
+          },
+        },
+        // Negative time + over-512-char model in compaction + out-of-range usage -> missing-usage
+        {
+          seq: 1,
+          type: 'compaction/summary',
+          time: -50,
+          data: {
+            provider: 'dsh-opencode-go',
+            model: 'm'.repeat(600),
+            llmStreamCall: true,
+            usage: { inputTokens: hugeInt, outputTokens: 0 },
+          },
+        },
+        // Sum exceeding MAX_USAGE_INT -> missing-usage
+        {
+          seq: 2,
+          type: 'assistant/message',
+          time: hugeInt,
+          data: {
+            turn: 2,
+            message: { source: { kind: 'model', provider: 'dsh-opencode-go', model: 'deepseek-v4.1-flash' } },
+            usage: { inputTokens: 5_000_000_000_000_000, outputTokens: 5_000_000_000_000_000 },
+          },
+        },
+        // Malformed catalog childId with control char -> ignored
+        {
+          seq: 3,
+          type: 'subagent/catalog',
+          time: 1000,
+          data: { childId: 'ext\u0007bad', childCreatedAt: 1000, mode: 'external', label: 'Bad' },
+        },
+        // Valid external child still counted
+        {
+          seq: 4,
+          type: 'subagent/catalog',
+          time: 1001,
+          data: { childId: 'ext-ok', childCreatedAt: 1001, mode: 'external', label: 'Good' },
+        },
+      ])],
+      // Live subagent with control char in id -> ignored by indexLiveSubagents
+      ['live\nbad', mk('live\nbad', [base(0)], { origin: 'subagent', parentSession: 'root' })],
+    ])
+    let readCount = 0
+    const persistence: SessionPersistenceLike = {
+      identity: Symbol('undef-rev'),
+      stat: async () => ({ revision: undefined }),
+      open: async (id: string) => ({
+        id,
+        read: async () => {
+          readCount++
+          return { events: [base(0, { usage: { inputTokens: readCount * 100, outputTokens: 0 } })] }
+        },
+        close: () => {},
+      }),
+    }
+    const service = new GoSessionUsageService(context(), {
+      sessions: () => ({ get: (id: string) => sessionsMap.get(id), list: () => [...sessionsMap.values()] }) as never,
+      sessionPersistence: () => persistence,
+      priceOf: model => model === 'deepseek-v4.1-flash' ? { price } : undefined,
+      now: () => 1_700_000_001_000.9,
+    })
+
+    const report = await service.read('root')
+    expect(report.startedAt).toBe(1_700_000_000_000)
+    expect(report.generatedAt).toBe(1_700_000_001_000)
+    expect(report.byModel.map(row => row.model)).toContain('glm-5 bad')
+    expect(report.byModel.some(row => row.model.length === 512)).toBe(true)
+    expect(report.branches?.map(b => b.sessionId)).toEqual(['ext-ok'])
+    expect(report.gaps).toEqual(expect.arrayContaining([
+      { kind: 'missing-usage', count: 2 },
+      { kind: 'external-subagent', count: 1 },
+    ]))
+
+    await expect(service.read('bad\nsession')).rejects.toMatchObject({ code: 'gateway/bad-request' })
+
+    const persisted1 = await service.read('persisted-no-rev')
+    const persisted2 = await service.read('persisted-no-rev')
+    expect(persisted1.totals.tokens).toBe(100)
+    expect(persisted2.totals.tokens).toBe(200)
+  })
 })

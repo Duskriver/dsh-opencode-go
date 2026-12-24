@@ -424,6 +424,65 @@ describe('ModelBudget', () => {
     await act(async () => { fireEvent.click(syncBtn) })
     expect(syncRatio).toHaveBeenCalledWith(undefined, 12_800, undefined, { expectedHeadroomTokens: null })
   })
+
+  it('ignores stale managed compaction ownership after external YAML edits and cleans up newly pinned maxTokens on rollback', async () => {
+    const staleManaged = { headroomTokens: 40_000, maxTokens: 65_536, previousHeadroomTokens: 50_000 }
+
+    // 1. Deleted policy + changed global headroom (32,768): must not resurrect stale previousHeadroomTokens (50,000)
+    //    and must record the newly pinned maxTokens (32,768) instead of keeping stale 65,536.
+    const setContext1 = vi.fn(async () => true)
+    const setRatio1 = vi.fn(async () => true)
+    render(<ModelBudget {...props({
+      managed: staleManaged,
+      compaction: {
+        loading: false, failed: false, saving: false,
+        snapshot: compactionPolicy({ headroomTokens: 32_768 }),
+      },
+      onSetContextWindow: setContext1, onSetCompactionRatio: setRatio1,
+    })} />)
+    fireEvent.change(screen.getByLabelText(en.modelBudgetContextLabel), { target: { value: '128' } })
+    fireEvent.change(screen.getByLabelText(en.modelBudgetRatioLabel), { target: { value: '80' } })
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: en.modelBudgetSave })) })
+    expect(setRatio1).toHaveBeenCalledWith(0.8, 25_600, undefined, { expectedHeadroomTokens: null })
+    expect(setContext1).toHaveBeenCalledWith(128_000, { headroomTokens: 25_600, maxTokens: 32_768 })
+
+    // 2. Hand-authored maxTokens in YAML (no headroomTokens): stale managed.maxTokens must not hijack ownership.
+    cleanup()
+    const setContext2 = vi.fn(async () => true)
+    const setRatio2 = vi.fn(async () => true)
+    render(<ModelBudget {...props({
+      managed: staleManaged,
+      compaction: {
+        loading: false, failed: false, saving: false,
+        snapshot: compactionPolicy({
+          models: { [model.id]: { headroomTokens: 65_536, maxTokens: 65_536 } },
+        }),
+      },
+      onSetContextWindow: setContext2, onSetCompactionRatio: setRatio2,
+    })} />)
+    fireEvent.change(screen.getByLabelText(en.modelBudgetContextLabel), { target: { value: '128' } })
+    fireEvent.change(screen.getByLabelText(en.modelBudgetRatioLabel), { target: { value: '80' } })
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: en.modelBudgetSave })) })
+    expect(setContext2).toHaveBeenCalledWith(128_000, { headroomTokens: 25_600 })
+
+    // 3. Rollback after tightening when context save fails while managed was stale: must clear newly pinned 32,768 maxTokens.
+    cleanup()
+    const setContextFail = vi.fn(async () => false)
+    const setRatio3 = vi.fn(async () => true)
+    render(<ModelBudget {...props({
+      managed: staleManaged,
+      compaction: {
+        loading: false, failed: false, saving: false,
+        snapshot: compactionPolicy({ headroomTokens: 32_768 }),
+      },
+      onSetContextWindow: setContextFail, onSetCompactionRatio: setRatio3,
+    })} />)
+    fireEvent.change(screen.getByLabelText(en.modelBudgetContextLabel), { target: { value: '128' } })
+    fireEvent.change(screen.getByLabelText(en.modelBudgetRatioLabel), { target: { value: '80' } })
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: en.modelBudgetSave })) })
+    expect(setRatio3).toHaveBeenNthCalledWith(1, 0.8, 25_600, undefined, { expectedHeadroomTokens: null })
+    expect(setRatio3).toHaveBeenNthCalledWith(2, null, null, 32_768, { expectedHeadroomTokens: 25_600 })
+  })
 })
 
 describe('model budget controller actions', () => {

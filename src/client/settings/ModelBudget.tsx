@@ -178,6 +178,10 @@ export function ModelBudget({ model, contextWindow, managed, compaction, disable
   const savedRatio = modelPolicy?.thresholdRatio
   const savedRatioText = savedRatio === undefined ? '' : percentText(savedRatio)
   const managedHeadroom = isPluginManagedHeadroom(snapshot, model.id, managed)
+  const ownedPinnedMax = managedHeadroom && managed?.maxTokens !== undefined
+    && modelPolicy?.maxTokens === managed.maxTokens
+    ? managed.maxTokens
+    : undefined
   const [contextText, setContextText] = useState(savedContextText)
   const [ratioText, setRatioText] = useState(savedRatioText)
   const [saving, setSaving] = useState(false)
@@ -326,11 +330,10 @@ export function ModelBudget({ model, contextWindow, managed, compaction, disable
   ): GoManagedCompactionEntry | null | undefined => {
     if (plan === undefined || plan.action === undefined) return undefined
     if (plan.action === null || plan.restoresManualHeadroom) return null
-    const existingPinnedMax = managed?.maxTokens
-    const willPinMax = existingPinnedMax === undefined && !snapshot?.explicitGlobalMaxTokens
+    const willPinMax = ownedPinnedMax === undefined && !snapshot?.explicitGlobalMaxTokens
       && modelPolicy?.maxTokens === undefined && snapshot !== undefined && snapshot.headroomTokens > 0
-      ? snapshot.headroomTokens : existingPinnedMax
-    const previousHeadroomTokens = plan.previousHeadroomTokens ?? managed?.previousHeadroomTokens
+      ? snapshot.headroomTokens : ownedPinnedMax
+    const previousHeadroomTokens = plan.previousHeadroomTokens
     return {
       headroomTokens: plan.action,
       ...(willPinMax === undefined ? {} : { maxTokens: willPinMax }),
@@ -360,7 +363,7 @@ export function ModelBudget({ model, contextWindow, managed, compaction, disable
     const nextContext = parsedContext.kind === 'empty' ? null : contextNumber ?? null
     const nextManaged = available ? computeNextManaged(plan) : undefined
     const clearingOrRestoring = headroomAction === null || plan?.restoresManualHeadroom === true
-    const clearPinnedMax = clearingOrRestoring ? managed?.maxTokens : undefined
+    const clearPinnedMax = clearingOrRestoring ? ownedPinnedMax : undefined
     const expectedHeadroom = modelPolicy?.headroomOverridden ? currentHeadroom : null
     const writeOptions = headroomAction !== undefined
       ? {
@@ -385,7 +388,7 @@ export function ModelBudget({ model, contextWindow, managed, compaction, disable
           ok = false
           const rollbackRatio = ratioDirty ? (savedRatio ?? null) : undefined
           const rollbackHeadroom = modelPolicy?.headroomOverridden ? currentHeadroom : null
-          const newlyPinnedMax = nextManaged?.maxTokens !== undefined && managed?.maxTokens === undefined
+          const newlyPinnedMax = nextManaged?.maxTokens !== undefined && ownedPinnedMax === undefined
             ? nextManaged.maxTokens : undefined
           const rollbackOptions = {
             ...(rollbackHeadroom !== null && newlyPinnedMax !== undefined ? { restoreHeadroom: true } : {}),
@@ -454,7 +457,7 @@ export function ModelBudget({ model, contextWindow, managed, compaction, disable
       ok = await callCompaction(
         clearRatio ? null : undefined,
         headroomResetArg,
-        clearHeadroom ? managed?.maxTokens : undefined,
+        clearHeadroom ? ownedPinnedMax : undefined,
         clearHeadroom ? {
           ...(restorePrev !== undefined ? { restoreHeadroom: true } : {}),
           expectedHeadroomTokens: currentHeadroom,

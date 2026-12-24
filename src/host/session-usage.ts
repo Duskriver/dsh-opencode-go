@@ -205,6 +205,8 @@ const MAX_REPORT_GAPS = 32
 const MAX_PERSISTED_CACHE_PER_SERVICE = 512
 const MAX_PARENT_MAP = 4096
 const MAX_UNPRICED_DETAIL_GAPS = 10
+const MAX_USAGE_INT = 8_640_000_000_000_000
+const CONTROL_CHARS_RE = /[\u0000-\u001f\u007f]/
 
 const VALID_MODES = new Set<string>(['one-shot', 'continuable', 'external', 'unknown'])
 const VALID_TASK_STATUSES = new Set<string>(['pending', 'in_progress', 'completed', 'deleted'])
@@ -260,11 +262,37 @@ function emptyGaps(): GapAccumulator {
   }
 }
 
+function isValidUsageText(value: unknown, max: number): value is string {
+  return typeof value === 'string' && value.length > 0 && value.length <= max && !CONTROL_CHARS_RE.test(value)
+}
+
 function sanitizeText(value: unknown, max: number): string | undefined {
   if (typeof value !== 'string') return undefined
   const cleaned = value.replace(/[\u0000-\u001f\u007f]/g, ' ').trim()
   if (cleaned.length === 0) return undefined
   return cleaned.length > max ? cleaned.slice(0, max) : cleaned
+}
+
+function normalizeModelName(value: unknown): string | undefined {
+  if (isValidUsageText(value, 512)) return value
+  return sanitizeText(value, 512)
+}
+
+function normalizeEventTime(value: unknown): number {
+  if (typeof value === 'number' && Number.isFinite(value) && value >= 0 && value <= MAX_USAGE_INT) {
+    return Math.trunc(value)
+  }
+  return Math.trunc(Date.now())
+}
+
+function isValidUsageInt(value: unknown): value is number {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 && value <= MAX_USAGE_INT
+}
+
+function clampUsageInt(value: number): number {
+  if (Number.isNaN(value) || value <= 0) return 0
+  if (!Number.isFinite(value) || value >= MAX_USAGE_INT) return MAX_USAGE_INT
+  return Math.round(value)
 }
 
 function isOwnEvent(session: { isOwnSeq?: (seq: never) => boolean }, seq: number): boolean {
@@ -274,41 +302,49 @@ function isOwnEvent(session: { isOwnSeq?: (seq: never) => boolean }, seq: number
 function usageOf(usage: unknown): UsageCounts | undefined {
   if (!usage || typeof usage !== 'object' || Array.isArray(usage)) return undefined
   const row = usage as Record<string, unknown>
-  const count = (value: unknown): number => typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : 0
-  if (![row.inputTokens, row.outputTokens, row.cacheReadTokens ?? 0, row.cacheWriteTokens ?? 0]
-    .every(value => typeof value === 'number' && count(value) === value)) return undefined
-  const inputTokens = count(row.inputTokens)
-  const outputTokens = count(row.outputTokens)
-  const cacheReadTokens = count(row.cacheReadTokens)
-  const cacheWriteTokens = count(row.cacheWriteTokens)
-  const reasoningTokens = count(row.reasoningTokens)
+  const cacheReadRaw = row.cacheReadTokens ?? 0
+  const cacheWriteRaw = row.cacheWriteTokens ?? 0
+  if (!isValidUsageInt(row.inputTokens) || !isValidUsageInt(row.outputTokens)
+    || !isValidUsageInt(cacheReadRaw) || !isValidUsageInt(cacheWriteRaw)) {
+    return undefined
+  }
+  if (row.reasoningTokens !== undefined && row.reasoningTokens !== null && !isValidUsageInt(row.reasoningTokens)) {
+    return undefined
+  }
+  const inputTokens = row.inputTokens
+  const outputTokens = row.outputTokens
+  const cacheReadTokens = cacheReadRaw
+  const cacheWriteTokens = cacheWriteRaw
+  const reasoningTokens = isValidUsageInt(row.reasoningTokens) ? row.reasoningTokens : 0
+  const tokens = inputTokens + outputTokens + cacheReadTokens + cacheWriteTokens
+  if (!Number.isSafeInteger(tokens) || tokens > MAX_USAGE_INT) return undefined
   return {
     inputTokens,
     outputTokens,
     cacheReadTokens,
     cacheWriteTokens,
     reasoningTokens,
-    tokens: inputTokens + outputTokens + cacheReadTokens + cacheWriteTokens,
+    tokens,
   }
 }
 
 function addTotals(target: MutableTotals, usage: UsageCounts): void {
-  target.inputTokens += usage.inputTokens
-  target.outputTokens += usage.outputTokens
-  target.cacheReadTokens += usage.cacheReadTokens
-  target.cacheWriteTokens += usage.cacheWriteTokens
-  target.reasoningTokens += usage.reasoningTokens
-  target.tokens += usage.tokens
+  target.inputTokens = clampUsageInt(target.inputTokens + usage.inputTokens)
+  target.outputTokens = clampUsageInt(target.outputTokens + usage.outputTokens)
+  target.cacheReadTokens = clampUsageInt(target.cacheReadTokens + usage.cacheReadTokens)
+  target.cacheWriteTokens = clampUsageInt(target.cacheWriteTokens + usage.cacheWriteTokens)
+  target.reasoningTokens = clampUsageInt(target.reasoningTokens + usage.reasoningTokens)
+  target.tokens = clampUsageInt(target.tokens + usage.tokens)
 }
 
 function addBucket(target: MutableBucket, source: MutableBucket): void {
-  target.requests += source.requests
-  target.inputTokens += source.inputTokens
-  target.outputTokens += source.outputTokens
-  target.cacheReadTokens += source.cacheReadTokens
-  target.cacheWriteTokens += source.cacheWriteTokens
-  target.reasoningTokens += source.reasoningTokens
-  target.tokens += source.tokens
+  target.requests = clampUsageInt(target.requests + source.requests)
+  target.inputTokens = clampUsageInt(target.inputTokens + source.inputTokens)
+  target.outputTokens = clampUsageInt(target.outputTokens + source.outputTokens)
+  target.cacheReadTokens = clampUsageInt(target.cacheReadTokens + source.cacheReadTokens)
+  target.cacheWriteTokens = clampUsageInt(target.cacheWriteTokens + source.cacheWriteTokens)
+  target.reasoningTokens = clampUsageInt(target.reasoningTokens + source.reasoningTokens)
+  target.tokens = clampUsageInt(target.tokens + source.tokens)
   if (source.hasPriced) {
     target.hasPriced = true
     target.costMicroCents += source.costMicroCents
@@ -318,17 +354,17 @@ function addBucket(target: MutableBucket, source: MutableBucket): void {
 }
 
 function finalizeBucket(bucket: MutableBucket): SessionUsageBucket {
-  const cost = bucket.hasPriced ? Math.max(0, Math.round(bucket.costMicroCents)) : undefined
-  const rawPeak = bucket.hasPriced ? Math.max(0, Math.round(bucket.peakExtraMicroCents)) : 0
+  const cost = bucket.hasPriced ? clampUsageInt(bucket.costMicroCents) : undefined
+  const rawPeak = bucket.hasPriced ? clampUsageInt(bucket.peakExtraMicroCents) : 0
   const peak = cost !== undefined && rawPeak > 0 ? Math.min(cost, rawPeak) : undefined
   return {
-    requests: bucket.requests,
-    inputTokens: bucket.inputTokens,
-    outputTokens: bucket.outputTokens,
-    cacheReadTokens: bucket.cacheReadTokens,
-    cacheWriteTokens: bucket.cacheWriteTokens,
-    reasoningTokens: bucket.reasoningTokens,
-    tokens: bucket.tokens,
+    requests: clampUsageInt(bucket.requests),
+    inputTokens: clampUsageInt(bucket.inputTokens),
+    outputTokens: clampUsageInt(bucket.outputTokens),
+    cacheReadTokens: clampUsageInt(bucket.cacheReadTokens),
+    cacheWriteTokens: clampUsageInt(bucket.cacheWriteTokens),
+    reasoningTokens: clampUsageInt(bucket.reasoningTokens),
+    tokens: clampUsageInt(bucket.tokens),
     ...(cost === undefined ? {} : { costMicroCents: cost }),
     ...(peak === undefined ? {} : { peakExtraMicroCents: peak }),
     costComplete: bucket.costComplete,
@@ -349,7 +385,7 @@ function assistantIdentity(event: SessionUsageEvent): {
   if (!source || typeof source !== 'object') return undefined
   const modelSource = source as Record<string, unknown>
   if (modelSource.kind !== 'model' || modelSource.provider !== PROVIDER_ID) return undefined
-  const model = typeof modelSource.model === 'string' ? modelSource.model : ''
+  const model = normalizeModelName(modelSource.model)
   if (!model) return undefined
   const turn = typeof data.turn === 'number' && Number.isSafeInteger(data.turn) && data.turn >= 0 ? data.turn : 0
   return { provider: PROVIDER_ID, model, turn, usage: usageOf(data.usage) }
@@ -363,7 +399,7 @@ function compactionIdentity(event: SessionUsageEvent): {
   if (event.type !== 'compaction/summary' || !event.data || typeof event.data !== 'object') return undefined
   const data = event.data as Record<string, unknown>
   if (data.provider !== PROVIDER_ID) return undefined
-  const model = typeof data.model === 'string' ? data.model : ''
+  const model = normalizeModelName(data.model)
   if (!model) return undefined
   const usage = usageOf(data.usage)
   if (data.llmStreamCall !== true && usage === undefined) return undefined
@@ -373,8 +409,7 @@ function compactionIdentity(event: SessionUsageEvent): {
 function parseCatalogEvent(event: SessionUsageEvent): CatalogChildFact | undefined {
   if (event.type !== 'subagent/catalog' || !event.data || typeof event.data !== 'object') return undefined
   const data = event.data as Record<string, unknown>
-  const childId = typeof data.childId === 'string' && data.childId.length > 0 && data.childId.length <= 512
-    ? data.childId : undefined
+  const childId = isValidUsageText(data.childId, 512) ? data.childId : undefined
   if (!childId) return undefined
   const mode: SessionUsageBranchMode = typeof data.mode === 'string' && VALID_MODES.has(data.mode)
     ? data.mode as SessionUsageBranchMode : 'unknown'
@@ -422,22 +457,22 @@ function applyEvent(facts: SessionFacts, event: SessionUsageEvent): void {
   if (event.type === 'assistant/message') {
     const identity = assistantIdentity(event)
     if (!identity) return
-    const time = Number.isFinite(event.time) ? event.time : Date.now()
+    const time = normalizeEventTime(event.time)
     facts.startedAt ??= time
-    facts.assistant.requests++
+    facts.assistant.requests = clampUsageInt(facts.assistant.requests + 1)
     let turn = facts.turns.get(identity.turn)
     if (!turn) {
       turn = { turn: identity.turn, requests: 0, tokens: 0 }
       facts.turns.set(identity.turn, turn)
       facts.turnCount++
     }
-    turn.requests++
+    turn.requests = clampUsageInt(turn.requests + 1)
     const model = modelOf(facts, identity.provider, identity.model)
-    model.assistant.requests++
+    model.assistant.requests = clampUsageInt(model.assistant.requests + 1)
     if (identity.usage) {
       addTotals(facts.assistant, identity.usage)
       addTotals(model.assistant, identity.usage)
-      turn.tokens += identity.usage.tokens
+      turn.tokens = clampUsageInt(turn.tokens + identity.usage.tokens)
       model.assistantCalls.push({ time, usage: identity.usage })
     }
     return
@@ -446,11 +481,11 @@ function applyEvent(facts: SessionFacts, event: SessionUsageEvent): void {
   if (event.type === 'compaction/summary') {
     const identity = compactionIdentity(event)
     if (!identity) return
-    const time = Number.isFinite(event.time) ? event.time : Date.now()
+    const time = normalizeEventTime(event.time)
     facts.startedAt ??= time
-    facts.compaction.requests++
+    facts.compaction.requests = clampUsageInt(facts.compaction.requests + 1)
     const model = modelOf(facts, identity.provider, identity.model)
-    model.compaction.requests++
+    model.compaction.requests = clampUsageInt(model.compaction.requests + 1)
     if (identity.usage) {
       addTotals(facts.compaction, identity.usage)
       addTotals(model.compaction, identity.usage)
@@ -502,7 +537,7 @@ function applyEvent(facts: SessionFacts, event: SessionUsageEvent): void {
     const member = data.member
     if (!member || typeof member !== 'object' || Array.isArray(member)) return
     const row = member as Record<string, unknown>
-    const id = typeof row.id === 'string' && row.id.length > 0 && row.id.length <= 512 ? row.id : undefined
+    const id = isValidUsageText(row.id, 512) ? row.id : undefined
     if (!id) return
     const name = sanitizeText(row.name, 256)
     const description = sanitizeText(row.description, 256)
@@ -529,8 +564,7 @@ function applyEvent(facts: SessionFacts, event: SessionUsageEvent): void {
     const existing = facts.team.tasks.get(id)
     if (existing && revision >= 0 && existing.revision > revision) return
     const subject = sanitizeText(row.subject, 256) ?? existing?.subject ?? id
-    const ownerId = typeof row.ownerId === 'string' && row.ownerId.length > 0 && row.ownerId.length <= 512
-      ? row.ownerId : undefined
+    const ownerId = isValidUsageText(row.ownerId, 512) ? row.ownerId : undefined
     const ownerName = sanitizeText(row.ownerName, 256)
     facts.team.tasks.set(id, {
       id,
@@ -575,8 +609,8 @@ function quoteCalls(
       quote.peakExtraMicroCents += totalCost - datedCost
     }
   }
-  const cost = Math.max(0, Math.round(quote.microCents))
-  const peakExtra = Math.min(cost, Math.max(0, Math.round(quote.peakExtraMicroCents)))
+  const cost = clampUsageInt(quote.microCents)
+  const peakExtra = Math.min(cost, clampUsageInt(quote.peakExtraMicroCents))
   return { quote, cost, peakExtra }
 }
 
@@ -653,22 +687,23 @@ function summarizeFacts(
       }
     }
 
-    const combinedTokens = model.assistant.tokens + model.compaction.tokens
-    const clampedPeak = Math.min(modelCost, Math.max(0, modelPeak))
+    const combinedTokens = clampUsageInt(model.assistant.tokens + model.compaction.tokens)
+    const clampedModelCost = clampUsageInt(modelCost)
+    const clampedPeak = Math.min(clampedModelCost, clampUsageInt(modelPeak))
     modelRows.push({
       sortTokens: combinedTokens,
       sortModel: model.model,
       row: {
         provider: model.provider,
         model: model.model,
-        requests: model.assistant.requests + model.compaction.requests,
-        inputTokens: model.assistant.inputTokens + model.compaction.inputTokens,
-        outputTokens: model.assistant.outputTokens + model.compaction.outputTokens,
-        cacheReadTokens: model.assistant.cacheReadTokens + model.compaction.cacheReadTokens,
-        cacheWriteTokens: model.assistant.cacheWriteTokens + model.compaction.cacheWriteTokens,
-        reasoningTokens: model.assistant.reasoningTokens + model.compaction.reasoningTokens,
+        requests: clampUsageInt(model.assistant.requests + model.compaction.requests),
+        inputTokens: clampUsageInt(model.assistant.inputTokens + model.compaction.inputTokens),
+        outputTokens: clampUsageInt(model.assistant.outputTokens + model.compaction.outputTokens),
+        cacheReadTokens: clampUsageInt(model.assistant.cacheReadTokens + model.compaction.cacheReadTokens),
+        cacheWriteTokens: clampUsageInt(model.assistant.cacheWriteTokens + model.compaction.cacheWriteTokens),
+        reasoningTokens: clampUsageInt(model.assistant.reasoningTokens + model.compaction.reasoningTokens),
         tokens: combinedTokens,
-        ...(modelHasPriced ? { costMicroCents: modelCost } : {}),
+        ...(modelHasPriced ? { costMicroCents: clampedModelCost } : {}),
         ...(modelHasPriced && clampedPeak > 0 ? { peakExtraMicroCents: clampedPeak } : {}),
       },
     })
@@ -815,7 +850,7 @@ export function summarizeSessionUsage(
   options: { priceOf?: (model: string) => SessionModelPrice | undefined; now?: () => number } = {},
 ): SessionUsageReport {
   const facts = foldEventsIntoFacts(events, 0)
-  return singleSessionReport(facts, sessionId, (options.now ?? Date.now)(), options.priceOf)
+  return singleSessionReport(facts, sessionId, normalizeEventTime((options.now ?? Date.now)()), options.priceOf)
 }
 
 declare module '@deepseek-ai/cordis' {
@@ -997,7 +1032,7 @@ export class GoSessionUsageService extends TypertRemoteService {
       this.persistedCaches.set(persistence, cache)
     }
     const cached = cache.get(id)
-    if (cached && cached.identity === persistence.identity && cached.revision === stat.revision) {
+    if (cached && cached.identity === persistence.identity && stat.revision !== undefined && cached.revision === stat.revision) {
       lruSet(cache, id, cached, MAX_PERSISTED_CACHE_PER_SERVICE)
       return { status: 'ok', facts: cached.facts, live: false, running: false }
     }
@@ -1064,7 +1099,7 @@ export class GoSessionUsageService extends TypertRemoteService {
       const header = session.header
       if (header?.origin !== 'subagent') continue
       const parentId = header.parentSession
-      if (typeof parentId !== 'string' || parentId.length === 0) continue
+      if (!isValidUsageText(session.id, 512) || !isValidUsageText(parentId, 512)) continue
       this.recordParent(session.id, parentId)
       const list = byParent.get(parentId)
       if (list) list.push(session)
@@ -1078,7 +1113,7 @@ export class GoSessionUsageService extends TypertRemoteService {
     if (this.ctx.invocation !== undefined && this.ctx.invocation.peer.principal.kind !== 'owner') {
       throw new RemoteError('gateway/bad-request', 'OpenCode Go usage updates require the host owner', {})
     }
-    if (typeof sessionId !== 'string' || sessionId.length === 0 || sessionId.length > 512) {
+    if (!isValidUsageText(sessionId, 512)) {
       throw new RemoteError('gateway/bad-request', 'Invalid OpenCode Go session id', {})
     }
     const sessions = this.options.sessions()
@@ -1301,7 +1336,7 @@ export class GoSessionUsageService extends TypertRemoteService {
 
     const report: SessionUsageReport = {
       sessionId,
-      generatedAt: this.now(),
+      generatedAt: normalizeEventTime(this.now()),
       ...(rootSummary.startedAt === undefined ? {} : { startedAt: rootSummary.startedAt }),
       requests: mainTotal.requests,
       turns: rootSummary.turnCount,
