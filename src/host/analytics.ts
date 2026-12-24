@@ -1,15 +1,14 @@
-import { randomUUID } from 'node:crypto'
 import type { Context } from '@deepseek-ai/cordis'
 import { attributionHeaders } from '@deepseek-ai/dsh-llm'
 import { RemoteError, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
 import {
-  ANALYTICS_TOTAL_FIELDS, parseAnalyticsQuery, PROFILE_ENTRY_ID, validReleaseDate,
+  ANALYTICS_TOTAL_FIELDS, parseAnalyticsQuery, validReleaseDate,
   type AnalyticsQuery, type AnalyticsRange, type AnalyticsTotals, type AnalyticsReport,
   type AnalyticsFailureReason,
 } from '../shared/contracts.ts'
 import {
-  accountKey, accountNetwork, AccountResolutionTracker, accountTransport, InvalidAccountProxy, sameNetwork, temporaryStatus,
-  type AccountConnection, type AccountNetwork,
+  AccountIdentityRegistry, accountNetwork, accountTransport, InvalidAccountProxy, sameNetwork, temporaryStatus,
+  type AccountConnection, type AccountIdentity, type AccountNetwork,
 } from './account-access.ts'
 import { requireHostOwner } from './rpc-auth.ts'
 import { type ProxyTransport, readBoundedBody, readUsageError, transportFailure, waitWithSignal } from './transport.ts'
@@ -32,12 +31,6 @@ export interface AnalyticsOptions extends AccountConnection {
 
 type BigTotals = Record<keyof AnalyticsTotals, bigint>
 interface HistoryRow { day: string; provider: string; model: string; totals: BigTotals }
-interface Identity extends AccountNetwork {
-  accountRef: string
-  key: string
-  source: string
-  controller: AbortController
-}
 interface Dataset { rows: HistoryRow[]; generatedAt: number; day: string; source: string }
 interface Pending { promise: Promise<Dataset>; day: string; shared: boolean }
 
@@ -162,26 +155,43 @@ function aggregate(data: Dataset, query: AnalyticsQuery): AnalyticsReport {
 }
 
 export class GoAnalyticsService extends TypertRemoteService {
-  private readonly identities = new Map<string, Identity>()
   private readonly cache = new Map<string, Dataset>()
   private readonly pending = new Map<string, Pending>()
-  private readonly tracker = new AccountResolutionTracker()
-  private readonly lifetime = new AbortController()
+  private readonly identities: AccountIdentityRegistry
   private readonly transport: ProxyTransport
-  private disposed = false
 
   constructor(ctx: Context, private readonly options: AnalyticsOptions) {
     super(ctx, 'opencodeGoAnalytics')
     this.transport = accountTransport(ctx, options.transport)
-    ctx.on('credentials/reference-updated', ref => this.forget(ref))
-    ctx.on('loader/volatile-update', () => this.invalidateChanged())
-    ctx.on('settings/document-updated', ns => { if (ns === PROFILE_ENTRY_ID) this.invalidateChanged() })
-    ctx.effect(() => () => {
-      this.disposed = true
-      this.lifetime.abort(this.cancelled())
-      for (const ref of [...this.identities.keys()]) this.forget(ref)
-      this.cache.clear()
-      this.pending.clear()
+    this.identities = new AccountIdentityRegistry(ctx, {
+      accountRefs: options.accountRefs,
+      network: () => this.network(),
+      resolveApiKey: ref => options.resolveApiKey(ref!),
+      cancelled: source => this.cancelled(source),
+      missingCredential: missing => this.failure(missing ? 'missing-credential' : 'credential-unavailable',
+        missing ? 'The selected OpenCode account has no API key' : 'Could not resolve the selected OpenCode account API key', !missing, undefined, false),
+      beforeResolve: ref => {
+        if (!ref || !options.accountRefs().includes(ref)) {
+          throw this.failure('unknown-account', 'The selected OpenCode account no longer exists', false)
+        }
+      },
+      verifyAfterResolve: (ref, network) => {
+        this.assertCurrentNetwork(network)
+        if (!ref || !options.accountRefs().includes(ref)) {
+          throw this.failure('unknown-account', 'The selected OpenCode account no longer exists', false)
+        }
+      },
+      onForget: identity => {
+        for (const period of ['7d', '30d', '90d']) {
+          const key = identity.source + ':' + period
+          this.cache.delete(key)
+          this.pending.delete(key)
+        }
+      },
+      onDispose: () => {
+        this.cache.clear()
+        this.pending.clear()
+      },
     })
   }
 
@@ -205,28 +215,6 @@ export class GoAnalyticsService extends TypertRemoteService {
       true, source, false)
   }
 
-  private forget(ref: string, expected?: Identity): void {
-    if (expected === undefined) this.tracker.invalidate(ref)
-    const identity = this.identities.get(ref)
-    if (!identity || (expected !== undefined && identity !== expected)) return
-    this.identities.delete(ref)
-    identity.controller.abort(this.cancelled(identity.source))
-    for (const period of ['7d', '30d', '90d']) {
-      const key = identity.source + ':' + period
-      this.cache.delete(key)
-      this.pending.delete(key)
-    }
-  }
-
-  private invalidateChanged(): void {
-    const refs = this.options.accountRefs()
-    let current
-    try { current = this.network() } catch { /* An invalid endpoint also cancels old requests. */ }
-    for (const [ref, identity] of [...this.identities]) {
-      if (!refs.includes(ref) || !sameNetwork(current, identity)) this.forget(ref)
-    }
-  }
-
   private network(): AccountNetwork {
     try {
       const network = accountNetwork(this.options)
@@ -243,57 +231,8 @@ export class GoAnalyticsService extends TypertRemoteService {
     }
   }
 
-  private async identity(query: AnalyticsQuery, signal?: AbortSignal): Promise<Identity> {
-    signal?.throwIfAborted()
-    if (this.disposed) throw this.cancelled()
-    this.invalidateChanged()
-    const ref = query.accountRef
-    if (!this.options.accountRefs().includes(ref)) throw this.failure('unknown-account', 'The selected OpenCode account no longer exists', false)
-    const network = this.network()
-    const attempt = this.tracker.begin(ref)
-    const previous = this.identities.get(ref)
-    const resolveSignal = signal ? AbortSignal.any([signal, this.lifetime.signal]) : this.lifetime.signal
-    const credential = await accountKey(() => this.options.resolveApiKey(ref), resolveSignal)
-    signal?.throwIfAborted()
-    if (this.disposed) throw this.cancelled()
-    if ('missing' in credential) {
-      if (!this.tracker.isEpochCurrent(ref, attempt)) throw this.cancelled(this.identities.get(ref)?.source)
-      if (this.tracker.isNewestPending(ref, attempt)) {
-        if (credential.missing) this.tracker.commit(ref, attempt.seq)
-        if (previous) this.forget(ref, previous)
-      }
-      const { missing } = credential
-      throw this.failure(missing ? 'missing-credential' : 'credential-unavailable',
-        missing ? 'The selected OpenCode account has no API key' : 'Could not resolve the selected OpenCode account API key', !missing, undefined, false)
-    }
-    try { this.assertCurrentNetwork(network) }
-    catch (error) {
-      this.invalidateChanged()
-      if (previous && this.tracker.isNewestPending(ref, attempt)) this.forget(ref, previous)
-      throw error
-    }
-    if (!this.options.accountRefs().includes(ref)) {
-      this.invalidateChanged()
-      throw this.failure('unknown-account', 'The selected OpenCode account no longer exists', false)
-    }
-    if (!this.tracker.isEpochCurrent(ref, attempt)) throw this.cancelled(this.identities.get(ref)?.source)
-    const { key } = credential
-    let identity = this.identities.get(ref)
-    if (this.tracker.isSuperseded(ref, attempt)) {
-      if (identity && identity.key === key && sameNetwork(identity, network)) return identity
-      throw this.cancelled(identity?.source)
-    }
-    this.tracker.commit(ref, attempt.seq)
-    if (identity?.key !== key || !sameNetwork(identity, network)) {
-      if (identity) this.forget(ref, identity)
-      identity = { accountRef: ref, ...network, key, source: randomUUID(), controller: new AbortController() }
-      this.identities.set(ref, identity)
-    }
-    return identity
-  }
-
   private async dataset(query: AnalyticsQuery, signal?: AbortSignal): Promise<Dataset> {
-    const identity = await this.identity(query, signal)
+    const identity = await this.identities.resolve(query.accountRef, signal)
     signal?.throwIfAborted()
     const now = this.options.now?.() ?? Date.now()
     const period = query.range === 'today' ? '7d' : query.range
@@ -316,7 +255,7 @@ export class GoAnalyticsService extends TypertRemoteService {
     const controller = new AbortController()
     const request = AbortSignal.any([controller.signal, identity.controller.signal])
     const promise = this.fetchDataset(identity, period, now, request).then(data => {
-      if (!this.disposed && !identity.controller.signal.aborted && this.pending.get(key)?.promise === promise) {
+      if (!this.identities.disposed && !identity.controller.signal.aborted && this.pending.get(key)?.promise === promise) {
         this.cache.set(key, data)
       }
       return data
@@ -336,7 +275,7 @@ export class GoAnalyticsService extends TypertRemoteService {
     }
   }
 
-  private async fetchDataset(identity: Identity, period: Exclude<AnalyticsRange, 'today'>, now: number, caller: AbortSignal): Promise<Dataset> {
+  private async fetchDataset(identity: AccountIdentity, period: Exclude<AnalyticsRange, 'today'>, now: number, caller: AbortSignal): Promise<Dataset> {
     const signal = AbortSignal.any([caller, AbortSignal.timeout(REQUEST_TIMEOUT_MS)])
     const url = CONSOLE_ORIGIN + '/console/api/v2/usage/export?range=' + period
     const fetcher = this.options.fetch ?? this.transport.forProxy(identity.proxyURL) ?? globalThis.fetch
@@ -344,7 +283,7 @@ export class GoAnalyticsService extends TypertRemoteService {
     try {
       response = await waitWithSignal(async () => {
         this.assertCurrentNetwork(identity)
-        if (!this.options.accountRefs().includes(identity.accountRef)) {
+        if (!this.options.accountRefs().includes(identity.ref)) {
           throw this.failure('unknown-account', 'The selected OpenCode account no longer exists', false)
         }
         const result = await fetcher(url, {
@@ -372,7 +311,7 @@ export class GoAnalyticsService extends TypertRemoteService {
       const csv = new TextDecoder('utf-8', { fatal: true }).decode(bytes)
       const rows = parseCsv(csv)
       signal.throwIfAborted()
-      if (this.disposed) throw this.cancelled(identity.source)
+      if (this.identities.disposed) throw this.cancelled(identity.source)
       return { rows, generatedAt: now, day: utcDay(now), source: identity.source }
     } catch (error) {
       caller.throwIfAborted()

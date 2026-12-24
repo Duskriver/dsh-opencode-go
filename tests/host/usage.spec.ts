@@ -3,7 +3,7 @@ import { createServer } from 'node:http'
 import { brotliCompressSync, deflateSync, gzipSync } from 'node:zlib'
 import { Context } from '@deepseek-ai/cordis'
 import { RemoteError, type PeerScope } from '@deepseek-ai/dsh-typert-protocol'
-import { InvalidAccountProxy } from '../../src/host/account-access.ts'
+import { AccountIdentityRegistry, InvalidAccountProxy } from '../../src/host/account-access.ts'
 import { GoUsageService } from '../../src/host/usage.ts'
 import { parseGoUsage, PROFILE_ENTRY_ID } from '../../src/shared/contracts.ts'
 import { fetchJsonResponse, readUsageError } from '../../src/host/transport.ts'
@@ -675,5 +675,44 @@ describe("safe upstream reasons", () => {
     controller.abort(new Error('private cancellation reason'))
     await expect(pending).resolves.toBeUndefined()
     expect(cancel).toHaveBeenCalledOnce()
+  })
+})
+
+describe('AccountIdentityRegistry lifecycle and pruning', () => {
+  it('prunes removed account refs after invalidation and after in-flight resolutions settle', async () => {
+    const ctx = new Context()
+    let refs = ['ACC_1', 'ACC_2']
+    const gate = Promise.withResolvers<string | undefined>()
+    const registry = new AccountIdentityRegistry(ctx, {
+      accountRefs: () => refs,
+      network: () => ({ baseURL: 'https://opencode.ai/inference/go/v1', proxyURL: '' }),
+      resolveApiKey: ref => ref === 'ACC_2' ? gate.promise : Promise.resolve('key-1'),
+      cancelled: source => new RemoteError('opencode-go/usage-unavailable', 'cancelled', { retryable: true, retainPrevious: false, ...(source ? { source } : {}) }),
+      missingCredential: () => new RemoteError('opencode-go/usage-unavailable', 'missing', { retryable: false, retainPrevious: false }),
+      verifyAfterResolve: (ref) => {
+        if (ref && !refs.includes(ref)) {
+          throw new RemoteError('opencode-go/usage-unavailable', 'removed', { retryable: true, retainPrevious: false })
+        }
+      },
+      onForget: () => {},
+    })
+    try {
+      await registry.resolve('ACC_1')
+      expect(registry.trackedRefCount()).toBe(1)
+
+      const pending = registry.resolve('ACC_2')
+      expect(registry.trackedRefCount()).toBe(2)
+
+      // Removing both accounts prunes idle ACC_1 immediately, while keeping ACC_2 until its in-flight resolve settles.
+      refs = []
+      registry.invalidateChanged()
+      expect(registry.trackedRefCount()).toBe(1)
+
+      gate.resolve('key-2')
+      await expect(pending).rejects.toMatchObject({ code: 'opencode-go/usage-unavailable' })
+      expect(registry.trackedRefCount()).toBe(0)
+    } finally {
+      await ctx.fiber.dispose()
+    }
   })
 })
