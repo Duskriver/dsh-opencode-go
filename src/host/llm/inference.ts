@@ -18,7 +18,6 @@ import { modelBaseURL, type Api, type DirectoryModel } from './directory.ts'
 import type { ImageRejection, ImageTransport } from './image-limits.ts'
 import type { InferenceContext } from './conversion.ts'
 import { record } from './replay.ts'
-import { stabilizeFullReplay } from './wire-normalize.ts'
 
 const IDLE_MS = 10 * 60_000
 const ROTATE_MS = 45 * 60_000
@@ -26,8 +25,7 @@ const MAX_WS_MESSAGE_BYTES = 32 * 1024 * 1024
 const HEARTBEAT_MS = 25_000
 const MAX_MISSED_IDLE_PONGS = 2
 const ERROR_CLOSE_GRACE_MS = 100
-const MAX_CONSECUTIVE_WS_DROPS = 2
-const MAX_STICKY_ENTRIES = 512
+const CIRCUIT_BREAKER_MS = 2 * 60_000
 
 export interface SocketSettings {
   connect?: WebSocket.Connector['connect']
@@ -36,6 +34,7 @@ export interface SocketSettings {
   maxMessageBytes?: number
   heartbeatMs?: number
   errorCloseGraceMs?: number
+  circuitBreakerMs?: number
 }
 
 // Monotonic offsets from the start of one account attempt. Never retain payloads or credentials.
@@ -50,7 +49,7 @@ export class TransportTiming {
   wsLastEvent?: string
   wsFallback?: string
   wsFullRetry?: boolean
-  wsSticky?: boolean
+  wsCircuitOpen?: boolean
   httpBytes?: number
   imageRecoveries?: number
   elapsed() { return Math.round(performance.now() - this.start) }
@@ -89,29 +88,21 @@ interface Attempt {
   postOutputErrorFrame?: string
 }
 
-interface Connection {
-  session: string
-  account: string
-  network: string
-  lifetime: AbortController
+interface SessionConnection {
+  readonly poolKey: string
+  readonly session: string
+  readonly account: string
+  readonly network: string
+  readonly fingerprint: string
+  readonly lifetime: AbortController
   active?: Attempt
   draining?: boolean
 }
 
-interface StickyFallbackEntry {
-  session: string
-  account: string
-  network: string
-  reason: string
-  touchedAt: number
-}
-
-interface DropCounterEntry {
-  session: string
-  account: string
-  network: string
-  count: number
-  touchedAt: number
+interface CircuitBreaker {
+  readonly network: string
+  readonly reason: string
+  readonly until: number
 }
 
 export interface ConnectSocketOptions {
@@ -258,28 +249,9 @@ export function connectSocket(
   })
 }
 
-// The SDK replays an absent reasoning ciphertext as null, but compares the
-// emitted item (or the completion's output) literally when selecting a delta.
-function normalizeReasoning(frame: string): string {
-  if (!frame.includes('"reasoning"') || !(frame.includes('"response.output_item.done"') || frame.includes('"response.completed"'))) return frame
-  let event
-  try { event = JSON.parse(frame) } catch { return frame }
-  const items = event?.type === 'response.output_item.done' ? [event.item]
-    : event?.type === 'response.completed' ? event.response?.output : undefined
-  if (!Array.isArray(items)) return frame
-  let changed = false
-  for (const item of items) {
-    if (item?.type === 'reasoning' && item.encrypted_content === undefined) {
-      item.encrypted_content = null
-      changed = true
-    }
-  }
-  return changed ? JSON.stringify(event) : frame
-}
-
 // This runs on the SDK's serialized message, after checkpoint selection. A
 // small delta is valid even when the complete history would exceed the limit.
-async function sendMessage(entry: Connection, channel: WebSocket.Channel, frame: string, limit: number) {
+async function sendMessage(entry: SessionConnection, channel: WebSocket.Channel, frame: string, limit: number) {
   if (!entry.active) throw new Error('WebSocket session closed')
   const { timing, delivery } = entry.active.request
   const bytes = Buffer.byteLength(frame)
@@ -306,37 +278,19 @@ async function sendMessage(entry: Connection, channel: WebSocket.Channel, frame:
 
 export const RESPONSES_MIN_OUTPUT_TOKENS = 16
 
-export interface TransportRequestConstraints {
-  stableSession: boolean
-  reservedMaxTokens?: number
-  effort?: string
-  hasStop?: boolean
-}
-
-/**
- * Whether a Chat Completions model request must use native HTTP because the
- * OpenAI Responses WebSocket wire protocol cannot represent it faithfully.
- */
-function requiresNativeChatHttp(model: DirectoryModel, req: TransportRequestConstraints): boolean {
-  if (model.api !== 'chat-completions') return false
-  return (req.reservedMaxTokens !== undefined && req.reservedMaxTokens < RESPONSES_MIN_OUTPUT_TOKENS)
-    || (Boolean(model.reasoningToggle) && req.effort === 'off')
-    || Boolean(req.hasStop)
+export function isResponsesApi(api: Api): boolean {
+  return api === 'responses' || api === 'compatible-responses'
 }
 
 export function selectTransport(
   config: OpencodeGoConfig,
   model: DirectoryModel,
-  req: TransportRequestConstraints,
+  stableSession: boolean,
 ): ImageTransport {
-  if (config.transport !== 'websocket' || !req.stableSession) return 'http'
-  if (model.api !== 'responses' && model.api !== 'compatible-responses' && model.api !== 'chat-completions') return 'http'
+  if (config.transport !== 'websocket' || !stableSession) return 'http'
+  if (!isResponsesApi(model.api)) return 'http'
   if (assertBaseURL(config.baseURL) !== DEFAULT_BASE_URL || model.baseURL !== modelBaseURL(model.api, DEFAULT_BASE_URL)) return 'http'
-  return requiresNativeChatHttp(model, req) ? 'http' : 'websocket'
-}
-
-export function usesResponsesWire(model: DirectoryModel, transport: ImageTransport): boolean {
-  return transport === 'websocket' || model.api === 'responses' || model.api === 'compatible-responses'
+  return 'websocket'
 }
 
 function route(api: Api, req: Request) {
@@ -387,19 +341,18 @@ function nativeOptions(api: Api, { effort, thinkingBudget, model }: Request) {
   }
 }
 
-// Transport/protocol rejections that must degrade directly to HTTP instead of
-// attempting a same-protocol WebSocket full replay.
-const HTTP_ONLY_FALLBACK_CODES = new Set([
-  'first_frame_timeout', 'websocket_connection_limit_reached',
-  'websocket_not_supported', 'unsupported_transport', 'unsupported_protocol', 'unsupported_model',
+// Gateway-wide transport rejections that trip the short WS circuit breaker.
+const CIRCUIT_BREAKER_CODES = new Set([
+  'websocket_not_supported', 'unsupported_transport', 'unsupported_protocol',
 ])
 
-// Some Go gateways send a type without the code the SDK needs for recovery.
-const HTTP_FALLBACK_CODES = new Set(['previous_response_not_found', ...HTTP_ONLY_FALLBACK_CODES])
+// Model/capacity rejections that degrade to HTTP for this turn without tripping the breaker.
+const TURN_FALLBACK_CODES = new Set([
+  'unsupported_model', 'first_frame_timeout', 'websocket_connection_limit_reached',
+])
 
 // Transport-limit rejections that remain safe to fail over to HTTP after
 // response.created when no output or usage evidence has been emitted.
-// Protocol/transport capability errors (unsupported_*) occur before acceptance.
 const POST_ACCEPT_FALLBACK_CODES = new Set([
   'first_frame_timeout', 'websocket_connection_limit_reached',
 ])
@@ -428,46 +381,57 @@ function safeFallbackReason(value: unknown): string | undefined {
   return typeof value === 'string' && SAFE_FALLBACK_REASON.test(value) ? value : undefined
 }
 
-function classifyReceivedFrame(attempt: Attempt, frame: string): void {
-  const { timing, delivery } = attempt.request
+// Parse each incoming WS frame once to classify delivery state and normalize
+// absent reasoning ciphertext to null (matching SDK delta comparison).
+function processReceivedFrame(attempt: Attempt | undefined, frame: string): string {
   let data: unknown
   try { data = JSON.parse(frame) } catch {
-    attempt.outputStarted = true
-    delivery.outputStarted = true
-    return
+    if (attempt) {
+      attempt.outputStarted = true
+      attempt.request.delivery.outputStarted = true
+    }
+    return frame
   }
   if (!record(data)) {
-    attempt.outputStarted = true
-    delivery.outputStarted = true
-    return
+    if (attempt) {
+      attempt.outputStarted = true
+      attempt.request.delivery.outputStarted = true
+    }
+    return frame
   }
   const type = typeof data.type === 'string' ? data.type : undefined
-  const safeType = safeEventType(type)
-  if (timing && safeType) timing.wsLastEvent = safeType
+  if (attempt) {
+    const { timing, delivery } = attempt.request
+    const safeType = safeEventType(type)
+    if (timing && safeType) timing.wsLastEvent = safeType
 
-  if (type === 'error' || type === 'response.failed') {
-    if (!attempt.outputStarted) {
-      attempt.errorFrame ??= frame
-    } else {
-      attempt.postOutputErrorFrame ??= frame
-    }
-    return
-  }
-  if (type !== undefined && LIFECYCLE_EVENTS.has(type)) {
-    attempt.accepted = true
-    if (hasExecutionEvidence(data)) {
+    if (type === 'error' || type === 'response.failed') {
+      if (!attempt.outputStarted) attempt.errorFrame ??= frame
+      else attempt.postOutputErrorFrame ??= frame
+    } else if (type !== undefined && LIFECYCLE_EVENTS.has(type)) {
+      attempt.accepted = true
+      if (hasExecutionEvidence(data)) {
+        attempt.outputStarted = true
+        delivery.outputStarted = true
+      }
+    } else if (type === undefined || type.startsWith('response.') || hasExecutionEvidence(data)) {
+      // Keepalives and provider notifications outside `response.*` carry no response
+      // state (matching @opencode/ai open-responses-channel.js).
       attempt.outputStarted = true
       delivery.outputStarted = true
     }
-    return
   }
-  // Keepalives and provider notifications outside `response.*` carry no response
-  // state (matching @opencode/ai open-responses-channel.js).
-  if (type !== undefined && !type.startsWith('response.') && !hasExecutionEvidence(data)) {
-    return
+  const items = type === 'response.output_item.done' ? [data.item]
+    : type === 'response.completed' && record(data.response) ? data.response.output : undefined
+  if (!Array.isArray(items)) return frame
+  let changed = false
+  for (const item of items) {
+    if (record(item) && item.type === 'reasoning' && item.encrypted_content === undefined) {
+      item.encrypted_content = null
+      changed = true
+    }
   }
-  attempt.outputStarted = true
-  delivery.outputStarted = true
+  return changed ? JSON.stringify(data) : frame
 }
 
 function wsCloseCodeOf(cause: unknown): number | undefined {
@@ -564,7 +528,6 @@ function hasExecutionEvidence(data: unknown): boolean {
     }
     if (!record(item)) continue
     if (hasReportedUsage(item.usage) || hasReportedUsage(item.usageMetadata) || hasReportedUsage(item.usage_metadata)) return true
-    // Responses, Chat Completions, Messages, Generate Content and Interactions.
     for (const output of [item.output, item.output_text, item.choices, item.content, item.tool_calls,
       item.candidates, item.outputs, item.steps, item.step, item.delta, item.content_block]) {
       if (typeof output === 'string' || Array.isArray(output)) {
@@ -594,7 +557,6 @@ function imageRejection(cause: unknown): ImageRejection | undefined {
   const body = reason.body ?? ''
   if (gatewayCode(reason, status, body) !== 'INVALID_REQUEST') return
   if (reason._tag === 'PayloadTooLarge') return { kind: 'bytes' }
-  // The SDK exposes the first code, which may be a generic outer error.
   const otherMedia = /\btoo_many_(?:pdfs|videos|audios)\b/i
   if (otherMedia.test(reason.code ?? '') || otherMedia.test(body)) return
   return { kind: 'count', detail: reason.message }
@@ -602,10 +564,10 @@ function imageRejection(cause: unknown): ImageRejection | undefined {
 
 type ReplayAction =
   | { kind: 'retry-ws'; reason: string }
-  | { kind: 'fallback-http'; reason: string; sticky: boolean }
+  | { kind: 'fallback-http'; reason: string; tripBreaker: boolean }
 
 // Inspect classified frames and transport errors to decide whether a same-protocol
-// WS full replay, a sticky HTTP fallback, or a terminal error is safe.
+// WS full replay, a turn/circuit HTTP fallback, or a terminal error is safe.
 function assertSafeReplay(attempt: Attempt, cause: unknown): ReplayAction {
   const { delivery, timing, budget } = attempt.request
   const reason = cause instanceof AIError ? cause.reason : undefined
@@ -632,13 +594,14 @@ function assertSafeReplay(attempt: Attempt, cause: unknown): ReplayAction {
   const outcome = reason?._tag === 'Network' ? reason.delivery : undefined
   if (attempt.errorFrame === undefined) {
     if (outcome === 'not-sent' || outcome === 'rejected') {
+      const isHandshake = reason?._tag === 'Network' && reason.phase === 'connect'
       const fallbackReason = reason?._tag === 'Network'
         ? reason.code === 'message-too-large' ? 'message-too-large'
           : reason.code === '1009' ? '1009'
-          : reason.phase === 'connect' ? 'handshake'
+          : isHandshake ? 'handshake'
           : safeFallbackReason(reason.code) ?? outcome
         : outcome
-      return { kind: 'fallback-http', reason: fallbackReason, sticky: true }
+      return { kind: 'fallback-http', reason: fallbackReason, tripBreaker: isHandshake }
     }
     throw delivery.pending ? ambiguousDelivery('WebSocket', closeCode) : cause
   }
@@ -654,8 +617,8 @@ function assertSafeReplay(attempt: Attempt, cause: unknown): ReplayAction {
 
   // Same-protocol WS full replay preserves the Responses wire format and prompt cache
   // when only an incremental checkpoint was lost (not a transport/protocol rejection).
-  const transportRejection = hint !== undefined && HTTP_ONLY_FALLBACK_CODES.has(hint)
-  if (!attempt.accepted && attempt.incremental && !transportRejection
+  const isTransportReject = hint !== undefined && (CIRCUIT_BREAKER_CODES.has(hint) || TURN_FALLBACK_CODES.has(hint))
+  if (!attempt.accepted && attempt.incremental && !isTransportReject
     && (hint === 'previous_response_not_found' || outcome === 'rejected')
     && (code === 'INVALID_REQUEST' || code === 'AI_ERROR')) {
     return { kind: 'retry-ws', reason: hint === 'previous_response_not_found' ? 'previous_response_not_found' : 'stale-checkpoint' }
@@ -668,16 +631,18 @@ function assertSafeReplay(attempt: Attempt, cause: unknown): ReplayAction {
   if (eligibleFallback && hint !== undefined) {
     if (attempt.accepted) {
       if (POST_ACCEPT_FALLBACK_CODES.has(hint)) {
-        return { kind: 'fallback-http', reason: hint, sticky: true }
+        return { kind: 'fallback-http', reason: hint, tripBreaker: false }
       }
-    } else if (HTTP_FALLBACK_CODES.has(hint)) {
-      return { kind: 'fallback-http', reason: hint, sticky: true }
+    } else if (CIRCUIT_BREAKER_CODES.has(hint)) {
+      return { kind: 'fallback-http', reason: hint, tripBreaker: true }
+    } else if (TURN_FALLBACK_CODES.has(hint) || hint === 'previous_response_not_found') {
+      return { kind: 'fallback-http', reason: hint, tripBreaker: false }
     }
   }
   // Stale incremental requests can lack a gateway code. Specific account and
   // model rejections must reach DSH instead of being retried over HTTP.
   if (!attempt.accepted && outcome === 'rejected' && (code === 'INVALID_REQUEST' || code === 'AI_ERROR')) {
-    return { kind: 'fallback-http', reason: safeFallbackReason(hint) ?? 'rejected', sticky: true }
+    return { kind: 'fallback-http', reason: safeFallbackReason(hint) ?? 'rejected', tripBreaker: false }
   }
   delivery.pending = false
   throw LlmError.fromFailure({
@@ -695,16 +660,6 @@ function networkKey(config: OpencodeGoConfig): string {
   return digest([config.enabled, config.baseURL, config.proxyURL, config.transport])
 }
 
-function stickyKey(sessionId: string, account: string, modelId: string, network: string): string {
-  return digest([sessionId, account, modelId, network])
-}
-
-function rememberBounded<K, V>(map: Map<K, V>, key: K, value: V): void {
-  map.delete(key)
-  map.set(key, value)
-  if (map.size > MAX_STICKY_ENTRIES) map.delete(map.keys().next().value!)
-}
-
 export function ambiguousDelivery(transport: 'WebSocket' | 'HTTP' = 'WebSocket', closeCode?: number): LlmError {
   const detail = closeCode !== undefined ? ` (code ${closeCode})` : ''
   return LlmError.fromFailure({
@@ -717,35 +672,39 @@ type SocketOutcome =
   | ReplayAction
 
 export class Inference {
-  private readonly connections = new Map<string, Connection>()
-  private readonly httpFallbacks = new Map<string, StickyFallbackEntry>()
-  private readonly wsDrops = new Map<string, DropCounterEntry>()
-  private readonly idleMs: number
+  private readonly sessions = new Map<string, SessionConnection>()
+  private readonly byPoolKey = new Map<string, SessionConnection>()
+  private circuitBreaker?: CircuitBreaker
+  private connSeq = 0
+  private readonly circuitBreakerMs: number
   private readonly pool: WebSocket.Pool
   private readonly client: ReturnType<typeof AI.make>
   private disposed = false
 
   constructor(transport: ProxyTransport, settings: SocketSettings = {}) {
-    this.idleMs = settings.closeIdleAfter ?? IDLE_MS
+    this.circuitBreakerMs = settings.circuitBreakerMs ?? CIRCUIT_BREAKER_MS
     this.pool = WebSocket.pool({
       fallback: 'never', rotateAfter: settings.rotateAfter ?? ROTATE_MS,
-      closeIdleAfter: this.idleMs,
-      // The SDK owns rotation, handshake timeout and idle expiry. This index only
-      // maps DSH sessions/accounts to its opaque keys. Rotation occurs mid-call.
-      onEvent: ({ type, session }) => {
+      closeIdleAfter: settings.closeIdleAfter ?? IDLE_MS,
+      // The SDK owns rotation, handshake timeout and idle expiry. This index maps
+      // each DSH session to one opaque pool key. Rotation occurs mid-call.
+      onEvent: ({ type, session: poolKey }) => {
         if (type !== 'close' && type !== 'protocol-failure') return
-        const entry = this.connections.get(session)
+        const entry = this.byPoolKey.get(poolKey)
         if (!entry || entry.active) return
-        if (type === 'protocol-failure') this.close(session)
-        else this.connections.delete(session)
+        if (type === 'protocol-failure') this.closeEntry(entry)
+        else {
+          this.byPoolKey.delete(poolKey)
+          if (this.sessions.get(entry.session) === entry) this.sessions.delete(entry.session)
+        }
       },
-      connector: { connect: (session, handshake) => {
-        const entry = this.connections.get(session)
+      connector: { connect: (poolKey, handshake) => {
+        const entry = this.byPoolKey.get(poolKey)
         if (!entry?.active) throw new Error('WebSocket session closed')
         const { request } = entry.active
         request.beforeSend()
         request.timing?.mark('connect')
-        const connecting = settings.connect ? settings.connect(session, handshake)
+        const connecting = settings.connect ? settings.connect(poolKey, handshake)
           : connectSocket(handshake, transport, request.config.proxyURL, entry.lifetime.signal, {
             heartbeatMs: settings.heartbeatMs,
             errorCloseGraceMs: settings.errorCloseGraceMs,
@@ -759,128 +718,97 @@ export class Inference {
           }
         })
       } },
-      onSend: ({ session, frame }) => {
-        const attempt = this.connections.get(session)?.active
+      onSend: ({ session: poolKey, frame }) => {
+        const attempt = this.byPoolKey.get(poolKey)?.active
         if (!attempt) throw new Error('WebSocket session closed')
         attempt.request.beforeSend()
-        return stabilizeFullReplay(frame, attempt.request.model.api)
+        return frame
       },
-      onReceive: ({ session, frame }) => {
-        const attempt = this.connections.get(session)?.active
+      onReceive: ({ session: poolKey, frame }) => {
+        const attempt = this.byPoolKey.get(poolKey)?.active
         if (attempt) {
           const { timing } = attempt.request
           timing?.mark('frame')
           if (timing) timing.wsFrames = (timing.wsFrames ?? 0) + 1
-          classifyReceivedFrame(attempt, frame)
         }
-        return normalizeReasoning(frame)
+        return processReceivedFrame(attempt, frame)
       },
     })
     this.client = AI.make({ webSocket: this.pool })
   }
 
-  private close(key: string): void {
-    const entry = this.connections.get(key)
-    if (!entry) return
-    this.connections.delete(key)
-    entry.lifetime.abort()
-    void this.pool.close(key).catch(() => {})
+  private openEntry(session: string, account: string, network: string, fingerprint: string): SessionConnection {
+    const entry: SessionConnection = {
+      poolKey: 'ws-' + (++this.connSeq),
+      session, account, network, fingerprint,
+      lifetime: new AbortController(),
+    }
+    this.sessions.set(session, entry)
+    this.byPoolKey.set(entry.poolKey, entry)
+    return entry
   }
 
-  stickyFallback(sessionId: string, config: OpencodeGoConfig, model: DirectoryModel): string | undefined {
-    const key = stickyKey(sessionId, config.apiKeyEnv, model.id, networkKey(config))
-    const entry = this.httpFallbacks.get(key)
-    if (!entry) return undefined
-    const now = Date.now()
-    if (now - entry.touchedAt >= this.idleMs) {
-      this.httpFallbacks.delete(key)
+  private closeEntry(entry: SessionConnection): void {
+    if (this.sessions.get(entry.session) === entry) this.sessions.delete(entry.session)
+    if (this.byPoolKey.get(entry.poolKey) === entry) this.byPoolKey.delete(entry.poolKey)
+    entry.lifetime.abort()
+    void this.pool.close(entry.poolKey).catch(() => {})
+  }
+
+  wsCircuitOpen(config: OpencodeGoConfig): string | undefined {
+    const breaker = this.circuitBreaker
+    if (!breaker) return undefined
+    if (breaker.network !== networkKey(config) || Date.now() >= breaker.until) {
+      this.circuitBreaker = undefined
       return undefined
     }
-    entry.touchedAt = now
-    rememberBounded(this.httpFallbacks, key, entry)
-    return entry.reason
+    return breaker.reason
   }
 
-  private markHttpFallback(req: Request, reason: string): void {
-    const network = networkKey(req.config)
-    const account = req.config.apiKeyEnv
-    const key = stickyKey(req.sessionId, account, req.model.id, network)
-    const safeReason = safeFallbackReason(reason) ?? 'fallback'
-    this.wsDrops.delete(key)
-    rememberBounded(this.httpFallbacks, key, {
-      session: req.sessionId, account, network, reason: safeReason, touchedAt: Date.now(),
-    })
-  }
-
-  private recordWsDrop(req: Request): void {
-    const network = networkKey(req.config)
-    const account = req.config.apiKeyEnv
-    const key = stickyKey(req.sessionId, account, req.model.id, network)
-    const now = Date.now()
-    const previous = this.wsDrops.get(key)
-    const count = previous && now - previous.touchedAt < this.idleMs ? previous.count + 1 : 1
-    if (count >= MAX_CONSECUTIVE_WS_DROPS) {
-      this.markHttpFallback(req, 'stream-failures')
-      return
+  private tripCircuitBreaker(config: OpencodeGoConfig, reason: string): void {
+    if (this.circuitBreakerMs <= 0) return
+    this.circuitBreaker = {
+      network: networkKey(config),
+      reason: safeFallbackReason(reason) ?? 'fallback',
+      until: Date.now() + this.circuitBreakerMs,
     }
-    rememberBounded(this.wsDrops, key, {
-      session: req.sessionId, account, network, count, touchedAt: now,
-    })
-  }
-
-  private clearWsDrops(req: Request): void {
-    const key = stickyKey(req.sessionId, req.config.apiKeyEnv, req.model.id, networkKey(req.config))
-    this.wsDrops.delete(key)
-  }
-
-  clearSessionFallback(session: string): void {
-    for (const [key, entry] of this.httpFallbacks) if (entry.session === session) this.httpFallbacks.delete(key)
-    for (const [key, entry] of this.wsDrops) if (entry.session === session) this.wsDrops.delete(key)
   }
 
   drainSession(session: string): void {
-    this.clearSessionFallback(session)
-    for (const [key, entry] of this.connections) {
-      if (entry.session !== session) continue
-      if (entry.active) entry.draining = true
-      else this.close(key)
-    }
+    const entry = this.sessions.get(session)
+    if (!entry) return
+    if (entry.active) entry.draining = true
+    else this.closeEntry(entry)
   }
 
   closeSession(session: string): void {
-    this.clearSessionFallback(session)
-    for (const [key, entry] of this.connections) if (entry.session === session) this.close(key)
+    const entry = this.sessions.get(session)
+    if (entry) this.closeEntry(entry)
   }
 
   closeAccount(account: string): void {
-    for (const [key, entry] of this.httpFallbacks) if (entry.account === account) this.httpFallbacks.delete(key)
-    for (const [key, entry] of this.wsDrops) if (entry.account === account) this.wsDrops.delete(key)
-    for (const [key, entry] of this.connections) if (entry.account === account) this.close(key)
+    for (const entry of [...this.sessions.values()]) {
+      if (entry.account === account) this.closeEntry(entry)
+    }
   }
 
   clear(): void {
-    this.httpFallbacks.clear()
-    this.wsDrops.clear()
-    for (const key of this.connections.keys()) this.close(key)
+    this.circuitBreaker = undefined
+    for (const entry of [...this.sessions.values()]) this.closeEntry(entry)
   }
 
   sync(config: OpencodeGoConfig): void {
     const network = networkKey(config)
+    if (this.circuitBreaker && this.circuitBreaker.network !== network) {
+      this.circuitBreaker = undefined
+    }
     const accounts = new Map(accountsOf(config).map(account => [account.apiKeyEnv, account]))
-    for (const [key, entry] of this.httpFallbacks) {
+    for (const entry of [...this.sessions.values()]) {
       const account = accounts.get(entry.account)
-      if (entry.network !== network || !account || account.enabled === false) this.httpFallbacks.delete(key)
-    }
-    for (const [key, entry] of this.wsDrops) {
-      const account = accounts.get(entry.account)
-      if (entry.network !== network || !account || account.enabled === false) this.wsDrops.delete(key)
-    }
-    for (const [key, entry] of this.connections) {
-      const account = accounts.get(entry.account)
-      if (entry.network !== network || !account) this.close(key)
+      if (entry.network !== network || !account) this.closeEntry(entry)
       else if (account.enabled === false) {
         if (entry.active) entry.draining = true
-        else this.close(key)
+        else this.closeEntry(entry)
       }
     }
   }
@@ -892,15 +820,16 @@ export class Inference {
     await this.client.dispose()
   }
 
-  private run(req: Request, key?: string) {
-    const api = key ? 'responses' : req.model.api
+  private run(req: Request, poolKey?: string) {
+    // Only `@opencode/ai/providers/openai/responses` provides OpenResponsesChannel WebSocket transport.
+    const api = poolKey ? 'responses' : req.model.api
     const native = nativeOptions(api, req)
     return this.client.stream({
       ...req.context, model: route(api, req), native, maxTokens: req.maxTokens, includeRaw: api === 'generate-content',
       temperature: req.model.temperature === false ? undefined : req.temperature,
       affinity: req.sessionId, stop: req.stop,
       http: { fetch: req.fetch, timeout: false },
-    }, { signal: req.signal, webSocket: key ? { session: key, idleTimeout: false } : undefined })
+    }, { signal: req.signal, webSocket: poolKey ? { session: poolKey, idleTimeout: false } : undefined })
   }
 
   async *stream(req: Request): AsyncGenerator<StreamEvent> {
@@ -923,9 +852,10 @@ export class Inference {
           }
           if (outcome.kind === 'completed') return
           const reason = safeFallbackReason(outcome.reason) ?? 'fallback'
-          const sticky = outcome.kind === 'fallback-http' ? outcome.sticky : true
           if (req.timing) req.timing.wsFallback = reason
-          if (sticky) this.markHttpFallback(req, reason)
+          if (outcome.kind === 'fallback-http' && outcome.tripBreaker) {
+            this.tripCircuitBreaker(req.config, reason)
+          }
           // Reproject the original history on a safe fallback. Once on HTTP,
           // keep any size recovery on HTTP for the remainder of this call.
           req.signal.throwIfAborted()
@@ -955,26 +885,24 @@ export class Inference {
   private async *socketAttempt(req: Request): AsyncGenerator<StreamEvent, SocketOutcome> {
     const { sessionId, config, model, signal } = req
     const account = config.apiKeyEnv
-    const key = digest([sessionId, account, req.credentialVersion, req.apiKey, model.id, model.api, model.baseURL, config.proxyURL])
-    // Concurrent branches of one conversation must not mutate one another's checkpoint.
-    if (this.connections.get(key)?.active) return { kind: 'fallback-http', reason: 'concurrent', sticky: false }
-    for (const [other, entry] of this.connections) {
-      if (other !== key && entry.session === sessionId && !entry.active) this.close(other)
-    }
-    const entry: Connection = this.connections.get(key) ?? {
-      session: sessionId, account, network: networkKey(config), lifetime: new AbortController(),
-    }
+    const fingerprint = digest([sessionId, account, req.credentialVersion, req.apiKey, model.id, model.api, model.baseURL, config.proxyURL])
+    const existing = this.sessions.get(sessionId)
+    // Concurrent branches of one conversation must not share or disrupt an active checkpoint.
+    if (existing?.active) return { kind: 'fallback-http', reason: 'concurrent', tripBreaker: false }
+    if (existing && existing.fingerprint !== fingerprint) this.closeEntry(existing)
+    const entry = existing && existing.fingerprint === fingerprint
+      ? existing
+      : this.openEntry(sessionId, account, networkKey(config), fingerprint)
     const attempt: Attempt = { request: req, incremental: false, accepted: false, outputStarted: false }
     entry.active = attempt
-    this.connections.set(key, entry)
-    const abort = () => { if (this.connections.get(key) === entry) this.close(key) }
+    const abort = () => { if (this.sessions.get(sessionId) === entry) this.closeEntry(entry) }
     signal.addEventListener('abort', abort, { once: true })
     // Drain through SDK completion before exposing finish. DSH consumers may
     // stop at that event, which would otherwise abort the pending checkpoint.
     let finish: Extract<StreamEvent, { type: 'finish' }> | undefined
     let action: ReplayAction | undefined
     try {
-      for await (const event of this.run(req, key)) {
+      for await (const event of this.run(req, entry.poolKey)) {
         attempt.outputStarted = true
         req.delivery.outputStarted = true
         if (event.type === 'finish') finish = event
@@ -983,7 +911,6 @@ export class Inference {
       if (!finish) {
         throw attempt.outputStarted ? streamClosed() : ambiguousDelivery()
       }
-      this.clearWsDrops(req)
     } catch (error) {
       finish = undefined
       signal.throwIfAborted()
@@ -992,13 +919,7 @@ export class Inference {
         if (req.delivery.pending) throw ambiguousDelivery()
         throw new LlmError('WebSocket session closed', 'INVALID_PREPARED_CALL')
       }
-      try {
-        action = assertSafeReplay(attempt, error)
-      } catch (terminal) {
-        const dropped = attempt.outputStarted ? attempt.postOutputErrorFrame === undefined : attempt.errorFrame === undefined
-        if (dropped) this.recordWsDrop(req)
-        throw terminal
-      }
+      action = assertSafeReplay(attempt, error)
       req.delivery.pending = false
     } finally {
       signal.removeEventListener('abort', abort)

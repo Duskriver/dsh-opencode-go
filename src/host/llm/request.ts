@@ -10,10 +10,10 @@ import { imageContextForRequest, type OpencodeGoImageAccess } from './images.ts'
 import {
   ambiguousDelivery,
   Inference,
+  isResponsesApi,
   RESPONSES_MIN_OUTPUT_TOKENS,
   selectTransport,
   TransportTiming,
-  usesResponsesWire,
   type SocketSettings,
 } from './inference.ts'
 import { contextBudget } from './replay.ts'
@@ -76,18 +76,13 @@ export class OpencodeGoRequestExecutor {
 
     const budget = contextBudget(options)
     const reservedMaxTokens = requested === undefined ? undefined : Math.min(requested, model.maxTokens)
-    let transport = selectTransport(config, model, {
-      stableSession: Boolean(options.sessionId?.trim() && !options.purpose),
-      reservedMaxTokens,
-      effort,
-      hasStop: Boolean(options.stop?.length),
-    })
-    let stickyReason: string | undefined
+    let transport = selectTransport(config, model, Boolean(options.sessionId?.trim() && !options.purpose))
+    let circuitReason: string | undefined
     if (transport === 'websocket') {
-      stickyReason = this.inference.stickyFallback(sessionId, config, model)
-      if (stickyReason !== undefined) transport = 'http'
+      circuitReason = this.inference.wsCircuitOpen(config)
+      if (circuitReason !== undefined) transport = 'http'
     }
-    const usesResponses = usesResponsesWire(model, transport)
+    const usesResponses = isResponsesApi(model.api)
     const minRoom = usesResponses ? Math.min(RESPONSES_MIN_OUTPUT_TOKENS, model.maxTokens) : 1
     // Keep upstream request protection and gateway error diagnostics anchored to the model's real catalog capacity.
     const room = Math.max(minRoom, model.contextWindow - budget.tokens - CONTEXT_MARGIN)
@@ -109,9 +104,9 @@ export class OpencodeGoRequestExecutor {
     using watchdog = idleWatchdog(upstream, config.streamIdleTimeoutMs, 'LLM_STREAM_IDLE_TIMEOUT')
     using preparation = deadline(watchdog.signal, config.requestPreparationTimeoutMs ?? DEFAULT_REQUEST_PREPARATION_TIMEOUT_MS, 'LLM_PREPARATION_TIMEOUT')
     const timing = this.options.onTiming ? new TransportTiming() : undefined
-    if (timing && stickyReason !== undefined) {
-      timing.wsSticky = true
-      timing.wsFallback = stickyReason
+    if (timing && circuitReason !== undefined) {
+      timing.wsCircuitOpen = true
+      timing.wsFallback = circuitReason
     }
     let outcome = 'interrupted'
     let timedOutOutcome = false
@@ -261,7 +256,7 @@ export class OpencodeGoRequestExecutor {
           imageRecoveries: timing.imageRecoveries,
           wsIncremental: timing.wsIncremental, wsCloseCode: timing.wsCloseCode,
           wsFrames: timing.wsFrames, wsLastEvent: timing.wsLastEvent,
-          wsFallback: timing.wsFallback, wsFullRetry: timing.wsFullRetry, wsSticky: timing.wsSticky,
+          wsFallback: timing.wsFallback, wsFullRetry: timing.wsFullRetry, wsCircuitOpen: timing.wsCircuitOpen,
           httpBytes: timing.httpBytes,
           ms: { ...marks, total: timing.elapsed() }, outcome: options.signal?.aborted && !timedOutOutcome ? 'aborted' : outcome,
         })))
