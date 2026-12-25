@@ -209,7 +209,7 @@
     "@deepseek-ai/schemastery": "~3.20.0 || ~3.20.2-alpha.3"
   },
   "dependencies": {
-    "@opencode/ai": "0.0.0-dev-1493",
+    "@opencode/ai": "0.0.0-dev-1608",
     "@silvia-odwyer/photon-node": "0.3.4",
     "undici": "8.14.1"
   },
