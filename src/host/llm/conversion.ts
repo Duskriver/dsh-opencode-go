@@ -1,6 +1,6 @@
 import { gatewayFailure, type GatewayDiagnostics } from './errors.ts'
 import { hasPositiveUsage } from './failover.ts'
-import { GeminiSegments, contentKey, contentChars, record, type Segment } from './replay.ts'
+import { GeminiSegments, contentKey, contentChars, record, sanitizeReplayNative, type Segment } from './replay.ts'
 import {
   LlmError,
   type Message as HistoryMessage,
@@ -89,12 +89,16 @@ function replayState(message: AssistantMessage, api: Api, model: string, provide
         contextChars: inputChars + contentChars(output),
       } : {}),
     },
-    blocks: message.content.map((part, index) => ({
-      type: part.type,
-      ...(segments.forBlock(index, part.type) && { segments: segments.forBlock(index, part.type) }),
-      ...('native' in part && part.native && { native: part.native }),
-      ...(part.type === 'reasoning' && part.encrypted !== undefined && { encrypted: part.encrypted }),
-    })),
+    blocks: message.content.map((part, index) => {
+      const partSegments = segments.forBlock(index, part.type)
+      const native = 'native' in part ? sanitizeReplayNative(part.native) : undefined
+      return {
+        type: part.type,
+        ...(partSegments && { segments: partSegments }),
+        ...(native && { native }),
+        ...(part.type === 'reasoning' && part.encrypted !== undefined && { encrypted: part.encrypted }),
+      }
+    }),
   }
 }
 
@@ -348,7 +352,7 @@ export async function* toStreamChunks(
           active.delete('tool-call' + event.id)
           const index = part?.index ?? next++
           const id = brandString<ToolCallId>(event.id)
-          const args = JSON.stringify(event.input)
+          const args = JSON.stringify(event.input) ?? '{}'
           if (!part) yield { type: 'block-start', index, blockType: 'tool-call' }
           if (!part?.text) yield { type: 'tool-call-delta', index, id, name: event.name, argumentsDelta: args }
           const block = output[index] = { type: 'tool-call', id, name: event.name, arguments: args }

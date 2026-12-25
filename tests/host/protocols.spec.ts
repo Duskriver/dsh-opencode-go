@@ -1,4 +1,5 @@
 import LlmRuntime, { createAssistantMessage, createUserMessage, createToolResultMessage, ReasoningEffortId, ToolCallId, type GenerateOptions, type StreamChunk, BlockAssembler, userAgent } from '@deepseek-ai/dsh-llm'
+import { AssistantStreamAccumulator } from '@deepseek-ai/dsh-llm/assistant-stream'
 import { Context } from '@deepseek-ai/cordis'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { AI, Message } from '@opencode/ai'
@@ -660,6 +661,90 @@ describe("Google transport and replay", () => {
     expect(chunks.at(-1)).toMatchObject({ reason: { kind: 'stop' } })
   })
 
+  it('produces lossless JSON chunks and replays signatures for Google Interactions tool calls', async () => {
+    const api = { ...protocolEntry('generate-content'), ...protocolEntry('interactions') }
+    const gateway = await mockGateway({ status: 200, body: modelsDocument({
+      [id]: modelEntry({ api, recommended_api: 'interactions', capabilities: { reasoning: { supported: true, effort: ['low', 'medium', 'high'] } } }),
+    }) })
+    const adapter = new OpencodeGoAdapter({ config: () => configOf(gateway.url), resolveApiKey: async () => 'key' })
+    adapters.push(adapter)
+    const thoughtSig = Buffer.from('interactions-thought-signature').toString('base64')
+    const call1 = ToolCallId('call-read-1')
+    const call2 = ToolCallId('call-read-2')
+    gateway.pushCompletions({ events: [
+      { event_type: 'step.start', index: 0, step: { type: 'thought' } },
+      { event_type: 'step.delta', index: 0, delta: { type: 'thought_summary', content: { type: 'text', text: 'checking files' } } },
+      { event_type: 'step.delta', index: 0, delta: { type: 'thought_signature', signature: thoughtSig } },
+      { event_type: 'step.stop', index: 0 },
+      { event_type: 'step.start', index: 1, step: { type: 'function_call', id: call1, name: 'read_file', arguments: { path: 'a.ts' } } },
+      { event_type: 'step.stop', index: 1 },
+      { event_type: 'step.start', index: 2, step: { type: 'function_call', id: call2, name: 'read_file', arguments: { path: 'b.ts' } } },
+      { event_type: 'step.stop', index: 2 },
+      {
+        event_type: 'interaction.completed',
+        interaction: {
+          id: 'inter-1',
+          status: 'requires_action',
+          usage: { total_input_tokens: 20, total_output_tokens: 10, total_thought_tokens: 4, total_tokens: 34 },
+        },
+      },
+    ].map(event => JSON.stringify(event)) })
+
+    const baseRequest = requestOf({
+      model: id,
+      reasoningEffort: ReasoningEffortId('low'),
+      tools: [{ name: 'read_file', description: 'Read file', parameters: { type: 'object', properties: { path: { type: 'string' } } } }],
+    })
+    const accumulator = new AssistantStreamAccumulator()
+    const assembler = new BlockAssembler()
+    let time = 1
+    for await (const chunk of adapter.stream(baseRequest)) {
+      accumulator.push({ time: time++, chunk })
+      assembler.push(chunk)
+    }
+    expect(assembler.finish).toEqual({ kind: 'tool-calls' })
+    const replayBlocks = assembler.replayState?.blocks as Record<string, unknown>[]
+    expect(replayBlocks).toEqual([
+      { type: 'reasoning', native: { google: { interactionSignature: thoughtSig } } },
+      { type: 'tool-call' },
+      { type: 'tool-call' },
+    ])
+
+    const assistant = assembler.message({
+      kind: 'model', provider: baseRequest.provider as never, model: id,
+      replayState: assembler.replayState,
+    })
+    gateway.pushCompletions({ events: [
+      { event_type: 'step.start', index: 0, step: { type: 'thought' } },
+      { event_type: 'step.delta', index: 0, delta: { type: 'thought_summary', content: { type: 'text', text: 'unsigned thought' } } },
+      { event_type: 'step.stop', index: 0 },
+      { event_type: 'step.start', index: 1, step: { type: 'model_output' } },
+      { event_type: 'step.delta', index: 1, delta: { type: 'text', text: 'all done' } },
+      { event_type: 'step.stop', index: 1 },
+      { event_type: 'interaction.completed', interaction: { id: 'inter-2', status: 'completed' } },
+    ].map(event => JSON.stringify(event)) })
+
+    const followUpAccumulator = new AssistantStreamAccumulator()
+    const followUpChunks: StreamChunk[] = []
+    for await (const chunk of adapter.stream({
+      ...baseRequest,
+      messages: [
+        ...baseRequest.messages,
+        assistant,
+        createToolResultMessage({ callId: call1, content: [{ type: 'text', text: 'file a' }], isError: false }),
+        createToolResultMessage({ callId: call2, content: [{ type: 'text', text: 'file b' }], isError: false }),
+      ],
+    })) {
+      followUpAccumulator.push({ time: time++, chunk })
+      followUpChunks.push(chunk)
+    }
+    expect(followUpChunks.at(-1)).toMatchObject({ type: 'finish', reason: { kind: 'stop' } })
+    const replayedInput = gateway.bodies[1]?.input as Record<string, unknown>[]
+    expect(replayedInput).toContainEqual({ type: 'thought', signature: thoughtSig, summary: [{ type: 'text', text: 'checking files' }] })
+    expect(replayedInput).toContainEqual({ type: 'function_call', id: call1, name: 'read_file', arguments: { path: 'a.ts' } })
+    expect(replayedInput).toContainEqual({ type: 'function_call', id: call2, name: 'read_file', arguments: { path: 'b.ts' } })
+  })
+
   it('uses declared Google effort levels for a new alias instead of an SDK-invented token budget', async () => {
     const modelId = 'new-google-effort-alias'
     const gateway = await mockGateway({ status: 200, body: modelsDocument({ [modelId]: modelEntry({ api: protocolEntry('generate-content'),
@@ -724,8 +809,13 @@ describe("Google transport and replay", () => {
       }] }, finishReason: 'STOP' }],
       usageMetadata: { promptTokenCount: 3, candidatesTokenCount: 2, totalTokenCount: 5 },
     })] })
+    const accumulator = new AssistantStreamAccumulator()
     const assembler = new BlockAssembler()
-    for await (const chunk of adapter.stream(options)) assembler.push(chunk)
+    let time = 1
+    for await (const chunk of adapter.stream(options)) {
+      accumulator.push({ time: time++, chunk })
+      assembler.push(chunk)
+    }
     expect(assembler.finish.kind).toBe('tool-calls')
     const assistant = JSON.parse(JSON.stringify(assembler.message({
       kind: 'model', provider: options.provider as never, model: id,
@@ -769,8 +859,13 @@ describe("Google transport and replay", () => {
       }],
       ...index === partsByChunk.length - 1 ? { usageMetadata: { promptTokenCount: 3, candidatesTokenCount: 2, totalTokenCount: 5 } } : {},
     })) })
+    const accumulator = new AssistantStreamAccumulator()
     const assembler = new BlockAssembler()
-    for await (const chunk of adapter.stream(options)) assembler.push(chunk)
+    let time = 1
+    for await (const chunk of adapter.stream(options)) {
+      accumulator.push({ time: time++, chunk })
+      assembler.push(chunk)
+    }
     expect(assembler.finish.kind).toBe('stop')
     const assistant = JSON.parse(JSON.stringify(assembler.message({
       kind: 'model', provider: options.provider as never, model: id,

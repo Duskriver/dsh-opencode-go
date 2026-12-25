@@ -15,6 +15,7 @@ import {
   ToolCallId,
   type ContentBlock,
 } from '@deepseek-ai/dsh-llm'
+import { AssistantStreamAccumulator } from '@deepseek-ai/dsh-llm/assistant-stream'
 import { AIError, Message, type StreamEvent, type Usage } from '@opencode/ai'
 import { mapUsage, toContext, toStreamChunks } from '../../src/host/llm/conversion.ts'
 import { defaultGoRetryPolicy } from '../../src/shared/contracts.ts'
@@ -175,6 +176,84 @@ describe('OpenCode stream outcomes', () => {
   it('includes INVALID_TOOL_ARGUMENTS and STREAM_CLOSED in defaultGoRetryPolicy retryableCodes', () => {
     expect(defaultGoRetryPolicy().retryableCodes).toContain('INVALID_TOOL_ARGUMENTS')
     expect(defaultGoRetryPolicy().retryableCodes).toContain('STREAM_CLOSED')
+  })
+
+  it('strips explicit undefined and non-JSON values from finish replayState so DSH stream accumulation accepts it', async () => {
+    class CustomMeta {
+      kept = 'ok'
+      dropped = undefined
+    }
+    const circular: Record<string, unknown> = { ok: true }
+    circular.self = circular
+    const events: unknown[] = [
+      { type: 'reasoning-start', id: '0' },
+      { type: 'reasoning-delta', id: '0', text: 'plan' },
+      { type: 'reasoning-end', id: '0' },
+      { type: 'tool-call', id: 'call-1', name: 'lookup', input: { q: 'a' } },
+      { type: 'text-start', id: '2' },
+      { type: 'text-delta', id: '2', text: 'done' },
+      { type: 'text-end', id: '2' },
+      {
+        type: 'finish',
+        reason: 'tool-calls',
+        message: Message.assistant([
+          { type: 'reasoning', text: 'plan', native: { google: { interactionSignature: 'sig-1', omitted: undefined } } },
+          { type: 'tool-call', id: 'call-1', name: 'lookup', input: { q: 'a' }, native: { google: { interactionSignature: undefined } } },
+          {
+            type: 'text',
+            text: 'done',
+            native: {
+              anthropic: { blockType: 'web_search_tool_result', result: {}, nullable: null },
+              custom: { negZero: -0, badNum: Number.NaN, list: [1, undefined, -0], meta: new CustomMeta(), circular },
+            },
+          },
+        ]),
+      },
+    ]
+    async function* stream() { yield* events as StreamEvent[] }
+    const result = await Array.fromAsync(toStreamChunks(stream(), 'interactions', { model: 'gemini-4-argon', provider: 'dsh-opencode-go', apiKey: 'fixture-key' }))
+    const accumulator = new AssistantStreamAccumulator()
+    result.forEach((chunk, index) => accumulator.push({ time: index + 1, chunk }))
+
+    const finish = result.at(-1)
+    expect(finish?.type).toBe('finish')
+    const blocks = (finish as Extract<typeof finish, { type: 'finish' }>).replayState?.blocks as Record<string, unknown>[]
+    expect(blocks).toHaveLength(3)
+    expect(blocks[0]).toEqual({ type: 'reasoning', native: { google: { interactionSignature: 'sig-1' } } })
+    expect(blocks[1]).toEqual({ type: 'tool-call' })
+    expect(Object.hasOwn(blocks[1]!, 'native')).toBe(false)
+    expect(blocks[2]).toEqual({
+      type: 'text',
+      native: {
+        anthropic: { blockType: 'web_search_tool_result', result: {}, nullable: null },
+        custom: { negZero: 0, badNum: null, list: [1, null, 0], meta: { kept: 'ok' }, circular: { ok: true } },
+      },
+    })
+  })
+
+  it('omits undefined signature keys in GeminiSegments across unsigned and signed thought parts', async () => {
+    const events: unknown[] = [
+      { type: 'raw', data: { candidates: [{ content: { parts: [{ thought: true, text: 'part-1 ' }] } }] } },
+      { type: 'raw', data: { candidates: [{ content: { parts: [{ thought: true, text: 'part-1b ' }] } }] } },
+      { type: 'raw', data: { candidates: [{ content: { parts: [{ thought: true, text: 'part-2', thoughtSignature: 'sig-2' }] } }] } },
+      { type: 'reasoning-start', id: '0' },
+      { type: 'reasoning-delta', id: '0', text: 'part-1 part-1b part-2' },
+      { type: 'reasoning-end', id: '0' },
+      {
+        type: 'finish',
+        reason: 'stop',
+        message: Message.assistant([{ type: 'reasoning', text: 'part-1 part-1b part-2' }]),
+      },
+    ]
+    async function* stream() { yield* events as StreamEvent[] }
+    const result = await Array.fromAsync(toStreamChunks(stream(), 'generate-content', { model: 'gemini-4-argon', provider: 'dsh-opencode-go', apiKey: 'fixture-key' }))
+    const accumulator = new AssistantStreamAccumulator()
+    result.forEach((chunk, index) => accumulator.push({ time: index + 1, chunk }))
+
+    const finish = result.at(-1) as Extract<typeof result[number], { type: 'finish' }>
+    const segments = (finish.replayState?.blocks as { segments?: Record<string, unknown>[] }[])[0]?.segments
+    expect(segments).toEqual([{ length: 15 }, { length: 6, signature: 'sig-2' }])
+    expect(Object.hasOwn(segments![0]!, 'signature')).toBe(false)
   })
 })
 
