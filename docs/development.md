@@ -84,20 +84,20 @@ OpenCode Go 网关支持基于会话粘性的 Prompt Cache 复用。插件会将
 
 排查延迟时，在启动 DSH 前设置环境变量 `DSH_GO_TIMING=1`，查看宿主日志中的 `llm-opencode-go timing`。每次账号尝试记录模型、传输方式、连接复用、结果和各阶段相对起点的毫秒数。握手耗时为 `open - connect`，等待首帧为 `frame - wsSend`，HTTP 等待响应头为 `headers - httpSend`，首字为 `text`。未经过的阶段不记录。默认关闭，不记录请求正文、会话 ID、凭据或响应内容。明确的推理服务过载不会触发插件切号或 HTTP 重发。
 
-排查大请求时，`wsIncremental` 和 `wsFrameBytes` 分别表示 SDK 最后生成的 WebSocket 消息是否使用增量续接及其字节数。`wsSentBytes` 累计本次账号尝试中成功提交给 WebSocket 的字节数，包括重试，跳过发送的消息不计入。`httpBytes` 是最后一次交给 fetch 的请求体字节数。收到网关关闭码时记录 `wsCloseCode`；`wsFrames` 和 `wsLastEvent` 分别记录收到帧数与最后协议事件类型名；发生同协议全量自愈或 HTTP 回退时记录 `wsFallback`、`wsFullRetry` 与 `wsSticky`。这些字段不含正文或凭据，字节数不含协议开销，无法证明服务端已收到请求。
+排查大请求时，`wsIncremental` 和 `wsFrameBytes` 分别表示 SDK 最后生成的 WebSocket 消息是否使用增量续接及其字节数。`wsSentBytes` 累计本次账号尝试中成功提交给 WebSocket 的字节数，包括重试，跳过发送的消息不计入。`httpBytes` 是最后一次交给 fetch 的请求体字节数。收到网关关闭码时记录 `wsCloseCode`；`wsFrames` 和 `wsLastEvent` 分别记录收到帧数与最后协议事件类型名；发生同协议全量自愈、单次 HTTP 回退或命中网关短熔断时记录 `wsFallback`、`wsFullRetry` 与 `wsCircuitOpen`。这些字段不含正文或凭据，字节数不含协议开销，无法证明服务端已收到请求。
 
-本预览版锁定 `@opencode/ai@0.0.0-dev-1493`。插件从 Go 的 `/models` 读取协议、能力、价格、倍率和上下文上限。推理采用 Chat Completions、Responses、Anthropic Messages、Google Generate Content 或 Google Interactions。旧对话保留可读内容和可恢复的签名，无法恢复的私有字段会被忽略。已下线渠道的历史会话不会自动切换到付费 Go 请求。
+本预览版锁定 `@opencode/ai@0.0.0-dev-1608`。插件从 Go 的 `/models` 读取协议、能力、价格、倍率和上下文上限。推理采用 Chat Completions、Responses、Anthropic Messages、Google Generate Content 或 Google Interactions。旧对话保留可读内容和可恢复的签名，无法恢复的私有字段会被忽略。已下线渠道的历史会话不会自动切换到付费 Go 请求。
 
 在桌面端 **高级设置 → 传输协议** 选择后点击 **保存**。选择 **放弃** 可撤销未保存的更改。DSH Go 原生设置使用同一项 `transport`。新安装和未设置此项的旧配置默认使用 `websocket`。已保存的 `http` 选择会保留。
 
 | 设置值 | 请求行为 |
 | --- | --- |
-| `websocket`（默认） | 对有稳定会话 ID、使用官方 Go OpenAI 端点的 Responses 和 Chat Completions 模型优先使用 WebSocket，包括符合条件的 DeepSeek、GLM 和 Kimi。Messages、Gemini、自定义网关和无稳定会话 ID 的请求直接使用 HTTP。 |
+| `websocket`（默认） | 对有稳定会话 ID、使用官方 Go OpenAI 端点的原生 Responses（含 `compatible-responses`）模型优先使用 WebSocket。Chat Completions（如 DeepSeek、GLM、Kimi）、Messages、Gemini、自定义网关和无稳定会话 ID 的请求直接使用原生 HTTP。 |
 | `http` | 始终按目录声明的原生协议使用 HTTP SSE，每轮发送完整上下文。 |
 
 WebSocket 使用 Responses 帧和 `store: false`。SDK 检查上下文前缀，匹配时用 `previous_response_id` 续接。编辑或压缩历史后，前缀不再匹配时会发送完整上下文。连接按会话、账号及凭据版本、模型、端点和代理隔离。握手上限为 15 秒，空闲或深度思考期间每 25 秒发送 WebSocket PING 保活并主动清理无响应的空闲死连接；使用满 45 分钟后在下次请求时轮换，空闲 10 分钟后释放。切换会话账号时会排空在途请求后再关闭旧连接，不中断正在生成的回复。HTTP、HTTPS 和 SOCKS5 代理与 HTTP 请求共用配置，代理失败不会改为直连。
 
-当增量续接点失效（如 `previous_response_not_found`）且无输出或用量证据时，插件优先在 WebSocket 同协议内执行一次全量重放以保留前缀缓存；若握手失败、触发传输或容量限制（`1009`、单帧超过 32 MiB、`first_frame_timeout`、`websocket_connection_limit_reached`、`unsupported_*`）或同会话连续两次 WS 断连，插件会回退到模型原生 HTTP 协议并在会话空闲、压缩或切换账号/配置前保持 HTTP，避免来回切换破坏缓存。`response.created` 之后若收到无输出与用量证据的错误帧（如 503/400）会透出网关真实错误；模型已开始输出后断连则报 `STREAM_CLOSED` 并附关闭码（默认开启自动重试，亦可在高级设置中关闭改为手动续写）；输出后收到的确定性拒绝（如 401/402 凭据或额度错误、内容拦截等）会直接透出原错误码，且不触发换号或重试。仅在没有输出、工具调用和正用量时才允许换号。发送后状态不明时，插件停止自动重放，请先核对本轮是否已执行。取消请求会关闭相应连接。
+当增量续接点失效（如 `previous_response_not_found`）且无输出或用量证据时，插件优先在 WebSocket 同协议内执行一次全量重放以保留前缀缓存；若握手失败或网关返回全局不支持错误（`websocket_not_supported`、`unsupported_transport`、`unsupported_protocol`），插件会回退到模型原生 HTTP 协议并触发 2 分钟的网关级短熔断（配置/代理变更或冷却结束后自动恢复）；若触发单轮容量或瞬时限制（`1009`、单帧超过 32 MiB、`first_frame_timeout`、`websocket_connection_limit_reached`、`unsupported_model` 或并发请求冲突），仅当前回合安全回退到 HTTP 而不熔断整个网关。`response.created` 之后若收到无输出与用量证据的错误帧（如 503/400）会透出网关真实错误；模型已开始输出后断连则报 `STREAM_CLOSED` 并附关闭码（默认开启自动重试，亦可在高级设置中关闭改为手动续写）；输出后收到的确定性拒绝（如 401/402 凭据或额度错误、内容拦截等）会直接透出原错误码，且不触发换号或重试。仅在没有输出、工具调用和正用量时才允许换号。发送后状态不明时，插件停止自动重放，请先核对本轮是否已执行。取消请求会关闭相应连接。
 
 插件在 SDK 计算增量后按 UTF-8 检查单条消息。超过 32 MiB 时，插件跳过本次 WebSocket 写入，改用 HTTP 发送完整上下文。实测 Go 的 WebSocket 网关还对同一连接的累计会话上下文设置了 32 MiB 上限，即使本轮只追加少量文字也可能超限。如果在收到任何响应之前，网关以 `1009` 关闭连接，插件会回退 HTTP 一次。收到响应后再断线不会自动重发。HTTP 回退不会建立 WebSocket 续接点，长会话后续仍可能需要全量上传。
 

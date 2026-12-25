@@ -126,7 +126,6 @@ export function apply(ctx: Context, raw?: OpencodeGoConfig | LiveConfig): void {
     // Compaction events are supplied by an optional DSH plugin.
     if (String(event.type) === 'compaction/end') {
       adapter.clearImageLimits(session.id)
-      adapter.clearSessionFallback(session.id)
     }
   })
   const refreshPickers = installRouteSync(ctx, { current, adapter, accountManager, catalogs })

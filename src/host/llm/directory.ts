@@ -23,7 +23,6 @@ export interface DirectoryModel {
   price?: GoModelPrice
   efforts: readonly string[]
   disableThinking?: boolean
-  reasoningToggle?: boolean
   titleThinkingBudget?: number
   temperature?: boolean
   reasoningField?: string
@@ -90,7 +89,6 @@ function readEndpoint(data: Record<string, unknown>, baseURL: string) {
   const field = record(endpoint.compatibility).reasoning_field ?? record(data.compatibility).reasoning_field
   return { api, endpoint, efforts,
     ...disableThinking ? { disableThinking } : {},
-    ...disableThinking && chatToggle ? { reasoningToggle: true } : {},
     ...mandatoryBudget ? { titleThinkingBudget: min } : {},
     ...typeof temperature === 'boolean' ? { temperature } : {},
     ...api === 'chat-completions' && typeof field === 'string' && field ? { reasoningField: field } : {},
