@@ -2246,6 +2246,17 @@ describe("conversation usage", () => {
     expect(openPanel()).toBeTruthy()
   })
 
+  it('explains Console balance charges when a single account reaches its plan limit', async () => {
+    const host = usageSettings({ accountMode: 'single', singleAccountId: 'primary', usageDisplay: 'always' })
+    const limit = { ...usageWindow, percent: 100, resetsAt: new Date(Date.now() + 60_000).toISOString() }
+    const store = testUsageStore(vi.fn().mockResolvedValue({ ...usage, weekly: limit }))
+    await act(async () => {
+      render(<UsagePill settings={host.form} directory={directory('dsh-opencode-go')} usageStore={store} t={t} />)
+    })
+    showDetails()
+    expect(within(openPanel()).getByText(/Use balance/).textContent).toBe(en.singleExhausted)
+  })
+
   it.each(['precision', 'tonal', 'segmented'] as const)('renders quota popover style %s and matching floating account switcher', async usagePanelStyle => {
     const host = writableSettings('ACCOUNT_A')
     host.publish({ value: { ...host.form.getSnapshot().value, usageDisplay: 'always', usagePanelStyle, accounts: twoAccounts, apiKeyEnv: 'ACCOUNT_A' } })

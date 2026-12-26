@@ -967,29 +967,23 @@ describe("seamless account fallback", () => {
     } finally { clock.mockRestore() }
   })
 
-  it('merges gateway cooldowns with 100% quota exhaustion in poolCooldown', () => {
+  it('keeps plan limits separate from gateway cooldown reasons and deadlines', () => {
     const health = new GoAccountHealth()
-    const config = configOf('https://test.example/v1/', { accounts, apiKeyEnv: 'ACCOUNT_A' })
-    const gateway = accountGateway(config)
+    const gateway = 'https://test.example/v1'
     const now = Date.now()
-    const clock = vi.spyOn(Date, 'now').mockReturnValue(now)
-    try {
-      const a = health.version('ACCOUNT_A')
-      health.publish('ACCOUNT_A', a, { key: 'k-a' })
-      // 5s rate-limit cooldown + 120s 100% quota exhaustion -> quota (120s) wins over short rate-limit (5s).
-      health.remember('ACCOUNT_A', a, gateway, 5_000, 'rate-limit', undefined, now)
-      const exhausted = { percent: 100, status: 'rate-limited' as const, resetsAt: new Date(now + 120_000).toISOString() }
-      health.load.update('ACCOUNT_A', { rolling: exhausted, weekly: exhausted, monthly: exhausted })
-      expect(health.poolCooldown('ACCOUNT_A', gateway, now)).toEqual({ until: now + 120_000, reason: 'quota' })
+    const a = health.version('ACCOUNT_A')
+    health.publish('ACCOUNT_A', a, { key: 'k-a' })
+    const full = { percent: 100, status: 'rate-limited' as const, resetsAt: new Date(now + 60_000).toISOString() }
+    health.load.update('ACCOUNT_A', { rolling: full, weekly: full, monthly: full })
+    health.remember('ACCOUNT_A', a, gateway, 5_000, 'rate-limit', undefined, now)
+    expect(health.cooldown('ACCOUNT_A', gateway, now)).toEqual({ until: now + 5_000, reason: 'rate-limit' })
+    expect(health.cooldown('ACCOUNT_A', gateway, now + 5_000)).toBeUndefined()
+    expect(health.load.exhausted('ACCOUNT_A', now + 5_000)).toBe(true)
+    expect(health.load.exhausted('ACCOUNT_A', now + 60_000)).toBe(false)
 
-      // Longer rate-limit (150s) + 120s quota exhaustion -> max until (150s) with higher severity ('quota').
-      health.remember('ACCOUNT_A', a, gateway, 150_000, 'rate-limit', undefined, now)
-      expect(health.poolCooldown('ACCOUNT_A', gateway, now)).toEqual({ until: now + 150_000, reason: 'quota' })
-
-      // Credential rejection keeps 'credential' severity over 'quota'.
-      health.remember('ACCOUNT_A', a, gateway, 60_000, 'credential', undefined, now)
-      expect(health.poolCooldown('ACCOUNT_A', gateway, now)).toEqual({ until: now + 150_000, reason: 'credential' })
-    } finally { clock.mockRestore() }
+    health.remember('ACCOUNT_A', a, gateway, 150_000, 'quota', undefined, now)
+    health.remember('ACCOUNT_A', a, gateway, 60_000, 'credential', undefined, now)
+    expect(health.cooldown('ACCOUNT_A', gateway, now)).toEqual({ until: now + 150_000, reason: 'credential' })
   })
 
   it('releases both credential and attempted fingerprints on invalidate() and forget() without breaking shared keys', () => {

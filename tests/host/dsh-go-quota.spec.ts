@@ -805,6 +805,7 @@ describe('DSH Go native console', () => {
     expect(view).not.toContain('set-account-enabled')
     const { emit, close } = await consoleData(accountsPanel, {})
     expect(emit.mock.lastCall![0]).toMatchObject({ accountMode: 'single', accountLabel: 'home' })
+    expect(emit.mock.lastCall![0].scopeHint).toContain('使用余额')
     await accountsPanel.actions['focus-account']({}, { value: { id: ID_A } })
     await accountsPanel.actions['select-single-account']({}, {})
     expect(execute).toHaveBeenCalledWith({ kind: 'select-single-account', ref: REF_A })
@@ -838,7 +839,7 @@ describe('DSH Go native console', () => {
       patch: {
         focusedAccountId: ID_A,
         form: { rename: 'work', key: '' },
-        accountsNotice: '新会话和智能体按负载分配，已有会话尽量沿用原账号。',
+        accountsNotice: expect.stringContaining('使用余额'),
       },
     })
     expect((result as any).patch.accountsNoticeStyle).not.toHaveProperty('color')

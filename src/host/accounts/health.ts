@@ -222,29 +222,21 @@ export class GoAccountHealth {
   }
 
   // Unknown credentials are verified by the request executor, after known working keys.
-  candidates(settings: AccountSettings, gateway: string, includeUsageExhaustion = true): string[] {
+  candidates(settings: AccountSettings, gateway: string, preferAllowance = true): string[] {
     const refs = accountsOf(settings).map(account => account.apiKeyEnv).filter(ref => this.canRoute(settings, ref))
-    return this.order(refs, gateway, Date.now(), includeUsageExhaustion)
+    return this.order(refs, gateway, Date.now(), preferAllowance)
   }
 
-  order(refs: readonly string[], gateway: string, now = Date.now(), includeUsageExhaustion = true): string[] {
-    const tiers: [string[], string[], string[]] = [[], [], []]
+  order(refs: readonly string[], gateway: string, now = Date.now(), preferAllowance = true): string[] {
+    // Go allowance readings are scheduling hints. Only the gateway can reject balance use.
+    const tiers: [string[], string[], string[], string[]] = [[], [], [], []]
     for (const ref of refs) {
-      const tier = this.poolCooldown(ref, gateway, now, undefined, includeUsageExhaustion)
-        ? 2 : this.credentialState(ref) === 'unknown' ? 1 : 0
+      const tier = this.cooldown(ref, gateway, now) ? 3
+        : preferAllowance && this.load.exhausted(ref, now) ? 2
+          : this.credentialState(ref) === 'unknown' ? 1 : 0
       tiers[tier]!.push(ref)
     }
     return tiers.flatMap(group => group.length ? this.load.order(group, now) : [])
-  }
-
-  poolCooldown(ref: string, gateway: string, now = Date.now(), fingerprint?: string,
-    includeUsageExhaustion = true,
-  ): GoCooldown | undefined {
-    const current = this.cooldown(ref, gateway, now, fingerprint)
-    // /usage describes the paid Go allowance, not whether a free model may run.
-    if (!includeUsageExhaustion) return current
-    const until = this.load.exhausted(ref, now)
-    return until === undefined ? current : mergeCooldown(current, { until, reason: 'quota' })
   }
 
   cooldown(ref: string, gateway: string, now = Date.now(), fingerprint = this.fingerprint(ref)): GoCooldown | undefined {
