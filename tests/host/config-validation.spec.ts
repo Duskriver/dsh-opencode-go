@@ -24,6 +24,7 @@ import {
   DEFAULT_USAGE_PILL_MONTHLY_BORDER,
   USAGE_PILL_MONTHLY_BORDER_MODES,
   resolveUsagePillMonthlyBorder,
+  resolveGoRetryPolicyInput,
   DEFAULT_OPENCODE_GO_THEME,
   OPENCODE_GO_THEMES,
   PROFILE_ENTRY_ID,
@@ -208,21 +209,33 @@ describe('profile entry identity', () => {
 })
 
 describe('retry policy configuration', () => {
-  it('defaults to normal mode with a 30s maxDelayMs cap to absorb Go 429 Retry-After delays', () => {
+  it('defaults to the OpenCode session retry schedule', () => {
     expect(DEFAULT_CONFIG.retryPolicy).toEqual({
       mode: 'normal',
-      maxRetries: 5,
+      maxRetries: 10,
       retryableCodes: ['EMPTY_RESPONSE', 'INVALID_TOOL_ARGUMENTS', 'RATE_LIMIT', 'SERVER', 'STREAM_CLOSED', 'TIMEOUT', 'TRANSPORT'],
       backoff: {
-        initialDelayMs: 500,
-        maxDelayMs: 30_000,
-        jitterRatio: 0.1,
+        initialDelayMs: 2_000,
+        maxDelayMs: 10_000,
+        jitterRatio: 0.2,
       },
     })
     expect(PlainConfig({}).retryPolicy).toEqual(DEFAULT_CONFIG.retryPolicy)
     expect(PlainConfig({ retryPolicy: { mode: 'normal', maxRetries: 3 } }).retryPolicy).toEqual({
       ...DEFAULT_CONFIG.retryPolicy,
       maxRetries: 3,
+    })
+  })
+
+  it.each([
+    [{ maxDelayMs: 1_000 }, 1_000, 1_000],
+    [{ initialDelayMs: 15_000 }, 15_000, 15_000],
+    [{ initialDelayMs: 500, maxDelayMs: 30_000 }, 500, 30_000],
+  ] as const)('respects previously valid backoff settings %j', (bounds, initialDelayMs, maxDelayMs) => {
+    const config = PlainConfig({ retryPolicy: { mode: 'normal', maxRetries: 0, backoff: { ...bounds, jitterRatio: 0 } } })
+    validateGoConfig(config)
+    expect(resolveGoRetryPolicyInput(config.retryPolicy)).toMatchObject({
+      maxRetries: 0, backoff: { initialDelayMs, maxDelayMs, jitterRatio: 0 },
     })
   })
 

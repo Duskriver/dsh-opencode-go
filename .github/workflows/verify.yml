@@ -130,9 +130,10 @@ jobs:
           loader=~1.2.0
           schemastery=~3.20.0
           if [[ "$DSH_VERSION" == 0.4.0-alpha.1 ]]; then
-            cordis=4.2.2-alpha.3
-            loader=1.2.2-alpha.3
-            schemastery=3.20.2-alpha.3
+            # Match DSH prerelease ranges so transitive Cordis plugins resolve the same peers.
+            cordis=~4.2.2-alpha.3
+            loader=~1.2.2-alpha.3
+            schemastery=~3.20.2-alpha.3
           fi
           npm install --save-exact --no-audit --no-fund --ignore-scripts --strict-peer-deps \
             "$tarball" \

@@ -532,7 +532,7 @@ export const en = {
   retryMaxRetriesLabel: 'Max retries',
   retryMaxRetriesHint: 'Max retry attempts after a failure in Normal mode (0 disables retries).',
   retryMaxDelayMsLabel: 'Max retry delay (ms)',
-  retryMaxDelayMsHint: 'Cap for exponential backoff and upstream Retry-After headers (at least 500 ms).',
+  retryMaxDelayMsHint: 'In Normal mode, DSH stops retrying if Retry-After exceeds this cap. The cap must be at least the initial delay.',
   retryStreamClosedLabel: 'Auto-retry interrupted streams',
   retryStreamClosedHint: 'Automatically retry when a WebSocket or SSE stream drops mid-response (STREAM_CLOSED) in Normal mode; turn off to pause and resume manually.',
   retryStreamClosedOn: 'On',

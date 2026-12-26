@@ -966,7 +966,7 @@ describe("settings page and catalog capacities", () => {
         const input = screen.getByLabelText(label) as HTMLInputElement
         expect(input.type).toBe('number')
         expect(input.step).toBe(String(limit.step))
-        expect(input.min).toBe(String(name === 'retryMaxDelayMs' ? 500 : limit.min))
+        expect(input.min).toBe(String(name === 'retryMaxDelayMs' ? 2_000 : limit.min))
         expect(input.max).toBe(limit.max === undefined ? '' : String(limit.max))
       }
     })
@@ -1306,7 +1306,7 @@ describe("advanced settings reset", () => {
       fireEvent.click(screen.getByRole('radio', { name: en.retryMode_always }))
       fireEvent.click(screen.getByRole('button', { name: en.advancedResetAll }))
       expect(screen.getByRole('radio', { name: en.retryMode_normal }).getAttribute('aria-checked')).toBe('true')
-      expect(screen.getByLabelText<HTMLInputElement>(en.retryMaxRetriesLabel).value).toBe('5')
+      expect(screen.getByLabelText<HTMLInputElement>(en.retryMaxRetriesLabel).value).toBe('10')
       expect(screen.getByRole('switch', { name: en.retryStreamClosedLabel }).getAttribute('aria-checked')).toBe('true')
       expect(screen.getByRole<HTMLButtonElement>('button', { name: en.advancedResetAll }).disabled).toBe(true)
     } finally { controller.dispose() }
@@ -1663,7 +1663,7 @@ describe('typed ConfigForm immediate writes and advanced drafts', () => {
       mode: 'normal',
       maxRetries: 8,
       retryableCodes: ['EMPTY_RESPONSE', 'INVALID_TOOL_ARGUMENTS', 'RATE_LIMIT', 'SERVER', 'TIMEOUT', 'TRANSPORT'],
-      backoff: { initialDelayMs: 500, maxDelayMs: 45000, jitterRatio: 0.1 },
+      backoff: { initialDelayMs: 2_000, maxDelayMs: 45000, jitterRatio: 0.2 },
     }
     expect(host.mutate).toHaveBeenCalledExactlyOnceWith(
       [
@@ -1952,9 +1952,9 @@ describe('typed ConfigForm immediate writes and advanced drafts', () => {
     await controller.save()
     expect(host.form.getSnapshot().user?.retryPolicy).toEqual({
       mode: 'normal',
-      maxRetries: 5,
+      maxRetries: 10,
       retryableCodes: ['EMPTY_RESPONSE', 'INVALID_TOOL_ARGUMENTS', 'RATE_LIMIT', 'SERVER', 'TIMEOUT', 'TRANSPORT'],
-      backoff: { initialDelayMs: 500, maxDelayMs: 30_000, jitterRatio: 0.1 },
+      backoff: { initialDelayMs: 2_000, maxDelayMs: 10_000, jitterRatio: 0.2 },
     })
 
     actions.edit('retryStreamClosed', 'true')

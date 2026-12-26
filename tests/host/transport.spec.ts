@@ -457,7 +457,35 @@ describe('gateway evidence', () => {
 
   it('falls back to SDK errors without gateway evidence and prioritizes a failed fetch', async () => {
     expect(gatewayFailure(diagnostics, new LlmError('failed', 'STREAM_PROTOCOL_ERROR')).code).toBe('STREAM_PROTOCOL_ERROR')
-    expect((await sdkFailure(async () => { throw new Error('network request failed') })).code).toBe('NETWORK')
+    expect((await sdkFailure(async () => { throw new Error('network request failed') })).code).toBe('TRANSPORT')
+  })
+
+  it.each(['UND_ERR_SOCKET', 'ECONNRESET', 'EPIPE', 'EAI_AGAIN', 'ERR_HTTP2_STREAM_ERROR'])(
+    'routes SDK network failures before headers (%s) through the host transport policy', async code => {
+      const failure = await sdkFailure(async () => {
+        throw new TypeError('fetch failed', { cause: Object.assign(new Error('connection dropped'), { code }) })
+      })
+      expect(failure).toMatchObject({ code: 'TRANSPORT', message: expect.stringContaining(code) })
+    },
+  )
+
+  it.each(['CERT_HAS_EXPIRED', 'ERR_TLS_CERT_ALTNAME_INVALID', 'UNABLE_TO_VERIFY_LEAF_SIGNATURE',
+    'DEPTH_ZERO_SELF_SIGNED_CERT', 'self-signed certificate in certificate chain'])(
+    'keeps certificate failure %s outside the default retry policy', async detail => {
+      const failure = await sdkFailure(async () => {
+        const cause = Object.assign(new Error(detail), { code: detail.includes(' ') ? undefined : detail })
+        throw new TypeError('fetch failed', { cause })
+      })
+      expect(failure.code).toBe('NETWORK')
+    },
+  )
+
+  it('respects an explicit no-retry hint on an HTTP network failure', () => {
+    const reason = new AIError.Network({
+      message: 'reset', transport: 'http', operation: 'request', code: 'ECONNRESET',
+      http: { status: 503, url: 'https://gateway.invalid', headers: { 'x-should-retry': 'false' } },
+    })
+    expect(gatewayFailure(diagnostics, new AIError({ reason })).code).toBe('NETWORK')
   })
 
   it('does not expose the SDK raw body or HTTP headers on the error finish', async () => {
@@ -489,6 +517,13 @@ function httpError(status: number, body: unknown, tag: ErrorTag = 'InvalidReques
 }
 
 describe("HTTP classification", () => {
+  it.each(['accepted', 'ambiguous'] as const)('does not retry a reset with %s HTTP delivery by default', delivery => {
+    const reason = new AIError.Network({
+      message: 'Stream closed', transport: 'http', operation: 'request', code: 'ERR_HTTP2_STREAM_ERROR', delivery,
+    })
+    expect(gatewayFailure(diagnostics, new AIError({ reason })).code).toBe('AMBIGUOUS_DELIVERY')
+  })
+
   it.each([
     [500, { error: { message: 'upstream request 401 did not complete' } }, 'Authentication', 'SERVER'],
     [500, { error: { message: 'Diagnostic: previous request had insufficient credits' } }, 'QuotaExceeded', 'SERVER'],

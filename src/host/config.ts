@@ -33,9 +33,8 @@ import {
   ACCOUNT_REF_PATTERN,
   DEFAULT_ACCOUNT_REF,
   MAX_ACCOUNTS,
-  DEFAULT_RETRY_INITIAL_DELAY_MS,
-  DEFAULT_RETRY_JITTER_RATIO,
-  DEFAULT_RETRY_MAX_DELAY_MS,
+  resolveGoBackoff,
+  resolveGoRetryPolicyInput,
   DEFAULT_RETRY_MAX_RETRIES,
   DEFAULT_RETRYABLE_CODES,
   defaultGoRetryPolicy,
@@ -58,10 +57,10 @@ function numericSetting(name: NumericSetting) {
 }
 
 const goBackoffSchema: z<BackoffConfig> = z.object({
-  initialDelayMs: z.number().min(Number.MIN_VALUE).max(MAX_TIMER_DELAY_MS).default(DEFAULT_RETRY_INITIAL_DELAY_MS),
-  maxDelayMs: z.number().min(Number.MIN_VALUE).max(MAX_TIMER_DELAY_MS).default(DEFAULT_RETRY_MAX_DELAY_MS),
-  jitterRatio: z.number().min(0).max(1).default(DEFAULT_RETRY_JITTER_RATIO),
-})
+  initialDelayMs: z.number().min(Number.MIN_VALUE).max(MAX_TIMER_DELAY_MS),
+  maxDelayMs: z.number().min(Number.MIN_VALUE).max(MAX_TIMER_DELAY_MS),
+  jitterRatio: z.number().min(0).max(1),
+}).default(resolveGoBackoff())
 
 const goRetryPolicySchema: z<RetryPolicyConfig> = z.union([
   z.object({
@@ -199,7 +198,7 @@ export function validateGoConfig(value: OpencodeGoConfig): void {
     }
   }
   if (value.retryPolicy !== undefined) {
-    resolveRetryPolicy(value.retryPolicy, 'llm-opencode-go.retryPolicy')
+    resolveRetryPolicy(resolveGoRetryPolicyInput(value.retryPolicy), 'llm-opencode-go.retryPolicy')
   }
 }
 

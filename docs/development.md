@@ -95,6 +95,12 @@ OpenCode Go 网关支持基于会话粘性的 Prompt Cache 复用。插件会将
 | `websocket`（默认） | 对有稳定会话 ID、使用官方 Go OpenAI 端点的原生 Responses（含 `compatible-responses`）模型优先使用 WebSocket。Chat Completions（如 DeepSeek、GLM、Kimi）、Messages、Gemini、自定义网关和无稳定会话 ID 的请求直接使用原生 HTTP。 |
 | `http` | 始终按目录声明的原生协议使用 HTTP SSE，每轮发送完整上下文。 |
 
+官方 Go 推理端点的 SSE 使用 HTTP/1.1，避免部分 Node 版本协商 HTTP/2 后出现的流重置（#220）。模型目录和额度查询沿用原连接策略。自定义网关保留运行时的协议选择。
+
+插件将 SDK 判定可重试的 HTTP 网络故障交给 DSH 处理，不在插件内重复发送推理请求。收到有效输出前断线归为 `TRANSPORT`，产生文本、推理内容或工具调用后断流归为 `STREAM_CLOSED`，可在高级设置关闭流中断重试。证书校验失败和明确标记为送达不确定的请求默认不重试。
+
+标准模式采用 OpenCode 的常规退避参数，默认最多重试 10 次，从 2 秒开始按指数增长，随机浮动 20%。DSH 对所有可重试错误共用同一上限，默认最多等待 10 秒。若上游指定的 `Retry-After` 超出上限，DSH 会停止重试。需要等待更长时间时，可调高高级设置中的最大重试间隔。设置最大重试次数为 0 可关闭标准模式重试。
+
 WebSocket 使用 Responses 帧和 `store: false`。SDK 检查上下文前缀，匹配时用 `previous_response_id` 续接。编辑或压缩历史后，前缀不再匹配时会发送完整上下文。连接按会话、账号及凭据版本、模型、端点和代理隔离。握手上限为 15 秒，空闲或深度思考期间每 25 秒发送 WebSocket PING 保活并主动清理无响应的空闲死连接；使用满 45 分钟后在下次请求时轮换，空闲 10 分钟后释放。切换会话账号时会排空在途请求后再关闭旧连接，不中断正在生成的回复。HTTP、HTTPS 和 SOCKS5 代理与 HTTP 请求共用配置，代理失败不会改为直连。
 
 当增量续接点失效（如 `previous_response_not_found`）且无输出或用量证据时，插件优先在 WebSocket 同协议内执行一次全量重放以保留前缀缓存；若握手失败或网关返回全局不支持错误（`websocket_not_supported`、`unsupported_transport`、`unsupported_protocol`），插件会回退到模型原生 HTTP 协议并触发 2 分钟的网关级短熔断（配置/代理变更或冷却结束后自动恢复）；若触发单轮容量或瞬时限制（`1009`、单帧超过 32 MiB、`first_frame_timeout`、`websocket_connection_limit_reached`、`unsupported_model` 或并发请求冲突），仅当前回合安全回退到 HTTP 而不熔断整个网关。`response.created` 之后若收到无输出与用量证据的错误帧（如 503/400）会透出网关真实错误；模型已开始输出后断连则报 `STREAM_CLOSED` 并附关闭码（默认开启自动重试，亦可在高级设置中关闭改为手动续写）；输出后收到的确定性拒绝（如 401/402 凭据或额度错误、内容拦截等）会直接透出原错误码，且不触发换号或重试。仅在没有输出、工具调用和正用量时才允许换号。发送后状态不明时，插件停止自动重放，请先核对本轮是否已执行。取消请求会关闭相应连接。

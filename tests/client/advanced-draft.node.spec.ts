@@ -77,9 +77,9 @@ it('toggles STREAM_CLOSED inside retryableCodes, restores default order on re-en
   expect(disabledPlan.fields.retryStreamClosed).toMatchObject({ text: 'false', overridden: true, invalid: false })
   expect(disabledPlan.ops).toEqual([{ op: 'set', path: ['retryPolicy'], value: {
     mode: 'normal',
-    maxRetries: 5,
+    maxRetries: 10,
     retryableCodes: ['EMPTY_RESPONSE', 'INVALID_TOOL_ARGUMENTS', 'RATE_LIMIT', 'SERVER', 'TIMEOUT', 'TRANSPORT'],
-    backoff: { initialDelayMs: 500, maxDelayMs: 30_000, jitterRatio: 0.1 },
+    backoff: { initialDelayMs: 2_000, maxDelayMs: 10_000, jitterRatio: 0.2 },
   } }])
 
   const storedDisabledSnapshot: ConfigFormSnapshot<OpencodeGoSettings> = {
@@ -96,7 +96,7 @@ it('toggles STREAM_CLOSED inside retryableCodes, restores default order on re-en
   const customWithStreamClosed = editDraft(new Map(), 'retryStreamClosed', { kind: 'text', text: 'true' })
   expect(planDraft(snapshot, customWithStreamClosed).ops).toEqual([{ op: 'set', path: ['retryPolicy'], value: {
     mode: 'normal',
-    maxRetries: 5,
+    maxRetries: 10,
     retryableCodes: ['RATE_LIMIT', 'STREAM_CLOSED'],
     backoff: { initialDelayMs: 75, maxDelayMs: 1_000, jitterRatio: 0.3 },
   } }])
