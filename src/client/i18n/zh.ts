@@ -534,7 +534,7 @@ export const zh: typeof en = {
   retryMaxRetriesLabel: '最大重试次数',
   retryMaxRetriesHint: '标准模式下单次请求的最大重试次数，设为 0 关闭重试。',
   retryMaxDelayMsLabel: '最大重试间隔（毫秒）',
-  retryMaxDelayMsHint: '指数退避与上游 Retry-After 的等待上限，需不小于初始延迟 500 ms。',
+  retryMaxDelayMsHint: '标准模式下，若上游 Retry-After 超过此上限，DSH 将停止重试。上限不能低于初始延迟。',
   retryStreamClosedLabel: '流中断自动重试',
   retryStreamClosedHint: '标准模式下 WebSocket 或流式输出中途断连（STREAM_CLOSED）时自动无感重试；关闭后改为报错暂停并手动继续。',
   retryStreamClosedOn: '开启',

@@ -4,6 +4,7 @@ import { DEFAULT_REQUEST_PREPARATION_TIMEOUT_MS, modelDefaultEffortOf, type Open
 import type { DirectoryModel } from './directory.ts'
 import { waitWithSignal, type ProxyTransport } from '../transport.ts'
 import { toContext, toStreamChunks } from './conversion.ts'
+import { hasGoOutput } from './failover.ts'
 import { ImageProcessor } from './image-processor.ts'
 import { ImageLimits } from './image-limits.ts'
 import { imageContextForRequest, type OpencodeGoImageAccess } from './images.ts'
@@ -143,7 +144,7 @@ export class OpencodeGoRequestExecutor {
         reservedMaxTokens,
         inputChars: budget.chars, signal: watchdog.signal,
       }
-      const fetch = this.transport.forProxy(config.proxyURL) ?? globalThis.fetch
+      const fetch = this.transport.forInference(model.baseURL, config.proxyURL)
       const beforeSend = (): void => {
         try { snapshot.beforeSend() } catch (error) {
           sendRejection = { error }
@@ -197,8 +198,16 @@ export class OpencodeGoRequestExecutor {
             return
           }
           const chunk = result.value
+          if (!outputStarted && chunk.type !== 'finish' && chunk.type !== 'usage' && hasGoOutput(chunk)) {
+            delivery.outputStarted = true
+          }
           if (chunk.type === 'text-delta' && chunk.text) timing?.mark('text')
           if (chunk.type === 'finish') {
+            // Once SSE has produced output, respect the user's mid-stream retry setting.
+            if (delivery.outputStarted && chunk.reason.kind === 'error'
+              && (chunk.reason.failure.code === 'TRANSPORT' || chunk.reason.failure.code === 'TIMEOUT')) {
+              chunk.reason.failure = { ...chunk.reason.failure, code: 'STREAM_CLOSED' }
+            }
             const { kind } = chunk.reason
             outcome = kind === 'error' ? chunk.reason.failure.code : kind
             // A successful text-only retry tells us nothing about which images would fit.
@@ -228,7 +237,7 @@ export class OpencodeGoRequestExecutor {
       // executing; once output has started, report STREAM_CLOSED so retries obey the
       // user's STREAM_CLOSED retry policy (auto-retried by default, or manual Continue if off).
       if (delivery.outputStarted && timedOut) {
-        throw new LlmError('WebSocket stream timed out after partial output', 'STREAM_CLOSED', { cause: error })
+        throw new LlmError('OpenCode stream timed out after partial output', 'STREAM_CLOSED', { cause: error })
       }
       if (delivery.pending && timedOut) throw ambiguousDelivery()
       if (timeoutOf(preparation.signal, 'LLM_PREPARATION_TIMEOUT')) {

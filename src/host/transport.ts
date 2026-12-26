@@ -1,6 +1,6 @@
 import { redact } from './redaction.ts'
-import { Dispatcher1Wrapper, ProxyAgent, Socks5ProxyAgent, buildConnector, type Dispatcher } from 'undici'
-import { assertProxyURL } from '../shared/contracts.ts'
+import { Dispatcher1Wrapper, ProxyAgent, Socks5ProxyAgent, buildConnector, getGlobalDispatcher, type Dispatcher } from 'undici'
+import { assertProxyURL, DEFAULT_BASE_URL } from '../shared/contracts.ts'
 import { setTimeout as delay } from 'node:timers/promises'
 import { Readable, Writable } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
@@ -30,6 +30,7 @@ export function bareHostConnector(connector: buildConnector.connector): buildCon
 }
 
 const socksProxyConnector = bareHostConnector(buildConnector({ timeout: 10_000 }))
+const goOrigin = new URL(DEFAULT_BASE_URL).origin
 
 export class ProxyTransport {
   private current: { address: string; dispatcher: Dispatcher } | undefined
@@ -58,6 +59,21 @@ export class ProxyTransport {
     if (!address) { this.retire(); return undefined }
     return async (input, init) => {
       const options: RequestInit & { dispatcher?: Dispatcher } = { ...init, dispatcher: this.dispatcherFor(address) }
+      return globalThis.fetch(input, options)
+    }
+  }
+
+  forInference(baseURL: string, proxyURL?: string): typeof globalThis.fetch {
+    const proxied = this.forProxy(proxyURL)
+    if (proxied) return proxied
+    if (new URL(baseURL).origin !== goOrigin) return globalThis.fetch
+    // Go SSE can reset HTTP/2 streams before headers (#220). As for proxy tunnels,
+    // Undici's v1 wrapper sets allowH2=false and supports both Node 24 and 26 fetch.
+    // Keep the host's dispatcher (including its proxy settings) and connection pool.
+    return (input, init) => {
+      const options: RequestInit & { dispatcher: Dispatcher } = {
+        ...init, dispatcher: new Dispatcher1Wrapper(getGlobalDispatcher()),
+      }
       return globalThis.fetch(input, options)
     }
   }

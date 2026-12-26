@@ -209,7 +209,7 @@ function retrySnapshotPlan(snapshot: Snapshot, drafts: Drafts): {
     'retryMode', currentFields.mode, baseFields.mode, currentFields.mode !== baseFields.mode,
   )
   const { value: effectiveMaxRetries, state: retryMaxRetries } = resolve(
-    'retryMaxRetries', currentFields.maxRetries, baseFields.maxRetries,
+    'retryMaxRetries', currentPolicy?.mode === 'always' ? baseFields.maxRetries : currentFields.maxRetries, baseFields.maxRetries,
     currentFields.mode === 'normal' && (baseFields.mode !== 'normal' || currentFields.maxRetries !== baseFields.maxRetries),
     effectiveMode === 'normal',
   )

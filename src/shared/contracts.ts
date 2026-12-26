@@ -119,13 +119,14 @@ export type RetryMode = RetryPolicyConfig['mode']
 
 export const DEFAULT_RETRY_MODE: RetryMode = 'normal'
 
-export const DEFAULT_RETRY_MAX_RETRIES = 5
+// OpenCode's general session retry schedule. DSH owns the cancellable waits.
+export const DEFAULT_RETRY_MAX_RETRIES = 10
 
-export const DEFAULT_RETRY_INITIAL_DELAY_MS = 500
+export const DEFAULT_RETRY_INITIAL_DELAY_MS = 2_000
 
-export const DEFAULT_RETRY_MAX_DELAY_MS = 30_000
+export const DEFAULT_RETRY_MAX_DELAY_MS = 10_000
 
-export const DEFAULT_RETRY_JITTER_RATIO = 0.1
+export const DEFAULT_RETRY_JITTER_RATIO = 0.2
 
 export const STREAM_CLOSED_RETRY_CODE = 'STREAM_CLOSED'
 
@@ -141,25 +142,31 @@ export const DEFAULT_RETRYABLE_CODES = [
 
 export const DEFAULT_RETRY_STREAM_CLOSED = true
 
-export function defaultGoRetryPolicy(): RetryPolicyConfig {
+// Older profiles can specify just a cap below 2s or just a start above 10s.
+// Adjust only the missing bound. Explicitly inverted bounds still fail validation.
+export function resolveGoBackoff(backoff: BackoffConfig = {}): Required<BackoffConfig> {
   return {
-    mode: DEFAULT_RETRY_MODE,
-    maxRetries: DEFAULT_RETRY_MAX_RETRIES,
-    retryableCodes: [...DEFAULT_RETRYABLE_CODES],
-    backoff: {
-      initialDelayMs: DEFAULT_RETRY_INITIAL_DELAY_MS,
-      maxDelayMs: DEFAULT_RETRY_MAX_DELAY_MS,
-      jitterRatio: DEFAULT_RETRY_JITTER_RATIO,
-    },
+    ...backoff,
+    initialDelayMs: backoff.initialDelayMs ?? Math.min(DEFAULT_RETRY_INITIAL_DELAY_MS, backoff.maxDelayMs ?? DEFAULT_RETRY_MAX_DELAY_MS),
+    maxDelayMs: backoff.maxDelayMs ?? Math.max(DEFAULT_RETRY_MAX_DELAY_MS, backoff.initialDelayMs ?? DEFAULT_RETRY_INITIAL_DELAY_MS),
+    jitterRatio: backoff.jitterRatio ?? DEFAULT_RETRY_JITTER_RATIO,
   }
 }
 
+export function defaultGoRetryPolicy(): RetryPolicyConfig {
+  return resolveGoRetryPolicyInput()
+}
+
 export function resolveGoRetryPolicyInput(policy?: RetryPolicyConfig): RetryPolicyConfig {
-  if (policy === undefined) return defaultGoRetryPolicy()
-  if (policy.mode === 'normal' && policy.retryableCodes === undefined) {
-    return { ...policy, retryableCodes: [...DEFAULT_RETRYABLE_CODES] }
+  const backoff = resolveGoBackoff(policy?.backoff)
+  if (policy?.mode === 'always') return { ...policy, backoff }
+  return {
+    ...policy,
+    mode: policy?.mode ?? DEFAULT_RETRY_MODE,
+    maxRetries: policy?.maxRetries ?? DEFAULT_RETRY_MAX_RETRIES,
+    retryableCodes: policy?.retryableCodes ?? [...DEFAULT_RETRYABLE_CODES],
+    backoff,
   }
-  return policy
 }
 
 interface ResolvedGoRetryFields {
@@ -182,9 +189,7 @@ export function resolveGoRetryFields(policy?: RetryPolicyConfig): ResolvedGoRetr
   return {
     mode,
     maxRetries,
-    initialDelayMs: policy?.backoff?.initialDelayMs ?? DEFAULT_RETRY_INITIAL_DELAY_MS,
-    maxDelayMs: policy?.backoff?.maxDelayMs ?? DEFAULT_RETRY_MAX_DELAY_MS,
-    jitterRatio: policy?.backoff?.jitterRatio ?? DEFAULT_RETRY_JITTER_RATIO,
+    ...resolveGoBackoff(policy?.backoff),
     retryableCodes,
   }
 }

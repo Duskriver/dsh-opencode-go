@@ -37,6 +37,20 @@ function overloaded(message: string): boolean {
   return /\b(?:inference service|server|model|upstream|service) (?:is )?(?:temporarily )?overloaded\b/i.test(message)
 }
 
+// OpenCode's session retry policy excludes certificate failures even when the
+// SDK marks the underlying connection failure retryable.
+function certificateFailure(reason: AIError.Network): boolean {
+  let failure: unknown = reason
+  for (let i = 0; i < 6 && failure instanceof Error; i++, failure = failure.cause) {
+    const code = 'code' in failure && typeof failure.code === 'string' ? failure.code : ''
+    const detail = code + ' ' + failure.message
+    if (/ERR_(?:TLS_)?CERT_|CERT_HAS_EXPIRED|CERT_NOT_YET_VALID|CERT_SIGNATURE_FAILURE|CERT_REVOKED/i.test(detail)
+      || /UNABLE_TO_(?:GET_ISSUER_CERT|VERIFY_LEAF_SIGNATURE)|HOSTNAME_MISMATCH|UNKNOWN_CA/i.test(detail)
+      || /certificate verify failed|self[ _-]signed[ _-]cert/i.test(detail)) return true
+  }
+  return false
+}
+
 function untypedCode(message: string): string {
   // Untyped errors can still come from a custom connector or the caller.
   if (isContextWindowExceededError(message)) return CONTEXT_WINDOW_EXCEEDED_CODE
@@ -92,6 +106,13 @@ export function gatewayCode(
   if (reason?._tag === 'ContentFilter' || types.some(type => [
     'contentpolicyviolation', 'contentfilter', 'sensitivewordsdetected', 'cyberpolicy',
   ].includes(type))) return 'CONTENT_REFUSED'
+  if (reason?._tag === 'Network' && reason.transport === 'http' && reason.delivery !== 'rejected') {
+    if (reason.delivery === 'ambiguous' || reason.delivery === 'accepted') return 'AMBIGUOUS_DELIVERY'
+    if (!reason.isRetryable || certificateFailure(reason)) return 'NETWORK'
+    // A reset before headers and a dropped response use the same host policy.
+    // Once output starts the request executor maps TRANSPORT to STREAM_CLOSED.
+    if (status < 400) return 'TRANSPORT'
+  }
   // A proxy's 5xx page can quote an unrelated provider error. Only a
   // structured gateway code above can turn it into an account rejection.
   if (status === 408 || status === 504) return 'TIMEOUT'
@@ -107,7 +128,7 @@ export function gatewayCode(
     case 'RateLimit': return isQuotaExceededError(message) ? QUOTA_EXCEEDED_CODE : 'RATE_LIMIT'
     case 'Timeout': return 'TIMEOUT'
     case 'Network':
-      if (reason.delivery !== 'rejected') return reason.transport === 'http' && reason.operation === 'request' ? 'NETWORK' : 'TRANSPORT'
+      if (reason.transport === 'websocket' && reason.delivery !== 'rejected') return 'TRANSPORT'
       break
     case 'PayloadTooLarge':
     case 'InvalidReasoning':

@@ -24,6 +24,7 @@ import { type Session, SessionId, SessionSeq } from '@deepseek-ai/dsh-session'
 import { AttachmentId, type ImageAttachmentRef } from '@deepseek-ai/dsh-attachment'
 import photon from '@silvia-odwyer/photon-node'
 import { randomUUID } from 'node:crypto'
+import { getGlobalDispatcher } from 'undici'
 
 describe("requests and deadlines", () => {
   const IMAGE_REF: ImageAttachmentRef = {
@@ -508,6 +509,78 @@ describe("requests and deadlines", () => {
       expect(chunks.find(chunk => chunk.type === 'finish')).toMatchObject({
         reason: { kind: 'aborted' },
       })
+    })
+
+    it('restricts official SSE to HTTP/1.1 without changing discovery or custom gateways', async () => {
+      const gateway = await mockGateway({ status: 200, body: listingBody(fullLiveListing()) })
+      const fetch = globalThis.fetch
+      const dispatch = vi.spyOn(getGlobalDispatcher(), 'dispatch')
+      const forwarded = vi.fn((input: string | URL | Request, init?: RequestInit) => {
+        const url = new URL(input instanceof Request ? input.url : String(input))
+        const path = url.pathname.endsWith('/models') ? '/models' : '/chat/completions'
+        return fetch(gateway.url + path, init)
+      })
+      vi.stubGlobal('fetch', forwarded)
+      for (const baseURL of [DEFAULT_BASE_URL, gateway.url]) {
+        gateway.pushCompletions({ events: textEvents })
+        const adapter = await adapterFor(baseURL)
+        try {
+          dispatch.mockClear()
+          forwarded.mockClear()
+          expect(finishOf(await drain(adapter.stream(requestOf()))).reason.kind).toBe('stop')
+          const [listing, inference] = forwarded.mock.calls
+          expect(listing[1]).not.toHaveProperty('dispatcher')
+          if (baseURL === DEFAULT_BASE_URL) {
+            expect(inference[1]).toHaveProperty('dispatcher')
+            expect(dispatch).toHaveBeenCalledWith(expect.objectContaining({ method: 'POST', allowH2: false }), expect.anything())
+          } else expect(inference[1]).not.toHaveProperty('dispatcher')
+        } finally { await adapter.dispose() }
+      }
+    })
+
+    it.each([
+      ['request', 'TRANSPORT'],
+      ['empty', 'TRANSPORT'],
+      ['text', 'STREAM_CLOSED'],
+      ['tool', 'STREAM_CLOSED'],
+    ])('classifies HTTP/2 reset at %s without replaying the POST inside the adapter', async (stage, code) => {
+      const gateway = await mockGateway({ status: 200, body: listingBody(fullLiveListing()) })
+      const adapter = await adapterFor(gateway.url)
+      try {
+        const request = requestOf()
+        const prepared = await adapter.prepareCall(PROVIDER_ID, request.model)
+        const reset = Object.assign(new Error('Stream closed with error code NGHTTP2_PROTOCOL_ERROR'), {
+          code: 'ERR_HTTP2_STREAM_ERROR',
+        })
+        const fetch = vi.fn(async () => {
+          if (stage === 'request') throw new TypeError('fetch failed', { cause: reset })
+          const delta = stage === 'tool'
+            ? { tool_calls: [{ index: 0, id: 'call_1', type: 'function', function: { name: 'lookup', arguments: '{' } }] }
+            : { content: stage === 'text' ? 'hello' : '' }
+          const data = JSON.stringify({ choices: [{ index: 0, delta, finish_reason: null }] })
+          return new Response(new ReadableStream({
+            start(controller) { controller.enqueue(new TextEncoder().encode('data: ' + data + '\n\n')) },
+            pull(controller) { controller.error(reset) },
+          }), { headers: { 'content-type': 'text/event-stream' } })
+        })
+        vi.stubGlobal('fetch', fetch)
+        const chunks = await drain(prepared.stream(request))
+        expect(errorFailure(chunks)).toMatchObject({ code, message: expect.stringContaining('ERR_HTTP2_STREAM_ERROR') })
+        expect(fetch).toHaveBeenCalledTimes(1)
+      } finally { await adapter.dispose() }
+    })
+
+    it('respects the stream-closed retry setting on an SSE stall after output', async () => {
+      const gateway = await mockGateway({ status: 200, body: listingBody(fullLiveListing()) })
+      gateway.pushCompletions({ events: textEvents.slice(0, 2), hangOpen: true })
+      const adapter = new OpencodeGoAdapter({
+        config: () => configOf(gateway.url, { streamIdleTimeoutMs: 200 }),
+        resolveApiKey: async () => 'test-key',
+      })
+      try {
+        await expect(drain(adapter.stream(requestOf()))).rejects.toMatchObject({ code: 'STREAM_CLOSED' })
+        expect(gateway.bodies).toHaveLength(1)
+      } finally { await adapter.dispose() }
     })
 
     it('fails the stream when events stall past the idle timeout', async () => {
@@ -1401,9 +1474,11 @@ describe("provider retry policy", () => {
     const adapter = new OpencodeGoAdapter({ config: () => config, resolveApiKey: async () => 'test-key' })
     expect(adapter.providerRetryPolicy('dsh-opencode-go')).toMatchObject({
       mode: 'normal',
-      maxRetries: 5,
+      maxRetries: 10,
       retryableCodes: ['EMPTY_RESPONSE', 'INVALID_TOOL_ARGUMENTS', 'RATE_LIMIT', 'SERVER', 'STREAM_CLOSED', 'TIMEOUT', 'TRANSPORT'],
-      maxDelayMs: 30_000,
+      initialDelayMs: 2_000,
+      maxDelayMs: 10_000,
+      jitterRatio: 0.2,
     })
 
     const customAdapter = new OpencodeGoAdapter({

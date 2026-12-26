@@ -39,6 +39,11 @@ const server = createServer((request, response) => {
       return
     }
     requests.push(request.headers)
+    // Exercise DSH's real retry loop on a dropped SSE request before headers (#220).
+    if (requests.length === 1) {
+      request.socket.destroy()
+      return
+    }
     response.writeHead(200, { 'content-type': 'text/event-stream' })
     for (const event of [
       { choices: [{ delta: { role: 'assistant', content: 'standalone-ok' }, index: 0, finish_reason: null }] },
@@ -78,9 +83,10 @@ try {
     const [code] = await once(child, 'exit')
     assert.equal(code, 0, stderr)
     assert.match(stdout, /standalone-ok/)
-    assert.ok(requests.length > 0)
+    assert.equal(requests.length, 2)
+    assert.equal(requests[0]['x-opencode-session'], requests[1]['x-opencode-session'])
     assert.ok(requests.every(headers => headers['x-opencode-session']?.length > 0))
-    console.log('PASS: official dsh headless profile completes a task through the installed OpenCode Go plugin')
+    console.log('PASS: official dsh headless profile recovers a dropped Go request in the same session')
   } finally { clearTimeout(timeout) }
 } finally {
   if (child && child.exitCode === null && child.signalCode === null) {
