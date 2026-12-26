@@ -121,7 +121,7 @@ export function useQuotaPolling(store: SharedUsageStore, ref: string | undefined
   const snapshot = useUsageSnapshot(store, ref)!
   const revision = useUsageRevision(store)
   const read = useCallback((force: boolean) => {
-    if (document.visibilityState === 'hidden' && !force) return
+    if (ref === '' || (document.visibilityState === 'hidden' && !force)) return
     const request = ref ? store.readAccount(ref, force) : store.readActive(force)
     void request.catch(() => {}) // The store publishes both failures and recoveries.
   }, [store, ref])

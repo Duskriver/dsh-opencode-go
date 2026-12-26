@@ -54,6 +54,8 @@ export function AccountEditor({ editor, cancel, actions, t, state, disabled }: E
       {label ? <span className={css.accountEditorFor}>{label}</span> : null}
     </div>
     {editor.kind === 'remove' ? <p className={shared.hint}>{t('poolRemoveHint', { name })}</p> : null}
+    {editor.kind === 'remove' && state.mode === 'single' && editor.ref === state.activeRef
+      ? <p className={shared.failedNote}>{t('singleRemove')}</p> : null}
     {editor.kind === 'add' || editor.kind === 'rename' ? <label className={css.accountField}>{t('accountName')}
       <input className={shared.input} value={name} maxLength={80} required disabled={state.busy} autoFocus
         onChange={event => { setName(event.target.value) }} />

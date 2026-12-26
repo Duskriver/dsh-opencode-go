@@ -106,6 +106,8 @@ const fields = {
   modelDefaultEffort: z.dict(z.string().required()).default({}),
   modelContextWindows: z.dict(z.number().step(1).min(1).max(Number.MAX_SAFE_INTEGER)).default({}),
   apiKeyEnv: z.string().role('credential-ref').pattern(ACCOUNT_REF_PATTERN).default(DEFAULT_ACCOUNT_REF),
+  accountMode: z.union([z.const('single'), z.const('smart')]),
+  singleAccountId: z.string().max(128),
   accounts: z.array(z.object({
     id: z.string().required(), name: z.string().required(),
     apiKeyEnv: z.string().role('credential-ref').pattern(ACCOUNT_REF_PATTERN).required(),
@@ -135,7 +137,7 @@ export type LiveConfig = { [K in keyof OpencodeGoConfig]-?: { get(): OpencodeGoC
 const DSH_GO_HIDDEN_FIELDS = new Set<keyof typeof fields>([
   'sidebarEntry', 'usageDisplay', 'showSidebarQuota', 'showComposerUsage', 'sidebarQuotaStyle', 'showModelMultiplier',
   'usagePillStyle', 'usagePanelStyle', 'usagePillBorder', 'usagePillMonthlyBorder', 'appearanceTheme',
-  'apiKeyEnv', 'accounts', 'autoEnableNewModels', 'knownModelIds', 'deferredModelIds', 'modelVisibility',
+  'apiKeyEnv', 'accountMode', 'singleAccountId', 'accounts', 'autoEnableNewModels', 'knownModelIds', 'deferredModelIds', 'modelVisibility',
   'modelDefaultEffort', 'modelContextWindows',
   'retryPolicy',
 ])

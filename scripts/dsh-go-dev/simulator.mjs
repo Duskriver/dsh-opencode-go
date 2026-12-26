@@ -12,7 +12,7 @@ import {
 } from '../../src/host/config.ts'
 import { installDshGoConsole } from '../../src/host/dsh-go/console.ts'
 import { installDshGoUsage } from '../../src/host/dsh-go/usage.ts'
-import { accountsOf, PROFILE_ENTRY_ID } from '../../src/shared/contracts.ts'
+import { accountModeOf, accountsOf, enabledAccounts, previewRefOf, PROFILE_ENTRY_ID } from '../../src/shared/contracts.ts'
 import { GoUsageService } from '../../src/host/usage.ts'
 import { GoAnalyticsService } from '../../src/host/analytics.ts'
 import { GoCatalogManager, GoModelsService } from '../../src/host/llm/catalog.ts'
@@ -332,6 +332,8 @@ export const SCENARIOS = {
         config: {
           ...DEFAULT_CONFIG,
           apiKeyEnv: REF_A,
+          accountMode: 'single',
+          singleAccountId: 'acc-solo',
           accounts: [{ id: 'acc-solo', name: '个人主号', apiKeyEnv: REF_A, enabled: true }],
           modelVisibility: {},
         },
@@ -793,6 +795,7 @@ export async function createDshGoSimulator(initialScenario = 'multi-healthy') {
 
     const accountManager = {
       sessionAccount(sessionId) {
+        if (accountModeOf(state.config) === 'single') return { ref: previewRefOf(state.config) }
         if (!state.sessionRef) return undefined
         return {
           ref: state.sessionRef,
@@ -824,8 +827,8 @@ export async function createDshGoSimulator(initialScenario = 'multi-healthy') {
             ...(info?.duplicateOf ? { duplicateOf: info.duplicateOf } : {}),
           }
         })
-        const eligibleRefs = accounts
-          .filter(acc => acc.enabled !== false && (state.poolHealth?.[acc.apiKeyEnv]?.state ?? 'configured') === 'configured')
+        const eligibleRefs = enabledAccounts(state.config)
+          .filter(acc => (state.poolHealth?.[acc.apiKeyEnv]?.state ?? 'configured') === 'configured')
           .map(acc => acc.apiKeyEnv)
         const coolingRefs = accounts
           .filter(acc => Boolean(state.poolHealth?.[acc.apiKeyEnv]?.cooldown))
@@ -851,10 +854,24 @@ export async function createDshGoSimulator(initialScenario = 'multi-healthy') {
       async execute(command) {
         pushLog({ kind: 'account-cmd', command })
         const list = [...accountsOf(state.config)]
+        const mode = accountModeOf(state.config)
+        if (command.kind === 'set-account-mode' || command.kind === 'select-single-account') {
+          const selected = list.find(row => row.apiKeyEnv === command.ref)
+          if (command.kind === 'select-single-account' && (!selected || mode !== 'single')) return 'rejected'
+          state.config = command.kind === 'set-account-mode'
+            ? { ...state.config, accountMode: command.mode }
+            : { ...state.config, singleAccountId: selected.id }
+          revision += 1
+          ctx.emit('settings/document-updated', PROFILE_ENTRY_ID)
+          return 'applied'
+        }
         if (command.kind === 'add') {
           const ref = `DSH_OPENCODE_GO_ACCOUNT_${command.id.toUpperCase().slice(0, 32).padEnd(32, '0')}`
           list.push({ id: command.id, name: command.name, apiKeyEnv: ref, enabled: true })
-          state.config = { ...state.config, accounts: list, apiKeyEnv: state.config.apiKeyEnv || ref }
+          state.config = {
+            ...state.config, accounts: list, accountMode: mode, apiKeyEnv: state.config.apiKeyEnv || ref,
+            ...(list.length === 1 && mode === 'single' ? { singleAccountId: command.id } : {}),
+          }
           state.poolHealth = { ...(state.poolHealth ?? {}), [ref]: { state: 'configured', inFlight: 0, sessions: 0 } }
           state.usages = {
             ...(state.usages ?? {}),
@@ -899,7 +916,10 @@ export async function createDshGoSimulator(initialScenario = 'multi-healthy') {
         }
         if (command.kind === 'remove') {
           const next = list.filter(a => a.apiKeyEnv !== command.ref)
-          state.config = { ...state.config, accounts: next }
+          state.config = {
+            ...state.config, accounts: next, accountMode: mode,
+            ...(!next.some(row => row.id === state.config.singleAccountId) ? { singleAccountId: '' } : {}),
+          }
           if (state.sessionRef === command.ref) state.sessionRef = next.find(a => a.enabled !== false)?.apiKeyEnv ?? next[0]?.apiKeyEnv
           revision += 1
           ctx.emit('settings/document-updated', PROFILE_ENTRY_ID)

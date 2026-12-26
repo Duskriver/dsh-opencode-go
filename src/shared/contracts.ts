@@ -1,5 +1,5 @@
 import type { BackoffConfig, RetryPolicyConfig } from '@deepseek-ai/dsh-llm'
-import type { GoAccount } from './accounts.ts'
+import type { AccountSettings, GoAccount } from './accounts.ts'
 
 export { validReleaseDate, type PriceMultiplier } from './pricing.ts'
 export * from './accounts.ts'
@@ -214,7 +214,7 @@ export function mergeGoRetryPolicy(
   }
 }
 
-export interface OpencodeGoConfig {
+export interface OpencodeGoConfig extends AccountSettings {
   enabled: boolean
   transport: 'http' | 'websocket'
   sidebarEntry: boolean

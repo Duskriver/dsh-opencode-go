@@ -5,7 +5,7 @@ import {
   LlmError, type AdapterRegistrationHandle,
   type LlmModelDiscoveryRequest,
 } from '@deepseek-ai/dsh-llm'
-import { accountRefOf, accountsOf, enabledAccounts, PROFILE_ENTRY_ID, type OpencodeGoConfig } from '../shared/contracts.ts'
+import { accountModeOf, accountRefOf, accountsOf, enabledAccounts, PROFILE_ENTRY_ID, type OpencodeGoConfig } from '../shared/contracts.ts'
 import type { GoAccountManager } from './accounts/index.ts'
 import type { OpencodeGoAdapter } from './llm/adapter.ts'
 import { PROVIDER_ID, discoverCatalogModels, type GoCatalogManager } from './llm/catalog.ts'
@@ -114,7 +114,8 @@ export function installRouteSync(ctx: Context, options: RouteOptions): () => voi
     if (registration) ctx.emit('llm/models-updated', PROVIDER_ID)
   }
   let settingsKey = pickerSettingsKey(entry)
-  let policyKey = JSON.stringify(entry.retryPolicy)
+  const policyIdentity = (cfg: OpencodeGoConfig) => JSON.stringify([accountModeOf(cfg), cfg.retryPolicy])
+  let policyKey = policyIdentity(entry)
   let routeCheck = 0
   let endpoint = entry.baseURL
   let credentialProvider = ctx.get('credentials')
@@ -131,7 +132,7 @@ export function installRouteSync(ctx: Context, options: RouteOptions): () => voi
       registration = undefined
       // syncConnections retires paused WebSockets after their last frame.
       const config = current()
-      if (!config.enabled || !config.accounts.some(row => row.enabled === false)) adapter.clearConnections()
+      if (!config.enabled || config.accounts.length === enabledAccounts(config).length) adapter.clearConnections()
     }
   }
 
@@ -148,7 +149,7 @@ export function installRouteSync(ctx: Context, options: RouteOptions): () => voi
       for (const row of config.accounts) health.load.invalidate(row.apiKeyEnv)
     }
     // DSH captures the retry policy at registration. Picker data is read live.
-    const nextPolicy = JSON.stringify(config.retryPolicy)
+    const nextPolicy = policyIdentity(config)
     if (policyKey !== nextPolicy) {
       registration?.replace([PROVIDER_ID])
       policyKey = nextPolicy

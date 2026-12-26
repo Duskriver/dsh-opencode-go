@@ -1,7 +1,7 @@
 import { AccountLoadTracker } from './load.ts'
 import { createHash } from 'node:crypto'
 import { assertBaseURL } from '../config.ts'
-import { accountsOf, type AccountSettings, type GoAccountSwitch, type AccountPoolStatus } from '../../shared/contracts.ts'
+import { accountModeOf, accountsOf, enabledAccounts, type AccountSettings, type GoAccountSwitch, type AccountPoolStatus } from '../../shared/contracts.ts'
 
 type CredentialState = { state: 'configured'; fingerprint?: string } | { state: 'unavailable' | 'unknown' }
 export type GoCooldown = { until: number; reason: GoAccountSwitch['reason'] }
@@ -176,10 +176,11 @@ export class GoAccountHealth {
 
   pool(settings: AccountSettings): AccountPoolStatus {
     const list = accountsOf(settings)
+    const enabled = new Set(enabledAccounts(settings).map(account => account.apiKeyEnv))
     const canonical = new Map<string, string>()
     for (const preferConfigured of [true, false]) {
       for (const account of list) {
-        if (account.enabled === false) continue
+        if (!enabled.has(account.apiKeyEnv)) continue
         const ref = account.apiKeyEnv
         if ((this.credentialState(ref) === 'configured') !== preferConfigured) continue
         const fingerprint = this.fingerprint(ref)
@@ -191,7 +192,7 @@ export class GoAccountHealth {
       const ref = account.apiKeyEnv
       const state = this.credentialState(ref)
       const fingerprint = this.fingerprint(ref)
-      const disabled = account.enabled === false
+      const disabled = !enabled.has(ref)
       const duplicateOf = disabled || fingerprint === undefined || canonical.get(fingerprint) === ref
         ? undefined : canonical.get(fingerprint)
       if (!disabled && duplicateOf === undefined && state === 'configured') {
@@ -204,6 +205,10 @@ export class GoAccountHealth {
 
   canRoute(settings: AccountSettings, ref: string): boolean {
     const accounts = settings.accounts ?? []
+    if (accountModeOf(settings) === 'single') {
+      return this.credentialState(ref) !== 'unavailable'
+        && accounts.some(account => account.id === settings.singleAccountId && account.apiKeyEnv === ref)
+    }
     const index = accounts.findIndex(account => account.apiKeyEnv === ref)
     if (index < 0 || accounts[index]!.enabled === false || this.credentialState(ref) === 'unavailable') return false
     const key = this.fingerprint(ref)

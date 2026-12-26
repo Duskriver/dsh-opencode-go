@@ -6,7 +6,7 @@ import { createPortal } from 'react-dom'
 import type { SnapshotStore } from '@deepseek-ai/dsh-client-store'
 import type { ModelDirectoryState } from '@deepseek-ai/dsh-client-ui-model-selection/client'
 import {
-  enabledAccounts,
+  accountModeOf, visibleAccounts, enabledAccounts,
   previewRefOf,
   DEFAULT_OPENCODE_GO_THEME,
   DEFAULT_USAGE_DISPLAY,
@@ -43,6 +43,7 @@ import { UsageDetails } from './UsageDetails.tsx'
 
 export interface UsagePillProps extends QuotaSurfaceSharedProps {
   directory: SnapshotStore<ModelDirectoryState>
+  enableSmartRouting?: () => Promise<boolean>
 }
 
 const focusableSelector = 'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
@@ -61,11 +62,13 @@ export function UsagePill({
   const visible = config.status === 'ready' && config.value?.enabled !== false
     && (mode === 'always' || mode === 'auto' && provider === PROVIDER_ID)
 
-  const accounts = enabledAccounts(config.value ?? {})
+  const cfg = config.value ?? {}
+  const single = accountModeOf(cfg) === 'single'
+  const accounts = single ? visibleAccounts(cfg) : enabledAccounts(cfg)
   const defaultRef = previewRefOf(config.value ?? {})
-  const callingRef = sessionAccount && accounts.some(account => account.apiKeyEnv === sessionAccount.ref)
+  const callingRef = !single && sessionAccount && accounts.some(account => account.apiKeyEnv === sessionAccount.ref)
     ? sessionAccount.ref : defaultRef
-  const explicitRef = sessionId !== undefined && accounts.length ? callingRef : undefined
+  const explicitRef = (single || sessionId !== undefined) && accounts.length ? callingRef : undefined
   const openAnalytics = useCallback((next: boolean): void => {
     if (next && openUsagePage?.(callingRef) === true) return
     setAnalyticsOpen(next)
@@ -79,8 +82,10 @@ export function UsagePill({
       t={props.t}
       getLocale={props.getLocale}
       accounts={accounts}
+      single={single}
       callingRef={callingRef}
       selectAccount={props.selectAccount}
+      enableSmartRouting={props.enableSmartRouting}
       sessionNotice={sessionAccount?.notice}
       pillStyle={config.value?.usagePillStyle ?? DEFAULT_USAGE_PILL_STYLE}
       panelStyle={resolveUsagePanelStyle(config.value?.usagePanelStyle)}
@@ -99,11 +104,13 @@ export function UsagePill({
 
 function ComposerUsagePill({
   usageStore, usageRef, readAnalytics, t, getLocale, accounts, callingRef,
-  sessionNotice, selectAccount, onAnalyticsOpenChange, pillStyle, panelStyle, pillBorder, pillBorderMode, appearanceTheme,
+  single, sessionNotice, selectAccount, enableSmartRouting, onAnalyticsOpenChange, pillStyle, panelStyle, pillBorder, pillBorderMode, appearanceTheme,
 }: Pick<QuotaSurfaceSharedProps, 'usageStore' | 'readAnalytics' | 't' | 'getLocale' | 'selectAccount'> & {
   usageRef?: string
   accounts: readonly GoAccount[]
   callingRef: string
+  single: boolean
+  enableSmartRouting?: () => Promise<boolean>
   sessionNotice?: GoAccountSwitch
   onAnalyticsOpenChange: (open: boolean) => void
   pillStyle: UsagePillStyle
@@ -136,9 +143,10 @@ function ComposerUsagePill({
   const accountListId = useId()
   const focusTrigger = useCallback(() => { triggerRef.current?.focus() }, [])
 
-  const notice = sessionNotice ?? usage?.lastSwitch ?? failure?.lastSwitch
-  const accountName = accounts.find(account => account.apiKeyEnv === callingRef)?.name || t('accountDefault')
-  const accountsView = view === 'accounts' && accounts.length > 1
+  const notice = single ? undefined : sessionNotice ?? usage?.lastSwitch ?? failure?.lastSwitch
+  const accountName = accounts.find(account => account.apiKeyEnv === callingRef)?.name || t(single && !callingRef ? 'singleChoose' : 'accountDefault')
+  const canPick = accounts.length > 1 || (single && !callingRef && accounts.length > 0)
+  const accountsView = view === 'accounts' && canPick
   const statusTone = failure ? 'limited' : worstTone(usage?.rolling, usage?.weekly, usage?.monthly)
 
   useEffect(() => { setSwitchFailed(false) }, [callingRef])
@@ -312,13 +320,11 @@ function ComposerUsagePill({
     }
   }, [open, accountsView, panelStyle])
 
-  const switchable = accounts.length > 1 && selectAccount !== undefined
-  const switchTo = (ref: string): void => {
-    if (ref === callingRef) { setView('usage'); return }
-    if (!selectAccount) return
+  const switchable = canPick && selectAccount !== undefined
+  const applySwitch = (change: Promise<boolean>): void => {
     setSwitching(true)
     setSwitchFailed(false)
-    void selectAccount(ref).then(accepted => {
+    void change.then(accepted => {
       setSwitching(false)
       setSwitchFailed(!accepted)
       if (accepted) setView('usage')
@@ -327,6 +333,13 @@ function ComposerUsagePill({
       setSwitchFailed(true)
     })
   }
+
+  const switchTo = (ref: string): void => {
+    if (ref === callingRef) { setView('usage'); return }
+    if (selectAccount) applySwitch(selectAccount(ref))
+  }
+  const exhausted = single && usage && !stale && !failure && [usage.rolling, usage.weekly, usage.monthly]
+    .some(row => (row.status === 'rate-limited' || row.percent >= 100) && Date.parse(row.resetsAt) > Date.now())
 
   const staleUpdated = stale && !failure && current
     ? ` · ${t('usageLastUpdated')} ${formatDateTime(current.updatedAt, getLocale?.(), { hour: '2-digit', minute: '2-digit' })}`
@@ -344,13 +357,13 @@ function ComposerUsagePill({
   const showPillAccount = accounts.length > 1
   const unavailableSegments = <>
     <span className={css.pillStatus} data-warning={failure || stale || notice ? '' : undefined} data-level={failure ? 'limited' : undefined} aria-hidden="true" />
-    {failure ? t('usageUnavailable') : '…'}
+    {!callingRef ? t('singleChoose') : failure ? t('usageUnavailable') : '…'}
     {notice ? <span className={css.fallback}> · {t('usageFallbackShort')}</span> : null}
-    {showPillAccount ? <><span className={css.accountSep}> · </span><span className={css.account}>{accountName}</span></> : null}
+    {showPillAccount && callingRef ? <><span className={css.accountSep}> · </span><span className={css.account}>{accountName}</span></> : null}
   </>
 
   const accountPopover = open && accountsView && typeof document !== 'undefined' ? createPortal(
-    <UsageAccountList accounts={accounts} activeRef={callingRef} usageStore={usageStore}
+    <UsageAccountList single={single} accounts={accounts} activeRef={callingRef} usageStore={usageStore}
       switching={switching} switchFailed={switchFailed} switchTo={switchTo} t={t} usage={usage}
       variant="popover" panelStyle={panelStyle} listId={accountListId}
       popoverRef={accountPopoverRef}
@@ -373,21 +386,27 @@ function ComposerUsagePill({
               aria-haspopup="listbox" aria-expanded={accountsView}
               aria-controls={accountsView ? accountListId : undefined}
               disabled={switching}
-              aria-label={`${t('accountSwitchAction')} · ${accountName} · ${t('accountSessionMain')}`}
+              aria-label={`${t('accountSwitchAction')} · ${accountName} · ${t(single ? 'modeSingle' : 'accountSessionMain')}`}
               onClick={() => { setView(currentView => currentView === 'accounts' ? 'usage' : 'accounts') }}>
               <span className={css.dot} data-level={statusTone === 'normal' ? undefined : statusTone} />
               <span className={css.accChipName}>{accountName}</span>
-              {accounts.length > 1 ? <span className={css.tag}>{t('accountSessionMain')}</span> : null}
+              {accounts.length > 1 ? <span className={css.tag}>{t(single ? 'modeSingle' : 'accountSessionMain')}</span> : null}
               <ChevronDown />
             </button>
             : <span className={css.accChip}>
               <span className={css.dot} data-level={statusTone === 'normal' ? undefined : statusTone} />
               <span className={css.accChipName}>{accountName}</span>
-              {accounts.length > 1 ? <span className={css.tag}>{t('accountSessionMain')}</span> : null}
+              {accounts.length > 1 ? <span className={css.tag}>{t(single ? 'modeSingle' : 'accountSessionMain')}</span> : null}
             </span>)
             : null}
         </div>
         {switchFailed && !accountsView ? <p className={css.warning} role="alert">{t('accountSwitchFailed')}</p> : null}
+        {single && !callingRef ? <p className={css.warning} role="status">{t('singleMissing')}</p> : null}
+        {exhausted ? <p className={css.warning} role="status">{t('singleExhausted')}</p> : null}
+        {single && (exhausted || !callingRef) && (switchable || enableSmartRouting) ? <div className={css.modeActions}>
+          {switchable ? <button type="button" disabled={switching} onClick={() => setView('accounts')}>{t('accountSwitchTitle')}</button> : null}
+          {enableSmartRouting ? <button type="button" disabled={switching} onClick={() => applySwitch(enableSmartRouting())}>{t('enableSmartRouting')}</button> : null}
+        </div> : null}
         {notice ? <p className={css.warning} role="status">
           {t(notice.reason === 'quota' ? 'accountFallbackQuota'
             : notice.reason === 'rate-limit' ? 'accountFallbackRateLimit' : 'accountFallbackCredential')}{' '}
@@ -402,7 +421,7 @@ function ComposerUsagePill({
         {failure ? <button type="button" className={css.retry} disabled={refreshing}
           onClick={refresh}>{t(refreshing ? 'usageRefreshing' : 'usageRetry')}</button> : null}
         {usage ? <UsageDetails usage={usage} t={t} getLocale={getLocale} panelStyle={panelStyle} />
-          : failure ? null : <p className={css.hint}>{t('usageLoading')}</p>}
+          : failure || !callingRef ? null : <p className={css.hint}>{t('usageLoading')}</p>}
         {readAnalytics || current ? <div className={css.actions}>
           {readAnalytics ? <button type="button" className={css.hist} aria-haspopup="dialog"
             onClick={() => { setOpen(false); onAnalyticsOpenChange(true) }}>

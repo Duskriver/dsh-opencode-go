@@ -1,4 +1,4 @@
-import type { AccountCommand, SettingsWriteResult } from '../../shared/contracts.ts'
+import type { AccountCommand, AccountMode, SettingsWriteResult } from '../../shared/contracts.ts'
 
 export type ExecuteAccountCommand = (command: AccountCommand) => Promise<SettingsWriteResult>
 
@@ -7,6 +7,8 @@ function operationId(): string {
 }
 
 export interface GoAccountsActions {
+  setAccountMode: (mode: AccountMode) => Promise<boolean>
+  selectSingleAccount: (ref: string) => Promise<boolean>
   setAccountEnabled: (ref: string, value: boolean) => Promise<boolean>
   refreshPool: () => void
   loadAccounts: () => void
@@ -27,6 +29,8 @@ export function createAccountActions(
   let addition: { name: string; id: string } | undefined
   return {
     loadAccounts, refreshPool,
+    setAccountMode: mode => run({ kind: 'set-account-mode', mode }),
+    selectSingleAccount: ref => run({ kind: 'select-single-account', ref }),
     setAccountEnabled: (ref, value) => run({ kind: 'set-account-enabled', ref, value }),
     resetAddition: () => { addition = undefined },
     addAccount: async (name, key) => {

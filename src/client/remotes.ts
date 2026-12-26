@@ -151,5 +151,10 @@ export function createSessionRemote(ctx: Context, mounted: Promise<unknown>) {
     // Only the stream may publish a selection. A late acknowledgement can be obsolete.
     return result.ok && result.value.ref === ref
   }
-  return { follow, select }
+  async function changeGlobal(command: { kind: 'select-single-account'; ref: string } | { kind: 'set-account-mode'; mode: 'smart' }): Promise<boolean> {
+    await mounted
+    const result = await ctx.remote.opencodeGoAccounts.execute(command)
+    return result.ok && result.value === 'applied'
+  }
+  return { follow, select, changeGlobal }
 }

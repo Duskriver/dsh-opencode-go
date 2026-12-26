@@ -62,13 +62,14 @@ function accountInitial(name: string): string {
 }
 
 export function UsageAccountList({
-  usageStore, accounts, activeRef, usage, switching, switchFailed, switchTo, onBack, t,
+  single, usageStore, accounts, activeRef, usage, switching, switchFailed, switchTo, onBack, t,
   variant = 'panel',
   panelStyle = DEFAULT_USAGE_PANEL_STYLE,
   listId,
   popoverStyle,
   popoverRef,
 }: Pick<QuotaSurfaceSharedProps, 'usageStore' | 't'> & {
+  single?: boolean
   accounts: readonly GoAccount[]
   activeRef: string
   usage?: GoUsage
@@ -109,7 +110,7 @@ export function UsageAccountList({
   const content = <>
     {compactPopover
       ? <div className={css.popoverHead}>
-        <span>{t(panelStyle === 'precision' ? 'accountSwitchPopoverTitle' : 'accountSwitchTitle')}</span>
+        <span>{t(single ? 'singleSwitch' : panelStyle === 'precision' ? 'accountSwitchPopoverTitle' : 'accountSwitchTitle')}</span>
         {panelStyle === 'precision'
           ? <span className={css.popoverCount}>{formatTranslated(t, 'accountSwitchCount', { count: accounts.length })}</span>
           : null}
@@ -119,9 +120,9 @@ export function UsageAccountList({
           onClick={onBack}>
           <ChevronLeft />
         </button>
-        <strong>{t('accountSwitchTitle')}</strong>
+        <strong>{t(single ? 'singleSwitch' : 'accountSwitchTitle')}</strong>
       </div>}
-    <div ref={listRef} id={listId} className={css.list} role="listbox" aria-label={t('accountSwitchTitle')} aria-orientation="vertical"
+    <div ref={listRef} id={listId} className={css.list} role="listbox" aria-label={t(single ? 'singleSwitch' : 'accountSwitchTitle')} aria-orientation="vertical"
       onKeyDown={event => {
         if (event.key === 'Escape') {
           if (!event.defaultPrevented) { event.preventDefault(); event.stopPropagation(); onBack() }
@@ -177,7 +178,7 @@ export function UsageAccountList({
       })}
     </div>
     {switchFailed ? <p className={css.warning} role="alert">{t('accountSwitchFailed')}</p> : null}
-    <p className={compactPopover ? css.popoverFoot : css.hint}>{t('accountSwitchHint')}</p>
+    <p className={compactPopover ? css.popoverFoot : css.hint}>{t(single ? 'singleSwitchHint' : 'accountSwitchHint')}</p>
   </>
 
   if (compactPopover) {

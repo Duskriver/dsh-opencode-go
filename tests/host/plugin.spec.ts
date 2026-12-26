@@ -1248,6 +1248,37 @@ describe('profile forms and live configuration', () => {
     expect(view()).toMatchObject({ value: initial.value, revision: initial.revision })
   })
 
+  it('applies both modes live through SettingsForms and keeps the selected account independent of the pool', async () => {
+    const gateway = await mockGateway({ status: 200, body: listingBody([requestOf().model]) })
+    const { ctx, entry, fiber, view } = await profile(gateway.url, { accounts: [], retryPolicy: { mode: 'always' } })
+    const execute = async (command: unknown) => {
+      expect(await invokeRemote(ctx, { namespace: 'opencodeGoAccounts', method: 'execute', args: { command } })).toBe('applied')
+    }
+    const run = async () => {
+      await expect.poll(() => ctx.llm.listProviders().map(row => row.id)).toContain(requestOf().provider)
+      gateway.pushCompletions({ events: textEvents })
+      await Array.fromAsync(ctx.llm.stream(requestOf({ sessionId: SessionId('mode-change') })))
+    }
+    for (const id of ['a', 'b']) await execute({ kind: 'add', id: id.repeat(32), name: id, key: 'test-' + id })
+    const ref = 'DSH_OPENCODE_GO_ACCOUNT_' + 'A'.repeat(32)
+    expect(view().value).toMatchObject({ accountMode: 'single', singleAccountId: 'a'.repeat(32) })
+    await run()
+    expect(ctx.llm.providerRetryPolicy(requestOf().provider)).toMatchObject({ mode: 'normal' })
+    await execute({ kind: 'set-account-mode', mode: 'smart' })
+    await execute({ kind: 'set-account-enabled', ref, value: false })
+    await run()
+    expect(ctx.llm.providerRetryPolicy(requestOf().provider)).toMatchObject({ mode: 'always' })
+    await execute({ kind: 'set-account-mode', mode: 'single' })
+    await run()
+    expect(gateway.headers.flatMap(row => row.authorization ?? [])).toEqual(['Bearer test-a', 'Bearer test-b', 'Bearer test-a'])
+    await execute({ kind: 'remove', ref })
+    await expect.poll(() => ctx.llm.listProviders()).toHaveLength(0)
+    await execute({ kind: 'select-single-account', ref: 'DSH_OPENCODE_GO_ACCOUNT_' + 'B'.repeat(32) })
+    await run()
+    expect(gateway.headers.at(-1)?.authorization).toBe('Bearer test-b')
+    expect(entry.fiber).toBe(fiber)
+  })
+
   it('routes a prepared call to the only enabled account added after preparation', async () => {
     const gateway = await mockGateway({ status: 200, body: listingBody(['deepseek-v4.1-flash']) })
     const { ctx } = await profile(gateway.url)
@@ -1302,10 +1333,13 @@ describe('profile forms and live configuration', () => {
     for (const [name, range] of Object.entries<string>(ranges)) {
       if (name !== 'dsh' && !name.startsWith('@deepseek-ai/dsh-')) continue
       for (const includePrerelease of [true, false]) {
-        for (const version of ['0.3.0-rc.1', '0.3.0-rc.2', '0.3.0-rc.3', '0.3.0-rc.4', '0.3.0', '0.3.1', '0.4.0-alpha.1']) {
+        for (const version of [
+          '0.3.0-rc.1', '0.3.0-rc.2', '0.3.0-rc.3', '0.3.0-rc.4', '0.3.0', '0.3.1',
+          '0.4.0-alpha.1', '0.4.0-alpha.2', '0.4.0-alpha.10', '0.4.0-beta.1', '0.4.0-rc.1', '0.4.0', '0.4.1',
+        ]) {
           expect(satisfies(version, range, { includePrerelease }), `${name}@${version}`).toBe(true)
         }
-        for (const version of ['0.2.2-rc.1', '0.2.2', '0.3.0-rc.0', '0.4.0-alpha.0', '0.4.0-alpha.2', '0.4.0-rc.1', '0.4.0']) {
+        for (const version of ['0.2.2-rc.1', '0.2.2', '0.3.0-rc.0', '0.4.0-alpha.0', '0.5.0-alpha.1', '0.5.0', '1.0.0']) {
           expect(satisfies(version, range, { includePrerelease }), `${name}@${version}`).toBe(false)
         }
       }
