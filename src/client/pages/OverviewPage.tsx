@@ -132,7 +132,8 @@ export function OverviewPage({ state, actions, locale, go }: PageViewProps): Rea
             <Button variant="outline" size="sm" onClick={() => { go('accounts') }}>{t('overviewManageAccounts')}</Button>
           </div>
         </div>
-        {active === undefined ? <div className={css.onboard} data-overview-onboarding="">
+        {accounts.length > 0 && !state.accounts.activeRef && !active ? <p className={css.note}>{t('singleMissing')}</p>
+          : active === undefined ? <div className={css.onboard} data-overview-onboarding="">
           <h3 className={css.onboardTitle}>{t('overviewOnboardTitle')}</h3>
           <p className={css.onboardSub}>{t('overviewOnboardSub')}</p>
           <ol className={css.onboardSteps}>

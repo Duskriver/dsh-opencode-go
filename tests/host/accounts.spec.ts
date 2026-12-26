@@ -1095,7 +1095,7 @@ describe('serialized account commands and session binding', () => {
   })
 
   it('adds an enabled account atomically and never retries a stale revision with a newer revision number', async () => {
-    const host = accountHarness()
+    const host = accountHarness({ accountMode: 'smart' })
     expect(() => parseAccountCommand({ ...addition(), participate: 'true' })).toThrow()
     expect(await host.manager.execute(addition())).toBe('applied')
     expect(host.value().accounts[0]).toMatchObject({ enabled: true })

@@ -41,7 +41,7 @@ function dragSurfaceProps(chrome: SidebarPlacementChrome | undefined, t: QuotaSu
 export function SidebarSetup({
   state, variant, t, appearanceTheme, openSettings, retry, navigationFailed, openPending, chrome, iconRef, rootRef,
 }: {
-  state: 'loading' | 'unconfigured' | 'failed' | 'paused'
+  state: 'loading' | 'unconfigured' | 'failed' | 'paused' | 'unselected'
   variant: SidebarVariant
   t: QuotaSurfaceSharedProps['t']
   appearanceTheme: OpencodeGoTheme
@@ -77,7 +77,7 @@ export function SidebarSetup({
         <span className={shared.pillStatus} data-warning="" aria-hidden="true" />
         <strong className={css.sidebarCompactTitle}>OpenCode Go</strong>
         {state === 'loading' ? <span className={css.sidebarCompactMuted} role="status">{t('sidebarCredentialChecking')}</span> : null}
-        {state === 'unconfigured' || state === 'paused' ? <button type="button" className={css.sidebarCompactAction} disabled={openPending}
+        {state === 'unconfigured' || state === 'paused' || state === 'unselected' ? <button type="button" className={css.sidebarCompactAction} disabled={openPending}
           onClick={openSettings}>{t(openPending ? 'sidebarQuotaOpeningSettings' : 'sidebarQuotaConfigure')}</button> : null}
         {state === 'failed' ? <button type="button" className={css.sidebarCompactAction}
           onClick={retry}>{t('sidebarCredentialRetry')}</button> : null}
@@ -100,8 +100,8 @@ export function SidebarSetup({
       </span>
       <div className={css.sidebarCardBody}>
         {state === 'loading' ? <p className={css.sidebarSetupText} role="status">{t('sidebarCredentialChecking')}</p> : null}
-        {state === 'unconfigured' || state === 'paused' ? <>
-          <p className={css.sidebarSetupText}>{t(state === 'paused' ? 'poolPaused' : 'sidebarQuotaSetupHint')}</p>
+        {state === 'unconfigured' || state === 'paused' || state === 'unselected' ? <>
+          <p className={css.sidebarSetupText}>{t(state === 'unselected' ? 'singleMissing' : state === 'paused' ? 'poolPaused' : 'sidebarQuotaSetupHint')}</p>
           <button type="button" className={css.sidebarSetupAction} disabled={openPending}
             onClick={openSettings}>{t(openPending ? 'sidebarQuotaOpeningSettings' : 'sidebarQuotaConfigure')}</button>
         </> : null}

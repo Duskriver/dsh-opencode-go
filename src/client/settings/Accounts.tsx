@@ -6,7 +6,7 @@ import {
 } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { Translate } from '../i18n/index.ts'
 import { formatDateTime } from '../format.ts'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import type { GoAccountsActions, GoAccountsState } from './controller.ts'
 import {
   MAX_ACCOUNTS,
@@ -35,6 +35,7 @@ export function AccountsCard({ state, actions, writable, t, locale, defaultOpen 
   const [expandedRefs, setExpandedRefs] = useState<ReadonlySet<string>>(() => new Set())
   const [editor, setEditor] = useState<Editor | null>(null)
   const disabled = state.busy || state.blocked || !writable
+  const group = useId()
   const total = state.entries.length
   const toggleDetails = (ref: string): void => {
     setExpandedRefs(previous => {
@@ -76,7 +77,7 @@ export function AccountsCard({ state, actions, writable, t, locale, defaultOpen 
     if (editor?.ref != null && !state.entries.some(entry => entry.id === editor.id && entry.apiKeyEnv === editor.ref)) cancel()
   }, [state.entries, editor])
   const pool = poolSummary(state, t)
-  const summary = total > 1 ? pool.activity : state.entries[0]?.name ?? t('accountsSummaryEmpty')
+  const summary = total > 1 || (total > 0 && state.mode === 'single') ? pool.activity : state.entries[0]?.name ?? t('accountsSummaryEmpty')
   const editorForm = editor ? <AccountEditor key={editor.kind} editor={editor} cancel={cancel}
     state={state} actions={actions} disabled={disabled} t={t} /> : null
   const add = <Button ref={addButton} className={css.addAccount} variant="primary" size="sm"
@@ -115,11 +116,19 @@ export function AccountsCard({ state, actions, writable, t, locale, defaultOpen 
       </span>
     </div>
     {open ? <div id="opencode-go-accounts" className={shared.cardBody}>
+      <div className={css.modeSelector} role="group" aria-label={t('accountMode')}>
+        {(['single', 'smart'] as const).map(mode => (
+          <button type="button" key={mode} aria-pressed={(state.mode ?? 'smart') === mode} disabled={disabled}
+            onClick={() => { if (mode !== state.mode) void actions.setAccountMode(mode) }}>
+            {t(mode === 'single' ? 'modeSingle' : 'modeSmart')}
+          </button>
+        ))}
+      </div>
       {state.blocked ? <p className={shared.hint}>{t('accountsBlocked')}</p> : null}
       {state.failure ? <p className={shared.failedNote} role="alert">{t(state.failure === 'remove' ? 'accountsRemoveKeyFailed'
         : state.failure === 'read' ? 'accountsReadFailed' : 'accountsWriteFailed')}</p> : null}
       {!total ? <p className={shared.hint}>{t('accountsEmpty')}</p> : null}
-      {total > 0 && (total > 1 || !pool.enabled) ? <p className={shared.hint}>{pool.status}</p> : null}
+      <p className={state.mode === 'single' && total > 0 && !pool.enabled ? shared.failedNote : shared.hint}>{pool.status}</p>
       <div className={css.accountsScope}>
         {editor?.kind === 'add' ? editorForm : null}
         <div className={css.accounts}>
@@ -128,9 +137,10 @@ export function AccountsCard({ state, actions, writable, t, locale, defaultOpen 
             const expanded = expandedRefs.has(account.apiKeyEnv)
             const panelId = `opencode-go-account-${index}`
             return <div key={account.id} className={css.accountRow} data-account-row={account.apiKeyEnv}
+              data-active={state.mode === 'single' && state.activeRef === account.apiKeyEnv || undefined}
               data-open={expanded ? 'true' : undefined}>
               <div className={css.accountRowInner}>
-                <PoolAccountHeader state={state} index={index} panelId={panelId}
+                <PoolAccountHeader group={group} state={state} index={index} panelId={panelId}
                   actions={actions} t={t} disabled={disabled} expanded={expanded} toggle={() => toggleDetails(account.apiKeyEnv)} />
                 {account.failed ? <div className={css.accountProblems} role="alert">
                   <p className={shared.failedNote}>{account.problem ?? t(account.stale ? 'usageStaleHint' : 'usageRefreshFailed')}</p>

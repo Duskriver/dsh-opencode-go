@@ -5,7 +5,7 @@ import type { GoAnalyticsService } from '../analytics.ts'
 import type { OpencodeGoConfig } from '../config.ts'
 import {
   previewRefOf,
-  accountsOf,
+  visibleAccounts,
   type AnalyticsDayRow,
   type AnalyticsFailureReason,
   type AnalyticsRange,
@@ -193,7 +193,7 @@ export function installDshGoUsage(ctx: Context, options: PanelOptions): void {
     }
     const activeRef = (scope: Scope): string => sessionRef(scope) ?? previewRefOf(config())
     const selectedAccount = (scope: Scope) => {
-      const accounts = accountsOf(config())
+      const accounts = visibleAccounts(config())
       const state = stateFor(scope)
       const explicit = state.accountId ? accounts.find(account => account.id === state.accountId) : undefined
       if (explicit) return explicit
@@ -229,7 +229,7 @@ export function installDshGoUsage(ctx: Context, options: PanelOptions): void {
     function build(scope: Scope, locale: Locale): UsageData {
       const t = COPY[locale]
       const state = stateFor(scope)
-      const accounts = accountsOf(config())
+      const accounts = visibleAccounts(config())
       const selected = selectedAccount(scope)
       const cached = selected && history.get(cacheKey(selected.apiKeyEnv, state.range))
       const report = cached?.value
@@ -297,7 +297,7 @@ export function installDshGoUsage(ctx: Context, options: PanelOptions): void {
     }
 
     const view = (_scope: unknown, caps?: Caps): PanelView<UsageAction> => {
-      const count = accountsOf(config()).length
+      const count = visibleAccounts(config()).length
       const t = COPY[language(caps?.locale)]
       if (count === 0) {
         return {
@@ -387,7 +387,7 @@ export function installDshGoUsage(ctx: Context, options: PanelOptions): void {
       'usage-account': (scope, event) => {
         const state = stateFor(scope)
         const id = eventString(event, 'value')
-        if (id && accountsOf(config()).some(account => account.id === id)) state.accountId = id
+        if (id && visibleAccounts(config()).some(account => account.id === id)) state.accountId = id
         refresh(scope)
       },
       'usage-range': (scope, event) => {

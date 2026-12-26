@@ -1,6 +1,6 @@
 import { clampPercent, historyMoney, historyNumber, resetInterval, windowTone, worstTone } from '../../shared/formatters.ts'
 import type { Context } from '@deepseek-ai/cordis'
-import { accountsOf, PROFILE_ENTRY_ID, USAGE_WINDOWS, type GoUsage, type OpencodeGoConfig } from '../../shared/contracts.ts'
+import { accountsOf, visibleAccounts, PROFILE_ENTRY_ID, USAGE_WINDOWS, type GoUsage, type OpencodeGoConfig } from '../../shared/contracts.ts'
 
 export type Locale = 'zh' | 'en'
 export type Scope = { sessionId?: string }
@@ -65,6 +65,8 @@ interface ConsoleSettingsData {
 }
 
 export interface ConsoleData {
+  accountMode: 'single' | 'smart'
+  accountModes: SelectOption[]
   scopeLabel: string
   scopeHint: string
   scopeLine: string
@@ -320,6 +322,9 @@ export function watchPanelInputs(
 
 export const COPY = {
   zh: {
+    modeLabel: '账号模式', single: '单账号', smart: '智能路由', singleUse: '所有会话使用',
+    singleHint: '所有会话和子智能体只使用选中的账号，额度用完即停止。',
+    singleMissing: '请求已暂停，请选择账号', singleInactive: '未选用',
     accountsTab: '账号池', poolToggle: '启用此账号', poolDisabled: '已停用',
     routeHint: '新会话和智能体按负载分配，已有会话尽量沿用原账号。',
     loadHint: (count: number, sessions: number) => `${count} 个请求进行中 · ${sessions} 个活跃会话`,
@@ -454,6 +459,9 @@ export const COPY = {
     usageGoAccounts: '去添加账号',
   },
   en: {
+    modeLabel: 'Account mode', single: 'Single account', smart: 'Smart routing', singleUse: 'Use for all sessions',
+    singleHint: 'All sessions and agents use only this account and stop when its quota runs out.',
+    singleMissing: 'Requests paused. Choose an account.', singleInactive: 'Not selected',
     accountsTab: 'Account pool', poolToggle: 'Enable this account', poolDisabled: 'Disabled',
     routeHint: 'New sessions and agents share the load. Existing sessions keep their account when possible.',
     loadHint: (count: number, sessions: number) => `${count} in flight · ${sessions} active sessions`,
@@ -642,7 +650,8 @@ export function stripPayload(
 ): StripData {
   const t = COPY[locale]
   if (!cfg.showComposerQuota) return { text: null }
-  const accounts = accountsOf(cfg)
+  const accounts = visibleAccounts(cfg)
+  if (!ref && accounts.length) return { text: t.singleMissing, tone: 'warn' }
   if (accounts.length === 0) return { text: t.stripNoKey, tone: 'warn' }
   if (accounts.every(row => row.enabled === false)) return { text: t.poolDisabled, tone: 'warn' }
   const account = accounts.find(entry => entry.apiKeyEnv === ref)?.name?.trim() || t.defaultAccount

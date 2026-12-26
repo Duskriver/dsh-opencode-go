@@ -247,6 +247,11 @@ button.accChip:disabled { opacity: .5; cursor: default; }
   background: color-mix(in srgb, var(--go-warning) 7%, transparent); color: var(--go-text); font-size: var(--go-fs-xs); line-height: 1.6; overflow-wrap: anywhere; }
 .accountPopover .warning { margin: 4px 8px 6px; }
 .warning p { margin: 4px 0 0; }
+.modeActions { display: flex; gap: 8px; flex-wrap: wrap; margin: 0 16px 10px; }
+.modeActions button { padding: 5px 10px; border: 1px solid var(--go-border); border-radius: var(--go-radius-small);
+  font: inherit; font-size: var(--go-fs-xs); color: var(--go-text); background: var(--go-surface); cursor: pointer; }
+.modeActions button:hover:not(:disabled) { color: var(--go-accent); border-color: var(--go-accent); }
+.modeActions button:disabled { opacity: .5; cursor: default; }
 .retry { align-self: flex-start; padding: 4px 10px; margin: 0 16px 10px; border: 1px solid var(--go-border); border-radius: var(--go-radius-small);
   background: transparent; color: var(--go-accent); font: inherit; font-size: var(--go-fs-xs); cursor: pointer; }
 .retry:disabled { opacity: .5; cursor: default; }

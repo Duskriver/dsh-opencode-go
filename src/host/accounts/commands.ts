@@ -1,7 +1,7 @@
 import { credentialRef, normalizeApiKey, type CredentialProvider } from '@deepseek-ai/dsh-credentials'
 import {
   ACCOUNT_REF_PREFIX, MAX_ACCOUNTS, PROFILE_ENTRY_ID,
-  accountRefOf, accountsOf, ownsAccountCredential, parseAccountCommand,
+  accountModeOf, accountRefOf, accountsOf, ownsAccountCredential, parseAccountCommand,
   type AccountCommand, type AccountSettings, type GoAccount, type SettingsWriteResult,
 } from '../../shared/contracts.ts'
 export { ownsAccountCredential }
@@ -105,6 +105,9 @@ export class GoAccountCommands {
       this.settingsChanged()
       return 'applied'
     }
+    if (command.kind === 'set-account-mode') {
+      return write({ accountMode: command.mode })
+    }
     if (command.kind === 'add') {
       const parsed = normalizeApiKey(command.key)
       if (!parsed.ok) return 'rejected'
@@ -133,6 +136,8 @@ export class GoAccountCommands {
         const next = [...retained, added]
         const result = await write({
           accounts: next,
+          ...(!retained.length && accountModeOf(value) === 'single'
+            ? { accountMode: 'single', singleAccountId: added.id } : {}),
           apiKeyEnv: retained.length ? accountRefOf(value) : ref,
         })
         this.publishCredential(ref, parsed.value)
@@ -146,7 +151,12 @@ export class GoAccountCommands {
     }
     const account = accountsOf(value).find(account => account.apiKeyEnv === command.ref)
     if (!account) return 'rejected'
+    if (command.kind === 'select-single-account') {
+      if (accountModeOf(value) !== 'single') return 'rejected'
+      return write({ singleAccountId: account.id })
+    }
     if (command.kind === 'set-account-enabled') {
+      if (accountModeOf(value) === 'single') return 'rejected'
       return write({
         accounts: accountsOf(value).map(entry => entry.id === account.id ? { ...entry, enabled: command.value } : entry),
       })
@@ -181,6 +191,8 @@ export class GoAccountCommands {
         const currentRef = accountRefOf(value)
         const result = await write({
           accounts: [...accounts],
+          ...(value.singleAccountId === account.id ? { singleAccountId: '' } : {}),
+          ...(!accounts.length ? { accountMode: accountModeOf(value) } : {}),
           apiKeyEnv: accounts.some(entry => entry.apiKeyEnv === currentRef)
             ? currentRef
             : accounts[0]?.apiKeyEnv ?? currentRef,

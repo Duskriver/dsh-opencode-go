@@ -17,12 +17,12 @@ Use **OpenCode Go** models in [DeepSeek Harness (DSH)](https://github.com/deepse
 
 You'll need **DSH 0.3.x** (starting with 0.3.0-rc.1) or **DSH 0.4.0-alpha.1**, and an **OpenCode Go API key**.
 
-1. Download [dsh-opencode-go-0.7.10.tgz](dsh-opencode-go-0.7.10.tgz). Leave it compressed.
+1. Download [dsh-opencode-go-0.7.11.tgz](dsh-opencode-go-0.7.11.tgz). Leave it compressed.
 2. In DSH Desktop, DSH Web or DS Bot, open **Plugins → Add plugin** and enter the full local path to the package. Select **Install → Enable now**, then fully restart the app or `dsh web`.
 3. Go to **Settings → OpenCode Go → General**, select **Add account**, and enter an account name and your API key.
 4. In a conversation, select a model under **DSH OpenCode Go**. The quota indicator should appear beside the composer.
 
-**Upgrading?** Remove the old version from the plugin list before installing the new package. Your saved accounts and settings carry over. Check the account pool after upgrading and disable any accounts you want to keep out of everyday chats.
+**Upgrading?** Remove the old version from the plugin list before installing the new package. Your saved accounts and settings carry over. Existing profiles with accounts keep smart routing. Uncheck any accounts you want to exclude.
 
 <details>
 <summary>Watch the installation walkthrough</summary>
@@ -48,8 +48,8 @@ For DSH installed via npm, use Node.js 24.22.3 or later in the 24.x series, or 2
 From the download directory, run the command for your profile.
 
 ```sh
-dsh plugin --profile web add ./dsh-opencode-go-0.7.10.tgz
-dsh plugin --profile headless add ./dsh-opencode-go-0.7.10.tgz
+dsh plugin --profile web add ./dsh-opencode-go-0.7.11.tgz
+dsh plugin --profile headless add ./dsh-opencode-go-0.7.11.tgz
 ```
 
 For Headless, follow the [account and default model example](examples/headless.patch.yml). If your old profile only sets `apiKeyEnv`, add an `accounts` entry as shown.
@@ -100,7 +100,9 @@ Enable **Sidebar entry** in **Settings → OpenCode Go → Appearance → Sideba
 ![DSH Desktop with the sidebar quota card and chat composer](assets/readme/dsh-desktop-overview.png)
 
 - **Check your quota**. Click the indicator beside the composer to see usage and reset times for your 5-hour, weekly and monthly limits.
-- **Manage up to 20 accounts**. New chats and subagents share the load. Existing chats keep their account when possible. The plugin can switch accounts automatically when you hit a rate limit, or you can switch manually.
+- **Manage up to 20 accounts** in **Settings → OpenCode Go → General → Account management**. Both modes remember their selections. Changing modes leaves requests already sent running.
+  - **Single account** is the default when adding your first account. All chats and subagents use only the selected account. Requests stop when quota runs out. Switching in the composer affects all chats. After removing the selected account, choose another to resume.
+  - **Smart routing** distributes new chats and agents across checked accounts. Existing chats keep their account when possible. The plugin can try another account on rate limits, exhausted quota or key failures when safe to retry. Switching in the composer affects only that chat.
 - **Track usage and spending**. The inline bar below the composer aggregates task-wide Go usage across the main session, subagents, Agent Teams, and context compaction, showing peak-multiplier surcharges, coverage gaps, and in-popover branch drill-down. In **Usage**, compare official requests, tokens, cache hit rate and spending for today or the last 7, 30 or 90 days without switching your chat’s account.
 - **Choose models and default reasoning effort**. Compare prices, context windows and output limits. Hide models you rarely use, set a persistent per-model default reasoning effort in model details (handled natively by DSH), and adjust effort in chat whenever needed.
 - **Customize the display**. Choose from two themes and five quota styles. You can also pop the sidebar quota card out and move it around the window.

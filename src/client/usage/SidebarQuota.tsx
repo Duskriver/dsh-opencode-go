@@ -2,7 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExter
 import type { RefObject } from 'react'
 import type { SnapshotStore } from '@deepseek-ai/dsh-client-store'
 import {
-  enabledAccounts, type AccountPoolStatus,
+  accountModeOf, visibleAccounts, enabledAccounts, type AccountPoolStatus,
   previewRefOf,
   DEFAULT_OPENCODE_GO_THEME,
   DEFAULT_SHOW_SIDEBAR_QUOTA,
@@ -117,17 +117,21 @@ function SidebarQuotaBoard({
     : !(placement !== undefined && overlayFloating)
   const renderable = visible && shouldRender
 
-  const accounts = enabledAccounts(config.value ?? {})
-  const defaultRef = previewRefOf(config.value ?? {})
+  const cfg = config.value ?? {}
+  const single = accountModeOf(cfg) === 'single'
+  const defaultRef = previewRefOf(cfg)
+  const accounts = single && defaultRef ? visibleAccounts(cfg) : enabledAccounts(cfg)
   const credentialState = useSidebarCredentials(
     renderable, accounts, credentialRevision, describeCredentials, credentialRetry,
   )
   const configured = credentialState.status === 'ready'
     ? new Set(credentialState.configured) : undefined
-  const displayAccounts = configured === undefined ? accounts : accounts.filter(account => configured.has(account.apiKeyEnv))
-  const sessionCallingRef = sessionAccount && accounts.some(account => account.apiKeyEnv === sessionAccount.ref)
+  const displayAccounts = configured === undefined ? accounts
+    : single && !configured.has(defaultRef) ? []
+      : accounts.filter(account => configured.has(account.apiKeyEnv))
+  const sessionCallingRef = !single && sessionAccount && accounts.some(account => account.apiKeyEnv === sessionAccount.ref)
     ? sessionAccount.ref : defaultRef
-  const callingRef = configured === undefined ? sessionCallingRef
+  const callingRef = single || configured === undefined ? sessionCallingRef
     : displayAccounts.some(account => account.apiKeyEnv === sessionCallingRef) ? sessionCallingRef
       : displayAccounts.some(account => account.apiKeyEnv === defaultRef) ? defaultRef
         : displayAccounts[0]?.apiKeyEnv ?? sessionCallingRef
@@ -197,7 +201,9 @@ function SidebarQuotaBoard({
   }
 
   const canFloat = placement !== undefined && (surface === 'overlay' || placementSnapshot?.overlayReady === true)
-  const setupState = !accounts.length && config.value?.accounts?.length ? 'paused' : credentialState.status === 'failed' ? 'failed'
+  const setupState = !accounts.length && cfg.accounts?.length ? single ? 'unselected' : 'paused'
+    : credentialState.status === 'failed' ? 'failed'
+    : single && configured && !displayAccounts.length ? 'unconfigured'
     : credentialState.status === 'unconfigured' ? 'unconfigured' : 'loading'
 
   const renderBoard = (chrome?: SidebarPlacementChrome) => credentialState.status === 'ready' && displayAccounts.length > 0 ? <>
@@ -209,7 +215,7 @@ function SidebarQuotaBoard({
       quotaStyle={resolveSidebarQuotaStyle(config.value?.sidebarQuotaStyle)}
       t={props.t}
       getLocale={props.getLocale}
-      readPool={props.readPool}
+      readPool={single ? undefined : props.readPool}
       accounts={displayAccounts}
       activeRef={activeRef}
       callingRef={callingRef}

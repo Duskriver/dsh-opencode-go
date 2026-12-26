@@ -15,13 +15,13 @@ export type ConsoleAction =
   | 'model-search' | 'model-filter' | 'models-auto-enable'
   | 'models-prev' | 'models-next' | 'models-toggle' | 'models-all-on'
   | 'models-all-off' | 'rename-account'
-  | 'set-account-enabled'
+  | 'set-account-enabled' | 'set-account-mode' | 'select-single-account'
   | 'replace-key' | 'add-account' | 'remove-account'
   | 'settings-enabled' | 'settings-transport' | 'settings-strip'
   | 'settings-network' | 'open-plugin-settings'
 
 export function accountData(
-  accounts: readonly GoAccount[], active: string, focusedId: string | undefined, pool: AccountPoolStatus, t: Copy,
+  accounts: readonly GoAccount[], active: string, focusedId: string | undefined, pool: AccountPoolStatus, t: Copy, single = false,
 ) {
   const health = new Map(pool.accounts.map(row => [row.ref, row]))
   const rows: ConsoleData['accountRows'] = accounts.map(account => ({
@@ -76,8 +76,8 @@ export function accountData(
       : row.state === 'unavailable' ? t.accountMissing : t.accountUnknown
     const stateTone: 'good' | 'bad' | 'muted' = row.state === 'configured' ? 'good'
       : row.state === 'unavailable' ? 'bad' : 'muted'
-    const poolLabel = !row.enabled ? t.poolDisabled : cooldownLabel ?? (duplicate ? t.accountPoolDuplicate : t.accountPoolIncluded)
-    const poolTone: 'good' | 'warn' | 'bad' | 'muted' = !row.enabled ? 'muted'
+    const poolLabel = single ? cooldownLabel ?? (row.active ? t.accountCurrentTag : t.singleInactive) : !row.enabled ? t.poolDisabled : cooldownLabel ?? (duplicate ? t.accountPoolDuplicate : t.accountPoolIncluded)
+    const poolTone: 'good' | 'warn' | 'bad' | 'muted' = !row.enabled || (single && !row.active) ? 'muted'
       : cooldown?.reason === 'credential' ? 'bad' : duplicate || cooldown ? 'warn' : 'good'
     return { row, account, duplicate, load, cooldown, cooldownLabel, stateLabel, stateTone, poolLabel, poolTone }
   }
@@ -336,7 +336,7 @@ const accountGroups = (t: Copy): Node[] => [
   },
 ]
 
-const accountDetail = (t: Copy, session: boolean): Node[] => {
+const accountDetail = (t: Copy, session: boolean, single: boolean): Node[] => {
   const identity: Node = {
     type: 'row',
     style: { gap: 'S', align: 'center' },
@@ -348,9 +348,11 @@ const accountDetail = (t: Copy, session: boolean): Node[] => {
   }
   return [
     identity,
-    { type: 'toggle', label: t.poolToggle, bind: 'data.focusedEnabled', onChange: 'set-account-enabled' },
+    single
+      ? { type: 'actions', items: [{ label: t.singleUse, action: 'select-single-account', icon: 'account' }] }
+      : { type: 'toggle', label: t.poolToggle, bind: 'data.focusedEnabled', onChange: 'set-account-enabled' },
     { type: 'text', text: { $: 'data.focusedAccount.note' }, tone: 'muted', style: { size: 'caption' } },
-    ...session ? [{
+    ...session && !single ? [{
       type: 'actions',
       items: [{ label: t.accountSetSession, action: 'set-session-account' as const, icon: 'account' }],
     }] : [],
@@ -377,7 +379,9 @@ const accountsTab = (
   t: Copy,
   session: boolean,
   count: number,
+  single: boolean,
 ): Node => {
+  const mode: Node = { type: 'segmented', label: t.modeLabel, bind: 'data.accountMode', options: { $: 'data.accountModes' }, onChange: 'set-account-mode' }
   const summary = { type: 'text', text: { $: 'data.accountsSummary' }, style: { size: 'body', weight: 'semibold' } }
   const scope = scopeLine()
   const notice = noticeLine('data.accountsNotice', 'data.accountsNoticeStyle')
@@ -385,7 +389,7 @@ const accountsTab = (
     return {
       label: t.accountsTab,
       children: [tabBody([
-        summary,
+        mode, summary,
         scope,
         notice,
         addAccountForm(t, true),
@@ -396,7 +400,8 @@ const accountsTab = (
   return {
     label: t.accountsTab,
     children: [tabBody([
-      {
+      mode,
+      single ? { type: 'text', text: { $: 'data.accountLabel' }, style: { size: 'subtitle', weight: 'semibold' } } : {
         type: 'grid',
         columns: 2,
         children: [
@@ -417,7 +422,7 @@ const accountsTab = (
         notice,
         { type: 'list', items: { $: 'data.accountList' } },
       ]),
-      card(accountDetail(t, session)),
+      card(accountDetail(t, session, single)),
       addAccountForm(t, false),
       { type: 'actions', items: [{ label: t.refreshView, action: 'refresh-view', icon: 'refresh' }] },
     ])],
@@ -486,15 +491,15 @@ const settingsTab = (t: Copy): Node => ({
   ])],
 })
 
-export function consoleViews(counts: () => { total: number; enabled: number }) {
+export function consoleViews(counts: () => { total: number; enabled: number; single: boolean }) {
   const viewFor = (full: boolean) => (scope: unknown, caps?: Caps) => {
     const session = isScope(scope) && typeof scope.sessionId === 'string' && scope.sessionId.length > 0
     const t = COPY[language(caps?.locale)]
-    const { total, enabled } = counts()
-    const accounts = accountsTab(t, session, total)
+    const { total, enabled, single } = counts()
+    const accounts = accountsTab(t, session, total, single)
     return {
       v: 2, type: 'tabs', accent: 'app',
-      items: full ? [quotaTab(t, session, total, enabled), accounts, modelsTab(t), settingsTab(t)] : [accounts],
+      items: full ? [quotaTab(t, session && !single, total, enabled), accounts, modelsTab(t), settingsTab(t)] : [accounts],
     } satisfies PanelView<ConsoleAction>
   }
   return { consoleView: viewFor(true), accountsView: viewFor(false) }

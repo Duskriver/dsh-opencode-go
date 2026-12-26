@@ -10,7 +10,7 @@ import { model as google } from '@opencode/ai/providers/google'
 import { model as interactions } from '@opencode/ai/providers/google/interactions'
 import { model as compatibleResponses } from '@opencode/ai/providers/openai-compatible/responses'
 import { LlmError } from '@deepseek-ai/dsh-llm'
-import { accountsOf, DEFAULT_BASE_URL, type OpencodeGoConfig } from '../../shared/contracts.ts'
+import { accountsOf, enabledAccounts, DEFAULT_BASE_URL, type OpencodeGoConfig } from '../../shared/contracts.ts'
 import type { ProxyTransport } from '../transport.ts'
 import { gatewayCode, type ContextBudget } from './errors.ts'
 import { assertBaseURL } from '../config.ts'
@@ -802,11 +802,11 @@ export class Inference {
     if (this.circuitBreaker && this.circuitBreaker.network !== network) {
       this.circuitBreaker = undefined
     }
-    const accounts = new Map(accountsOf(config).map(account => [account.apiKeyEnv, account]))
+    const accounts = new Set(accountsOf(config).map(account => account.apiKeyEnv))
+    const enabled = new Set(enabledAccounts(config).map(account => account.apiKeyEnv))
     for (const entry of [...this.sessions.values()]) {
-      const account = accounts.get(entry.account)
-      if (entry.network !== network || !account) this.closeEntry(entry)
-      else if (account.enabled === false) {
+      if (entry.network !== network || !accounts.has(entry.account)) this.closeEntry(entry)
+      else if (!enabled.has(entry.account)) {
         if (entry.active) entry.draining = true
         else this.closeEntry(entry)
       }

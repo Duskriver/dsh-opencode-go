@@ -1,5 +1,6 @@
 import {
   type OpencodeGoConfig,
+  accountModeOf,
   DEFAULT_REQUEST_PREPARATION_TIMEOUT_MS,
   DEFAULT_REQUEST_TIMEOUT_MS,
   isModelEnabled,
@@ -13,6 +14,7 @@ import { isFreePrice, nextCatalogMultiplierTransitionMs, resolveModelCatalogBadg
 import { observe, OpencodeGoRequestExecutor, type OpencodeGoRequestExecutorOptions } from './request.ts'
 import {
   LlmError,
+  RETRY_CODE_CHOICES,
   resolveRetryPolicy,
   type ResolvedRetryPolicy,
   type GenerateOptions,
@@ -156,7 +158,16 @@ export class OpencodeGoAdapter extends LlmAdapter {
 
   override providerRetryPolicy(_provider: string): ResolvedRetryPolicy | undefined {
     const config = this.options.config()
-    return resolveRetryPolicy(resolveGoRetryPolicyInput(config.retryPolicy), 'llm-opencode-go.retryPolicy')
+    const policy = resolveRetryPolicy(resolveGoRetryPolicyInput(config.retryPolicy), 'llm-opencode-go.retryPolicy')
+    if (accountModeOf(config) !== 'single') return policy
+    // DSH's "always" policy includes quota failures and has no exclusions.
+    // Keep retrying transient errors, but never schedule a retry on exhausted quota.
+    const codes = policy.mode === 'always' ? RETRY_CODE_CHOICES : policy.retryableCodes
+    const retryableCodes = Object.freeze(codes.filter(code => code !== 'QUOTA'))
+    return Object.freeze({
+      ...policy, mode: 'normal' as const, retryableCodes,
+      maxRetries: policy.mode === 'always' ? Number.MAX_SAFE_INTEGER : retryableCodes.length ? policy.maxRetries : 0,
+    })
   }
 
   override async listModels(_provider: string): Promise<readonly LlmModelInfo[]> {
@@ -307,6 +318,10 @@ export class OpencodeGoAdapter extends LlmAdapter {
     const gateway = accountGateway(snapshot.config)
     const { sessionAccount: session, routeSessionId } = snapshot
     const settle = !options.purpose
+    if (accountModeOf(routeConfig) === 'single' && routeConfig.accounts.length
+      && !routeConfig.accounts.some(account => account.id === routeConfig.singleAccountId)) {
+      throw new LlmError('Select an account in OpenCode Go settings before sending a message', 'MISSING_CREDENTIAL')
+    }
     // Paid-allowance exhaustion does not block zero-price models on the same key.
     const includeUsageExhaustion = !isFreePrice(snapshot.model.price)
     const pool = this.accountHealth.candidates(routeConfig, gateway, includeUsageExhaustion)
@@ -320,6 +335,10 @@ export class OpencodeGoAdapter extends LlmAdapter {
       options.signal?.throwIfAborted()
       const current = this.options.config()
       assertGoNetwork(snapshot.config, current)
+      if (accountModeOf(current) !== accountModeOf(routeConfig)
+        || (accountModeOf(current) === 'single' && current.singleAccountId !== routeConfig.singleAccountId)) {
+        throw new LlmError('OpenCode Go routing changed; prepare the model call again', 'INVALID_PREPARED_CALL')
+      }
       if (session && session.revision > 0 && routeSessionId && !this.poolRouter.isSessionCurrent(routeSessionId, session.revision)) {
         throw new LlmError('OpenCode Go session account changed; prepare the model call again', 'INVALID_PREPARED_CALL')
       }

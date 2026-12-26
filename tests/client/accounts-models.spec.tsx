@@ -878,6 +878,28 @@ describe("account pool cards and quota rows", () => {
     return render(<LiveAccounts />)
   }
 
+  it('keeps the global radio selection separate from the smart routing checkboxes', async () => {
+    const fixture = setup({ accounts: [accounts[0]!, { ...accounts[1]!, enabled: false }] })
+    mountAccounts(fixture)
+    const click = async (name: string) => act(async () => { fireEvent.click(screen.getByRole('button', { name })) })
+    await click(en.modeSingle)
+    expect(screen.getByText(en.singleMissing)).toBeTruthy()
+    const backup = () => screen.getByRole<HTMLInputElement>('radio', { name: t('singleSelect', { name: 'Backup' }) })
+    await act(async () => { fireEvent.click(backup()) })
+    expect(backup().checked).toBe(true)
+    expect(fixture.server.value()).toMatchObject({ accountMode: 'single', singleAccountId: 'b' })
+    await click(en.modeSmart)
+    expect(screen.getByRole<HTMLInputElement>('checkbox', { name: t('poolEnable', { name: 'Backup' }) }).checked).toBe(false)
+    await click(en.modeSingle)
+    expect(backup().checked).toBe(true)
+    await click(t('accountsDetails', { name: 'Backup' }))
+    await click(en.accountRemove)
+    expect(screen.getByText(en.singleRemove)).toBeTruthy()
+    await click(en.accountRemoveConfirm)
+    expect(screen.getByText(en.singleMissing)).toBeTruthy()
+    expect(screen.getByRole<HTMLInputElement>('radio').checked).toBe(false)
+  })
+
   it('uses the pool without a migration write and pauses when every account is disabled', async () => {
     const fixture = setup()
     mountAccounts(fixture)
@@ -888,10 +910,10 @@ describe("account pool cards and quota rows", () => {
     expect(screen.getAllByRole('progressbar')).toHaveLength(6)
     expect(screen.getByText(t('poolAvailability', { ready: 2, total: 2 }))).toBeTruthy()
     for (const { name, apiKeyEnv } of accounts) {
-      const toggle = screen.getByRole('switch', { name: t('poolEnable', { name }) })
+      const toggle = screen.getByRole<HTMLInputElement>('checkbox', { name: t('poolEnable', { name }) })
       await act(async () => { fireEvent.click(toggle) })
       expect(fixture.execute).toHaveBeenLastCalledWith({ kind: 'set-account-enabled', ref: apiKeyEnv, value: false })
-      expect(toggle.getAttribute('aria-checked')).toBe('false')
+      expect(toggle.checked).toBe(false)
     }
     expect(screen.getByText(en.poolPaused)).toBeTruthy()
     expect(fixture.secrets.size).toBe(2)
@@ -913,7 +935,7 @@ describe("account pool cards and quota rows", () => {
     expect(screen.getByText(t('poolAvailability', { ready: 2, total: 2 }))).toBeTruthy()
   })
 
-  it('keeps the enable switch and details toggle accessible on each pool row', async () => {
+  it('keeps the enable checkbox and details toggle accessible on each pool row', async () => {
     const fixture = setup()
     mountAccounts(fixture)
     const row = document.querySelector('[data-account-row="ACCOUNT_A"]') as HTMLElement
@@ -921,7 +943,7 @@ describe("account pool cards and quota rows", () => {
     const name = within(row).getByText('Primary')
     expect(main.contains(name)).toBe(true)
     expect(row.querySelector('[data-account-participation]')).toBeNull()
-    expect(within(main).getByRole('switch').getAttribute('aria-checked')).toBe('true')
+    expect(within(main).getByRole<HTMLInputElement>('checkbox').checked).toBe(true)
     const focusables = main.querySelectorAll<HTMLElement>(
       'button:not(:disabled), a[href], input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex="-1"])',
     )
@@ -936,7 +958,7 @@ describe("account pool cards and quota rows", () => {
     await screen.findByText(t('poolAvailability', { ready: 1, total: 2 }))
     const pending = Promise.withResolvers<{ ok: true; value: AccountPoolStatus }>()
     fixture.readPool.mockReturnValueOnce(pending.promise)
-    await act(async () => fireEvent.click(screen.getByRole('switch', { name: t('poolEnable', { name: 'Backup' }) })))
+    await act(async () => fireEvent.click(screen.getByRole<HTMLInputElement>('checkbox', { name: t('poolEnable', { name: 'Backup' }) })))
     expect(fixture.controller.accounts.state().pool).toBeUndefined()
     const next = await fixture.readPool()
     await act(async () => pending.resolve(next))
@@ -947,11 +969,11 @@ describe("account pool cards and quota rows", () => {
   it('leaves the account enabled after a rejected write and blocks read-only edits', async () => {
     const fixture = setup()
     mountAccounts(fixture)
-    const toggle = screen.getByRole<HTMLButtonElement>('switch', { name: t('poolEnable', { name: 'Primary' }) })
+    const toggle = screen.getByRole<HTMLInputElement>('checkbox', { name: t('poolEnable', { name: 'Primary' }) })
     fixture.server.settings.mutate.mockRejectedValueOnce(new Error('write refused'))
     await act(async () => fireEvent.click(toggle))
     expect(screen.getByRole('alert').textContent).toBe(en.accountsWriteFailed)
-    expect(toggle.getAttribute('aria-checked')).toBe('true')
+    expect(toggle.checked).toBe(true)
     expect(toggle.disabled).toBe(false)
     await act(async () => fixture.host.publish({ writable: false }))
     expect(toggle.disabled).toBe(true)
@@ -1035,7 +1057,7 @@ describe("account pool cards and quota rows", () => {
     expect(trigger.getAttribute('aria-expanded')).toBe('true')
     expect(screen.getByRole('button', { name: en.accountAdd })).toBeTruthy()
     expect(screen.queryByText(en.keyConfigured)).toBeNull()
-    expect(screen.getAllByRole('switch')).toHaveLength(2)
+    expect(screen.getAllByRole('checkbox')).toHaveLength(2)
     expect(screen.getAllByRole('progressbar')).toHaveLength(6)
     fireEvent.click(screen.getByRole('button', { name: t('accountsDetails', { name: 'Primary' }) }))
     expect(screen.getByText(en.keyConfigured)).toBeTruthy()

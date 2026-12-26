@@ -4,11 +4,19 @@ import type { GoAccountsState } from './account-status.ts'
 export function poolSummary(state: GoAccountsState, t: Translate) {
   const pool = state.pool
   const available = pool?.eligibleRefs.filter(ref => !pool.coolingRefs?.includes(ref)).length
+  if (state.mode === 'single') {
+    const selected = state.entries.find(row => row.apiKeyEnv === state.activeRef)
+    return {
+      enabled: !!selected, available, availability: t('modeSingle'),
+      activity: selected?.name ?? t('singleChoose'),
+      status: t(selected || !state.entries.length ? 'singleHint' : 'singleMissing'),
+    }
+  }
   const enabled = state.entries.some(entry => entry.enabled !== false)
   return {
     available, enabled,
     availability: available === undefined ? t('accountsStatusUnknown') : t('poolAvailability', { ready: available, total: state.entries.length }),
-    status: !enabled ? t('poolPaused') : t('poolHint'),
+    status: !enabled && state.entries.length ? t('poolPaused') : t('poolHint'),
     activity: pool?.loads ? t('poolLoad', {
       requests: pool.loads.reduce((sum, load) => sum + load.inFlight, 0),
       sessions: pool.loads.reduce((sum, load) => sum + load.sessions, 0),
@@ -34,6 +42,11 @@ export function rowStatus(state: GoAccountsState, index: number, t: Translate) {
   }
   if (row.failed && row.configured === undefined) return { tone: 'warning', text: t('accountsStatusUnknown') }
   if (row.loading && !row.usage) return { tone: 'muted', text: t('usageLoading'), load: activity }
+  if (state.mode === 'single' && row.configured) {
+    return row.apiKeyEnv === state.activeRef
+      ? { tone: 'ready', text: t('singleCurrent'), load: activity }
+      : { tone: 'muted', text: t('keyConfigured') }
+  }
   if (health?.state !== 'configured') return { tone: 'muted', text: t('accountsStatusUnknown') }
   return { tone: 'ready', text: t(load?.inFlight ? 'poolBusy' : 'poolIdle'), load: activity }
 }

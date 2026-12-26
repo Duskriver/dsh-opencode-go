@@ -191,7 +191,7 @@ describe('console page shell', () => {
     expect(screen.getByText(en.poolHint)).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: en.overviewManageAccounts }))
     expect(pageTabStore.getSnapshot()).toBe('accounts')
-    fireEvent.click(screen.getByRole('switch', { name: /Enable account Research/ }))
+    fireEvent.click(screen.getByRole('checkbox', { name: /Enable account Research/ }))
     expect(toggle).toHaveBeenCalledExactlyOnceWith(RESEARCH.apiKeyEnv, false)
   })
 

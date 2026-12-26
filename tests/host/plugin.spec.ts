@@ -1248,6 +1248,37 @@ describe('profile forms and live configuration', () => {
     expect(view()).toMatchObject({ value: initial.value, revision: initial.revision })
   })
 
+  it('applies both modes live through SettingsForms and keeps the selected account independent of the pool', async () => {
+    const gateway = await mockGateway({ status: 200, body: listingBody([requestOf().model]) })
+    const { ctx, entry, fiber, view } = await profile(gateway.url, { accounts: [], retryPolicy: { mode: 'always' } })
+    const execute = async (command: unknown) => {
+      expect(await invokeRemote(ctx, { namespace: 'opencodeGoAccounts', method: 'execute', args: { command } })).toBe('applied')
+    }
+    const run = async () => {
+      await expect.poll(() => ctx.llm.listProviders().map(row => row.id)).toContain(requestOf().provider)
+      gateway.pushCompletions({ events: textEvents })
+      await Array.fromAsync(ctx.llm.stream(requestOf({ sessionId: SessionId('mode-change') })))
+    }
+    for (const id of ['a', 'b']) await execute({ kind: 'add', id: id.repeat(32), name: id, key: 'test-' + id })
+    const ref = 'DSH_OPENCODE_GO_ACCOUNT_' + 'A'.repeat(32)
+    expect(view().value).toMatchObject({ accountMode: 'single', singleAccountId: 'a'.repeat(32) })
+    await run()
+    expect(ctx.llm.providerRetryPolicy(requestOf().provider)).toMatchObject({ mode: 'normal' })
+    await execute({ kind: 'set-account-mode', mode: 'smart' })
+    await execute({ kind: 'set-account-enabled', ref, value: false })
+    await run()
+    expect(ctx.llm.providerRetryPolicy(requestOf().provider)).toMatchObject({ mode: 'always' })
+    await execute({ kind: 'set-account-mode', mode: 'single' })
+    await run()
+    expect(gateway.headers.flatMap(row => row.authorization ?? [])).toEqual(['Bearer test-a', 'Bearer test-b', 'Bearer test-a'])
+    await execute({ kind: 'remove', ref })
+    await expect.poll(() => ctx.llm.listProviders()).toHaveLength(0)
+    await execute({ kind: 'select-single-account', ref: 'DSH_OPENCODE_GO_ACCOUNT_' + 'B'.repeat(32) })
+    await run()
+    expect(gateway.headers.at(-1)?.authorization).toBe('Bearer test-b')
+    expect(entry.fiber).toBe(fiber)
+  })
+
   it('routes a prepared call to the only enabled account added after preparation', async () => {
     const gateway = await mockGateway({ status: 200, body: listingBody(['deepseek-v4.1-flash']) })
     const { ctx } = await profile(gateway.url)

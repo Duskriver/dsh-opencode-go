@@ -780,7 +780,8 @@ describe('DSH Go native console', () => {
         else visit(value)
       }
     }
-    for (const panel of [consolePanel, accountsPanel, none.consolePanel, none.accountsPanel, pooled.consolePanel, pooled.accountsPanel]) {
+    const single = await fixture({ accountMode: 'single', singleAccountId: ID_B })
+    for (const panel of [single.consolePanel, single.accountsPanel, consolePanel, accountsPanel, none.consolePanel, none.accountsPanel, pooled.consolePanel, pooled.accountsPanel]) {
       for (const scope of [{}, { sessionId: 's1' }]) {
         const view = panel.view(scope, v2Base)
         expect(view).toEqual(panel.view(scope, v2))
@@ -793,6 +794,24 @@ describe('DSH Go native console', () => {
     }
     close()
     expect(referenced).toEqual(new Set(Object.keys(consolePanel.actions)))
+  })
+
+  it('uses a global selection instead of changing pool membership in single mode', async () => {
+    const { accountsPanel, execute, selectSession } = await fixture({
+      accountMode: 'single', singleAccountId: ID_B, accounts: baseConfig().accounts.map(row => ({ ...row, enabled: false })),
+    })
+    const view = JSON.stringify(accountsPanel.view({}, v2))
+    expect(view).toContain('select-single-account')
+    expect(view).not.toContain('set-account-enabled')
+    const { emit, close } = await consoleData(accountsPanel, {})
+    expect(emit.mock.lastCall![0]).toMatchObject({ accountMode: 'single', accountLabel: 'home' })
+    await accountsPanel.actions['focus-account']({}, { value: { id: ID_A } })
+    await accountsPanel.actions['select-single-account']({}, {})
+    expect(execute).toHaveBeenCalledWith({ kind: 'select-single-account', ref: REF_A })
+    expect(selectSession).not.toHaveBeenCalled()
+    await accountsPanel.actions['set-account-mode']({}, { value: { value: 'smart' } })
+    expect(execute).toHaveBeenCalledWith({ kind: 'set-account-mode', mode: 'smart' })
+    close()
   })
 
   it('does not request models or quota while only the accounts panel is open', async () => {
