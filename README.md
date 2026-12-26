@@ -15,7 +15,7 @@
 
 ## 安装与配置
 
-准备好 **DSH 0.3.x**（从 0.3.0-rc.1 起）或 **DSH 0.4.0-alpha.1**，以及 **OpenCode Go API Key**。
+准备好 **DSH 0.3.x**（从 0.3.0-rc.1 起）或 **DSH 0.4.x**（从 0.4.0-alpha.1 起），以及 **OpenCode Go API Key**。
 
 1. 下载 [dsh-opencode-go-0.7.11.tgz](dsh-opencode-go-0.7.11.tgz)，无需解压。
 2. 在 DSH 桌面端、网页版或 DS Bot 中打开 **插件 → 添加插件**，填入安装包的完整本地路径。点击 **安装 → 立即启用**，然后完全退出并重启客户端或 `dsh web`。

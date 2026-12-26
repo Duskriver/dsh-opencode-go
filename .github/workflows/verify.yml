@@ -105,7 +105,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        dsh: ['0.3.0-rc.1', '0.3.0-rc.2', '0.3.0-rc.4', '0.4.0-alpha.1']
+        dsh: ['0.3.0-rc.1', '0.3.0-rc.2', '0.3.0-rc.4', '0.4.0-alpha.1', '0.4.0-alpha.2']
         node: *node-versions
     env:
       DSH_VERSION: ${{ matrix.dsh }}
@@ -129,11 +129,13 @@ jobs:
           cordis=~4.2.0
           loader=~1.2.0
           schemastery=~3.20.0
-          if [[ "$DSH_VERSION" == 0.4.0-alpha.1 ]]; then
+          if [[ "$DSH_VERSION" == 0.4.0-alpha.* ]]; then
             # Match DSH prerelease ranges so transitive Cordis plugins resolve the same peers.
-            cordis=~4.2.2-alpha.3
-            loader=~1.2.2-alpha.3
-            schemastery=~3.20.2-alpha.3
+            prerelease=alpha.3
+            if [[ "$DSH_VERSION" == 0.4.0-alpha.2 ]]; then prerelease=alpha.4; fi
+            cordis=~4.2.2-$prerelease
+            loader=~1.2.2-$prerelease
+            schemastery=~3.20.2-$prerelease
           fi
           npm install --save-exact --no-audit --no-fund --ignore-scripts --strict-peer-deps \
             "$tarball" \

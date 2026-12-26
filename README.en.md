@@ -15,7 +15,7 @@ Use **OpenCode Go** models in [DeepSeek Harness (DSH)](https://github.com/deepse
 
 ## Installation
 
-You'll need **DSH 0.3.x** (starting with 0.3.0-rc.1) or **DSH 0.4.0-alpha.1**, and an **OpenCode Go API key**.
+You'll need **DSH 0.3.x** (starting with 0.3.0-rc.1) or **DSH 0.4.x** (starting with 0.4.0-alpha.1), and an **OpenCode Go API key**.
 
 1. Download [dsh-opencode-go-0.7.11.tgz](dsh-opencode-go-0.7.11.tgz). Leave it compressed.
 2. In DSH Desktop, DSH Web or DS Bot, open **Plugins → Add plugin** and enter the full local path to the package. Select **Install → Enable now**, then fully restart the app or `dsh web`.
