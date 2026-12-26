@@ -129,17 +129,14 @@ jobs:
           cordis=~4.2.0
           loader=~1.2.0
           schemastery=~3.20.0
-          alpha_plugins=()
           if [[ "$DSH_VERSION" == 0.4.0-alpha.1 ]]; then
-            cordis=4.2.2-alpha.3
-            loader=1.2.2-alpha.3
-            schemastery=3.20.2-alpha.3
-            # Later prereleases of these plugins require a newer Cordis peer.
-            alpha_plugins=(@deepseek-ai/cordis-plugin-include@1.2.2-alpha.3 @deepseek-ai/cordis-plugin-timer@1.3.2-alpha.3)
+            # Match DSH prerelease ranges so transitive Cordis plugins resolve the same peers.
+            cordis=~4.2.2-alpha.3
+            loader=~1.2.2-alpha.3
+            schemastery=~3.20.2-alpha.3
           fi
           npm install --save-exact --no-audit --no-fund --ignore-scripts --strict-peer-deps \
             "$tarball" \
-            "${alpha_plugins[@]}" \
             @deepseek-ai/cordis@"$cordis" \
             @deepseek-ai/cordis-plugin-loader@"$loader" \
             @deepseek-ai/dsh@"$DSH_VERSION" \
