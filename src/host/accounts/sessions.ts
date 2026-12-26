@@ -127,7 +127,7 @@ export class GoAccountManager {
     const gateway = accountGateway(config)
     const refs = pool.accounts.map(row => row.ref)
     const loads = this.health.load.snapshot(refs).map((load, index) => ({
-      ...load, cooldown: this.health.poolCooldown(refs[index]!, gateway),
+      ...load, cooldown: this.health.cooldown(refs[index]!, gateway),
     }))
     const coolingRefs = refs.filter((ref, i) => loads[i]!.cooldown && pool.eligibleRefs.includes(ref))
     return { ...pool, loads, coolingRefs }

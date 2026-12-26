@@ -35,12 +35,8 @@ export class AccountLoadTracker {
     return windows.length ? Math.max(...windows.map(row => row.status === 'rate-limited' ? 100 : row.percent)) : undefined
   }
 
-  exhausted(ref: string, now: number): number | undefined {
-    const snapshot = this.quotas.get(ref)
-    if (!snapshot || this.pressure(ref, now) !== 100) return undefined
-    const until = Math.max(...USAGE_WINDOWS.map(key => snapshot.usage[key])
-      .filter(row => row.status === 'rate-limited' || row.percent >= 100).map(row => Date.parse(row.resetsAt)))
-    return Math.min(until, snapshot.at + QUOTA_FRESH_MS)
+  exhausted(ref: string, now = Date.now()): boolean {
+    return this.pressure(ref, now) === 100
   }
 
   snapshot(refs: readonly string[], now = Date.now()) {

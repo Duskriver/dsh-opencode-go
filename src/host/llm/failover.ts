@@ -16,7 +16,7 @@ export function accountCandidates(
   return { preferred, roster, ordered }
 }
 
-type AccountSkip = { cooldown: GoCooldown } | 'missing' | 'duplicate'
+type AccountSkip = { cooldown: GoCooldown } | 'missing' | 'duplicate' | 'deferred'
 export class GoAttemptSkipped extends Error {
   constructor(readonly reason: AccountSkip) { super('OpenCode Go account became unavailable during preparation') }
 }

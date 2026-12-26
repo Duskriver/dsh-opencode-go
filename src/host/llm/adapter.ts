@@ -322,15 +322,18 @@ export class OpencodeGoAdapter extends LlmAdapter {
       && !routeConfig.accounts.some(account => account.id === routeConfig.singleAccountId)) {
       throw new LlmError('Select an account in OpenCode Go settings before sending a message', 'MISSING_CREDENTIAL')
     }
-    // Paid-allowance exhaustion does not block zero-price models on the same key.
-    const includeUsageExhaustion = !isFreePrice(snapshot.model.price)
-    const pool = this.accountHealth.candidates(routeConfig, gateway, includeUsageExhaustion)
+    // Free models and single-account calls never need to defer a key for paid usage.
+    const preferAllowance = accountModeOf(routeConfig) !== 'single' && !isFreePrice(snapshot.model.price)
+    const pool = this.accountHealth.candidates(routeConfig, gateway, preferAllowance)
     const { preferred, roster, ordered } = accountCandidates(routeConfig, session, pool)
     const attemptedKeys = new Set<string>()
     let bestCooldown: GoCooldown | undefined
     let trace: AccountTrace | undefined
     let failure: AttemptFailure | undefined
 
+    const remaining = new Set(ordered)
+    const deferred = new Set<string>()
+    let usingDeferred = false
     const check = (ref: string, version?: number, fingerprint?: string, replay = false): void => {
       options.signal?.throwIfAborted()
       const current = this.options.config()
@@ -345,20 +348,25 @@ export class OpencodeGoAdapter extends LlmAdapter {
       const live = current.accounts.find(account => account.apiKeyEnv === ref)
       if (!live || roster.get(ref) !== live.id || !this.accountHealth.canRoute(current, ref)
         || version !== undefined && !this.accountHealth.isCurrent(ref, version)) throw new GoAttemptSkipped('missing')
-      const cooldown = this.accountHealth.poolCooldown(
-        ref, gateway, Date.now(), fingerprint, includeUsageExhaustion,
-      )
+      const now = Date.now()
+      const cooldown = this.accountHealth.cooldown(ref, gateway, now, fingerprint)
       if (cooldown) throw new GoAttemptSkipped({ cooldown })
       if (!replay && fingerprint && attemptedKeys.has(fingerprint)) throw new GoAttemptSkipped('duplicate')
+      // A full Go allowance can still be accepted by the gateway using Console balance.
+      if (!replay && preferAllowance && !usingDeferred && this.accountHealth.load.exhausted(ref, now)) {
+        throw new GoAttemptSkipped('deferred')
+      }
     }
 
-    const remaining = new Set(ordered)
-    while (remaining.size) {
-      // Other sessions may have reserved a fallback while this attempt was in progress.
-      const ref = remaining.size < ordered.length
-        ? this.accountHealth.order([...remaining], gateway, Date.now(), includeUsageExhaustion)[0]!
-        : remaining.values().next().value!
-      remaining.delete(ref)
+    while (remaining.size || deferred.size) {
+      usingDeferred = !remaining.size
+      const active = usingDeferred ? deferred : remaining
+      const ref = preferred && active.has(preferred)
+        ? preferred
+        : this.accountHealth.order([...active], gateway, Date.now(), preferAllowance)[0]!
+      active.delete(ref)
+      // A deferred binding gets its own attempt. Its actual rejection decides whether to rebind.
+      if (usingDeferred && ref === preferred) trace = undefined
       let usage: UsageChunk | undefined
       let billed = false
       let emitted = false
@@ -444,6 +452,11 @@ export class OpencodeGoAdapter extends LlmAdapter {
         if (error instanceof LlmError && (error.code === 'AMBIGUOUS_DELIVERY' || error.code === 'STREAM_CLOSED')) throw error
         options.signal?.throwIfAborted()
         if (error instanceof GoAttemptSkipped) {
+          if (error.reason === 'deferred') {
+            deferred.add(ref)
+            if (ref === preferred) trace ??= { fromRef: ref, reason: 'quota' }
+            continue
+          }
           if (typeof error.reason === 'object') bestCooldown = preferCooldown(bestCooldown, error.reason.cooldown)
           if (ref === preferred && error.reason !== 'duplicate') {
             trace ??= { fromRef: ref, reason: error.reason === 'missing' ? 'credential' : error.reason.cooldown.reason }
