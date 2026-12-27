@@ -60,7 +60,7 @@ function isInteractiveTarget(target: EventTarget | null): boolean {
 
 export function SidebarPlacementTitle({ iconTitle }: { iconTitle?: string }) {
   return <span className={css.sidebarBrand} title={iconTitle}>
-    <GoRowIcon size={iconTitle ? 18 : 15} className={css.sidebarLogo} />
+    <GoRowIcon size={iconTitle ? 20 : 15} className={css.sidebarLogo} />
     {iconTitle ? null : <strong className={css.sidebarTitle}>OpenCode Go</strong>}
   </span>
 }

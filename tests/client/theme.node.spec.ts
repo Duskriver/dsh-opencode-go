@@ -207,7 +207,7 @@ describe('quota bar tracks', () => {
   const tracks: ReadonlyArray<readonly [string, readonly string[]]> = [
     ['settings/Accounts.module.css', ['.accountBar', '.accountUsage progress']],
     ['usage/AnalyticsDialog.module.css', ['.quotaWindow progress']],
-    ['usage/UsagePill.module.css', ['.win progress', '.miniProgress']],
+    ['usage/UsagePill.module.css', ['.win progress:where(:not(.srOnly))', '.miniProgress']],
     ['usage/SidebarQuota.module.css', ['.sidebarQuotaLine progress', '.sidebarCompactRow progress']],
   ]
   const clearedPseudoBars: ReadonlyArray<readonly [string, readonly string[]]> = [

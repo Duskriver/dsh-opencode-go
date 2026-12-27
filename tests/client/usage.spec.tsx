@@ -1236,7 +1236,7 @@ describe("conversation usage", () => {
     await act(async () => { view = render(<SidebarQuota {...props} wide />) })
     expect(sidebarQuota().classList.contains(sidebar.sidebarCard)).toBe(true)
     const brand = within(sidebarQuota()).getByTitle(en.usageTitle)
-    expect(brand.querySelector('svg')).toBeTruthy()
+    expect(brand.querySelector('svg')?.getAttribute('width')).toBe('20')
     expect(brand.textContent).toBe('')
     expect(within(sidebarQuota()).getByText('Backup')).toBeTruthy()
     expect(within(sidebarQuota()).getAllByRole('progressbar')).toHaveLength(3)
