@@ -147,7 +147,7 @@ function ComposerUsagePill({
   const accountName = accounts.find(account => account.apiKeyEnv === callingRef)?.name || t(single && !callingRef ? 'singleChoose' : 'accountDefault')
   const canPick = accounts.length > 1 || (single && !callingRef && accounts.length > 0)
   const accountsView = view === 'accounts' && canPick
-  const statusTone = failure ? 'limited' : worstTone(usage?.rolling, usage?.weekly, usage?.monthly)
+  const statusTone = failure ? 'limited' : !usage ? 'unknown' : worstTone(usage.rolling, usage.weekly, usage.monthly)
 
   useEffect(() => { setSwitchFailed(false) }, [callingRef])
 
@@ -356,7 +356,7 @@ function ComposerUsagePill({
 
   const showPillAccount = accounts.length > 1
   const unavailableSegments = <>
-    <span className={css.pillStatus} data-warning={failure || stale || notice ? '' : undefined} data-level={failure ? 'limited' : undefined} aria-hidden="true" />
+    <span className={css.pillStatus} data-warning={failure || stale || notice ? '' : undefined} data-level={failure ? 'limited' : stale || notice ? undefined : 'unknown'} aria-hidden="true" />
     {!callingRef ? t('singleChoose') : failure ? t('usageUnavailable') : '…'}
     {notice ? <span className={css.fallback}> · {t('usageFallbackShort')}</span> : null}
     {showPillAccount && callingRef ? <><span className={css.accountSep}> · </span><span className={css.account}>{accountName}</span></> : null}

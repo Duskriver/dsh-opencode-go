@@ -9,51 +9,104 @@ import {
 } from '../../shared/contracts.ts'
 import { ChevronLeft, formatTranslated, Tick, useUsageSnapshot, type QuotaSurfaceSharedProps } from './usage-shared.tsx'
 
-function AccountQuota({ usageStore, accountRef, current, t, panelStyle, compactPopover }: Pick<QuotaSurfaceSharedProps, 'usageStore' | 't'> & {
-  accountRef: string
-  current?: GoUsage
+function AccountQuota({ usage, failed, t, panelStyle, compactPopover }: Pick<QuotaSurfaceSharedProps, 't'> & {
+  usage?: GoUsage
+  failed: boolean
   panelStyle: UsagePanelStyle
   compactPopover: boolean
 }) {
-  const snapshot = useUsageSnapshot(usageStore, accountRef)
-  useEffect(() => {
-    if (!current) void usageStore.readAccount(accountRef).catch(() => {})
-  }, [usageStore, accountRef, current])
-  const usage = current ?? snapshot?.reading?.usage
-  if (!usage) return snapshot?.failure ? <span className={css.optionQuotaFailed}>{t('usageUnavailable')}</span> : null
+  if (!usage) return failed ? <span className={css.optionQuotaFailed}>{t('usageUnavailable')}</span> : null
   const level = worstTone(usage.rolling, usage.weekly, usage.monthly)
   const rollingTone = windowTone(usage.rolling)
   const weeklyTone = windowTone(usage.weekly)
+  const monthlyTone = windowTone(usage.monthly)
+  const monthAlert = monthlyTone !== 'normal'
+    ? <span data-level={monthlyTone}>{t('usageMonthShort')} {usage.monthly.percent}%</span> : null
   if (compactPopover && panelStyle === 'tonal') {
     const rollingWidth = usage.rolling.percent > 0 ? Math.max(8, clampPercent(usage.rolling.percent)) : 0
     const weeklyWidth = usage.weekly.percent > 0 ? Math.max(8, clampPercent(usage.weekly.percent)) : 0
     return <span className={css.optionQuota} data-level={level}>
-      <span className={css.optionMiniItem}>
+      <span className={css.optionMiniItem} data-level={rollingTone}>
         <span>{t('usageRollingShort')}</span>
         <span className={css.optionMiniTrack} aria-hidden="true">
           <span className={css.optionMiniFill} data-level={rollingTone} style={{ width: `${rollingWidth}%` }} />
         </span>
         <span>{usage.rolling.percent}%</span>
       </span>
-      <span className={css.optionMiniItem}>
+      <span className={css.optionMiniItem} data-level={weeklyTone}>
         <span>{t('usageWeekShort')}</span>
         <span className={css.optionMiniTrack} aria-hidden="true">
           <span className={css.optionMiniFill} data-role="weekly" data-level={weeklyTone} style={{ width: `${weeklyWidth}%` }} />
         </span>
         <span>{usage.weekly.percent}%</span>
       </span>
+      {monthAlert}
     </span>
   }
-  if (compactPopover && panelStyle === 'segmented') {
-    return <span className={css.optionQuota} data-level={level}>
-      <span>{t('usageRollingShort')} {usage.rolling.percent}%</span>
-      <span className={css.optionQuotaSep} aria-hidden="true">/</span>
-      <span>{t('usageWeekShort')} {usage.weekly.percent}%</span>
-    </span>
-  }
+  const sep = compactPopover && panelStyle === 'segmented' ? '/' : ' · '
+  const items = [
+    <span key="rolling" data-level={rollingTone}>{t('usageRollingShort')} {usage.rolling.percent}%</span>,
+    <span key="weekly" data-level={weeklyTone}>{t('usageWeekShort')} {usage.weekly.percent}%</span>,
+    ...(monthAlert ? [<Fragment key="monthly">{monthAlert}</Fragment>] : []),
+  ]
   return <span className={css.optionQuota} data-level={level}>
-    {t('usageRollingShort')} {usage.rolling.percent}% · {t('usageWeekShort')} {usage.weekly.percent}%
+    {items.map((item, idx) => <Fragment key={idx}>
+      {idx > 0 ? <span className={css.optionQuotaSep} aria-hidden="true">{sep}</span> : null}
+      {item}
+    </Fragment>)}
   </span>
+}
+
+function AccountOption({
+  account, index, roving, isSelected, currentUsage, usageStore, switching, panelStyle, compactPopover, t, onFocus, onSelect,
+}: Pick<QuotaSurfaceSharedProps, 'usageStore' | 't'> & {
+  account: GoAccount
+  index: number
+  roving: number
+  isSelected: boolean
+  currentUsage?: GoUsage
+  switching: boolean
+  panelStyle: UsagePanelStyle
+  compactPopover: boolean
+  onFocus: () => void
+  onSelect: () => void
+}) {
+  const snapshot = useUsageSnapshot(usageStore, account.apiKeyEnv)
+  useEffect(() => {
+    if (!currentUsage) void usageStore.readAccount(account.apiKeyEnv).catch(() => {})
+  }, [usageStore, account.apiKeyEnv, currentUsage])
+  const displayName = account.name || t('accountDefault')
+  const reading = currentUsage ?? snapshot?.reading?.usage
+  const failed = Boolean(snapshot?.failure)
+  const dotLevel = reading ? worstTone(reading.rolling, reading.weekly, reading.monthly) : failed ? 'limited' : 'unknown'
+  const quota = <AccountQuota usage={reading} failed={failed} t={t} panelStyle={panelStyle} compactPopover={compactPopover} />
+  return <Fragment>
+    {index ? <div className={css.divider} /> : null}
+    <button type="button" role="option" aria-selected={isSelected}
+      data-selected={isSelected ? '' : undefined}
+      className={css.option} disabled={switching}
+      tabIndex={index === roving ? 0 : -1}
+      onFocus={onFocus}
+      onClick={onSelect}>
+      {compactPopover && panelStyle === 'tonal'
+        ? <span className={css.optionAvatar} aria-hidden="true">{accountInitial(displayName)}</span>
+        : compactPopover
+          ? <span className={css.optionDot} data-level={dotLevel} aria-hidden="true" />
+          : null}
+      <span className={css.optionMain}>
+        <span className={css.optionName}>{displayName}</span>
+        {compactPopover ? quota : null}
+      </span>
+      {compactPopover ? null : quota}
+      {compactPopover
+        ? <span className={css.optionCheckSlot} aria-hidden="true">
+          {isSelected
+            ? (panelStyle === 'tonal' ? <span className={css.tickBadge}><Tick /></span> : <Tick />)
+            : null}
+        </span>
+        : (isSelected ? <Tick /> : null)}
+    </button>
+  </Fragment>
 }
 
 function accountInitial(name: string): string {
@@ -143,38 +196,13 @@ export function UsageAccountList({
         options[next]?.focus()
       }}>
       {accounts.map((account, index) => {
-        const displayName = account.name || t('accountDefault')
         const isSelected = account.apiKeyEnv === activeRef
-        const quota = <AccountQuota usageStore={usageStore} accountRef={account.apiKeyEnv} t={t}
-          panelStyle={panelStyle} compactPopover={compactPopover}
-          current={isSelected ? usage : undefined} />
-        return <Fragment key={account.id}>
-          {index ? <div className={css.divider} /> : null}
-          <button type="button" role="option" aria-selected={isSelected}
-            data-selected={isSelected ? '' : undefined}
-            className={css.option} disabled={switching}
-            tabIndex={index === roving ? 0 : -1}
-            onFocus={() => { setRovingIndex(index) }}
-            onClick={() => { switchTo(account.apiKeyEnv) }}>
-            {compactPopover && panelStyle === 'tonal'
-              ? <span className={css.optionAvatar} aria-hidden="true">{accountInitial(displayName)}</span>
-              : compactPopover
-                ? <span className={css.optionDot} aria-hidden="true" />
-                : null}
-            <span className={css.optionMain}>
-              <span className={css.optionName}>{displayName}</span>
-              {compactPopover ? quota : null}
-            </span>
-            {compactPopover ? null : quota}
-            {compactPopover
-              ? <span className={css.optionCheckSlot} aria-hidden="true">
-                {isSelected
-                  ? (panelStyle === 'tonal' ? <span className={css.tickBadge}><Tick /></span> : <Tick />)
-                  : null}
-              </span>
-              : (isSelected ? <Tick /> : null)}
-          </button>
-        </Fragment>
+        return <AccountOption key={account.id} account={account} index={index} roving={roving}
+          isSelected={isSelected} currentUsage={isSelected ? usage : undefined}
+          usageStore={usageStore} switching={switching} panelStyle={panelStyle}
+          compactPopover={compactPopover} t={t}
+          onFocus={() => { setRovingIndex(index) }}
+          onSelect={() => { switchTo(account.apiKeyEnv) }} />
       })}
     </div>
     {switchFailed ? <p className={css.warning} role="alert">{t('accountSwitchFailed')}</p> : null}

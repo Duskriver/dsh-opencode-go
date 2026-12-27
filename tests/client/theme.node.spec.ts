@@ -51,8 +51,10 @@ for (const [theme, fallbacks] of [['native', NATIVE_THEME_FALLBACKS], ['classic'
       for (const surface of SURFACES) {
         const track = blend(tokens.text, tokens[surface], QUOTA_TRACK_ALPHA)
         expectQuotaTrackVisible(track, tokens[surface], `${scheme} ${theme} track/${surface}`)
-        expect(contrast(tokens.accent, track), `${scheme} ${theme} fill/track ${surface}: ${tokens.accent} on ${track}`)
-          .toBeGreaterThanOrEqual(2.5)
+        for (const fill of [tokens.quotaRolling, tokens.quotaWeekly, tokens.quotaMonthly]) {
+          expectContrastAtLeast3(fill, tokens[surface], `${scheme} ${theme} fill/${surface}`)
+          expect(contrast(fill, track), `${scheme} ${theme} fill/track ${surface}: ${fill} on ${track}`).toBeGreaterThanOrEqual(2.5)
+        }
       }
     })
   })
@@ -102,6 +104,8 @@ describe('Native theme follows public Host semantics', () => {
       ['text', '--dsw-alias-label-primary'],
       ['muted', '--dsw-alias-label-secondary'],
       ['accent', '--dsw-alias-brand-primary'],
+      ['activity', '--dsw-alias-state-business-primary'],
+      ['quotaRolling', '--dsw-alias-state-business-primary'],
       ['onAccent', '--dsw-alias-bg-base'],
       ['shadow', '--dsw-elevation-prominent'],
       ['success', '--dsw-alias-state-success-primary'],
@@ -154,12 +158,29 @@ describe('Classic theme preserves the independent plugin identity', () => {
 })
 
 describe('themeStyle', () => {
+  it.each(SCHEMES)('publishes distinct Native and Classic chart palettes and three quota fills in %s', scheme => {
+    const native = themeStyle(GO_THEME_TOKENS.native[scheme]) as Record<string, string>
+    const classic = themeStyle(GO_THEME_TOKENS.classic[scheme]) as Record<string, string>
+    for (const key of ['--go-model-0', '--go-model-1', '--go-model-2', '--go-chart-cache-read', '--go-chart-cache-focus']) {
+      expect(native[key]).toBeTruthy()
+      expect(classic[key]).toBeTruthy()
+      expect(native[key]).not.toBe(classic[key])
+    }
+    expect(new Set([
+      NATIVE_THEME_FALLBACKS[scheme].quotaRolling,
+      NATIVE_THEME_FALLBACKS[scheme].quotaWeekly,
+      NATIVE_THEME_FALLBACKS[scheme].quotaMonthly,
+    ]).size).toBe(3)
+  })
+
   it('publishes every internal derived variable without fetching fonts', () => {
     const style = themeStyle(GO_THEME_TOKENS.native.light) as Record<string, string>
     const expected = [
       '--go-bg', '--go-surface', '--go-surface-2', '--go-border', '--go-border-strong',
-      '--go-text', '--go-muted', '--go-accent', '--go-accent-2', '--go-accent-soft', '--go-quota-monthly', '--go-on-accent',
-      '--go-cache-read', '--go-cache-write',
+      '--go-text', '--go-muted', '--go-accent', '--go-activity', '--go-accent-soft',
+      '--go-quota-rolling', '--go-quota-weekly', '--go-quota-monthly', '--go-on-accent',
+      '--go-model-0', '--go-model-1', '--go-model-2', '--go-model-3', '--go-model-4', '--go-model-5',
+      '--go-chart-cache-read', '--go-chart-cache-focus',
       '--go-shadow', '--go-success', '--go-warning', '--go-danger',
       '--go-font', '--go-display-font', '--go-number-font', '--go-radius-small', '--go-radius-control',
       '--go-radius-pill', '--go-radius-option', '--go-radius-card', '--go-radius-popover', '--go-radius-modal', '--go-focus-width',
@@ -172,6 +193,13 @@ describe('themeStyle', () => {
       expect(style[property]).not.toContain('url(')
       expect(style[property]).not.toContain('@import')
     }
+  })
+
+  it('keeps native select option fallback and avoids overriding host Tag internals', () => {
+    const selectCss = readFileSync(new URL('../../src/client/Select.module.css', import.meta.url), 'utf8')
+    const modelsCss = readFileSync(new URL('../../src/client/settings/Models.module.css', import.meta.url), 'utf8')
+    expect(selectCss.split('@supports')[0]).toContain('.picker option')
+    expect(modelsCss).not.toMatch(/\.budget(?:Tags\s+|SummaryTag)\[data-tone=/)
   })
 })
 

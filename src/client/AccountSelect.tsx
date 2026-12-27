@@ -1,4 +1,5 @@
 import css from './AccountSelect.module.css'
+import selectCss from './Select.module.css'
 
 export interface AccountSelectEntry {
   readonly id?: string
@@ -33,6 +34,7 @@ export function AccountSelect({
       <span className={css.label} aria-hidden="true">{label}</span>
       <span className={css.sep} aria-hidden="true" />
       <select
+        className={selectCss.picker}
         aria-label={ariaLabel}
         value={value}
         onChange={event => {

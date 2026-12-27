@@ -1,4 +1,4 @@
-import { SEGMENT_COUNT } from '../usage/segments.ts'
+import { QuotaSegments } from '../usage/UsageDetails.tsx'
 import { useState } from 'react'
 import shared from './Section.module.css'
 import css from './Appearance.module.css'
@@ -6,7 +6,7 @@ import { GoRowIcon } from '../GoMark.tsx'
 import { UsageTriggerPreview } from '../usage/UsageTrigger.tsx'
 import { Switch } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { Translate } from '../i18n/index.ts'
-import { type GoThemeTokens, GO_THEME_TOKENS, themeStyle } from '../theme/tokens.ts'
+import { type GoThemeTokens, GO_THEME_TOKENS, quotaToneStyle, themeStyle } from '../theme/tokens.ts'
 import { useHostScheme } from '../theme/host-scheme.ts'
 import type { TextField, OpencodeGoSectionState } from './controller.ts'
 import {
@@ -400,8 +400,8 @@ function PillStyleGlyph({ style }: { style: UsagePillStyle }) {
   if (style === 'concentric') {
     return <span className={css.pillGlyph} aria-hidden="true">
       <svg viewBox="0 0 14 14" fill="none">
-        <circle cx="7" cy="7" r="5.3" stroke="var(--go-accent)" strokeWidth="1.5" />
-        <circle cx="7" cy="7" r="2.6" stroke="var(--go-success)" strokeWidth="1.5" />
+        <circle cx="7" cy="7" r="5.3" stroke="var(--go-quota-rolling)" strokeWidth="1.5" />
+        <circle cx="7" cy="7" r="2.6" stroke="var(--go-quota-weekly)" strokeWidth="1.5" />
       </svg>
     </span>
   }
@@ -417,8 +417,8 @@ function PillStyleGlyph({ style }: { style: UsagePillStyle }) {
   }
   return <span className={css.pillGlyph} aria-hidden="true">
     <svg viewBox="0 0 18 12" fill="none">
-      <circle cx="5" cy="6" r="3.6" stroke="var(--go-accent)" strokeWidth="1.5" />
-      <circle cx="13" cy="6" r="3.6" stroke="var(--go-success)" strokeWidth="1.5" />
+      <circle cx="5" cy="6" r="3.6" stroke="var(--go-quota-rolling)" strokeWidth="1.5" />
+      <circle cx="13" cy="6" r="3.6" stroke="var(--go-quota-weekly)" strokeWidth="1.5" />
     </svg>
   </span>
 }
@@ -448,26 +448,21 @@ function PanelStylePreview({ style, tokens, t }: {
         <span className={css.panelStyleChip}><i /><span>{accountName}</span><em className={css.panelChipCaret}>▾</em></span>
       </span>
       <span className={css.panelStyleBody}>
-        {rows.map(row => {
-          const filled = row.percent === 0 ? 0 : Math.max(1, Math.round((row.percent / 100) * SEGMENT_COUNT))
-          return <span key={row.key} className={css.panelStyleRow}>
-            <span className={css.panelStyleMeta}>
-              <span className={css.panelStyleLabel}>
-                {style === 'tonal' ? <i data-tier={row.key} /> : null}
-                <span>{row.label}</span>
-                <small className={css.panelStyleReset}>{style === 'segmented' ? `· ${row.reset}` : row.reset}</small>
-              </span>
-              <b>{row.percent}%</b>
+        {rows.map(row => <span key={row.key} className={css.panelStyleRow} style={quotaToneStyle(row.key)}>
+          <span className={css.panelStyleMeta}>
+            <span className={css.panelStyleLabel}>
+              {style === 'tonal' ? <i /> : null}
+              <span>{row.label}</span>
+              <small className={css.panelStyleReset}>{style === 'segmented' ? `· ${row.reset}` : row.reset}</small>
             </span>
-            {style === 'segmented'
-              ? <span className={css.panelStyleSegs}>
-                {Array.from({ length: SEGMENT_COUNT }, (_, idx) => <i key={idx} data-active={idx < filled ? 'true' : undefined} />)}
-              </span>
-              : <span className={css.panelStyleTrack}>
-                <i data-tier={row.key} style={{ width: `${row.percent}%` }} />
-              </span>}
+            <b>{row.percent}%</b>
           </span>
-        })}
+          {style === 'segmented'
+            ? <QuotaSegments className={css.panelStyleSegs} percent={row.percent} />
+            : <span className={css.panelStyleTrack}>
+              <i style={{ width: `${row.percent}%` }} />
+            </span>}
+        </span>)}
       </span>
       <span className={css.panelStyleFoot}>
         <span className={css.panelFootBtn}>{t('analyticsOpen')}</span>

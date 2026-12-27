@@ -48,7 +48,6 @@ function Loaded({ seats }: { seats: PageShellProps & SectionProps }): ReactNode 
             <span className={css.brandBadge} aria-hidden="true"><GoRowIcon size={22} /></span>
             <div className={css.headMain}>
               <h1 className={css.title}>{seats.t('pageTitle')}</h1>
-              <p className={css.sub}>{seats.t('pageSubtitle')}</p>
             </div>
           </div>
           <div className={css.headActions}>

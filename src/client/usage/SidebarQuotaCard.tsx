@@ -543,8 +543,8 @@ function SidebarTrendChart({ report, metric, style, locale, activeIndex, onActiv
       {style === 'gauge' ? <>
         <defs>
           <linearGradient id={gradId} x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0%" stopColor="var(--go-accent)" stopOpacity="0.24" />
-            <stop offset="100%" stopColor="var(--go-accent)" stopOpacity="0.01" />
+            <stop offset="0%" stopColor="var(--go-model-0)" stopOpacity="0.24" />
+            <stop offset="100%" stopColor="var(--go-model-0)" stopOpacity="0.01" />
           </linearGradient>
         </defs>
         <path className={css.sidebarTrendArea} d={`${line} L97 38 L3 38 Z`} fill={`url(#${gradId})`} />
@@ -735,7 +735,7 @@ export function SidebarQuotaCard({
         aria-label={`${t('usageTitle')}: ${label}`}
         data-stale={failure || stale ? '' : undefined}
         {...dragSurfaceProps(placementChrome, t)}>
-        <span className={shared.pillStatus} data-warning={warning ? '' : undefined} data-level={failure || tone === 'limited' ? 'limited' : undefined} aria-hidden="true" />
+        <span className={shared.pillStatus} data-warning={warning ? '' : undefined} data-level={failure || tone === 'limited' ? 'limited' : !usage && !stale ? 'unknown' : undefined} aria-hidden="true" />
         {usage ? <span className={css.sidebarCompactReading}>
           <span className={shared.unit}>{t('usageRollingShort')} </span>
           <span className={shared.valTone} data-level={windowTone(usage.rolling)}>{usage.rolling.percent}%</span>

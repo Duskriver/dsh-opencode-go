@@ -1158,13 +1158,37 @@ describe("account pool cards and quota rows", () => {
       render(<AccountsCard state={{ ...state, entries: [{ ...state.entries[0]!, usage: { ...usage('ACCOUNT_A'), rolling } }] }}
         actions={fixture.actions} writable t={t} />)
       fireEvent.click(screen.getByRole('button', { name: new RegExp(en.poolTitle) }))
-      const found = screen.getByRole('progressbar', { name: `Primary ${en.usage_rolling}` }).getAttribute('data-level')
+      const bar = screen.getByRole('progressbar', { name: `Primary ${en.usage_rolling}` })
+      const found = bar.getAttribute('data-level')
+      expect(bar.parentElement?.querySelector('strong')?.getAttribute('data-level')).toBe(found)
+      fireEvent.click(screen.getByRole('button', { name: t('accountsDetails', { name: 'Primary' }) }))
+      const expanded = screen.getByRole('progressbar', { name: `Primary ${en.usage_rolling}` })
+      expect(expanded.parentElement?.querySelector('strong')?.getAttribute('data-level')).toBe(found)
       cleanup()
       return found
     }
     expect(level({ status: 'ok', percent: 79, resetsAt: window.resetsAt })).toBe('ok')
     expect(level({ status: 'ok', percent: 80, resetsAt: window.resetsAt })).toBe('high')
     expect(level({ status: 'rate-limited', percent: 100, resetsAt: window.resetsAt })).toBe('limited')
+    fixture.controller.dispose()
+  })
+
+  it('renders busy accounts with busy tone and inline activity bars', async () => {
+    const fixture = setup()
+    await fixture.controller.accounts.refresh()
+    const state = fixture.controller.accounts.state()
+    render(<AccountsCard state={{
+      ...state,
+      pool: {
+        ...state.pool!,
+        loads: [{ inFlight: 2, sessions: 1 }, { inFlight: 0, sessions: 0 }],
+      },
+    }} actions={fixture.actions} writable t={t} />)
+    fireEvent.click(screen.getByRole('button', { name: new RegExp(en.poolTitle) }))
+    const busy = screen.getByText(en.poolBusy)
+    expect(busy.getAttribute('data-tone')).toBe('busy')
+    expect(busy.querySelector('svg')).not.toBeNull()
+    expect(within(busy.parentElement!).getByText(t('poolLoad', { requests: 2, sessions: 1 }))).toBeTruthy()
     fixture.controller.dispose()
   })
 
