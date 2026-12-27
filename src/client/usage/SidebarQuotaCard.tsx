@@ -776,7 +776,7 @@ export function SidebarQuotaCard({
       onClick={iconOpensHistory ? () => { onAnalyticsOpenChange(true) } : undefined}>
       {variant === 'sidebar' ? <>
         <span className={css.sidebarHead} {...dragSurfaceProps(placementChrome, t)}>
-          <SidebarPlacementTitle />
+          <SidebarPlacementTitle iconTitle={t('usageTitle')} />
           <span className={css.sidebarHeadRight}>
             {quotaStyle === 'compact' ? <SidebarQuickTabs page={page} onChange={setPage} t={t} idPrefix={tabBaseId} /> : null}
             {onViewAccount ? <SidebarAccountPicker accounts={accounts} activeRef={activeRef} callingRef={callingRef}

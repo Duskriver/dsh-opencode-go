@@ -6,7 +6,7 @@
 .sidebarBrand { display: inline-flex; align-items: center; gap: 5px; flex: 0 1 auto; min-width: 0; }
 .sidebarLogo { flex: none; color: var(--go-accent); }
 .sidebarHead > strong, .sidebarTitle { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; font-family: var(--go-display-font); font-size: var(--go-fs-sm); font-weight: var(--go-display-weight); white-space: nowrap; letter-spacing: var(--go-display-tracking); color: var(--go-text); }
-.sidebarCard[data-quota-style='compact'] .sidebarTitle { max-width: 74px; font-size: var(--go-fs-xs); }
+.sidebarCard[data-quota-style] .sidebarBrand { flex: none; }
 .sidebarHead[data-draggable] { cursor: grab; touch-action: none; -webkit-user-select: none; user-select: none; }
 .sidebarHead[data-dragging] { cursor: grabbing; }
 .sidebarHead[data-draggable]:focus-visible { outline: var(--go-focus-width) solid var(--go-accent); outline-offset: 2px; border-radius: var(--go-radius-small); }

@@ -644,7 +644,7 @@ describe("conversation usage", () => {
     vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue(rect)
     fireEvent.click(screen.getByRole('button', { name: en.sidebarQuotaFloat }))
     await act(async () => { await vi.advanceTimersByTimeAsync(0) })
-    const title = screen.getByText('OpenCode Go', { selector: 'strong' })
+    const title = screen.getByTitle(en.usageTitle)
     const header = title.closest<HTMLElement>(`.${sidebar.sidebarHead}`)!
     const refreshButton = screen.getByRole('button', { name: en.usageRefresh })
     const progressRow = screen.getByText(en.usage_rolling)
@@ -887,7 +887,7 @@ describe("conversation usage", () => {
 
     fireEvent.doubleClick(screen.getByRole('button', { name: en.usageRefresh }))
     expect(screen.getAllByRole('separator', { name: en.sidebarQuotaResizeHandle })).toHaveLength(2)
-    fireEvent.doubleClick(screen.getByText('OpenCode Go', { selector: 'strong' }))
+    fireEvent.doubleClick(screen.getByTitle(en.usageTitle))
     expect(screen.queryAllByRole('separator', { name: en.sidebarQuotaResizeHandle })).toHaveLength(0)
   })
 
@@ -1235,7 +1235,9 @@ describe("conversation usage", () => {
     let view!: ReturnType<typeof render>
     await act(async () => { view = render(<SidebarQuota {...props} wide />) })
     expect(sidebarQuota().classList.contains(sidebar.sidebarCard)).toBe(true)
-    expect(within(sidebarQuota()).getByText('OpenCode Go')).toBeTruthy()
+    const brand = within(sidebarQuota()).getByTitle(en.usageTitle)
+    expect(brand.querySelector('svg')).toBeTruthy()
+    expect(brand.textContent).toBe('')
     expect(within(sidebarQuota()).getByText('Backup')).toBeTruthy()
     expect(within(sidebarQuota()).getAllByRole('progressbar')).toHaveLength(3)
     expect(within(sidebarQuota()).getByRole('progressbar', { name: en.usage_rolling }).getAttribute('value')).toBe('0')
