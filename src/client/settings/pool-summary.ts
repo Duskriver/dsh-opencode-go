@@ -31,7 +31,7 @@ export function rowStatus(state: GoAccountsState, index: number, t: Translate) {
   const cooldown = load?.cooldown
   const original = state.entries.find(entry => entry.apiKeyEnv === health?.duplicateOf)
   const activity = load && state.entries.length > 1 && (load.inFlight || load.sessions)
-    ? ' · ' + t('poolLoad', { requests: load.inFlight, sessions: load.sessions }) : ''
+    ? t('poolLoad', { requests: load.inFlight, sessions: load.sessions }) : ''
   if (row.enabled === false) return { tone: 'muted', text: t('poolOff'), load: activity }
   if (original) return { tone: 'warning', text: t('poolDuplicate', { name: original.name }) }
   if (health?.state === 'unavailable' || row.configured === false) return { tone: 'error', text: t('keyMissing') }
@@ -48,5 +48,5 @@ export function rowStatus(state: GoAccountsState, index: number, t: Translate) {
       : { tone: 'muted', text: t('keyConfigured') }
   }
   if (health?.state !== 'configured') return { tone: 'muted', text: t('accountsStatusUnknown') }
-  return { tone: 'ready', text: t(load?.inFlight ? 'poolBusy' : 'poolIdle'), load: activity }
+  return { tone: load?.inFlight ? 'busy' : 'ready', text: t(load?.inFlight ? 'poolBusy' : 'poolIdle'), load: activity }
 }
