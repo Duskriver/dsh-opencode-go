@@ -195,6 +195,13 @@ describe('themeStyle', () => {
     }
   })
 
+  it('limits the account select appearance reset to browsers without base-select', () => {
+    const css = readFileSync(new URL('../../src/client/AccountSelect.module.css', import.meta.url), 'utf8')
+    const fallback = /@supports not \(appearance: base-select\)\s*\{\s*\.root select\s*\{[^}]*\}\s*\}/
+    expect(css.match(fallback)?.[0]).toContain('appearance: none')
+    expect(css.replace(fallback, '')).not.toMatch(/appearance:\s*none/)
+  })
+
   it('keeps native select option fallback and avoids overriding host Tag internals', () => {
     const selectCss = readFileSync(new URL('../../src/client/Select.module.css', import.meta.url), 'utf8')
     const modelsCss = readFileSync(new URL('../../src/client/settings/Models.module.css', import.meta.url), 'utf8')
@@ -207,7 +214,7 @@ describe('quota bar tracks', () => {
   const tracks: ReadonlyArray<readonly [string, readonly string[]]> = [
     ['settings/Accounts.module.css', ['.accountBar', '.accountUsage progress']],
     ['usage/AnalyticsDialog.module.css', ['.quotaWindow progress']],
-    ['usage/UsagePill.module.css', ['.win progress', '.miniProgress']],
+    ['usage/UsagePill.module.css', ['.win progress:where(:not(.srOnly))', '.miniProgress']],
     ['usage/SidebarQuota.module.css', ['.sidebarQuotaLine progress', '.sidebarCompactRow progress']],
   ]
   const clearedPseudoBars: ReadonlyArray<readonly [string, readonly string[]]> = [

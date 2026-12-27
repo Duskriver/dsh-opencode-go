@@ -2316,7 +2316,7 @@ describe('client registration and remote lifecycle', () => {
     await expect(props.describeCredentials!(['ACCOUNT_A'])).rejects.toThrow('credentials unavailable')
     let view!: ReturnType<typeof render>
     await act(async () => { view = render(<SidebarQuota {...props} wide />) })
-    expect(screen.getByText('OpenCode Go')).toBeTruthy()
+    expect(screen.getByTitle(en.usageTitle).querySelector('svg')).toBeTruthy()
     expect(readAccount).toHaveBeenCalledExactlyOnceWith('ACCOUNT_A')
     fireEvent.click(screen.getByRole('button', { name: `${en.sidebarChooseAccount}: Primary` }))
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Backup' })) })

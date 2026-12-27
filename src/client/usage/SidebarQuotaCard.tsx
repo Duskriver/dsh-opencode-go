@@ -699,7 +699,8 @@ export function SidebarQuotaCard({
     {statusBadge}
   </span> : null
 
-  const poolSummary = (compact = false) => readPool && accounts.length > 1
+  const showPool = readPool !== undefined && accounts.length > 1
+  const poolSummary = (compact = false) => showPool
     ? <PoolSummary store={usageStore} read={readPool} accounts={accounts} activeRef={activeRef}
       refreshToken={poolRefreshToken} t={t} compact={compact} />
     : null
@@ -775,7 +776,7 @@ export function SidebarQuotaCard({
       onClick={iconOpensHistory ? () => { onAnalyticsOpenChange(true) } : undefined}>
       {variant === 'sidebar' ? <>
         <span className={css.sidebarHead} {...dragSurfaceProps(placementChrome, t)}>
-          <SidebarPlacementTitle />
+          <SidebarPlacementTitle iconTitle={t('usageTitle')} />
           <span className={css.sidebarHeadRight}>
             {quotaStyle === 'compact' ? <SidebarQuickTabs page={page} onChange={setPage} t={t} idPrefix={tabBaseId} /> : null}
             {onViewAccount ? <SidebarAccountPicker accounts={accounts} activeRef={activeRef} callingRef={callingRef}
@@ -794,7 +795,8 @@ export function SidebarQuotaCard({
         </span>
         <span className={css.sidebarCardBody} data-quota-body={quotaStyle}>
           {quotaStyle === 'segmented' ? <SidebarPageTabs page={page} onChange={setPage} t={t} idPrefix={tabBaseId} /> : null}
-          <span className={css.sidebarStage} data-quota-stage={quotaStyle} role="tabpanel" aria-labelledby={`${tabBaseId}-tab-${page}`}>
+          <span className={css.sidebarStage} data-quota-stage={quotaStyle} data-pool={showPool ? '' : undefined}
+            role="tabpanel" aria-labelledby={`${tabBaseId}-tab-${page}`}>
             {page === 'quota' ? (
               quotaStyle === 'segmented' ? <span className={css.sidebarQuotaPage}>
                 <span className={css.sidebarQuotaLines}>

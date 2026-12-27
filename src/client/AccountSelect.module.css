@@ -35,9 +35,6 @@
 }
 .root select {
   box-sizing: border-box;
-  -webkit-appearance: none;
-  -moz-appearance: none;
-  appearance: none;
   border: 0;
   outline: none;
   background: transparent;
@@ -62,10 +59,18 @@
 }
 .root select:disabled { cursor: default; }
 .root select::-ms-expand { display: none; }
-.root select::picker-icon { display: none; }
 .root:has(select:focus-visible) {
   outline: var(--go-focus-width) solid var(--go-accent);
   outline-offset: 2px;
+}
+
+/* Keep the native arrow reset from overriding the shared .picker appearance. */
+@supports not (appearance: base-select) {
+  .root select {
+    -webkit-appearance: none;
+    -moz-appearance: none;
+    appearance: none;
+  }
 }
 
 @supports (appearance: base-select) {

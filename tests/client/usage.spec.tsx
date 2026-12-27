@@ -297,10 +297,14 @@ describe("conversation usage", () => {
         readAnalytics={readAnalytics} t={t} getLocale={() => 'en'} />)
     })
     expect(readAnalytics).not.toHaveBeenCalled()
+    const stage = within(sidebarQuota()).getByRole('tabpanel')
+    expect(stage.hasAttribute('data-pool')).toBe(false)
     await act(async () => {
       fireEvent.click(within(sidebarQuota()).getByRole('tab', { name: en.sidebarQuotaTabTrend }))
       await vi.advanceTimersByTimeAsync(0)
     })
+    expect(within(sidebarQuota()).getByRole('tabpanel')).toBe(stage)
+    expect(stage.hasAttribute('data-pool')).toBe(false)
     expect(readAnalytics).toHaveBeenCalledWith({ accountRef: 'ACCOUNT_A', range: '7d', includeDays: true }, expect.any(AbortSignal))
     expect(within(sidebarQuota()).getByText(en.sidebarQuotaTrendToday, { exact: false })).toBeTruthy()
   })
@@ -376,6 +380,12 @@ describe("conversation usage", () => {
       expect(within(sidebarQuota()).getByText(en.poolUsedShort)).toBeTruthy()
     } else {
       expect(sidebarQuota().querySelector(`.${sidebar.poolCard}`)).toBeTruthy()
+    }
+    for (const name of [en.sidebarQuotaTabTrend, en.sidebarQuotaTabQuota]) {
+      expect(stage.hasAttribute('data-pool')).toBe(true)
+      await act(async () => { fireEvent.click(within(sidebarQuota()).getByRole('tab', { name })) })
+      expect(within(sidebarQuota()).getByRole('tabpanel')).toBe(stage)
+      expect(stage.getAttribute('data-quota-stage')).toBe(sidebarQuotaStyle)
     }
   })
 
@@ -634,7 +644,7 @@ describe("conversation usage", () => {
     vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue(rect)
     fireEvent.click(screen.getByRole('button', { name: en.sidebarQuotaFloat }))
     await act(async () => { await vi.advanceTimersByTimeAsync(0) })
-    const title = screen.getByText('OpenCode Go', { selector: 'strong' })
+    const title = screen.getByTitle(en.usageTitle)
     const header = title.closest<HTMLElement>(`.${sidebar.sidebarHead}`)!
     const refreshButton = screen.getByRole('button', { name: en.usageRefresh })
     const progressRow = screen.getByText(en.usage_rolling)
@@ -877,7 +887,7 @@ describe("conversation usage", () => {
 
     fireEvent.doubleClick(screen.getByRole('button', { name: en.usageRefresh }))
     expect(screen.getAllByRole('separator', { name: en.sidebarQuotaResizeHandle })).toHaveLength(2)
-    fireEvent.doubleClick(screen.getByText('OpenCode Go', { selector: 'strong' }))
+    fireEvent.doubleClick(screen.getByTitle(en.usageTitle))
     expect(screen.queryAllByRole('separator', { name: en.sidebarQuotaResizeHandle })).toHaveLength(0)
   })
 
@@ -1225,7 +1235,9 @@ describe("conversation usage", () => {
     let view!: ReturnType<typeof render>
     await act(async () => { view = render(<SidebarQuota {...props} wide />) })
     expect(sidebarQuota().classList.contains(sidebar.sidebarCard)).toBe(true)
-    expect(within(sidebarQuota()).getByText('OpenCode Go')).toBeTruthy()
+    const brand = within(sidebarQuota()).getByTitle(en.usageTitle)
+    expect(brand.querySelector('svg')?.getAttribute('width')).toBe('20')
+    expect(brand.textContent).toBe('')
     expect(within(sidebarQuota()).getByText('Backup')).toBeTruthy()
     expect(within(sidebarQuota()).getAllByRole('progressbar')).toHaveLength(3)
     expect(within(sidebarQuota()).getByRole('progressbar', { name: en.usage_rolling }).getAttribute('value')).toBe('0')
@@ -2470,7 +2482,7 @@ describe("conversation usage", () => {
     let triggerRect = rectOf(820, 700, 140, 28)
     vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
       if (this.getAttribute('aria-haspopup') === 'dialog') return triggerRect
-      if (this.getAttribute('role') === 'dialog') return rectOf(0, 0, 352, 260)
+      if (this.getAttribute('role') === 'dialog') return rectOf(0, 0, 328, 203)
       return originalRect.call(this)
     })
     try {
@@ -2487,7 +2499,7 @@ describe("conversation usage", () => {
       const dialog = openPanel()
       expect(dialog.parentElement).toBe(document.body)
       expect(seat.contains(dialog)).toBe(false)
-      expect(dialog.style.left).toBe('608px')
+      expect(dialog.style.left).toBe('632px')
       expect(dialog.style.bottom).toBe('77px')
 
       // Moving the trigger near the left edge and resizing repositions & clamps inside the viewport.

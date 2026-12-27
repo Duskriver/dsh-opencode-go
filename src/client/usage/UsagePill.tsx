@@ -235,7 +235,7 @@ function ComposerUsagePill({
       const panelRect = panel?.getBoundingClientRect()
       const width = panelRect && panelRect.width > 0
         ? panelRect.width
-        : Math.min(352, Math.max(0, window.innerWidth - margin * 2))
+        : Math.min(328, Math.max(0, window.innerWidth - margin * 2))
       const left = Math.round(Math.max(margin, Math.min(window.innerWidth - width - margin, rect.right - width)))
       const above = rect.top - gap - margin
       const below = window.innerHeight - rect.bottom - gap - margin

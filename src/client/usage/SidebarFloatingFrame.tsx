@@ -58,10 +58,10 @@ function isInteractiveTarget(target: EventTarget | null): boolean {
   return target instanceof Element && target.closest(INTERACTIVE_CONTROL_SELECTOR) !== null
 }
 
-export function SidebarPlacementTitle() {
-  return <span className={css.sidebarBrand}>
-    <GoRowIcon size={15} className={css.sidebarLogo} />
-    <strong className={css.sidebarTitle}>OpenCode Go</strong>
+export function SidebarPlacementTitle({ iconTitle }: { iconTitle?: string }) {
+  return <span className={css.sidebarBrand} title={iconTitle}>
+    <GoRowIcon size={iconTitle ? 20 : 15} className={css.sidebarLogo} />
+    {iconTitle ? null : <strong className={css.sidebarTitle}>OpenCode Go</strong>}
   </span>
 }
 
