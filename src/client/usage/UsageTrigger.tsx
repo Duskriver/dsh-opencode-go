@@ -220,7 +220,7 @@ export function UsageTriggerContent(props: UsageTriggerContentProps) {
               {rolling.percent}%<LimitMark window={rolling} />
             </span>
           </span>
-          <progress className={[shared.miniProgress, shared.progressRolling, usageLevel(rolling)].filter(Boolean).join(' ')}
+          <progress className={[shared.miniProgress, usageLevel(rolling)].filter(Boolean).join(' ')}
             max={100} value={clampPercent(rolling.percent)} aria-hidden="true" />
         </span>
         <span className={css.barItem} data-kind="weekly">
@@ -230,7 +230,7 @@ export function UsageTriggerContent(props: UsageTriggerContentProps) {
               {weekly.percent}%<LimitMark window={weekly} />
             </span>
           </span>
-          <progress className={[shared.miniProgress, shared.progressWeekly, usageLevel(weekly)].filter(Boolean).join(' ')}
+          <progress className={[shared.miniProgress, usageLevel(weekly)].filter(Boolean).join(' ')}
             max={100} value={clampPercent(weekly.percent)} aria-hidden="true" />
         </span>
       </span>

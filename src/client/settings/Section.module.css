@@ -231,7 +231,6 @@
   border-color: var(--go-border-subtle);
   color: var(--go-text);
   font-weight: 600;
-  box-shadow: var(--go-tile-shadow);
 }
 
 .pageTab:hover:not([aria-selected='true']) { color: var(--go-text); }
@@ -303,10 +302,9 @@
 .cardPage {
   flex: none;
   padding: 16px 18px;
-  border: 1px solid var(--go-border);
+  border: 1px solid var(--go-settings-stroke);
   border-radius: var(--go-radius-card);
-  background: var(--go-surface);
-  box-shadow: var(--go-card-shadow);
+  background: var(--go-settings-fill);
 }
 
 .cardPage > .cardBody {

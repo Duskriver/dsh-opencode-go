@@ -36,7 +36,6 @@ export function UsagePage(props: PageViewProps) {
         usageStore={usageStore}
         accounts={toAccounts(state.accounts.entries)}
         activeRef={request.accountRef ?? state.accounts.activeRef}
-        theme={state.appliedAppearanceTheme}
         t={actions.t}
         getLocale={actions.getLocale}
       />

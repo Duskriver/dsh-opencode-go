@@ -11,7 +11,6 @@
   border: 1px solid var(--go-border);
   border-radius: var(--go-radius-card);
   background: var(--go-surface);
-  box-shadow: var(--go-card-shadow);
 }
 
 .cardHead { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 10px; }

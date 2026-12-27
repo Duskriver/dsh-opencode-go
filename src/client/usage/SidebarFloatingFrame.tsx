@@ -9,7 +9,6 @@ import type {
   RefObject,
 } from 'react'
 import { GoRowIcon } from '../GoMark.tsx'
-import type { OpencodeGoTheme } from '../../shared/contracts.ts'
 import { themeStyle } from '../theme/tokens.ts'
 import { useGoThemeTokens } from '../theme/host-scheme.ts'
 import { ChevronDown, CollapseIcon, DockIcon, FloatIcon } from './usage-shared.tsx'
@@ -130,7 +129,6 @@ interface WidthResizeSession {
 interface SidebarFloatingFrameProps {
   placement?: SidebarQuotaPlacement
   placementSnapshot?: SidebarQuotaPlacementSnapshot
-  appearanceTheme: OpencodeGoTheme
   contentRef: RefObject<HTMLSpanElement | null>
   collapsed: boolean
   onToggleCollapsed: () => void
@@ -139,9 +137,9 @@ interface SidebarFloatingFrameProps {
 }
 
 export function SidebarFloatingFrame({
-  placement, placementSnapshot, appearanceTheme, contentRef, collapsed, onToggleCollapsed, t, children,
+  placement, placementSnapshot, contentRef, collapsed, onToggleCollapsed, t, children,
 }: SidebarFloatingFrameProps) {
-  const tokens = useGoThemeTokens(appearanceTheme)
+  const tokens = useGoThemeTokens()
   const layerRef = useRef<HTMLDivElement>(null)
   const cardRef = useRef<HTMLDivElement>(null)
 

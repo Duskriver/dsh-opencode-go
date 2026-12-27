@@ -2,7 +2,6 @@ import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-client-ui-theme/client'
 import type { ObservableSnapshot } from '@deepseek-ai/dsh-client-store'
 import { createContext, createElement, useContext, useSyncExternalStore, type ReactNode } from 'react'
-import { DEFAULT_OPENCODE_GO_THEME, type OpencodeGoTheme } from '../../shared/contracts.ts'
 import { GO_THEME_TOKENS, type GoThemeScheme, type GoThemeTokens } from './tokens.ts'
 
 export type HostScheme = ObservableSnapshot<GoThemeScheme>
@@ -27,6 +26,6 @@ export function useHostScheme(): GoThemeScheme {
   return useContext(Scheme)
 }
 
-export function useGoThemeTokens(theme: OpencodeGoTheme = DEFAULT_OPENCODE_GO_THEME): GoThemeTokens {
-  return GO_THEME_TOKENS[theme][useHostScheme()]
+export function useGoThemeTokens(): GoThemeTokens {
+  return GO_THEME_TOKENS[useHostScheme()]
 }

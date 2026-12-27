@@ -1,5 +1,4 @@
 import quotaCss from '../../src/client/usage/UsagePill.module.css'
-import { QUOTA_WINDOW_VAR } from '../../src/client/theme/tokens.ts'
 import { usageRemote } from '../../src/shared/rpc.ts'
 import { sessionTransport } from '../support/session-stream.ts'
 import { createGoRemotes } from '../../src/client/remotes.ts'
@@ -135,13 +134,12 @@ describe("settings page and catalog capacities", () => {
       }
     })
 
-    it('keeps appearance on its own tab and applies all four edits immediately', () => {
+    it('keeps appearance on its own tab and applies edits immediately', () => {
       const reading = actions()
       renderSection(stateOf(), reading, { foldedModels: true })
       expect(screen.queryByRole('switch', { name: en.showSidebarQuotaLabel })).toBeNull()
       expect(screen.queryByRole('switch', { name: en.usagePillBorderLabel })).toBeNull()
       expect(screen.queryByRole('radiogroup', { name: en.usagePillMonthlyBorderLabel })).toBeNull()
-      expect(screen.queryByRole('radiogroup', { name: en.appearanceThemeLabel })).toBeNull()
       expect(screen.queryByRole('radiogroup', { name: en.usagePillStyleLabel })).toBeNull()
       selectTab('appearance')
       const panel = document.getElementById('opencode-go-panel-appearance') as HTMLElement
@@ -160,11 +158,7 @@ describe("settings page and catalog capacities", () => {
       expect(panel.textContent).toContain(en.usagePillMonthlyBorderSummary)
       expect(panel.textContent).toContain(en.showSidebarQuotaSummary)
       expect(panel.textContent).toContain(en.showModelMultiplierSummary)
-      const theme = screen.getByRole('radiogroup', { name: en.appearanceThemeLabel })
-      expect(panel.contains(theme)).toBe(true)
-      expect(within(theme).getByRole<HTMLInputElement>('radio', { name: en.appearanceTheme_native }).checked).toBe(true)
-      fireEvent.click(within(theme).getByRole('radio', { name: en.appearanceTheme_classic }))
-      expect(reading.edit).toHaveBeenCalledWith('appearanceTheme', 'classic')
+      expect(panel.querySelector('[name="opencode-go-appearance-theme"]')).toBeNull()
       const toggle = screen.getByRole('switch', { name: en.showSidebarQuotaLabel })
       expect(toggle.getAttribute('aria-checked')).toBe('false')
       fireEvent.click(toggle)
@@ -255,12 +249,12 @@ describe("settings page and catalog capacities", () => {
       expect(preview.parentElement!.querySelector('path[stroke-dasharray="38 100"]')).not.toBeNull()
     })
 
-    it.each(['precision', 'tonal', 'segmented'] as const)('uses live quota colors in the %s preview', style => {
+    it.each(['precision', 'tonal', 'segmented'] as const)('previews all quota windows in the %s layout', style => {
       renderSection(stateOf({ usagePanelStyle: field(style) }), actions(), { foldedModels: true })
       selectTab('appearance')
       const panel = screen.getByRole('radiogroup', { name: en.usagePanelStyleLabel })
-      const rows = Array.from(panel.querySelectorAll<HTMLElement>('[style*="--go-window-color"]'))
-      expect(rows.map(row => row.style.getPropertyValue('--go-window-color'))).toEqual(Object.values(QUOTA_WINDOW_VAR))
+      const rows = Array.from(panel.querySelectorAll<HTMLElement>('[data-window]'))
+      expect(rows.map(row => row.dataset.window)).toEqual(['rolling', 'weekly', 'monthly'])
       if (style === 'segmented') {
         for (const row of rows) expect(row.querySelectorAll(`.${quotaCss.segCell}`)).toHaveLength(20)
       }
@@ -279,22 +273,9 @@ describe("settings page and catalog capacities", () => {
       }
     })
 
-    it('keeps the applied page theme Native while a Classic draft is only previewed', () => {
-      renderSection(stateOf({ appearanceTheme: field('classic'), appliedAppearanceTheme: 'native' }), {}, { foldedModels: true })
-      const page = document.querySelector('[style*="--go-bg"]') as HTMLElement
-      expect(page.style.getPropertyValue('--go-display-font')).toContain('--dsw-font-family')
-      selectTab('appearance')
-      const theme = screen.getByRole('radiogroup', { name: en.appearanceThemeLabel })
-      expect(within(theme).getByRole<HTMLInputElement>('radio', { name: en.appearanceTheme_classic }).checked).toBe(true)
-      const previews = within(theme).getAllByText(`${en.usageRollingShort} 24% · ${en.usageWeekShort} 48%`)
-      expect(previews.some(sample => sample.parentElement?.style.getPropertyValue('--go-display-font').includes('Anthropic Serif'))).toBe(true)
-      expect(page.style.getPropertyValue('--go-display-font')).toContain('--dsw-font-family')
-    })
-
     it('disables appearance changes for read-only settings and resets saved appearance overrides', () => {
       const reading = actions()
       const state = stateOf({
-        appearanceTheme: field('classic', { overridden: true }),
         showSidebarQuota: field('true', { overridden: true }),
         usagePillStyle: field('concentric', { overridden: true }),
         usagePillBorder: field('false', { overridden: true }),
@@ -305,14 +286,11 @@ describe("settings page and catalog capacities", () => {
       const styleGroup = screen.getByRole('radiogroup', { name: en.usagePillStyleLabel })
       expect(Array.from(styleGroup.querySelectorAll('[data-pill-border]')).every(node => node.getAttribute('data-pill-border') === 'false')).toBe(true)
       fireEvent.click(screen.getByRole('button', { name: en.usageAppearanceReset }))
-      expect(reading.resetField.mock.calls).toEqual([['appearanceTheme'], ['showSidebarQuota'], ['usagePillStyle'], ['usagePillBorder'], ['usagePillMonthlyBorder']])
+      expect(reading.resetField.mock.calls).toEqual([['showSidebarQuota'], ['usagePillStyle'], ['usagePillBorder'], ['usagePillMonthlyBorder']])
       act(() => { store.set({ ...state, writable: false }) })
       expect(screen.getByRole<HTMLButtonElement>('switch', { name: en.showSidebarQuotaLabel }).disabled).toBe(true)
       expect(screen.getByRole<HTMLButtonElement>('switch', { name: en.usagePillBorderLabel }).disabled).toBe(true)
       for (const radio of within(screen.getByRole('radiogroup', { name: en.usagePillMonthlyBorderLabel })).getAllByRole<HTMLButtonElement>('radio')) {
-        expect(radio.disabled).toBe(true)
-      }
-      for (const radio of within(screen.getByRole('radiogroup', { name: en.appearanceThemeLabel })).getAllByRole<HTMLInputElement>('radio')) {
         expect(radio.disabled).toBe(true)
       }
       for (const radio of within(styleGroup).getAllByRole<HTMLInputElement>('radio')) {
@@ -509,7 +487,6 @@ describe("settings page and catalog capacities", () => {
 
     it('marks only the tabs that still keep a draft', () => {
       renderSection(stateOf({
-        appearanceTheme: field('classic', { overridden: true }),
         showSidebarQuota: field('true', { overridden: true }),
         usagePillStyle: field('concentric', { overridden: true }),
         usagePillBorder: field('false', { overridden: true }),
@@ -1332,9 +1309,9 @@ describe("advanced settings reset", () => {
     host.set.mockReturnValueOnce(gate.promise)
     host.publish({
       status: 'ready', writable: true, revision: 2,
-      base: { usageDisplay: 'auto', appearanceTheme: 'native', usagePillBorder: true },
-      user: { appearanceTheme: 'classic', usagePillBorder: false },
-      value: { usageDisplay: 'auto', appearanceTheme: 'classic', usagePillBorder: false },
+      base: { usageDisplay: 'auto', usagePillBorder: true },
+      user: { usagePillBorder: false },
+      value: { usageDisplay: 'auto', usagePillBorder: false },
     })
     const controller = sectionController(host.form, {
       readModels: async () => ({ ok: true, value: { models: [{ id: 'model-a', name: 'Model A' }], stale: false } }),
@@ -1619,7 +1596,6 @@ describe('typed ConfigForm immediate writes and advanced drafts', () => {
     ['usagePanelStyle', 'tonal', 'tonal'],
     ['usagePillBorder', 'false', false],
     ['usagePillMonthlyBorder', 'always', 'always'],
-    ['appearanceTheme', 'classic', 'classic'],
     ['showSidebarQuota', 'true', true],
     ['showComposerUsage', 'false', false],
     ['sidebarQuotaStyle', 'gauge', 'gauge'],
@@ -1655,7 +1631,6 @@ describe('typed ConfigForm immediate writes and advanced drafts', () => {
     }
     expect(host.set).toHaveBeenCalledTimes(immediateFields.length)
     expect(host.mutate).not.toHaveBeenCalled()
-    expect(snapshot().appliedAppearanceTheme).toBe('classic')
     await controller.save()
     expect(host.mutate).not.toHaveBeenCalled()
   })
@@ -1694,7 +1669,6 @@ describe('typed ConfigForm immediate writes and advanced drafts', () => {
     ['usagePillStyle', 'neon'],
     ['usagePillBorder', 'maybe'],
     ['usagePillMonthlyBorder', 'maybe'],
-    ['appearanceTheme', 'system'],
     ['showSidebarQuota', '1'],
   ] as const)('refuses the invalid immediate %s=%s without a draft or a write', async (field, text) => {
     const { host, controller, actions, snapshot } = setup()
@@ -1729,10 +1703,10 @@ describe('typed ConfigForm immediate writes and advanced drafts', () => {
     host.set.mockResolvedValueOnce(false)
     actions.edit('usageDisplay', 'off')
     await vi.waitFor(() => { expect(snapshot().writeFailed).toBe('usageDisplay') })
-    actions.edit('appearanceTheme', 'classic')
+    actions.edit('usagePanelStyle', 'tonal')
     await vi.waitFor(() => { expect(snapshot().saving).toBe(false) })
     expect(snapshot().writeFailed).toBe('usageDisplay')
-    expect(host.form.getSnapshot().user).toMatchObject({ appearanceTheme: 'classic' })
+    expect(host.form.getSnapshot().user).toMatchObject({ usagePanelStyle: 'tonal' })
     actions.edit('usageDisplay', 'always')
     await vi.waitFor(() => { expect(snapshot().writeFailed).toBeUndefined() })
     expect(host.form.getSnapshot().user).toMatchObject({ usageDisplay: 'always' })
@@ -1755,15 +1729,15 @@ describe('typed ConfigForm immediate writes and advanced drafts', () => {
     const { host, actions, snapshot } = setup()
     const pending = Promise.withResolvers<boolean>()
     host.set.mockReturnValueOnce(pending.promise)
-    actions.edit('appearanceTheme', 'classic')
+    actions.edit('usagePanelStyle', 'tonal')
     expect(snapshot().saving).toBe(true)
-    expect(snapshot().appliedAppearanceTheme).toBe('native')
+    expect(snapshot().usagePanelStyle.text).toBe('precision')
     actions.edit('refreshMinutes', '30')
     expect(snapshot()).toMatchObject({ dirty: true, saving: true })
     pending.resolve(true)
     await vi.waitFor(() => { expect(snapshot().saving).toBe(false) })
-    actions.edit('appearanceTheme', 'classic')
-    await vi.waitFor(() => { expect(snapshot().appliedAppearanceTheme).toBe('classic') })
+    actions.edit('usagePanelStyle', 'tonal')
+    await vi.waitFor(() => { expect(snapshot().usagePanelStyle.text).toBe('tonal') })
     expect(host.mutate).not.toHaveBeenCalled()
   })
 
@@ -1789,12 +1763,12 @@ describe('typed ConfigForm immediate writes and advanced drafts', () => {
 
   it('resets immediate fields immediately and stages advanced clears for Save', async () => {
     const value = { apiKeyEnv: 'ACCOUNT_A', showModelMultiplier: true, usageDisplay: 'always' as const,
-      showSidebarQuota: true, usagePillStyle: 'concentric' as const, usagePillBorder: false, appearanceTheme: 'classic' as const }
+      showSidebarQuota: true, usagePillStyle: 'concentric' as const, usagePillBorder: false }
     const { host, controller, actions, snapshot } = setup(value)
     const base = { showModelMultiplier: false, usageDisplay: 'auto' as const, showSidebarQuota: true,
-      usagePillStyle: 'badge' as const, usagePillBorder: true, appearanceTheme: 'native' as const }
+      usagePillStyle: 'badge' as const, usagePillBorder: true }
     host.publish({ base, user: value })
-    for (const field of ['showModelMultiplier', 'usageDisplay', 'showSidebarQuota', 'usagePillStyle', 'usagePillBorder', 'appearanceTheme'] as const) {
+    for (const field of ['showModelMultiplier', 'usageDisplay', 'showSidebarQuota', 'usagePillStyle', 'usagePillBorder'] as const) {
       actions.resetField(field)
       expect(host.unset).toHaveBeenLastCalledWith(field)
     }
@@ -1803,7 +1777,6 @@ describe('typed ConfigForm immediate writes and advanced drafts', () => {
       showModelMultiplier: { text: 'false', overridden: false }, usageDisplay: { text: 'auto' },
       showSidebarQuota: { text: 'true' }, usagePillStyle: { text: 'badge' },
       usagePillBorder: { text: 'true' },
-      appearanceTheme: { text: 'native' }, appliedAppearanceTheme: 'native',
     })
     expect(host.form.getSnapshot().value?.apiKeyEnv).toBe('ACCOUNT_A')
     expect(host.form.getSnapshot().user).toEqual({ apiKeyEnv: 'ACCOUNT_A' })

@@ -21,7 +21,7 @@
 
 准备好 **DSH 0.3.x**（从 0.3.0-rc.1 起）或 **DSH 0.4.x**（从 0.4.0-alpha.1 起），以及 **OpenCode Go API Key**。
 
-1. 下载 [dsh-opencode-go-0.7.13.tgz](dsh-opencode-go-0.7.13.tgz)，无需解压。
+1. 下载 [dsh-opencode-go-0.7.14.tgz](dsh-opencode-go-0.7.14.tgz)，无需解压。
 2. 在 DSH 桌面端、网页版或 DS Bot 中打开 **插件 → 添加插件**，填入安装包的完整本地路径。点击 **安装 → 立即启用**，然后完全退出并重启客户端或 `dsh web`。
 3. 打开 **设置 → OpenCode Go → 常规**，点击 **添加账号**，填写账号名称和 API Key。
 4. 回到对话，在模型选择器的 **DSH OpenCode Go** 分组中选择模型，即可开始聊天。默认会在输入栏旁显示额度。
@@ -52,8 +52,8 @@
 在安装包所在目录，按需运行其中一条命令。
 
 ```sh
-dsh plugin --profile web add ./dsh-opencode-go-0.7.13.tgz
-dsh plugin --profile headless add ./dsh-opencode-go-0.7.13.tgz
+dsh plugin --profile web add ./dsh-opencode-go-0.7.14.tgz
+dsh plugin --profile headless add ./dsh-opencode-go-0.7.14.tgz
 ```
 
 Headless 用户请参考[账号与默认模型配置示例](examples/headless.patch.yml)。若旧配置只设置了 `apiKeyEnv`，请按示例补充 `accounts`。
@@ -117,7 +117,7 @@ Headless 用户请参考[账号与默认模型配置示例](examples/headless.pa
 - **随时看额度**。点击输入栏旁的额度指示器，查看 5 小时、每周和每月的额度使用比例及重置时间。
 - **查用量和花费**。输入框下方状态条实时汇总当前任务（主会话、子智能体、智能体团队与上下文压缩）的 Token 与预估费用，支持展示高峰倍率额外费用、统计缺口提示以及弹层内逐层钻取子分支；在「用量」里还可按账号查看今天、近 7 天、30 天或 90 天的官方请求数、Token、缓存命中率和花费，切换查看账号不影响当前对话。
 - **挑选模型与默认思考强度**。比较价格、上下文长度和最大输出，按需显示或隐藏模型。支持调节思考强度的模型可以在模型详情里设置持久化的默认档位（写入配置并走 DSH 原生默认值），也可以在对话中临时切档。
-- **自定义外观**。可选两套主题、五种额度样式，也可以把侧边栏额度卡拖到窗口内悬浮显示。
+- **自定义外观**。界面跟随 DSH 主题，可选五种额度样式，也可以把侧边栏额度卡拖到窗口内悬浮显示。
 
 ## 体验升级
 

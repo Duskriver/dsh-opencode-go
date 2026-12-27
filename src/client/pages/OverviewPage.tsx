@@ -2,7 +2,6 @@ import css from './OverviewPage.module.css'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { Button, Switch } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import { isModelEnabled, USAGE_WINDOWS, type AnalyticsReport } from '../../shared/contracts.ts'
-import { quotaToneStyle } from '../theme/tokens.ts'
 import { quotaLevel, resetCountdown, useUsageRevision, useUsageSnapshot } from '../usage/usage-shared.tsx'
 import { useAnalyticsReady } from '../usage/analytics-data.ts'
 import { cacheHitRateOf, historyMoney, historyNumber } from '../../shared/formatters.ts'
@@ -173,7 +172,7 @@ export function OverviewPage({ state, actions, locale, go }: PageViewProps): Rea
                   <span className={css.quotaReset}>{resetCountdown(item.resetsAt, t)}</span>
                   <span className={css.quotaPct} data-level={level}>{item.percent}%</span>
                 </div>
-                <div className={css.bar} style={quotaToneStyle(window)} data-level={level} role="progressbar"
+                <div className={css.bar} data-level={level} role="progressbar"
                   aria-valuemin={0} aria-valuemax={100} aria-valuenow={percent}
                   aria-label={t(`usage_${window}`) + ' ' + item.percent + '%'}>
                   <span className={css.barFill} style={{ width: percent + '%' }} />
@@ -223,10 +222,6 @@ export function OverviewPage({ state, actions, locale, go }: PageViewProps): Rea
             <span className={css.statValue}>
               {modelEntries ? t('overviewWorkspaceModelsCount', { enabled: enabledModels, total: modelEntries.length }) : t('aboutNa')}
             </span>
-          </div>
-          <div className={css.statRow}>
-            <span className={css.statLabel}>{t('overviewWorkspaceTheme')}</span>
-            <span className={css.statValue}>{t(`appearanceTheme_${state.appliedAppearanceTheme}`)}</span>
           </div>
           <div className={css.statRow}>
             <span className={css.statLabel}>{t('usageDisplayLabel')}</span>

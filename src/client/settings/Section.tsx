@@ -98,7 +98,7 @@ function Loaded(props: SectionProps) {
   const { t, useOpencodeGo } = props
   const state = useOpencodeGo(snapshot => snapshot)
   const locale = props.getLocale?.()
-  const tokens = useGoThemeTokens(state.appliedAppearanceTheme)
+  const tokens = useGoThemeTokens()
   const [tab, setTab] = useState<SettingsTab>('overview')
   const pageBodyRef = useRef<HTMLDivElement | null>(null)
   const staticOpenPage = useCallback(() => Boolean(props.openPage), [props.openPage])

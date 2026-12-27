@@ -6,7 +6,7 @@ import { act, cleanup, fireEvent, render, screen, within } from '@testing-librar
 import { flushSync } from 'react-dom'
 import { createSnapshotStore } from '@deepseek-ai/dsh-client-store'
 import type { ModelDirectoryState } from '@deepseek-ai/dsh-client-ui-model-selection/client'
-import type { GoUsage, AnalyticsQuery, GoSessionAccount, OpencodeGoTheme } from '../../src/shared/contracts.ts'
+import type { GoUsage, AnalyticsQuery, GoSessionAccount } from '../../src/shared/contracts.ts'
 import { createSharedUsageStore } from '../../src/client/usage/usage-store.ts'
 import { UsagePill } from '../../src/client/usage/UsagePill.tsx'
 import { nextPeriod } from '../../src/client/usage/SidebarQuotaCard.tsx'
@@ -378,6 +378,8 @@ describe("conversation usage", () => {
       expect(within(sidebarQuota()).getAllByRole('tab')).toHaveLength(2)
       expect(sidebarQuota().querySelector(`.${sidebar.poolCompact}`)).toBeTruthy()
       expect(within(sidebarQuota()).getByText(en.poolUsedShort)).toBeTruthy()
+      const labels = sidebarQuota().querySelectorAll(`.${sidebar.poolCompactItem} small`)
+      expect(Array.from(labels, element => element.textContent)).toEqual([en.usageRollingShort, en.usageWeekShort, en.usageMonthShort])
     } else {
       expect(sidebarQuota().querySelector(`.${sidebar.poolCard}`)).toBeTruthy()
     }
@@ -1243,7 +1245,7 @@ describe("conversation usage", () => {
     expect(within(sidebarQuota()).getByRole('progressbar', { name: en.usage_rolling }).getAttribute('value')).toBe('0')
     expect(within(sidebarQuota()).getByRole('progressbar', { name: en.usage_weekly }).getAttribute('value')).toBe('10')
     expect(within(sidebarQuota()).getByRole('progressbar', { name: en.usage_monthly }).getAttribute('value')).toBe('7')
-    expect(within(sidebarQuota()).getByRole('progressbar', { name: en.usage_monthly }).classList.contains(css.progressMonthly)).toBe(true)
+    expect(within(sidebarQuota()).getByRole('progressbar', { name: en.usage_monthly }).getAttribute('data-level')).toBe('normal')
     expect(sidebarQuota().getAttribute('aria-label')).toContain(`${en.usage_monthly} 7%`)
     expect(screen.getByRole('button', { name: en.sidebarChooseAccount + ': Backup' })).toBeTruthy()
     expect(screen.queryByRole('button', { name: en.sidebarAnalytics })).toBeNull()
@@ -2444,27 +2446,28 @@ describe("conversation usage", () => {
         usageStore={testUsageStore(vi.fn().mockResolvedValue(usage))} t={t} />)
     })
     const root = trigger().parentElement as HTMLElement
-    expect(root.style.getPropertyValue('--go-bg')).toBe(GO_THEME_TOKENS.native.light.bg)
+    expect(root.style.getPropertyValue('--go-bg')).toBe(GO_THEME_TOKENS.light.bg)
     showDetails()
     expect(within(openPanel()).queryByRole('group', { name: /^(Theme|主题)$/ })).toBeNull()
     expect(openPanel().querySelector('[data-theme]')).toBeNull()
     await act(async () => theme.setScheme('dark'))
-    expect(root.style.getPropertyValue('--go-bg')).toBe(GO_THEME_TOKENS.native.dark.bg)
+    expect(root.style.getPropertyValue('--go-bg')).toBe(GO_THEME_TOKENS.dark.bg)
     expect(openPanel()).toBeTruthy()
     expect(theme.themeListenerCount()).toBe(1)
     cleanup()
     expect(theme.themeListenerCount()).toBe(0)
   })
 
-  it('uses the saved Classic selection in the pill instead of the Native default', async () => {
-    const host = usageSettings({ usageDisplay: 'always', appearanceTheme: 'classic' })
+  it('ignores the retired Classic selection in old settings', async () => {
+    const legacy = { usageDisplay: 'always' as const, appearanceTheme: 'classic' }
+    const host = usageSettings(legacy)
     await act(async () => {
       render(<UsagePill settings={host.form} directory={directory('dsh-opencode-go')}
         usageStore={testUsageStore(vi.fn().mockResolvedValue(usage))} t={t} />)
     })
     const root = trigger().parentElement as HTMLElement
-    expect(root.style.getPropertyValue('--go-bg')).toBe(GO_THEME_TOKENS.classic.light.bg)
-    expect(root.style.getPropertyValue('--go-display-font')).toContain('Anthropic Serif')
+    expect(root.style.getPropertyValue('--go-bg')).toBe(GO_THEME_TOKENS.light.bg)
+    expect(root.style.getPropertyValue('--go-display-font')).toContain('--dsw-font-family')
     showDetails()
     expect(openPanel()).toBeTruthy()
   })
@@ -2611,27 +2614,27 @@ describe("conversation usage", () => {
   })
 })
 
-describe('Native and Classic presentation', () => {
+describe('DSH presentation', () => {
   beforeEach(() => { localStorage.clear() })
 
   afterEach(() => { cleanup(); localStorage.clear() })
 
-  it('exposes two visual themes in two Host schemes and carries every token into the style', () => {
-    expect(Object.keys(GO_THEME_TOKENS).sort()).toEqual(['classic', 'native'])
-    const style = themeStyle(GO_THEME_TOKENS.native.dark) as Record<string, string>
+  it('subscribes only to host schemes and carries the host palette into the style', () => {
+    expect(Object.keys(GO_THEME_TOKENS).sort()).toEqual(['dark', 'light'])
+    const style = themeStyle(GO_THEME_TOKENS.dark) as Record<string, string>
     const properties = {
       bg: '--go-bg', surface: '--go-surface', surface2: '--go-surface-2', border: '--go-border',
       text: '--go-text', muted: '--go-muted', accent: '--go-accent',
       success: '--go-success', warning: '--go-warning', danger: '--go-danger',
     } as const
     for (const [key, property] of Object.entries(properties)) {
-      expect(style[property]).toBe(GO_THEME_TOKENS.native.dark[key as keyof typeof properties])
+      expect(style[property]).toBe(GO_THEME_TOKENS.dark[key as keyof typeof properties])
     }
     expect(style['--go-number-font']).toContain('monospace')
   })
 
-  function Probe({ theme }: { theme?: OpencodeGoTheme }) {
-    const tokens = useGoThemeTokens(theme)
+  function Probe() {
+    const tokens = useGoThemeTokens()
     return <span data-testid="probe" data-bg={tokens.bg} data-accent={tokens.accent} data-display-font={tokens.displayFont} />
   }
 
@@ -2643,10 +2646,10 @@ describe('Native and Classic presentation', () => {
       <HostSchemeProvider source={hostSchemeOf(light as never)}><Probe /></HostSchemeProvider>
     </>)
     const [first, second] = screen.getAllByTestId('probe')
-    expect(first.getAttribute('data-bg')).toBe(GO_THEME_TOKENS.native.dark.bg)
-    expect(second.getAttribute('data-bg')).toBe(GO_THEME_TOKENS.native.light.bg)
+    expect(first.getAttribute('data-bg')).toBe(GO_THEME_TOKENS.dark.bg)
+    expect(second.getAttribute('data-bg')).toBe(GO_THEME_TOKENS.light.bg)
     await act(async () => light.setScheme('dark'))
-    expect(second.getAttribute('data-bg')).toBe(GO_THEME_TOKENS.native.dark.bg)
+    expect(second.getAttribute('data-bg')).toBe(GO_THEME_TOKENS.dark.bg)
     expect(dark.on).toHaveBeenCalledExactlyOnceWith('theme/change', expect.any(Function))
   })
 
@@ -2656,25 +2659,14 @@ describe('Native and Classic presentation', () => {
     const theme = testHostTheme()
     render(<HostSchemeProvider source={hostSchemeOf(theme as never)}><Probe /></HostSchemeProvider>)
     const probe = screen.getByTestId('probe')
-    expect(probe.getAttribute('data-bg')).toBe(GO_THEME_TOKENS.native.light.bg)
+    expect(probe.getAttribute('data-bg')).toBe(GO_THEME_TOKENS.light.bg)
     await act(async () => theme.setScheme('dark'))
-    expect(probe.getAttribute('data-bg')).toBe(GO_THEME_TOKENS.native.dark.bg)
-    expect(probe.getAttribute('data-accent')).toBe(GO_THEME_TOKENS.native.dark.accent)
+    expect(probe.getAttribute('data-bg')).toBe(GO_THEME_TOKENS.dark.bg)
+    expect(probe.getAttribute('data-accent')).toBe(GO_THEME_TOKENS.dark.accent)
     await act(async () => theme.setScheme('light'))
-    expect(probe.getAttribute('data-bg')).toBe(GO_THEME_TOKENS.native.light.bg)
+    expect(probe.getAttribute('data-bg')).toBe(GO_THEME_TOKENS.light.bg)
     expect(write).not.toHaveBeenCalled()
     write.mockRestore()
-  })
-
-  it('selects Classic explicitly without reading or writing a legacy local preference', async () => {
-    const theme = testHostTheme()
-    render(<HostSchemeProvider source={hostSchemeOf(theme as never)}><Probe theme="classic" /></HostSchemeProvider>)
-    const probe = screen.getByTestId('probe')
-    expect(probe.getAttribute('data-bg')).toBe(GO_THEME_TOKENS.classic.light.bg)
-    expect(probe.getAttribute('data-display-font')).toContain('Anthropic Serif')
-    await act(async () => theme.setScheme('dark'))
-    expect(probe.getAttribute('data-bg')).toBe(GO_THEME_TOKENS.classic.dark.bg)
-    expect(probe.getAttribute('data-accent')).toBe(GO_THEME_TOKENS.classic.dark.accent)
   })
 })
 
@@ -2716,7 +2708,6 @@ describe('SidebarQuotaCard countdown and pluralization copy', () => {
       analyticsOpen={false}
       onAnalyticsOpenChange={() => {}}
       variant="sidebar"
-      appearanceTheme="native"
       iconRef={iconRef}
       rootRef={rootRef}
     />)

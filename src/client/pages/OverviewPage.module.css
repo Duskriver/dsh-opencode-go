@@ -12,7 +12,6 @@
   border: 1px solid var(--go-border-elevated);
   border-radius: var(--go-radius-card);
   background: var(--go-surface-elevated);
-  box-shadow: var(--go-tile-shadow);
 }
 
 .kpiLabel { color: var(--go-muted); font-size: var(--go-fs-xs); line-height: 1.5; }
@@ -63,7 +62,6 @@
   border: 1px solid var(--go-border);
   border-radius: var(--go-radius-card);
   background: var(--go-surface);
-  box-shadow: var(--go-card-shadow);
 }
 
 .cardHead { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 12px; }
@@ -160,7 +158,7 @@
   color: var(--go-text);
 }
 
-.quotaPct[data-level='high'] { color: var(--go-warning); }
+.quotaPct[data-level='high'] { color: var(--go-warning-text); }
 .quotaPct[data-level='limited'] { color: var(--go-danger); }
 
 .bar {
@@ -169,7 +167,7 @@
   background: var(--go-track);
   overflow: hidden;
 }
-.barFill { display: block; height: 100%; border-radius: inherit; background: var(--go-window-color, var(--go-accent)); }
+.barFill { display: block; height: 100%; border-radius: inherit; background: var(--go-activity); }
 .bar[data-level='high'] .barFill { background: var(--go-warning); }
 .bar[data-level='limited'] .barFill { background: var(--go-danger); }
 

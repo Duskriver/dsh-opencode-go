@@ -25,8 +25,6 @@ import {
   USAGE_PILL_MONTHLY_BORDER_MODES,
   resolveUsagePillMonthlyBorder,
   resolveGoRetryPolicyInput,
-  DEFAULT_OPENCODE_GO_THEME,
-  OPENCODE_GO_THEMES,
   PROFILE_ENTRY_ID,
   SETTINGS_NAMESPACE,
   accountsOf,
@@ -183,17 +181,15 @@ describe('proxy URL credentials', () => {
   })
 })
 
-describe('appearance theme configuration', () => {
-  it('defaults old profiles to native and accepts exactly native or classic', () => {
-    expect(OPENCODE_GO_THEMES).toEqual(['native', 'classic'])
-    expect(DEFAULT_OPENCODE_GO_THEME).toBe('native')
-    expect(DEFAULT_CONFIG.appearanceTheme).toBe('native')
-    expect(PlainConfig({}).appearanceTheme).toBe('native')
-    expect(PlainConfig({ appearanceTheme: 'native' }).appearanceTheme).toBe('native')
-    expect(PlainConfig({ appearanceTheme: 'classic' }).appearanceTheme).toBe('classic')
-    for (const appearanceTheme of ['system', 'Native', '', true, 1]) {
-      expect(() => PlainConfig({ appearanceTheme: appearanceTheme as never }), JSON.stringify(appearanceTheme)).toThrow()
-    }
+describe('retired appearance settings', () => {
+  it.each(['native', 'classic'])('removes %s without changing layout or account preferences', appearanceTheme => {
+    const retained = { usagePillStyle: 'bars', showSidebarQuota: true, accounts: [{ id: 'a', name: 'A', apiKeyEnv: 'A' }] }
+    const saved = { ...retained, appearanceTheme }
+    const cleaned = removeRetiredSettings(saved)
+    expect(cleaned).toEqual(retained)
+    expect(removeRetiredSettings(cleaned)).toBe(cleaned)
+    expect(saved.appearanceTheme).toBe(appearanceTheme)
+    expect(DEFAULT_CONFIG).not.toHaveProperty('appearanceTheme')
   })
 })
 
@@ -298,9 +294,10 @@ describe('installHostSettings internal/config hook', () => {
     }
   })
 
-  it('removes retired protocolOverrides from persisted profile overrides during installProfileMigrations', async () => {
+  it('removes retired protocol and theme settings from saved profiles during migration', async () => {
     const root = new Context()
     let override: Record<string, unknown> = {
+      appearanceTheme: 'classic',
       protocolOverrides: { 'deepseek-v4.1-flash': null },
       other: 'keep',
     }

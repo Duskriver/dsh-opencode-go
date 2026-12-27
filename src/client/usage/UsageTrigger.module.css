@@ -3,7 +3,7 @@
 .monthlyBorder { position: absolute; inset: 0; z-index: 2; display: block; width: 100%; height: 100%; overflow: visible; pointer-events: none; }
 .monthlyTrack { fill: none; stroke: var(--go-track); stroke-width: 1; }
 .monthlyTrack[data-ghost='true'] { stroke: color-mix(in srgb, var(--go-border) 42%, transparent); }
-.monthlyProgress { fill: none; stroke: var(--go-quota-monthly); stroke-width: 1.5; stroke-linecap: round;
+.monthlyProgress { fill: none; stroke: var(--go-activity); stroke-width: 1.5; stroke-linecap: round;
   transition: stroke-dasharray .25s ease, stroke .18s ease; }
 .monthlyProgress[data-level='high'] { stroke: var(--go-warning); }
 .monthlyProgress[data-level='limited'] { stroke: var(--go-danger); }
@@ -11,20 +11,18 @@
 
 .ring { display: block; flex: none; transform: rotate(-90deg); }
 .ringTrack { fill: none; stroke: var(--go-track); }
-.ringArc { fill: none; stroke-linecap: round; transition: stroke-dashoffset .25s ease, stroke .18s ease; }
-.ringArc[data-role='rolling'] { stroke: var(--go-quota-rolling); }
-.ringArc[data-role='weekly'] { stroke: var(--go-quota-weekly); }
+.ringArc { fill: none; stroke: var(--go-activity); stroke-linecap: round; transition: stroke-dashoffset .25s ease, stroke .18s ease; }
 .ringArc[data-level='high'] { stroke: var(--go-warning); }
 .ringArc[data-level='limited'] { stroke: var(--go-danger); }
 .ringsGroup { flex: none; display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
 .ringItem { display: inline-flex; align-items: center; gap: 4px; }
 
 .fillTrack { position: absolute; inset: 0; pointer-events: none; }
-.fillBar { display: block; height: 100%; --fill-tone: var(--go-quota-rolling);
+.fillBar { display: block; height: 100%; --fill-tone: var(--go-activity);
   background: color-mix(in srgb, var(--fill-tone) 18%, transparent); transition: width .25s ease, background-color .18s ease; }
 .fillBottomTrack { position: absolute; left: 8px; right: 8px; bottom: 4px; height: 2px; border-radius: 99px;
   overflow: hidden; pointer-events: none; }
-.fillBottom { display: block; height: 100%; border-radius: inherit; --fill-tone: var(--go-quota-weekly);
+.fillBottom { display: block; height: 100%; border-radius: inherit; --fill-tone: var(--go-activity);
   background: var(--fill-tone); transition: width .25s ease, background-color .18s ease; }
 .fillBar[data-level='high'], .fillBottom[data-level='high'] { --fill-tone: var(--go-warning); }
 .fillBar[data-level='limited'], .fillBottom[data-level='limited'] { --fill-tone: var(--go-danger); }

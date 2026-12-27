@@ -61,15 +61,13 @@ describe('official history dashboard', () => {
     expect(utcStr).toMatch(/1:45:30/)
   })
 
-  it('uses Native by default and applies Classic to the same dashboard when selected', async () => {
-    const view = render(<AnalyticsDialog {...props()} />)
+  it('follows DSH in the dashboard portal', async () => {
+    render(<AnalyticsDialog {...props()} />)
     await screen.findAllByText('deepseek-v4.1-flash')
     const dashboard = document.querySelector(`.${css.dashboard}`) as HTMLElement
-    expect(dashboard.style.getPropertyValue('--go-bg')).toBe(GO_THEME_TOKENS.native.light.bg)
+    expect(dashboard.style.getPropertyValue('--go-bg')).toBe(GO_THEME_TOKENS.light.bg)
     expect(dashboard.style.getPropertyValue('--go-display-font')).toContain('--dsw-font-family')
-    view.rerender(<AnalyticsDialog {...props({ theme: 'classic' })} />)
-    expect(dashboard.style.getPropertyValue('--go-bg')).toBe(GO_THEME_TOKENS.classic.light.bg)
-    expect(dashboard.style.getPropertyValue('--go-display-font')).toContain('Anthropic Serif')
+    expect(dashboard.style.getPropertyValue('--go-model-0')).toContain('--dsw-alias-chart-messages')
   })
 
   it('renders the dashboard copy from the active locale dictionary in Chinese', async () => {

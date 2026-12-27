@@ -78,7 +78,7 @@ describe('console page foundation', () => {
   })
 
   it('mounts the shared dashboard as a page surface, not a dialog', async () => {
-    const state = pageStateOf({ appliedAppearanceTheme: 'classic' })
+    const state = pageStateOf({})
     state.accounts = { ...state.accounts, entries: [{ id: 'primary', name: 'Primary', apiKeyEnv: 'OPENCODE_API_KEY' }] }
     const props = pagePropsOf({ state })
     const { container } = render(<UsagePage {...props} />)
@@ -86,7 +86,7 @@ describe('console page foundation', () => {
     expect(screen.queryByRole('dialog')).toBeNull()
     const dashboard = container.querySelector('[data-variant="page"]') as HTMLElement
     expect(dashboard).not.toBeNull()
-    expect(dashboard.style.getPropertyValue('--go-bg')).toBe(GO_THEME_TOKENS.classic.light.bg)
+    expect(dashboard.style.getPropertyValue('--go-bg')).toBe(GO_THEME_TOKENS.light.bg)
     expect(props.actions.readers!.readAnalytics).toHaveBeenCalledWith(
       expect.objectContaining({ accountRef: 'OPENCODE_API_KEY', range: '30d' }),
       expect.any(AbortSignal),
@@ -162,7 +162,7 @@ describe('console page shell', () => {
 
     fireEvent.click(screen.getByRole('tab', { name: en.tabAppearance }))
     expect(pageTabStore.getSnapshot()).toBe('appearance')
-    expect(screen.getByText(en.appearanceThemeLabel)).toBeTruthy()
+    expect(screen.getByText(en.appearanceGroupComposer)).toBeTruthy()
     expect(screen.queryByText(en.groupConnection)).toBeNull()
 
     fireEvent.click(screen.getByRole('tab', { name: en.tabAdvanced }))
@@ -287,7 +287,6 @@ describe('console page shell', () => {
     act(() => {
       shell.store.set(pageStateOf({
         usageDisplay: field('off'),
-        appearanceTheme: field('classic'),
         modelVisibility: { [GO_MODEL.id]: false },
       }))
     })
@@ -322,7 +321,7 @@ describe('console page shell', () => {
     const shell = pageShellOf({ state: { models: modelsOf([GO_MODEL]), accounts: accountsStateOf([ACCOUNT]) } })
     render(<GoPage {...shell} />)
     fireEvent.click(screen.getByRole('tab', { name: en.tabAppearance }))
-    act(() => { shell.store.set(pageStateOf({ writeFailed: 'appearanceTheme' })) })
+    act(() => { shell.store.set(pageStateOf({ writeFailed: 'usagePillStyle' })) })
     expect(screen.getByRole('alert').textContent).toBe(en.immediateWriteFailed)
     fireEvent.click(screen.getByRole('tab', { name: en.tabModels }))
     expect(screen.queryByText(en.immediateWriteFailed)).toBeNull()
@@ -347,10 +346,10 @@ describe('console page shell', () => {
   })
 
   it('paints the theme tokens and names the disabled service', () => {
-    const { view } = renderShell({ state: { enabled: false, appliedAppearanceTheme: 'classic' } })
+    const { view } = renderShell({ state: { enabled: false } })
     const root = view.container.querySelector('[data-opencode-go-page]') as HTMLElement
     expect(root).not.toBeNull()
-    expect(root.style.getPropertyValue('--go-bg')).toBe(GO_THEME_TOKENS.classic.light.bg)
+    expect(root.style.getPropertyValue('--go-bg')).toBe(GO_THEME_TOKENS.light.bg)
     expect(screen.getByTitle(en.pageStatusOff)).toBeTruthy()
   })
 
@@ -488,7 +487,7 @@ describe('console sub-pages', () => {
       state: { usageDisplay: field('off'), usagePillStyle: field('concentric') },
     })
     const { container } = render(<SettingsPage tab="appearance" {...props} />)
-    expect(screen.getByText(en.appearanceGroupTheme)).toBeTruthy()
+    expect(screen.getByText(en.appearanceGroupPicker)).toBeTruthy()
     expect(screen.getByText(en.appearanceGroupComposer)).toBeTruthy()
     expect(screen.getByText(en.appearanceGroupWorkspace)).toBeTruthy()
     expect(container.querySelector('[data-appearance-sandbox]')).not.toBeNull()
@@ -588,12 +587,12 @@ describe('console sub-pages', () => {
   it('renders only the appearance controls with their live actions', () => {
     const props = pagePropsOf({
       state: {
-        appearanceTheme: field('native', { overridden: true }),
+        usagePillStyle: field('badge', { overridden: true }),
       },
     })
     render(<SettingsPage tab="appearance" {...props} />)
-    expect(screen.getByText(en.appearanceThemeLabel)).toBeTruthy()
-    expect(screen.getByText(en.appearanceTheme_native)).toBeTruthy()
+    expect(screen.getByText(en.appearanceGroupComposer)).toBeTruthy()
+    expect(screen.queryByRole('radio', { name: /Classic|DSH Native/ })).toBeNull()
     expect(screen.getByText(en.showSidebarQuotaLabel)).toBeTruthy()
     expect(screen.getByText(en.showComposerUsageLabel)).toBeTruthy()
     expect(screen.queryByText(en.sidebarQuotaStyleLabel)).toBeNull()
@@ -603,8 +602,6 @@ describe('console sub-pages', () => {
     expect(screen.queryByText(en.groupConnection)).toBeNull()
     expect(screen.queryByLabelText(en.baseURLLabel)).toBeNull()
     expect(screen.queryByText(en.advancedSaveHint)).toBeNull()
-    fireEvent.click(screen.getByRole('radio', { name: en.appearanceTheme_classic }))
-    expect(props.actions.edit).toHaveBeenCalledWith('appearanceTheme', 'classic')
     const usageModes = screen.getByRole('radiogroup', { name: en.usageDisplayLabel })
     fireEvent.click(within(usageModes).getByRole('radio', { name: en.usageDisplay_off }))
     expect(props.actions.edit).toHaveBeenCalledWith('usageDisplay', 'off')
@@ -627,7 +624,7 @@ describe('console sub-pages', () => {
     fireEvent.click(screen.getByRole('switch', { name: en.usagePillBorderLabel }))
     expect(props.actions.edit).toHaveBeenLastCalledWith('usagePillBorder', 'false')
     fireEvent.click(screen.getByRole('button', { name: en.usageAppearanceReset }))
-    expect(props.actions.resetField).toHaveBeenCalledWith('appearanceTheme')
+    expect(props.actions.resetField).toHaveBeenCalledWith('usagePillStyle')
     expect(screen.queryByRole('button', { name: en.save })).toBeNull()
     expect(screen.queryByRole('button', { name: en.discard })).toBeNull()
   })
@@ -644,7 +641,7 @@ describe('console sub-pages', () => {
     expect(screen.getByText(en.groupCacheTimeouts)).toBeTruthy()
     expect(screen.getByText(en.groupRetryPolicy)).toBeTruthy()
     expect(screen.queryByText('Image handling')).toBeNull()
-    expect(screen.queryByText(en.appearanceThemeLabel)).toBeNull()
+    expect(screen.queryByText(en.appearanceGroupComposer)).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: en.advancedResetAll }))
     expect(props.actions.resetField).toHaveBeenCalledWith('baseURL')
     expect(screen.queryByRole('button', { name: en.save })).toBeNull()
@@ -656,7 +653,7 @@ describe('console sub-pages', () => {
       <SettingsPage tab="appearance" {...pagePropsOf({ state: { writable: false } })} />
       <SettingsPage tab="advanced" {...pagePropsOf({ state: { writable: false } })} />
     </>)
-    expect((screen.getByRole('radio', { name: en.appearanceTheme_native }) as HTMLInputElement).disabled).toBe(true)
+    expect((screen.getByRole('radio', { name: en.usagePillStyle_badge }) as HTMLInputElement).disabled).toBe(true)
     expect((screen.getByRole('switch', { name: en.usagePillBorderLabel }) as HTMLButtonElement).disabled).toBe(true)
     expect((screen.getByLabelText(en.baseURLLabel) as HTMLInputElement).disabled).toBe(true)
     expect((screen.getByRole('button', { name: en.usageAppearanceReset }) as HTMLButtonElement).disabled).toBe(true)

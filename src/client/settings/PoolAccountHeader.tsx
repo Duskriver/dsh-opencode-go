@@ -1,7 +1,6 @@
 import { IconChevronDownOutlineRegular as ChevronDown } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import { USAGE_WINDOWS } from '../../shared/contracts.ts'
 import type { Translate } from '../i18n/index.ts'
-import { quotaToneStyle } from '../theme/tokens.ts'
 import { quotaLevel, resetCountdown } from '../usage/usage-shared.tsx'
 import type { GoAccountsActions, GoAccountsState } from './controller.ts'
 import { rowStatus } from './pool-summary.ts'
@@ -60,7 +59,7 @@ export function PoolAccountHeader({ group, state, actions, index, panelId, disab
         const level = quotaLevel(window)
         return <div key={key} title={resetCountdown(window.resetsAt, t)}>
           <span className={css.accountBentoTop}>{t(`usage_${key}`)} <strong data-level={level}>{window.percent}%</strong></span>
-          <span className={css.accountBar} style={quotaToneStyle(key)} role="progressbar" data-level={level}
+          <span className={css.accountBar} role="progressbar" data-level={level}
             aria-valuemin={0} aria-valuemax={100} aria-valuenow={window.percent} aria-label={`${label} ${t(`usage_${key}`)}`}>
             <span className={css.accountBarFill} style={{ width: window.percent + '%' }} />
           </span>

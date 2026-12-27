@@ -3,8 +3,8 @@ import type {} from '@deepseek-ai/dsh-api-settings-controller/remote'
 import { createSnapshotStore, type SnapshotStore } from '@deepseek-ai/dsh-client-store'
 import type { ConfigForm } from '@deepseek-ai/dsh-client-ui-settings/client'
 import {
-  autoEnableModelOps, DEFAULT_OPENCODE_GO_THEME, SETTINGS_NAMESPACE, type OpencodeGoConfig,
-  type OpencodeGoSettings, type OpencodeGoTheme,
+  autoEnableModelOps, SETTINGS_NAMESPACE, type OpencodeGoConfig,
+  type OpencodeGoSettings,
 } from '../../shared/contracts.ts'
 import {
   editDraft, isImmediateTextField, parseField, planDraft,
@@ -53,7 +53,6 @@ export interface OpencodeGoSectionState extends FormShell, Record<TextField, Fie
   sidebarEntry: boolean
   sidebarEntryFailed: boolean
   writeFailed?: ImmediateTextField
-  appliedAppearanceTheme: OpencodeGoTheme
   autoEnableNewModels: boolean
   knownModelIds: readonly string[]
   deferredModelIds: readonly string[]
@@ -143,7 +142,6 @@ export class OpencodeGoSectionController {
       ...this.writeFailed === undefined ? {} : { writeFailed: this.writeFailed },
       ...plan.fields,
       retryInitialDelayMs: plan.retryInitialDelayMs,
-      appliedAppearanceTheme: snapshot.value?.appearanceTheme ?? DEFAULT_OPENCODE_GO_THEME,
       autoEnableNewModels: snapshot.value?.autoEnableNewModels !== false,
       knownModelIds: snapshot.value?.knownModelIds ?? [],
       deferredModelIds: snapshot.value?.deferredModelIds ?? [],
