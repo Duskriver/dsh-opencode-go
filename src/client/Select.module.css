@@ -1,0 +1,38 @@
+.picker option {
+  background: var(--go-surface-2);
+  color: var(--go-text);
+}
+
+@supports (appearance: base-select) {
+  .picker,
+  .picker::picker(select) {
+    appearance: base-select;
+  }
+  .picker::picker(select) {
+    border: 1px solid var(--go-border);
+    border-radius: var(--go-radius-control);
+    background: var(--go-surface-elevated);
+    color: var(--go-text);
+    padding: 4px;
+    margin-block: 6px;
+    box-shadow: var(--go-shadow);
+  }
+  .picker option {
+    padding: 6px 10px;
+    border-radius: var(--go-radius-small);
+    gap: 8px;
+    background: transparent;
+    color: var(--go-text);
+    cursor: pointer;
+  }
+  .picker option:hover {
+    background: var(--go-surface-2);
+  }
+  .picker option:checked {
+    background: color-mix(in srgb, var(--go-accent) 12%, transparent);
+    font-weight: 500;
+  }
+  .picker option::checkmark {
+    color: var(--go-accent);
+  }
+}

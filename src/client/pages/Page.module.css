@@ -137,8 +137,6 @@
   color: var(--go-text);
 }
 
-.sub { margin: 4px 0 0; color: var(--go-muted-soft); font-size: var(--go-fs-xs); line-height: 1.5; }
-
 .headActions { display: flex; align-items: center; gap: 8px; flex: none; padding-top: 4px; }
 
 .statusChip {

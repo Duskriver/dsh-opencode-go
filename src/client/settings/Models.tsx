@@ -174,7 +174,6 @@ export function ModelsSettings({ state, t, locale, disabled, setAutoEnableNewMod
             </div>
           </div>
         </div>
-        <p className={css.modelSubtitle}>{t('modelsCatalogSubtitle')}</p>
       </div>
       <div className={css.modelPanel}>
         <ModelsBody models={models} t={t} />

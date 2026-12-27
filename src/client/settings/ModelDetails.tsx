@@ -1,5 +1,6 @@
 import shared from './Section.module.css'
 import css from './Models.module.css'
+import selectCss from '../Select.module.css'
 import { useId } from 'react'
 import { Tooltip } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { en, Translate } from '../i18n/index.ts'
@@ -55,7 +56,7 @@ export function ModelDetails({ model, t, locale, now, defaultEffort, effortDisab
         <select
           id={effortId}
           name="modelDefaultEffort"
-          className={css.effortSelect}
+          className={`${selectCss.picker} ${css.effortSelect}`}
           value={defaultEffort ?? ''}
           disabled={effortDisabled}
           aria-describedby={effortHintId}

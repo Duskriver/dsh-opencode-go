@@ -63,52 +63,17 @@
 .root select:disabled { cursor: default; }
 .root select::-ms-expand { display: none; }
 .root select::picker-icon { display: none; }
-.root select option {
-  background: var(--go-surface-2);
-  color: var(--go-text);
-}
 .root:has(select:focus-visible) {
   outline: var(--go-focus-width) solid var(--go-accent);
   outline-offset: 2px;
 }
 
 @supports (appearance: base-select) {
-  .root select,
-  .root select::picker(select) {
-    appearance: base-select;
-  }
   .root select {
     display: inline-flex;
     align-items: center;
   }
   .root select::picker-icon { display: none; }
-  .root select::picker(select) {
-    border: 1px solid var(--go-border);
-    border-radius: var(--go-radius-control);
-    background: var(--go-surface-elevated);
-    color: var(--go-text);
-    padding: 4px;
-    margin-block-start: 6px;
-    box-shadow: var(--go-shadow);
-  }
-  .root select option {
-    padding: 6px 10px;
-    border-radius: var(--go-radius-small);
-    gap: 8px;
-    background: transparent;
-    color: var(--go-text);
-    cursor: pointer;
-  }
-  .root select option:hover {
-    background: var(--go-surface-2);
-  }
-  .root select option:checked {
-    background: color-mix(in srgb, var(--go-accent) 12%, transparent);
-    font-weight: 500;
-  }
-  .root select option::checkmark {
-    color: var(--go-accent);
-  }
 }
 
 .chevron {

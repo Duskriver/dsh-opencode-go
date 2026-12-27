@@ -70,7 +70,7 @@ export function ModelBudgetSummary({ model, contextWindow, overridden, dirty, on
     <div className={css.budgetSummaryHead}>
       <span className={css.budgetSummaryTitle}>{t('modelCurrentBudget')}</span>
       {dirty ? <Tag tone="warning" className={css.budgetSummaryTag}>{t('modelBudgetUnsaved')}</Tag>
-        : overridden ? <Tag tone="neutral" className={css.budgetSummaryTag}>{t('overridden')}</Tag> : null}
+        : overridden ? <Tag tone="outline" className={css.budgetSummaryTag}>{t('overridden')}</Tag> : null}
     </div>
     <div className={css.budgetSummaryGrid}>
       <div className={css.budgetSummaryItem}>
@@ -245,7 +245,7 @@ export function ModelBudget({ model, contextWindow, disabled, busy, onSetContext
         <h4 id={titleId} className={css.budgetTitle}>{t('modelBudgetTitle')}</h4>
         {draftDirty || hasOverride ? <div className={css.budgetTags}>
           {draftDirty ? <Tag tone="warning">{t('modelBudgetUnsaved')}</Tag> : null}
-          {hasOverride ? <Tag tone="neutral">{t('overridden')}</Tag> : null}
+          {hasOverride ? <Tag tone="outline">{t('overridden')}</Tag> : null}
         </div> : null}
       </div>
       <div className={css.budgetGrid}>

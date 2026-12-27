@@ -120,7 +120,6 @@ describe('console page shell', () => {
   it('renders the brand header and the seven tabs with Overview selected', () => {
     renderShell()
     expect(screen.getByRole('heading', { level: 1, name: en.pageTitle })).toBeTruthy()
-    expect(screen.getByText(en.pageSubtitle)).toBeTruthy()
     expect(screen.getByTitle(en.pageStatusOn)).toBeTruthy()
     const tablist = screen.getByRole('tablist', { name: en.pageTabsLabel })
     const tabs = within(tablist).getAllByRole('tab') as HTMLButtonElement[]
@@ -500,6 +499,7 @@ describe('console sub-pages', () => {
   it('wires the provider switch', () => {
     const props = pagePropsOf({ state: { accounts: accountsStateOf([ACCOUNT]) } })
     render(<OverviewPage {...props} />)
+    expect(screen.queryByText(en.enabledHint)).toBeNull()
     expect(props.actions.loadAccounts).toHaveBeenCalledTimes(1)
     fireEvent.click(screen.getByRole('switch', { name: en.enabledLabel }))
     expect(props.actions.setEnabled).toHaveBeenCalledWith(false)
