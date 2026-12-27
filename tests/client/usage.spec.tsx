@@ -297,10 +297,14 @@ describe("conversation usage", () => {
         readAnalytics={readAnalytics} t={t} getLocale={() => 'en'} />)
     })
     expect(readAnalytics).not.toHaveBeenCalled()
+    const stage = within(sidebarQuota()).getByRole('tabpanel')
+    expect(stage.hasAttribute('data-pool')).toBe(false)
     await act(async () => {
       fireEvent.click(within(sidebarQuota()).getByRole('tab', { name: en.sidebarQuotaTabTrend }))
       await vi.advanceTimersByTimeAsync(0)
     })
+    expect(within(sidebarQuota()).getByRole('tabpanel')).toBe(stage)
+    expect(stage.hasAttribute('data-pool')).toBe(false)
     expect(readAnalytics).toHaveBeenCalledWith({ accountRef: 'ACCOUNT_A', range: '7d', includeDays: true }, expect.any(AbortSignal))
     expect(within(sidebarQuota()).getByText(en.sidebarQuotaTrendToday, { exact: false })).toBeTruthy()
   })
@@ -376,6 +380,12 @@ describe("conversation usage", () => {
       expect(within(sidebarQuota()).getByText(en.poolUsedShort)).toBeTruthy()
     } else {
       expect(sidebarQuota().querySelector(`.${sidebar.poolCard}`)).toBeTruthy()
+    }
+    for (const name of [en.sidebarQuotaTabTrend, en.sidebarQuotaTabQuota]) {
+      expect(stage.hasAttribute('data-pool')).toBe(true)
+      await act(async () => { fireEvent.click(within(sidebarQuota()).getByRole('tab', { name })) })
+      expect(within(sidebarQuota()).getByRole('tabpanel')).toBe(stage)
+      expect(stage.getAttribute('data-quota-stage')).toBe(sidebarQuotaStyle)
     }
   })
 
@@ -2470,7 +2480,7 @@ describe("conversation usage", () => {
     let triggerRect = rectOf(820, 700, 140, 28)
     vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
       if (this.getAttribute('aria-haspopup') === 'dialog') return triggerRect
-      if (this.getAttribute('role') === 'dialog') return rectOf(0, 0, 352, 260)
+      if (this.getAttribute('role') === 'dialog') return rectOf(0, 0, 328, 203)
       return originalRect.call(this)
     })
     try {
@@ -2487,7 +2497,7 @@ describe("conversation usage", () => {
       const dialog = openPanel()
       expect(dialog.parentElement).toBe(document.body)
       expect(seat.contains(dialog)).toBe(false)
-      expect(dialog.style.left).toBe('608px')
+      expect(dialog.style.left).toBe('632px')
       expect(dialog.style.bottom).toBe('77px')
 
       // Moving the trigger near the left edge and resizing repositions & clamps inside the viewport.
