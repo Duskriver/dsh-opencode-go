@@ -8,66 +8,70 @@
 <h1 align="center">dsh-opencode-go</h1>
 
 <p align="center">
-  <a href="README.en.md">English</a> · <a href="#安装与配置">安装与配置</a> · <a href="#主要功能">主要功能</a> · <a href="#体验升级">体验升级</a>
+  <strong>English</strong> &#124; <a href="README.zh-CN.md">简体中文</a>
 </p>
 
-在 [DeepSeek Harness（DSH）](https://github.com/deepseek-ai/deepseek-harness) 中使用 **OpenCode Go** 模型。聊天时就能查看剩余额度、切换账号，也可以按模型查看用量和花费。
+<p align="center">
+  <a href="#installation">Installation</a> · <a href="#features">Features</a> · <a href="#whats-improved">What’s improved</a>
+</p>
 
-## 安装与配置
+Use **OpenCode Go** models in [DeepSeek Harness (DSH)](https://github.com/deepseek-ai/deepseek-harness). Check your quota and switch accounts while chatting, or review usage and spending by model.
 
-准备好 **DSH 0.3.x**（从 0.3.0-rc.1 起）或 **DSH 0.4.x**（从 0.4.0-alpha.1 起），以及 **OpenCode Go API Key**。
+## Installation
 
-1. 下载 [dsh-opencode-go-0.7.13.tgz](dsh-opencode-go-0.7.13.tgz)，无需解压。
-2. 在 DSH 桌面端、网页版或 DS Bot 中打开 **插件 → 添加插件**，填入安装包的完整本地路径。点击 **安装 → 立即启用**，然后完全退出并重启客户端或 `dsh web`。
-3. 打开 **设置 → OpenCode Go → 常规**，点击 **添加账号**，填写账号名称和 API Key。
-4. 回到对话，在模型选择器的 **DSH OpenCode Go** 分组中选择模型，即可开始聊天。默认会在输入栏旁显示额度。
+You'll need **DSH 0.3.x** (starting with 0.3.0-rc.1) or **DSH 0.4.x** (starting with 0.4.0-alpha.1), and an **OpenCode Go API key**.
 
-**升级旧版**时，先在插件列表移除旧版，再按上面的步骤安装。已保存的账号和设置会保留。已有账号的旧配置会保留智能路由。可在账号管理中取消勾选不想参与调度的账号。
+1. Download [dsh-opencode-go-0.7.13.tgz](dsh-opencode-go-0.7.13.tgz). Leave it compressed.
+2. In DSH Desktop, DSH Web or DS Bot, open **Plugins → Add plugin** and enter the full local path to the package. Select **Install → Enable now**, then fully restart the app or `dsh web`.
+3. Go to **Settings → OpenCode Go → General**, select **Add account**, and enter an account name and your API key.
+4. In a conversation, select a model under **DSH OpenCode Go**. The quota indicator should appear beside the composer.
+
+**Upgrading?** Remove the old version from the plugin list before installing the new package. Your saved accounts and settings carry over. Existing profiles with accounts keep smart routing. Uncheck any accounts you want to exclude.
 
 <details>
-<summary>查看安装演示</summary>
+<summary>Watch the installation walkthrough</summary>
 
-![在 DSH 中通过本地路径安装插件](assets/readme/install-via-dsh.gif)
+![Installing the local package in DSH](assets/readme/install-via-dsh.gif)
 
 </details>
 
 <details>
-<summary>在 DSH Go 手机端安装</summary>
+<summary>Install on mobile with DSH Go</summary>
 
-在 **插件 → 添加插件 → 本地路径** 中选择下载的安装包，安装并启用后按提示重启引擎。点按输入框上方的额度条，即可管理账号和模型。
+Open **Plugins → Add plugin → Local path**, select the downloaded package, install and enable it, then restart the engine when prompted. Tap the quota bar above the composer to manage accounts and models.
 
-原生面板需要新版 DSH Go 和本机引擎。使用 SSH 或中转主机时，请打开网页版。手机原生面板会明文显示正在输入的 API Key，建议在私密环境操作。
+The native panels require a recent DSH Go app and a local engine. For SSH or relay hosts, use the web interface. The native mobile panel shows your API key as you type, so enter it in private.
 
 </details>
 
 <details>
-<summary>通过命令行安装 Web 或 Headless 版</summary>
+<summary>Install from the command line for Web or Headless</summary>
 
-通过 npm 安装 DSH 时，请使用 Node.js 24.22.3 或更新的 24.x 版本，或 26.13.1 及以上版本。DSH 桌面版自带运行环境。
+For DSH installed via npm, use Node.js 24.22.3 or later in the 24.x series, or 26.13.1 or later. DSH Desktop includes its own runtime.
 
-在安装包所在目录，按需运行其中一条命令。
+From the download directory, run the command for your profile.
 
 ```sh
 dsh plugin --profile web add ./dsh-opencode-go-0.7.13.tgz
 dsh plugin --profile headless add ./dsh-opencode-go-0.7.13.tgz
 ```
 
-Headless 用户请参考[账号与默认模型配置示例](examples/headless.patch.yml)。若旧配置只设置了 `apiKeyEnv`，请按示例补充 `accounts`。
+For Headless, follow the [account and default model example](examples/headless.patch.yml). If your old profile only sets `apiKeyEnv`, add an `accounts` entry as shown.
 
 </details>
 
 <details>
-<summary>控制新模型是否自动启用</summary>
+<summary>Control whether new models are enabled automatically</summary>
 
-**设置 → OpenCode Go → 模型 → 自动启用新模型** 默认开启。关闭后，新加入目录的模型需手动启用。每次切换前，插件都会刷新目录并保留当前目录中所有模型的开关状态，包括搜索或筛选后看不到的模型。刷新失败时，开关保持原状。
+**Settings → OpenCode Go → Models → Automatically enable new models** is on by default. Turn it off to review future additions before enabling them. Before each change, the plugin refreshes the catalog and preserves the settings of all models currently listed, including those hidden by a search or filter. If the refresh fails, the switch stays in its previous position.
 
-例如，关闭期间新增了模型 B。重新开启时，如果 B 仍在目录中，它会保持关闭。如果 B 已经下架，之后再上架时就会按新模型处理。手动设置过的模型始终保留你的选择。
+Suppose model B appears while automatic enablement is off. If B is still listed when you turn it back on, B stays disabled. If B has been removed by then, it counts as a new model when it returns. Any manual choice you made for B still applies.
 
-插件会单独记录关闭时的模型 ID。只有手动选择才会写入 `modelVisibility`。如果官方后来弃用了某个模型，除非你明确启用过它，否则它会从选择器中隐藏。
+The plugin records existing model IDs separately. Only manual choices go into `modelVisibility`. If the provider later deprecates a model, it disappears from the picker unless you explicitly enabled it.
 
-**部署时只显示指定模型**
+**Show only selected models in a new deployment**
 
-新建配置档时，可以在 `cordis.patch.yml` 中关闭自动启用，并列出允许显示的模型。将示例 ID 换成你要启用的模型 ID。
+For a new profile, turn off automatic enablement in `cordis.patch.yml` and list the models to show. Replace the example ID with the model IDs you want to enable.
 
 ```yaml
 - id: opencode-go
@@ -78,52 +82,49 @@ Headless 用户请参考[账号与默认模型配置示例](examples/headless.pa
       deepseek-v4.1-flash: true
 ```
 
-这里的 `knownModelIds: []` 表示不保留任何默认启用的模型。若要保留现有模型，请直接在界面中关闭开关。此设置只控制对话选择器，不限制通过模型 ID 直接调用。
+An empty `knownModelIds` list keeps no models enabled by default. To preserve an existing selection, turn off the switch in the UI instead. These settings control the conversation picker only. They do not block direct requests by model ID.
 
 </details>
 
-## 主要功能
+## Features
 
-### 选择账号模式
+## Model context and default reasoning effort
 
-打开 **设置 → OpenCode Go → 常规 → 账号管理**。最多可添加 20 个账号。
+In **Settings → OpenCode Go → Models**, select a model to configure per-model preferences:
 
-- **单账号**。首次添加账号时默认选中它。所有对话和子智能体只使用选中的账号，不会自动换号。输入栏中切换账号会影响所有会话的后续请求。删除当前账号后，需要重新选择。
-- **智能路由**。勾选允许使用的账号。新对话和子智能体会分散到不同账号，已有对话尽量沿用原账号。付费模型优先使用套餐还有额度的账号。遇到限流、额度不足或凭据异常时，插件会在可以安全重试的情况下尝试其他账号。输入栏中切换账号仅影响当前对话。
+- **Default reasoning effort** (**Overview** tab) sets a persistent default level for models that support reasoning effort, exposed natively through DSH's model metadata (`defaultEffort`). Leave it on **Provider default** to follow upstream behavior; you can still override effort per conversation in chat.
+- **Effective context** (**Custom budget** tab) tightens the working context window reported to DSH for its local context meter and auto-compaction baseline in `K` units (accepts shorthand like `200`, `200K`, `0.5M`, or quick presets) without capping the upstream model's real capacity. Leave it empty to use the catalog value. Auto-compaction trigger ratios and headroom remain managed by DSH's own compaction settings rather than edited cross-plugin. This release **does not include** max-output overrides or per-model proxy routing, and the DSH Go native panel does not yet expose these inputs.
 
-**套餐用完后**，两种模式都会继续向网关发送请求。若在 [OpenCode Console](https://opencode.ai/docs/console/go/#usage-beyond-limits) 开启了「使用余额」（Use balance）且余额充足，付费模型会按量扣费。否则网关可能拒绝请求。免费模型不受套餐额度限制。
+The model list's **Filter & sort** menu lets **Customized** (custom effective context or default reasoning effort) stack with **New (7d)** and **Deprecated**, and with **All / On / Off** and search. Counts update with the current search and other active conditions.
 
-两种模式分别记住选择。已发送的请求可以继续完成。侧边栏和用量看板中的账号选择只影响查看内容。
+When the Models page opens, the detail pane starts on **Overview**, showing capabilities (including default reasoning effort), pricing, and a summary of the current budget. Switch to **Custom budget** to edit the effective context window. Model preferences live in the **Preferences** popover in the header, and unsaved budget drafts survive tab switches.
 
-## 模型上下文与默认思考强度
+Enable **Sidebar entry** in **Settings → OpenCode Go → Appearance → Sidebar** to open the console from the sidebar.
 
-在 **设置 → OpenCode Go → 模型** 的选中模型详情里，可以按模型调整两项配置：
+![DSH Desktop with the sidebar quota card and chat composer](assets/readme/dsh-desktop-overview.png)
 
-- **默认思考强度**（概览页签）：为支持思考强度的模型指定默认档位，通过 DSH 原生模型元数据（`defaultEffort`）生效；留空使用服务商默认，对话中仍可临时切换。
-- **有效上下文**（自定义预算页签）：以 `K` 为单位（支持直接输入 `200`、`200K`、`0.5M` 或点选快捷档位）收紧该模型上报给 DSH 的本地有效上下文窗口（用于上下文计量与自动压缩基准）；留空使用目录值，且不影响上游模型真实推理上限。DSH 自动压缩比例与余量策略由 DSH 自身的压缩配置统一管理，本插件不跨插件改写。当前版本**不含**最大输出覆盖和按模型代理，DSH Go 原生面板也暂未加入这些输入。
+- **Check your quota**. Click the indicator beside the composer to see usage and reset times for your 5-hour, weekly and monthly limits.
+- **Manage up to 20 accounts** in **Settings → OpenCode Go → General → Account management**. Both modes remember their selections. Changing modes leaves requests already sent running.
+  - **Single account** is the default when adding your first account. All chats and subagents use only the selected account. Switching in the composer affects all chats. After removing the selected account, choose another to resume.
+  - **Smart routing** distributes new chats and agents across checked accounts. Existing chats keep their account when possible. Paid models prefer accounts with plan allowance left. The plugin can try another account on rate limits, exhausted quota or key failures when safe to retry. Switching in the composer affects only that chat.
+  - **After reaching the plan limit**, both modes still send requests to the gateway. With [Use balance](https://opencode.ai/docs/console/go/#usage-beyond-limits) enabled in Console and enough credit, paid requests draw from your balance. Otherwise, the gateway may decline them. Free models remain available.
+- **Track usage and spending**. The inline bar below the composer aggregates task-wide Go usage across the main session, subagents, Agent Teams, and context compaction, showing peak-multiplier surcharges, coverage gaps, and in-popover branch drill-down. In **Usage**, compare official requests, tokens, cache hit rate and spending for today or the last 7, 30 or 90 days without switching your chat’s account.
+- **Choose models and default reasoning effort**. Compare prices, context windows and output limits. Hide models you rarely use, set a persistent per-model default reasoning effort in model details (handled natively by DSH), and adjust effort in chat whenever needed.
+- **Customize the display**. Choose from two themes and five quota styles. You can also pop the sidebar quota card out and move it around the window.
 
-模型列表的 **排序/筛选** 支持把 **已自定义**（包含自定义有效上下文或默认思考强度）与 **近 7 天、已弃用** 叠加，并可与 **全部 / 已开 / 已关** 和搜索组合。每个选项的数量会随当前搜索与其他条件更新。
+## What's improved
 
-进入模型页时，右侧详情默认显示 **概览**：模型能力（含默认思考强度）、计费参考和当前预算摘要放在同一屏；需要修改有效上下文时切到 **自定义预算** 页签。模型偏好收进标题栏的 **偏好** 弹层，切换页签不会丢失尚未保存的预算草稿。
+- **Chats with more images**. Large images resize automatically. When a conversation has too many images, the plugin prioritizes recent ones and keeps your original attachments and chat history intact. Resend an older image if the model needs to see it again.
+- **Less uploading in long chats**. Supported models can continue with just the new content. If a connection drops and the plugin can't tell whether the last request ran, it stops automatic retries to reduce the risk of duplicate charges.
+- **Clearer system instructions**. Headings and instructions added during a conversation now keep their paragraph breaks.
 
-在 **设置 → OpenCode Go → 外观 → 侧边栏** 开启 **侧边栏入口**，就能从左侧打开控制台。
+## Building from source
 
-![DSH 桌面端的侧边栏额度卡和聊天输入栏](assets/readme/dsh-desktop-overview.png)
+For development, use the Node.js version in `.nvmrc` and run `npm ci` in the repository root. It installs the versions recorded in `package-lock.json` and compiles the plugin automatically. Run `npm run check:dist` to verify the build.
 
-- **随时看额度**。点击输入栏旁的额度指示器，查看 5 小时、每周和每月的额度使用比例及重置时间。
-- **查用量和花费**。输入框下方状态条实时汇总当前任务（主会话、子智能体、智能体团队与上下文压缩）的 Token 与预估费用，支持展示高峰倍率额外费用、统计缺口提示以及弹层内逐层钻取子分支；在「用量」里还可按账号查看今天、近 7 天、30 天或 90 天的官方请求数、Token、缓存命中率和花费，切换查看账号不影响当前对话。
-- **挑选模型与默认思考强度**。比较价格、上下文长度和最大输出，按需显示或隐藏模型。支持调节思考强度的模型可以在模型详情里设置持久化的默认档位（写入配置并走 DSH 原生默认值），也可以在对话中临时切档。
-- **自定义外观**。可选两套主题、五种额度样式，也可以把侧边栏额度卡拖到窗口内悬浮显示。
+## Further reading
 
-## 体验升级
+- [Context budget and replay usage](docs/context-budget.en.md): how `max_tokens` is estimated and clamped from replayed usage, the post-pruning 400001 failure analysis, and long-session troubleshooting ([简体中文](docs/context-budget.zh.md)).
+ - [Model budgets and per-model proxy: requirements and design assessment (简体中文)](docs/model-budgets-and-proxy.zh.md): background, full design options, risks and open questions for issues #195 and #194.
 
-- **多图对话更顺畅**。大图会自动缩小。图片太多时，优先保留最近的图片，原附件和聊天记录不变。如果需要模型重新查看较早的图片，可以再发一次。
-- **长对话减少重复上传**。支持续接的模型可以只发送新增内容。连接中断后，如果无法确认上一条消息是否已执行，插件会暂停自动重发，降低重复计费风险。
-- **系统指令分段更清楚**。修复了标题和后续指令挤在同一段的问题，保留原有段落间隔。
-
-## 延伸阅读
-
-- [上下文预算与回放用量](docs/context-budget.zh.md)：`max_tokens` 如何按回放 usage 估算与夹紧、修剪工具结果后的 400001 故障复盘与长会话排障（[English](docs/context-budget.en.md)）。
- - [按模型模型预算与代理：需求与方案评估](docs/model-budgets-and-proxy.zh.md)：#195 与 #194 的背景、完整方案、风险和待确认项。
-
-[版本发布](https://github.com/Duskriver/dsh-opencode-go/releases) · [反馈问题](https://github.com/Duskriver/dsh-opencode-go/issues) · [MIT 许可证](LICENSE)
+[Releases](https://github.com/Duskriver/dsh-opencode-go/releases) · [Report an issue](https://github.com/Duskriver/dsh-opencode-go/issues) · [MIT license](LICENSE)
