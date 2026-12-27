@@ -1,4 +1,3 @@
-import type { CSSProperties } from 'react'
 import { clampPercent, windowTone } from '../../shared/formatters.ts'
 import css from './UsagePill.module.css'
 import {
@@ -7,21 +6,31 @@ import {
   type GoUsage,
   type UsagePanelStyle,
 } from '../../shared/contracts.ts'
+import { quotaToneStyle } from '../theme/tokens.ts'
 import {
   panelDateTime,
   resetCountdown,
   usageLevel,
   type QuotaSurfaceSharedProps,
 } from './usage-shared.tsx'
-
 import { SEGMENT_COUNT } from './segments.ts'
 
-function tonalDotColor(key: typeof USAGE_WINDOWS[number], tone: 'normal' | 'high' | 'limited'): string {
-  if (tone === 'limited') return 'var(--go-danger)'
-  if (tone === 'high') return 'var(--go-warning)'
-  if (key === 'weekly') return 'color-mix(in srgb, var(--go-success) 78%, var(--go-surface))'
-  if (key === 'monthly') return 'color-mix(in srgb, var(--go-quota-monthly) 78%, var(--go-surface))'
-  return 'color-mix(in srgb, var(--go-accent) 82%, var(--go-surface))'
+export function QuotaSegments({ percent, tone = 'normal', className }: {
+  percent: number
+  tone?: ReturnType<typeof windowTone>
+  className: string
+}) {
+  const filled = percent === 0 ? 0 : Math.min(SEGMENT_COUNT, Math.max(1, Math.round((percent / 100) * SEGMENT_COUNT)))
+  return <span className={className} aria-hidden="true">
+    {Array.from({ length: SEGMENT_COUNT }, (_, index) => {
+      const active = index < filled
+      const opacity = active ? (0.72 + (index / Math.max(1, filled - 1)) * 0.28).toFixed(2) : undefined
+      return <span key={index} className={css.segCell}
+        data-active={active ? 'true' : undefined}
+        data-level={tone === 'normal' ? undefined : tone}
+        style={opacity ? { opacity } : undefined} />
+    })}
+  </span>
 }
 
 export function UsageDetails({ usage, t, getLocale, panelStyle = DEFAULT_USAGE_PANEL_STYLE }:
@@ -40,13 +49,12 @@ export function UsageDetails({ usage, t, getLocale, panelStyle = DEFAULT_USAGE_P
           key === 'rolling' ? css.progressRolling : key === 'weekly' ? css.progressWeekly : css.progressMonthly,
         ].filter(Boolean).join(' ')
         const resetText = resetCountdown(win.resetsAt, t)
-        const filled = clamped === 0 ? 0 : Math.min(SEGMENT_COUNT, Math.max(1, Math.round((clamped / 100) * SEGMENT_COUNT)))
-        return <div className={css.win} key={key}>
+        return <div className={css.win} style={quotaToneStyle(key)} key={key}>
           <div className={css.meta}>
             <div className={css.metaLeft}>
               <span className={css.winLabelRow}>
                 {panelStyle === 'tonal'
-                  ? <span className={css.winDot} style={{ '--go-dot-color': tonalDotColor(key, tone) } as CSSProperties} aria-hidden="true" />
+                  ? <span className={css.winDot} data-level={tone} aria-hidden="true" />
                   : null}
                 <span className={css.winLabel}>{t(`usage_${key}`)}</span>
                 {panelStyle === 'tonal' && win.status === 'rate-limited'
@@ -64,16 +72,7 @@ export function UsageDetails({ usage, t, getLocale, panelStyle = DEFAULT_USAGE_P
           </div>
           {panelStyle === 'segmented' ? <>
             <progress className={[progressClass, css.srOnly].join(' ')} aria-label={t(`usage_${key}`)} max={100} value={clamped} />
-            <span className={css.segBar} aria-hidden="true">
-              {Array.from({ length: SEGMENT_COUNT }, (_, index) => {
-                const active = index < filled
-                const opacity = active ? (0.72 + (index / Math.max(1, filled - 1)) * 0.28).toFixed(2) : undefined
-                return <span key={index} className={css.segCell}
-                  data-active={active ? 'true' : undefined}
-                  data-level={tone === 'normal' ? undefined : tone}
-                  style={opacity ? { opacity } : undefined} />
-              })}
-            </span>
+            <QuotaSegments className={css.segBar} percent={clamped} tone={tone} />
           </> : <span className={css.trackWrap}>
             <progress className={progressClass} aria-label={t(`usage_${key}`)} max={100} value={clamped} />
           </span>}

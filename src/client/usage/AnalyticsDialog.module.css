@@ -31,12 +31,6 @@
   padding: 22px 28px 24px;
   -webkit-font-smoothing: auto;
   -moz-osx-font-smoothing: auto;
-  --go-model-0: var(--go-accent);
-  --go-model-1: var(--go-accent-2);
-  --go-model-2: var(--go-cache-write);
-  --go-model-3: var(--go-quota-monthly);
-  --go-model-4: color-mix(in srgb, var(--go-accent) 62%, var(--go-accent-2));
-  --go-model-5: var(--go-cache-read);
 }
 .dashboard, .dashboard * { box-sizing: border-box; }
 .dashboard button { font: inherit; cursor: pointer; color: inherit; }
@@ -347,11 +341,11 @@
 .quotaWindow b { font-weight: 500; font-family: var(--go-number-font); color: var(--go-text); font-variant-numeric: tabular-nums; flex: none; }
 .quotaWindow[data-level=high] b { color: var(--go-warning); }
 .quotaWindow[data-level=limited] b { color: var(--go-danger); }
-.quotaWindow progress { display: block; width: 100%; height: 4px; margin: 0; appearance: none; border: 0; border-radius: 99px; background: var(--go-track); --go-progress: var(--go-accent); accent-color: var(--go-progress); overflow: hidden; }
+.quotaWindow progress { display: block; width: 100%; height: 4px; margin: 0; appearance: none; border: 0; border-radius: 99px; background: var(--go-track); --go-progress: var(--go-quota-rolling); accent-color: var(--go-progress); overflow: hidden; }
 .quotaWindow progress::-webkit-progress-bar { background: transparent; }
 .quotaWindow progress::-webkit-progress-value { background: var(--go-progress); border-radius: 99px; }
 .quotaWindow progress::-moz-progress-bar { background: var(--go-progress); border-radius: 99px; }
-.quotaWindow[data-tier=weekly] progress { --go-progress: var(--go-success); }
+.quotaWindow[data-tier=weekly] progress { --go-progress: var(--go-quota-weekly); }
 .quotaWindow[data-tier=monthly] progress { --go-progress: var(--go-quota-monthly); }
 .quotaWindow[data-level=high] progress { --go-progress: var(--go-warning); }
 .quotaWindow[data-level=limited] progress { --go-progress: var(--go-danger); }
@@ -463,13 +457,13 @@
 .pinnedClear svg { width: 11px; height: 11px; }
 .pinnedClear:hover { background: var(--go-surface-2); color: var(--go-text); }
 
-/* Series colors: keep cache read calm & recessive so active compute reads cleanly */
-.dashboard [data-part=inputTokens], .dashboard [data-part=requests] { background: var(--go-accent); }
-.dashboard [data-part=outputTokens], .dashboard [data-part=costMicroCents] { background: var(--go-accent-2); }
-.dashboard [data-part=cacheWriteTokens] { background: var(--go-cache-write); }
-.dashboard [data-part=cacheReadTokens] { background: color-mix(in srgb, var(--go-cache-read) 58%, var(--go-surface)); }
+/* Use the same series colors for bars, legends and breakdowns. */
+.dashboard [data-part=inputTokens], .dashboard [data-part=requests] { background: var(--go-model-0); }
+.dashboard [data-part=outputTokens], .dashboard [data-part=costMicroCents] { background: var(--go-model-1); }
+.dashboard [data-part=cacheWriteTokens] { background: var(--go-model-2); }
+.dashboard [data-part=cacheReadTokens] { background: var(--go-chart-cache-read); }
 .dayBar[data-selected=true] [data-part=cacheReadTokens],
-.dayBar:hover [data-part=cacheReadTokens] { background: color-mix(in srgb, var(--go-cache-read) 76%, var(--go-surface)); }
+.dayBar:hover [data-part=cacheReadTokens] { background: var(--go-chart-cache-focus); }
 
 /* Chart canvas */
 .chartBody { position: relative; padding: 2px 18px 15px; }
@@ -563,13 +557,12 @@
   inline-size: 4px;
   block-size: 4px;
   border-radius: 50%;
-  background: var(--go-accent);
+  background: var(--go-model-0);
   opacity: .85;
   pointer-events: none;
 }
 
-.barStack { display: flex; flex-direction: column-reverse; width: 100%; max-inline-size: 26px; margin-inline: auto; min-height: 0; border-radius: 2px 2px 0 0; overflow: hidden; opacity: var(--go-chart-bar-opacity, .88); transition: opacity .12s, height .22s ease; }
-.dayBar[data-selected=true] .barStack, .dayBar:hover .barStack { opacity: 1; }
+.barStack { display: flex; flex-direction: column-reverse; width: 100%; max-inline-size: 26px; margin-inline: auto; min-height: 0; border-radius: 2px 2px 0 0; overflow: hidden; transition: height .22s ease; }
 .barStack i { display: block; min-height: 0; }
 .zeroDot {
   position: absolute;

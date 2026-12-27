@@ -1,3 +1,5 @@
+import quotaCss from '../../src/client/usage/UsagePill.module.css'
+import { QUOTA_WINDOW_VAR } from '../../src/client/theme/tokens.ts'
 import { usageRemote } from '../../src/shared/rpc.ts'
 import { sessionTransport } from '../support/session-stream.ts'
 import { createGoRemotes } from '../../src/client/remotes.ts'
@@ -251,6 +253,17 @@ describe("settings page and catalog capacities", () => {
       const preview = group.querySelector('[data-pill-style="rings"]') as HTMLElement
       expect(preview.getAttribute('data-monthly-border')).toBe('')
       expect(preview.parentElement!.querySelector('path[stroke-dasharray="38 100"]')).not.toBeNull()
+    })
+
+    it.each(['precision', 'tonal', 'segmented'] as const)('uses live quota colors in the %s preview', style => {
+      renderSection(stateOf({ usagePanelStyle: field(style) }), actions(), { foldedModels: true })
+      selectTab('appearance')
+      const panel = screen.getByRole('radiogroup', { name: en.usagePanelStyleLabel })
+      const rows = Array.from(panel.querySelectorAll<HTMLElement>('[style*="--go-window-color"]'))
+      expect(rows.map(row => row.style.getPropertyValue('--go-window-color'))).toEqual(Object.values(QUOTA_WINDOW_VAR))
+      if (style === 'segmented') {
+        for (const row of rows) expect(row.querySelectorAll(`.${quotaCss.segCell}`)).toHaveLength(20)
+      }
     })
 
     it('restores visual previews for every sidebar quota layout', () => {

@@ -2113,6 +2113,34 @@ describe("conversation usage", () => {
     expect(within(openPanel()).queryByRole('button', { name: new RegExp(en.accountSwitchAction) })).toBeNull()
   })
 
+  it('shows a monthly alert with symmetric separators and direct dot level in the switcher', async () => {
+    const host = writableSettings()
+    const reading = { ...usage, monthly: { ...usage.monthly, percent: 100 } }
+    await act(async () => { render(<UsagePill settings={host.form} directory={directory('dsh-opencode-go')}
+      usageStore={testUsageStore(async () => reading)} t={t} selectAccount={vi.fn()} />) })
+    fireEvent.click(trigger().querySelector(`.${css.compactIcon} svg`)!)
+    fireEvent.click(switchButton())
+    const option = screen.getAllByRole('option')[0]!
+    expect(option.querySelector('.' + css.optionDot)?.getAttribute('data-level')).toBe('limited')
+    const row = option.querySelector('.' + css.optionQuota)!
+    expect(row.getAttribute('data-level')).toBe('limited')
+    expect(row.querySelectorAll(':scope > [data-level="normal"]')).toHaveLength(2)
+    expect(row.querySelector(':scope > [data-level="limited"]')?.textContent).toBe(`${en.usageMonthShort} 100%`)
+    const seps = row.querySelectorAll('.' + css.optionQuotaSep)
+    expect(seps).toHaveLength(2)
+    for (const sep of seps) expect(sep.getAttribute('aria-hidden')).toBe('true')
+  })
+
+  it('marks composer status dots as unknown while quota is still loading', async () => {
+    const host = writableSettings()
+    const pending = new Promise<GoUsage>(() => {})
+    await act(async () => { render(<UsagePill settings={host.form} directory={directory('dsh-opencode-go')}
+      usageStore={testUsageStore(() => pending)} t={t} selectAccount={vi.fn()} />) })
+    expect(trigger().querySelector('.' + css.pillStatus)?.getAttribute('data-level')).toBe('unknown')
+    fireEvent.click(trigger())
+    expect(openPanel().querySelector('.' + css.dot)?.getAttribute('data-level')).toBe('unknown')
+  })
+
   it('switches the spending account through the floating switcher popover while keeping quota bars visible', async () => {
     const host = writableSettings()
     const read = vi.fn().mockResolvedValue(usage)

@@ -298,7 +298,7 @@
   width: 42%;
   height: 100%;
   border-radius: inherit;
-  background: var(--go-accent);
+  background: var(--go-quota-rolling);
 }
 
 .previewStage {
@@ -530,7 +530,7 @@
   display: block;
   width: 48%;
   height: 100%;
-  background: color-mix(in srgb, var(--go-accent) 55%, transparent);
+  background: color-mix(in srgb, var(--go-quota-rolling) 55%, transparent);
 }
 
 .pillGlyphBars {
@@ -544,12 +544,12 @@
   display: block;
   height: 2.5px;
   border-radius: 99px;
-  background: var(--go-accent);
+  background: var(--go-quota-rolling);
   width: 68%;
 }
 
 .pillGlyphBars i:last-child {
-  background: var(--go-success);
+  background: var(--go-quota-weekly);
   width: 100%;
 }
 
@@ -738,10 +738,6 @@
   background: var(--go-success);
 }
 
-.panelStylePreview[data-style='segmented'] .panelStyleChip i {
-  background: var(--go-accent);
-}
-
 .panelStyleBody {
   display: flex;
   flex-direction: column;
@@ -804,15 +800,7 @@
   width: 5px;
   height: 5px;
   border-radius: 999px;
-  background: color-mix(in srgb, var(--go-accent) 82%, var(--go-surface));
-}
-
-.panelStyleLabel i[data-tier='weekly'] {
-  background: color-mix(in srgb, var(--go-success) 78%, var(--go-surface));
-}
-
-.panelStyleLabel i[data-tier='monthly'] {
-  background: color-mix(in srgb, var(--go-quota-monthly) 78%, var(--go-surface));
+  background: var(--go-window-color, var(--go-accent));
 }
 
 .panelStyleMeta b {
@@ -850,27 +838,7 @@
   display: block;
   height: 100%;
   border-radius: inherit;
-  background: var(--go-accent);
-}
-
-.panelStyleTrack i[data-tier='rolling'] {
-  background: color-mix(in srgb, var(--go-text) 72%, var(--go-accent));
-}
-
-.panelStyleTrack i[data-tier='monthly'] {
-  background: color-mix(in srgb, var(--go-muted) 78%, var(--go-accent));
-}
-
-.panelStylePreview[data-style='tonal'] .panelStyleTrack i[data-tier='rolling'] {
-  background: color-mix(in srgb, var(--go-accent) 82%, var(--go-surface));
-}
-
-.panelStylePreview[data-style='tonal'] .panelStyleTrack i[data-tier='weekly'] {
-  background: color-mix(in srgb, var(--go-success) 78%, var(--go-surface));
-}
-
-.panelStylePreview[data-style='tonal'] .panelStyleTrack i[data-tier='monthly'] {
-  background: color-mix(in srgb, var(--go-quota-monthly) 78%, var(--go-surface));
+  background: var(--go-window-color, var(--go-accent));
 }
 
 .panelStyleSegs {
@@ -879,16 +847,6 @@
   grid-auto-columns: minmax(0, 1fr);
   gap: 2px;
   height: 5px;
-}
-
-.panelStyleSegs i {
-  display: block;
-  border-radius: 1px;
-  background: var(--go-track);
-}
-
-.panelStyleSegs i[data-active='true'] {
-  background: var(--go-accent);
 }
 
 .panelStyleFoot {
@@ -1092,16 +1050,6 @@
   background: var(--go-success);
 }
 
-.panelStyleMiniPop[data-style='segmented'] .miniPopDot {
-  background: var(--go-muted);
-  opacity: .45;
-}
-
-.panelStyleMiniPop[data-style='segmented'] .miniPopDot[data-selected='true'] {
-  background: var(--go-accent);
-  opacity: 1;
-}
-
 .miniPopMain {
   flex: 1;
   min-width: 0;
@@ -1151,11 +1099,11 @@
   display: block;
   height: 100%;
   border-radius: inherit;
-  background: var(--go-accent);
+  background: var(--go-quota-rolling);
 }
 
 .miniPopBar[data-role='weekly'] i {
-  background: var(--go-success);
+  background: var(--go-quota-weekly);
 }
 
 .miniPopCheck {
@@ -1326,15 +1274,15 @@
   display: block;
   height: 100%;
   border-radius: inherit;
-  background: var(--go-accent);
+  background: var(--go-quota-rolling);
 }
 
 .quotaStyleCompactRows i[data-tier='weekly'] {
-  background: var(--go-success);
+  background: var(--go-quota-weekly);
 }
 
 .quotaStyleCompactRows i[data-tier='monthly'] {
-  background: var(--go-quota-monthly, var(--go-accent-2));
+  background: var(--go-quota-monthly);
 }
 
 .quotaStyleForecast {
@@ -1396,7 +1344,7 @@
 
 .quotaStyleRingArc {
   fill: none;
-  stroke: var(--go-quota-monthly, var(--go-accent-2));
+  stroke: var(--go-quota-monthly);
   stroke-width: 3.5;
   stroke-linecap: round;
 }
@@ -1578,6 +1526,7 @@
     gap: 8px;
   }
   .panelStylePreview {
+    flex: 0 0 auto;
     width: 100%;
     max-width: 268px;
   }

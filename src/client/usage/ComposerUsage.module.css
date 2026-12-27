@@ -17,9 +17,9 @@
 .miniBar { flex: none; display: inline-flex; width: 48px; height: 6px; margin-left: 2px; overflow: hidden;
   border-radius: 99px; background: var(--go-track); gap: 1px; }
 .miniBar i { display: block; height: 100%; min-width: 2px; }
-.segMain { background: var(--go-accent); }
+.segMain { background: var(--go-model-0); }
 .segTeam { background: var(--go-quota-monthly); }
-.segSubagent { background: var(--go-success); }
+.segSubagent { background: var(--go-model-1); }
 
 .panel { position: fixed; z-index: 1200; box-sizing: border-box; display: flex; flex-direction: column; min-height: 0;
   overflow: hidden; border: 1px solid var(--go-border-elevated); border-radius: var(--go-radius-popover);
@@ -206,15 +206,15 @@ button.branchRow:focus-visible { outline: var(--go-focus-width) solid var(--go-a
 .barButton { flex: 1; display: flex; align-items: flex-end; justify-content: center; min-width: 0; height: 100%;
   padding: 0 0 2px; border: 0; border-radius: 3px; background: transparent; cursor: pointer; }
 .barButton:focus-visible { outline: var(--go-focus-width) solid var(--go-accent); outline-offset: -1px; }
-.barButton i { display: block; width: 100%; min-height: 0; border-radius: 2px 2px 0 0; background: var(--go-accent);
+.barButton i { display: block; width: 100%; min-height: 0; border-radius: 2px 2px 0 0; background: var(--go-model-0);
   opacity: var(--go-chart-bar-opacity, .88); transition: opacity 120ms ease; }
-.todayBars .barButton i { background: var(--go-success); }
+.todayBars .barButton i { background: var(--go-model-1); }
 .barButton:not([data-latest]):not([data-active]) i { opacity: calc(var(--go-chart-bar-opacity, .88) * .82); }
 .barButton:hover i, .barButton[data-active] i { opacity: 1; }
 .zeroDot { display: block; width: 4px; height: 4px; border-radius: 99px; background: var(--go-border-strong); opacity: .6;
   transition: transform 120ms ease, background 120ms ease, opacity 120ms ease; }
-.barButton:hover .zeroDot, .barButton[data-active] .zeroDot { background: var(--go-accent); opacity: 1; transform: scale(1.25); }
-.todayBars .barButton:hover .zeroDot, .todayBars .barButton[data-active] .zeroDot { background: var(--go-success); }
+.barButton:hover .zeroDot, .barButton[data-active] .zeroDot { background: var(--go-model-0); opacity: 1; transform: scale(1.25); }
+.todayBars .barButton:hover .zeroDot, .todayBars .barButton[data-active] .zeroDot { background: var(--go-model-1); }
 .chartAxis { flex: none; display: flex; justify-content: space-between; gap: 8px; color: var(--go-muted-soft);
   font-size: var(--go-fs-2xs); font-variant-numeric: tabular-nums; }
 
