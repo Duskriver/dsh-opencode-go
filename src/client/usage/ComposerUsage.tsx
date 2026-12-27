@@ -5,7 +5,6 @@ import type { SnapshotStore } from '@deepseek-ai/dsh-client-store'
 import {
   enabledAccounts,
   previewRefOf,
-  DEFAULT_OPENCODE_GO_THEME,
   DEFAULT_SHOW_COMPOSER_USAGE,
   type GoSessionAccount,
   type SessionUsageBranchRow,
@@ -514,8 +513,7 @@ function ComposerUsageContent({
   const active = useSyncExternalStore(activeConversation?.subscribe ?? noSubscription,
     activeConversation?.getSnapshot ?? noConversation, activeConversation?.getSnapshot ?? noConversation)
   const sessionAccount = active?.id === sessionId ? active.account : undefined
-  const appearanceTheme = config.value?.appearanceTheme ?? DEFAULT_OPENCODE_GO_THEME
-  const tokens = useGoThemeTokens(appearanceTheme)
+  const tokens = useGoThemeTokens()
   const locale = props.getLocale?.()
   const enabled = config.status === 'ready' && config.value?.enabled !== false
     && (config.value?.showComposerUsage ?? DEFAULT_SHOW_COMPOSER_USAGE)
@@ -960,6 +958,6 @@ function ComposerUsageContent({
     {details && readAnalytics ? <AnalyticsDialog open onClose={() => { setDetails(false); focusTrigger() }}
       analyticsReady={analyticsReady} readAnalytics={readAnalytics}
       usageStore={props.usageStore} accounts={accounts} activeRef={callingRef} contextKey={identity}
-      theme={appearanceTheme} t={props.t} getLocale={props.getLocale} /> : null}
+      t={props.t} getLocale={props.getLocale} /> : null}
   </span>
 }

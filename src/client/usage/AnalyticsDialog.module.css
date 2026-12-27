@@ -152,7 +152,7 @@
   transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
 }
 .iconButton svg { width: 15px; height: 15px; flex: none; }
-.iconButton:hover { background: var(--go-surface-2); border-color: var(--go-border-strong); color: var(--go-text); }
+.iconButton:hover { background: var(--go-hover); border-color: var(--go-border-strong); color: var(--go-text); }
 .iconButton[data-loading='true'] svg { animation: spin .8s linear infinite; }
 
 .densityButton {
@@ -171,7 +171,7 @@
   transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
 }
 .densityButton[aria-pressed='true'] { border-color: var(--go-border-strong); background: var(--go-surface-2); color: var(--go-text); }
-.densityButton:hover { background: var(--go-surface-2); border-color: var(--go-border-strong); color: var(--go-text); }
+.densityButton:hover { background: var(--go-hover); border-color: var(--go-border-strong); color: var(--go-text); }
 
 /* Band 1: Unified Overview Band (Period Telemetry + Live Allowance) */
 .overviewBand {
@@ -181,7 +181,6 @@
   border-radius: var(--go-radius-card);
   background: var(--go-surface);
   overflow: clip;
-  box-shadow: var(--go-card-shadow);
 }
 .overviewBand[data-solo='true'] { grid-template-columns: minmax(0, 1fr); }
 
@@ -299,7 +298,6 @@
   border-radius: var(--go-radius-card);
   background: var(--go-surface);
   overflow: clip;
-  box-shadow: var(--go-card-shadow);
 }
 .quotaStandalone .quotaRows { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }
 .quotaHead {
@@ -339,14 +337,12 @@
   white-space: nowrap;
 }
 .quotaWindow b { font-weight: 500; font-family: var(--go-number-font); color: var(--go-text); font-variant-numeric: tabular-nums; flex: none; }
-.quotaWindow[data-level=high] b { color: var(--go-warning); }
+.quotaWindow[data-level=high] b { color: var(--go-warning-text); }
 .quotaWindow[data-level=limited] b { color: var(--go-danger); }
-.quotaWindow progress { display: block; width: 100%; height: 4px; margin: 0; appearance: none; border: 0; border-radius: 99px; background: var(--go-track); --go-progress: var(--go-quota-rolling); accent-color: var(--go-progress); overflow: hidden; }
+.quotaWindow progress { display: block; width: 100%; height: 4px; margin: 0; appearance: none; border: 0; border-radius: 99px; background: var(--go-track); --go-progress: var(--go-activity); accent-color: var(--go-progress); overflow: hidden; }
 .quotaWindow progress::-webkit-progress-bar { background: transparent; }
 .quotaWindow progress::-webkit-progress-value { background: var(--go-progress); border-radius: 99px; }
 .quotaWindow progress::-moz-progress-bar { background: var(--go-progress); border-radius: 99px; }
-.quotaWindow[data-tier=weekly] progress { --go-progress: var(--go-quota-weekly); }
-.quotaWindow[data-tier=monthly] progress { --go-progress: var(--go-quota-monthly); }
 .quotaWindow[data-level=high] progress { --go-progress: var(--go-warning); }
 .quotaWindow[data-level=limited] progress { --go-progress: var(--go-danger); }
 .quotaUnavailable { font-size: var(--go-fs-xs); color: var(--go-muted); margin: 0; padding: 14px 16px; }
@@ -357,7 +353,6 @@
   border: 1px solid var(--go-border);
   border-radius: var(--go-radius-card);
   background: var(--go-surface);
-  box-shadow: var(--go-card-shadow);
 }
 
 .sectionHead {
@@ -455,7 +450,7 @@
   color: var(--go-muted);
 }
 .pinnedClear svg { width: 11px; height: 11px; }
-.pinnedClear:hover { background: var(--go-surface-2); color: var(--go-text); }
+.pinnedClear:hover { background: var(--go-hover); color: var(--go-text); }
 
 /* Use the same series colors for bars, legends and breakdowns. */
 .dashboard [data-part=inputTokens], .dashboard [data-part=requests] { background: var(--go-model-0); }

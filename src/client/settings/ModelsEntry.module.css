@@ -73,7 +73,7 @@
 }
 .notice {
   margin: 0;
-  color: var(--go-warning);
+  color: var(--go-warning-text);
   font-size: 12px;
   line-height: 1.45;
 }

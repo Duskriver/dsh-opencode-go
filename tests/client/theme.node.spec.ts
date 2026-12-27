@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
-import { GO_THEME_FALLBACKS, GO_THEME_TOKENS, NATIVE_THEME_FALLBACKS, QUOTA_TRACK_PERCENT, themeStyle, type GoThemeScheme, type GoThemeTokens } from '../../src/client/theme/tokens.ts'
+import { GO_THEME_TOKENS, NATIVE_THEME_FALLBACKS, QUOTA_TRACK_PERCENT, themeStyle, type GoThemeScheme, type GoThemeTokens } from '../../src/client/theme/tokens.ts'
 
 function luminance(hex: string): number {
   const channel = (offset: number): number => {
@@ -30,35 +30,31 @@ function blend(foreground: string, background: string, alpha: number): string {
 const SCHEMES: readonly GoThemeScheme[] = ['light', 'dark']
 const SURFACES: readonly (keyof GoThemeTokens)[] = ['bg', 'surface', 'surface2']
 
-for (const [theme, fallbacks] of [['native', NATIVE_THEME_FALLBACKS], ['classic', GO_THEME_FALLBACKS]] as const) {
-  describe(`${theme} local fallbacks`, () => {
-    it.each(SCHEMES)('keeps the accent legible on every surface in %s', scheme => {
-      const tokens = fallbacks[scheme]
-      for (const surface of SURFACES) {
-        expectContrastAtLeast3(tokens.accent, tokens[surface], scheme + ' accent/' + surface)
-        expectContrastAtLeast3(tokens.quotaMonthly, tokens[surface], scheme + ' monthly/' + surface)
-      }
-    })
-
-    it.each(SCHEMES)('keeps the strong control border at WCAG 1.4.11 >= 3:1 in %s', scheme => {
-      const tokens = fallbacks[scheme]
-      for (const surface of SURFACES) expectContrastAtLeast3(tokens.borderStrong, tokens[surface], `${scheme} borderStrong/${surface}`)
-      expect(contrast(tokens.borderStrong, tokens.surface)).toBeGreaterThan(contrast(tokens.border, tokens.surface))
-    })
-
-    it.each(SCHEMES)('keeps the quota track visible on every surface in %s', scheme => {
-      const tokens = fallbacks[scheme]
-      for (const surface of SURFACES) {
-        const track = blend(tokens.text, tokens[surface], QUOTA_TRACK_ALPHA)
-        expectQuotaTrackVisible(track, tokens[surface], `${scheme} ${theme} track/${surface}`)
-        for (const fill of [tokens.quotaRolling, tokens.quotaWeekly, tokens.quotaMonthly]) {
-          expectContrastAtLeast3(fill, tokens[surface], `${scheme} ${theme} fill/${surface}`)
-          expect(contrast(fill, track), `${scheme} ${theme} fill/track ${surface}: ${fill} on ${track}`).toBeGreaterThanOrEqual(2.5)
-        }
-      }
-    })
+describe('DSH local fallbacks', () => {
+  const fallbacks = NATIVE_THEME_FALLBACKS
+  it.each(SCHEMES)('keeps the accent legible on every surface in %s', scheme => {
+    const tokens = fallbacks[scheme]
+    for (const surface of SURFACES) {
+      expectContrastAtLeast3(tokens.accent, tokens[surface], scheme + ' accent/' + surface)
+    }
   })
-}
+
+  it.each(SCHEMES)('keeps the strong control border at WCAG 1.4.11 >= 3:1 in %s', scheme => {
+    const tokens = fallbacks[scheme]
+    for (const surface of SURFACES) expectContrastAtLeast3(tokens.borderStrong, tokens[surface], `${scheme} borderStrong/${surface}`)
+    expect(contrast(tokens.borderStrong, tokens.surface)).toBeGreaterThan(contrast(tokens.border, tokens.surface))
+  })
+
+  it.each(SCHEMES)('keeps the quota track visible on every surface in %s', scheme => {
+    const tokens = fallbacks[scheme]
+    for (const surface of SURFACES) {
+      const track = blend(tokens.text, tokens[surface], QUOTA_TRACK_ALPHA)
+      expectQuotaTrackVisible(track, tokens[surface], `${scheme} track/${surface}`)
+      expectContrastAtLeast3(tokens.activity, tokens[surface], scheme + ' fill/' + surface)
+      expect(contrast(tokens.activity, track), scheme + ' fill/track ' + surface).toBeGreaterThanOrEqual(2.5)
+    }
+  })
+})
 
 const HOST_SURFACE_ANCHORS: Record<GoThemeScheme, readonly string[]> = {
   light: ['#ffffff', '#fafafa', '#f5f5f5'],
@@ -71,14 +67,9 @@ function expectQuotaTrackVisible(track: string, surface: string, label: string):
   expect(contrast(track, surface), `${label}: track ${track} on ${surface}`).toBeGreaterThanOrEqual(1.3)
 }
 
-describe('Native contrast-checked tokens ignore the Host palette', () => {
-  it.each(SCHEMES)('uses a fixed strong control boundary in %s', scheme => {
-    const tokens = GO_THEME_TOKENS.native[scheme]
-    expect(tokens.borderStrong).toMatch(/^#[0-9a-f]{6}$/)
-  })
-
+describe('Host control and track contrast fallbacks', () => {
   it.each(SCHEMES)('keeps the strong border at WCAG 1.4.11 3:1 across the Host surface range in %s', scheme => {
-    const tokens = GO_THEME_TOKENS.native[scheme]
+    const tokens = NATIVE_THEME_FALLBACKS[scheme]
     for (const surface of HOST_SURFACE_ANCHORS[scheme]) {
       expectContrastAtLeast3(tokens.borderStrong, surface, scheme + ' borderStrong/host ' + surface)
     }
@@ -95,7 +86,7 @@ describe('Native contrast-checked tokens ignore the Host palette', () => {
 
 describe('Native theme follows public Host semantics', () => {
   it.each(SCHEMES)('maps Host color, state and elevation values with neutral fallbacks in %s', scheme => {
-    const tokens = GO_THEME_TOKENS.native[scheme], fallback = NATIVE_THEME_FALLBACKS[scheme]
+    const tokens = GO_THEME_TOKENS[scheme], fallback = NATIVE_THEME_FALLBACKS[scheme]
     const mapped: ReadonlyArray<readonly [keyof GoThemeTokens, string]> = [
       ['bg', '--dsw-alias-bg-base'],
       ['surface', '--dsw-alias-bg-layer-1'],
@@ -105,7 +96,7 @@ describe('Native theme follows public Host semantics', () => {
       ['muted', '--dsw-alias-label-secondary'],
       ['accent', '--dsw-alias-brand-primary'],
       ['activity', '--dsw-alias-state-business-primary'],
-      ['quotaRolling', '--dsw-alias-state-business-primary'],
+      ['borderStrong', '--dsw-alias-label-tertiary'],
       ['onAccent', '--dsw-alias-bg-base'],
       ['shadow', '--dsw-elevation-prominent'],
       ['success', '--dsw-alias-state-success-primary'],
@@ -118,11 +109,10 @@ describe('Native theme follows public Host semantics', () => {
     }
     expect(tokens.accentSoft).toContain('--dsw-alias-brand-primary')
     expect(tokens.accentSoft).toContain('--dsw-alias-bg-base')
-    expect(tokens.bg).not.toBe(GO_THEME_FALLBACKS[scheme].bg)
   })
 
   it.each(SCHEMES)('uses Host typography, radii and focus geometry in %s', scheme => {
-    const tokens = GO_THEME_TOKENS.native[scheme]
+    const tokens = GO_THEME_TOKENS[scheme]
     const style = themeStyle(tokens) as Record<string, string>
     expect(tokens.font).toContain('var(--dsw-font-family,')
     expect(tokens.displayFont).toContain('var(--dsw-font-family,')
@@ -141,44 +131,24 @@ describe('Native theme follows public Host semantics', () => {
   })
 })
 
-describe('Classic theme preserves the independent plugin identity', () => {
-  it.each(SCHEMES)('keeps fixed palette, serif display type and geometry in %s', scheme => {
-    const tokens = GO_THEME_TOKENS.classic[scheme]
-    expect(tokens).toBe(GO_THEME_FALLBACKS[scheme])
-    expect(tokens.bg).toMatch(/^#[0-9a-f]{6}$/)
-    expect(tokens.accent).toMatch(/^#[0-9a-f]{6}$/)
-    expect(tokens.success).toMatch(/^#[0-9a-f]{6}$/)
-    expect(tokens.displayFont).toContain('Anthropic Serif')
-    expect(tokens.displayFont).not.toContain('--dsw-')
-    expect(tokens.shadow).toMatch(/^0 18px 48px #[0-9a-f]{8}$/)
-    expect(tokens.radiusPill).toBe('99px')
-    expect(tokens.displayWeight).toBe('400')
-    expect(tokens.displayTracking).toBe('-.025em')
-  })
-})
-
 describe('themeStyle', () => {
-  it.each(SCHEMES)('publishes distinct Native and Classic chart palettes and three quota fills in %s', scheme => {
-    const native = themeStyle(GO_THEME_TOKENS.native[scheme]) as Record<string, string>
-    const classic = themeStyle(GO_THEME_TOKENS.classic[scheme]) as Record<string, string>
-    for (const key of ['--go-model-0', '--go-model-1', '--go-model-2', '--go-chart-cache-read', '--go-chart-cache-focus']) {
-      expect(native[key]).toBeTruthy()
-      expect(classic[key]).toBeTruthy()
-      expect(native[key]).not.toBe(classic[key])
-    }
-    expect(new Set([
-      NATIVE_THEME_FALLBACKS[scheme].quotaRolling,
-      NATIVE_THEME_FALLBACKS[scheme].quotaWeekly,
-      NATIVE_THEME_FALLBACKS[scheme].quotaMonthly,
-    ]).size).toBe(3)
+  it.each(SCHEMES)('inherits host chart, surface and text scale in %s', scheme => {
+    const style = themeStyle(GO_THEME_TOKENS[scheme]) as Record<string, string>
+    expect(style['--go-model-0']).toContain('--dsw-alias-chart-messages')
+    expect(style['--go-model-1']).toContain('--dsw-alias-chart-tools')
+    expect(style['--go-chart-cache-read']).toContain('--dsw-alias-chart-system')
+    expect(style['--go-surface-sunken']).toContain('--dsw-alias-bg-module-platform')
+    expect(style['--go-surface-elevated']).toContain('--dsw-alias-bg-layer-3')
+    expect(style['--go-font-size']).toContain('--dsh-content-font-size')
+    expect(style['--go-warning-text']).toContain('--dsw-alias-state-warn-primary')
   })
 
   it('publishes every internal derived variable without fetching fonts', () => {
-    const style = themeStyle(GO_THEME_TOKENS.native.light) as Record<string, string>
+    const style = themeStyle(GO_THEME_TOKENS.light) as Record<string, string>
     const expected = [
       '--go-bg', '--go-surface', '--go-surface-2', '--go-border', '--go-border-strong',
       '--go-text', '--go-muted', '--go-accent', '--go-activity', '--go-accent-soft',
-      '--go-quota-rolling', '--go-quota-weekly', '--go-quota-monthly', '--go-on-accent',
+      '--go-on-accent',
       '--go-model-0', '--go-model-1', '--go-model-2', '--go-model-3', '--go-model-4', '--go-model-5',
       '--go-chart-cache-read', '--go-chart-cache-focus',
       '--go-shadow', '--go-success', '--go-warning', '--go-danger',
@@ -229,6 +199,16 @@ describe('quota bar tracks', () => {
     const match = css.match(new RegExp(`(?:^|\\n)${escaped}\\s*\\{([^}]*)\\}`))
     return match ? match[1]! : null
   }
+
+  it('uses the host activity color for all periods and preserves status overrides', () => {
+    for (const [file] of tracks) {
+      const css = readFileSync(new URL(`../../src/client/${file}`, import.meta.url), 'utf8')
+      expect(css, file).toContain('var(--go-activity)')
+      expect(css, file).not.toMatch(/--go-(?:window-color|quota-(?:rolling|weekly|monthly))/)
+      expect(css, file).toContain('var(--go-warning)')
+      expect(css, file).toContain('var(--go-danger)')
+    }
+  })
 
   it('paints every quota track with the visible track token', () => {
     for (const [file, selectors] of tracks) {

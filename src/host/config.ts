@@ -28,8 +28,6 @@ import {
   DEFAULT_SHOW_COMPOSER_USAGE,
   DEFAULT_SIDEBAR_QUOTA_STYLE,
   SIDEBAR_QUOTA_STYLES,
-  DEFAULT_OPENCODE_GO_THEME,
-  OPENCODE_GO_THEMES,
   ACCOUNT_REF_PATTERN,
   DEFAULT_ACCOUNT_REF,
   MAX_ACCOUNTS,
@@ -98,7 +96,6 @@ const fields = {
     .default(DEFAULT_USAGE_PANEL_STYLE),
   usagePillBorder: z.boolean().default(DEFAULT_USAGE_PILL_BORDER),
   usagePillMonthlyBorder: z.union(USAGE_PILL_MONTHLY_BORDER_MODES.map(mode => z.const(mode))).default(DEFAULT_USAGE_PILL_MONTHLY_BORDER),
-  appearanceTheme: z.union(OPENCODE_GO_THEMES.map(theme => z.const(theme))).default(DEFAULT_OPENCODE_GO_THEME),
   autoEnableNewModels: z.boolean().default(true),
   knownModelIds: z.array(z.string().required()).default([]),
   deferredModelIds: z.array(z.string().required()).default([]),
@@ -136,7 +133,7 @@ export type LiveConfig = { [K in keyof OpencodeGoConfig]-?: { get(): OpencodeGoC
 
 const DSH_GO_HIDDEN_FIELDS = new Set<keyof typeof fields>([
   'sidebarEntry', 'usageDisplay', 'showSidebarQuota', 'showComposerUsage', 'sidebarQuotaStyle', 'showModelMultiplier',
-  'usagePillStyle', 'usagePanelStyle', 'usagePillBorder', 'usagePillMonthlyBorder', 'appearanceTheme',
+  'usagePillStyle', 'usagePanelStyle', 'usagePillBorder', 'usagePillMonthlyBorder',
   'apiKeyEnv', 'accountMode', 'singleAccountId', 'accounts', 'autoEnableNewModels', 'knownModelIds', 'deferredModelIds', 'modelVisibility',
   'modelDefaultEffort', 'modelContextWindows',
   'retryPolicy',

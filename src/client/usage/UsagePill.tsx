@@ -8,7 +8,6 @@ import type { ModelDirectoryState } from '@deepseek-ai/dsh-client-ui-model-selec
 import {
   accountModeOf, visibleAccounts, enabledAccounts,
   previewRefOf,
-  DEFAULT_OPENCODE_GO_THEME,
   DEFAULT_USAGE_DISPLAY,
   PROVIDER_ID,
   DEFAULT_USAGE_PILL_STYLE,
@@ -18,7 +17,6 @@ import {
   resolveUsagePanelStyle,
   type GoAccount,
   type GoAccountSwitch,
-  type OpencodeGoTheme,
   type UsagePanelStyle,
   type UsagePillStyle,
 } from '../../shared/contracts.ts'
@@ -58,7 +56,6 @@ export function UsagePill({
 
   const provider = state.current?.provider
   const mode = config.value?.usageDisplay ?? DEFAULT_USAGE_DISPLAY
-  const appearanceTheme = config.value?.appearanceTheme ?? DEFAULT_OPENCODE_GO_THEME
   const visible = config.status === 'ready' && config.value?.enabled !== false
     && (mode === 'always' || mode === 'auto' && provider === PROVIDER_ID)
 
@@ -91,20 +88,19 @@ export function UsagePill({
       panelStyle={resolveUsagePanelStyle(config.value?.usagePanelStyle)}
       pillBorder={config.value?.usagePillBorder ?? DEFAULT_USAGE_PILL_BORDER}
       pillBorderMode={resolveUsagePillMonthlyBorder(config.value?.usagePillMonthlyBorder)}
-      appearanceTheme={appearanceTheme}
       onAnalyticsOpenChange={openAnalytics} />
     {props.readAnalytics ? <AnalyticsDialog open={analyticsOpen} onClose={() => { setAnalyticsOpen(false) }}
       analyticsReady={props.analyticsReady}
       readAnalytics={props.readAnalytics} usageStore={usageStore}
       accounts={accounts} activeRef={callingRef}
       contextKey={JSON.stringify([credentialRevision, config.value?.baseURL, config.value?.proxyURL])}
-      theme={appearanceTheme} t={props.t} getLocale={props.getLocale} /> : null}
+      t={props.t} getLocale={props.getLocale} /> : null}
   </HostSchemeProvider>
 }
 
 function ComposerUsagePill({
   usageStore, usageRef, readAnalytics, t, getLocale, accounts, callingRef,
-  single, sessionNotice, selectAccount, enableSmartRouting, onAnalyticsOpenChange, pillStyle, panelStyle, pillBorder, pillBorderMode, appearanceTheme,
+  single, sessionNotice, selectAccount, enableSmartRouting, onAnalyticsOpenChange, pillStyle, panelStyle, pillBorder, pillBorderMode,
 }: Pick<QuotaSurfaceSharedProps, 'usageStore' | 'readAnalytics' | 't' | 'getLocale' | 'selectAccount'> & {
   usageRef?: string
   accounts: readonly GoAccount[]
@@ -117,7 +113,6 @@ function ComposerUsagePill({
   panelStyle: UsagePanelStyle
   pillBorder: boolean
   pillBorderMode: UsagePillMonthlyBorderMode
-  appearanceTheme: OpencodeGoTheme
 }) {
   const { current, usage, failure, stale, refreshing, refresh } = useQuotaPolling(usageStore, usageRef, true)
   const [open, setOpen] = useState(false)
@@ -132,7 +127,7 @@ function ComposerUsagePill({
     left: 12,
     top: 12,
   })
-  const tokens = useGoThemeTokens(appearanceTheme)
+  const tokens = useGoThemeTokens()
   const root = useRef<HTMLSpanElement>(null)
   const triggerRef = useRef<HTMLButtonElement>(null)
   const panelRef = useRef<HTMLDivElement>(null)
@@ -469,7 +464,7 @@ function ComposerUsagePill({
       </span>
     </button>
     <MonthlyBorder monthly={usage?.monthly} active={monthlyBorderActive} track={pillBorder}
-      measureKey={`${pillStyle}:${String(pillBorder)}:${appearanceTheme}`} />
+      measureKey={`${pillStyle}:${String(pillBorder)}`} />
     {panel}
     {accountPopover}
   </span>

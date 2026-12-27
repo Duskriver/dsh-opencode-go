@@ -103,12 +103,6 @@ export function resolveSidebarQuotaStyle(value: unknown): SidebarQuotaStyle {
     ? value as SidebarQuotaStyle : DEFAULT_SIDEBAR_QUOTA_STYLE
 }
 
-export const OPENCODE_GO_THEMES = ['native', 'classic'] as const
-
-export type OpencodeGoTheme = typeof OPENCODE_GO_THEMES[number]
-
-export const DEFAULT_OPENCODE_GO_THEME: OpencodeGoTheme = 'native'
-
 export const SETTINGS_NAMESPACE = 'llm-opencode-go'
 
 export const PROFILE_ENTRY_ID = 'opencode-go'
@@ -228,7 +222,6 @@ export interface OpencodeGoConfig extends AccountSettings {
   usagePanelStyle: UsagePanelStyle
   usagePillBorder: boolean
   usagePillMonthlyBorder: UsagePillMonthlyBorderMode
-  appearanceTheme: OpencodeGoTheme
   autoEnableNewModels?: boolean
   knownModelIds?: string[]
   deferredModelIds?: string[]

@@ -21,7 +21,7 @@ Use **OpenCode Go** models in [DeepSeek Harness (DSH)](https://github.com/deepse
 
 You'll need **DSH 0.3.x** (starting with 0.3.0-rc.1) or **DSH 0.4.x** (starting with 0.4.0-alpha.1), and an **OpenCode Go API key**.
 
-1. Download [dsh-opencode-go-0.7.13.tgz](dsh-opencode-go-0.7.13.tgz). Leave it compressed.
+1. Download [dsh-opencode-go-0.7.14.tgz](dsh-opencode-go-0.7.14.tgz). Leave it compressed.
 2. In DSH Desktop, DSH Web or DS Bot, open **Plugins → Add plugin** and enter the full local path to the package. Select **Install → Enable now**, then fully restart the app or `dsh web`.
 3. Go to **Settings → OpenCode Go → General**, select **Add account**, and enter an account name and your API key.
 4. In a conversation, select a model under **DSH OpenCode Go**. The quota indicator should appear beside the composer.
@@ -52,8 +52,8 @@ For DSH installed via npm, use Node.js 24.22.3 or later in the 24.x series, or 2
 From the download directory, run the command for your profile.
 
 ```sh
-dsh plugin --profile web add ./dsh-opencode-go-0.7.13.tgz
-dsh plugin --profile headless add ./dsh-opencode-go-0.7.13.tgz
+dsh plugin --profile web add ./dsh-opencode-go-0.7.14.tgz
+dsh plugin --profile headless add ./dsh-opencode-go-0.7.14.tgz
 ```
 
 For Headless, follow the [account and default model example](examples/headless.patch.yml). If your old profile only sets `apiKeyEnv`, add an `accounts` entry as shown.
@@ -110,7 +110,7 @@ Enable **Sidebar entry** in **Settings → OpenCode Go → Appearance → Sideba
   - **After reaching the plan limit**, both modes still send requests to the gateway. With [Use balance](https://opencode.ai/docs/console/go/#usage-beyond-limits) enabled in Console and enough credit, paid requests draw from your balance. Otherwise, the gateway may decline them. Free models remain available.
 - **Track usage and spending**. The inline bar below the composer aggregates task-wide Go usage across the main session, subagents, Agent Teams, and context compaction, showing peak-multiplier surcharges, coverage gaps, and in-popover branch drill-down. In **Usage**, compare official requests, tokens, cache hit rate and spending for today or the last 7, 30 or 90 days without switching your chat’s account.
 - **Choose models and default reasoning effort**. Compare prices, context windows and output limits. Hide models you rarely use, set a persistent per-model default reasoning effort in model details (handled natively by DSH), and adjust effort in chat whenever needed.
-- **Customize the display**. Choose from two themes and five quota styles. You can also pop the sidebar quota card out and move it around the window.
+- **Customize the display**. The interface follows your DSH theme. Choose from five quota styles. You can also pop the sidebar quota card out and move it around the window.
 
 ## What's improved
 

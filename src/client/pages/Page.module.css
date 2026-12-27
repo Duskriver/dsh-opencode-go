@@ -123,7 +123,6 @@
   border-radius: var(--go-radius-card);
   background: color-mix(in srgb, var(--go-accent) 12%, var(--go-surface));
   color: var(--go-accent);
-  box-shadow: var(--go-tile-shadow);
 }
 .headMain { min-width: 0; display: flex; flex-direction: column; }
 

@@ -26,7 +26,7 @@ export function GoPage(props: PageShellProps): ReactNode {
 function Loaded({ seats }: { seats: PageShellProps & SectionProps }): ReactNode {
   const state = seats.useOpencodeGo(snapshot => snapshot)
   const tab = usePageTab()
-  const tokens = useGoThemeTokens(state.appliedAppearanceTheme)
+  const tokens = useGoThemeTokens()
   const scroller = useRef<HTMLDivElement | null>(null)
   const tabsRef = useRef<HTMLDivElement | null>(null)
   useEffect(() => {

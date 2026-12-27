@@ -5,7 +5,6 @@ import type {
   AnalyticsRange,
   AnalyticsReport,
   GoAccount,
-  OpencodeGoTheme,
 } from '../../shared/contracts.ts'
 import type { SharedUsageStore } from './usage-store.ts'
 import { useUsageRevision, useUsageSnapshot } from './usage-shared.tsx'
@@ -53,7 +52,6 @@ export interface AnalyticsDashboardDataProps {
   activeRef: string
   t: Translate
   getLocale?: () => string
-  theme?: OpencodeGoTheme
 }
 
 const noAvailabilitySubscription = () => () => {}

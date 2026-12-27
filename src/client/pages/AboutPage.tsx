@@ -49,7 +49,7 @@ function buildDiagnosticsMarkdown(
     `- Transport: ${state.transport.text}`,
     `- Sidebar entry: ${state.sidebarEntry ? 'enabled' : 'disabled'}`,
     `- Console history: ${historyAvailable ? 'available' : 'unavailable'}`,
-    `- Theme / Pill: ${state.appliedAppearanceTheme} / ${state.usagePillStyle.text} (border=${state.usagePillBorder.text}, display=${state.usageDisplay.text})`,
+    `- Pill: ${state.usagePillStyle.text} (border=${state.usagePillBorder.text}, display=${state.usageDisplay.text})`,
     `- Accounts: ${configured}/${entries.length} configured${unreadable > 0 ? `, ${unreadable} unreadable` : ''}, pool enabled=${entries.filter(row => row.enabled !== false).length}`,
     `- Models catalog: ${modelStatus}`,
     `- Endpoints: go=${redactEndpoint(state.baseURL.text)}, proxy=${redactProxy(state.proxyURL.text)}`,

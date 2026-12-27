@@ -853,14 +853,14 @@ describe('profile forms and live configuration', () => {
     describe.mockClear()
     resolve.mockClear()
 
-    ctx.emit('loader/volatile-update', [['appearanceTheme']])
+    ctx.emit('loader/volatile-update', [['usagePanelStyle']])
     await new Promise<void>(done => setImmediate(done))
     expect(describe).not.toHaveBeenCalled()
     expect(resolve).not.toHaveBeenCalled()
 
     unreadable = true
     ctx.emit('credentials/reference-updated', 'BACKUP_KEY')
-    ctx.emit('loader/volatile-update', [['appearanceTheme']])
+    ctx.emit('loader/volatile-update', [['usagePanelStyle']])
     const backupReads = () => resolve.mock.calls.filter(([ref]) => ref === 'BACKUP_KEY').length
     await expect.poll(backupReads).toBe(2)
     expect(resolve.mock.calls.filter(([ref]) => ref === 'OPENCODE_API_KEY')).toHaveLength(0)
@@ -869,7 +869,7 @@ describe('profile forms and live configuration', () => {
     })
 
     unreadable = false
-    ctx.emit('loader/volatile-update', [['appearanceTheme']])
+    ctx.emit('loader/volatile-update', [['usagePanelStyle']])
     await expect.poll(backupReads).toBe(3)
     expect(await pool()).toMatchObject({
       accounts: [{ state: 'configured' }, { state: 'configured' }], configuredCount: 2, ready: true,

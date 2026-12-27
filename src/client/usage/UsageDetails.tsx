@@ -6,7 +6,6 @@ import {
   type GoUsage,
   type UsagePanelStyle,
 } from '../../shared/contracts.ts'
-import { quotaToneStyle } from '../theme/tokens.ts'
 import {
   panelDateTime,
   resetCountdown,
@@ -44,12 +43,9 @@ export function UsageDetails({ usage, t, getLocale, panelStyle = DEFAULT_USAGE_P
         const win = usage[key]
         const tone = windowTone(win)
         const clamped = clampPercent(win.percent)
-        const progressClass = [
-          usageLevel(win),
-          key === 'rolling' ? css.progressRolling : key === 'weekly' ? css.progressWeekly : css.progressMonthly,
-        ].filter(Boolean).join(' ')
+        const progressClass = usageLevel(win)
         const resetText = resetCountdown(win.resetsAt, t)
-        return <div className={css.win} style={quotaToneStyle(key)} key={key}>
+        return <div className={css.win} key={key}>
           <div className={css.meta}>
             <div className={css.metaLeft}>
               <span className={css.winLabelRow}>

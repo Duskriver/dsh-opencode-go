@@ -1,5 +1,5 @@
 import { Modal } from '@deepseek-ai/dsh-client-ui-primitives/client'
-import { ANALYTICS_RANGES, DEFAULT_OPENCODE_GO_THEME, type AnalyticsRange } from '../../shared/contracts.ts'
+import { ANALYTICS_RANGES, type AnalyticsRange } from '../../shared/contracts.ts'
 import { formatDateTime } from '../format.ts'
 import { GoRowIcon } from '../GoMark.tsx'
 import { themeStyle } from '../theme/tokens.ts'
@@ -41,8 +41,8 @@ export function AnalyticsDialog(props: AnalyticsDialogProps) {
 }
 
 export function AnalyticsDashboard(props: AnalyticsDashboardProps) {
-  const { accounts, onClose, t, getLocale, theme = DEFAULT_OPENCODE_GO_THEME, variant = 'dialog' } = props
-  const tokens = useGoThemeTokens(theme)
+  const { accounts, onClose, t, getLocale, variant = 'dialog' } = props
+  const tokens = useGoThemeTokens()
   const locale = getLocale?.()
   const {
     accountRef,

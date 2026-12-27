@@ -4,7 +4,6 @@ import type { SnapshotStore } from '@deepseek-ai/dsh-client-store'
 import {
   accountModeOf, visibleAccounts, enabledAccounts, type AccountPoolStatus,
   previewRefOf,
-  DEFAULT_OPENCODE_GO_THEME,
   DEFAULT_SHOW_SIDEBAR_QUOTA,
   resolveSidebarQuotaStyle,
   type GoSessionAccount,
@@ -100,7 +99,6 @@ function SidebarQuotaBoard({
   const collapseRef = useRef<HTMLButtonElement>(null)
   const iconRef = useRef<HTMLButtonElement>(null)
 
-  const appearanceTheme = config.value?.appearanceTheme ?? DEFAULT_OPENCODE_GO_THEME
   const visible = config.status === 'ready' && config.value?.enabled !== false
     && (config.value?.showSidebarQuota ?? DEFAULT_SHOW_SIDEBAR_QUOTA)
   const overlayFloating = placementSnapshot !== undefined && isSidebarQuotaFloating(placementSnapshot)
@@ -225,7 +223,6 @@ function SidebarQuotaBoard({
         ? account => { setView(account && account.apiKeyEnv !== callingRef ? { id: account.id, context: viewContext } : undefined) }
         : undefined}
       variant={variant}
-      appearanceTheme={appearanceTheme}
       placementChrome={chrome}
       iconRef={iconRef}
       rootRef={rootRef} />
@@ -234,8 +231,8 @@ function SidebarQuotaBoard({
       readAnalytics={props.readAnalytics} usageStore={usageStore}
       accounts={displayAccounts} activeRef={activeRef}
       contextKey={JSON.stringify([credentialRevision, config.value?.baseURL, config.value?.proxyURL])}
-      theme={appearanceTheme} t={props.t} getLocale={props.getLocale} /> : null}
-  </> : <SidebarSetup state={setupState} variant={variant} t={props.t} appearanceTheme={appearanceTheme}
+      t={props.t} getLocale={props.getLocale} /> : null}
+  </> : <SidebarSetup state={setupState} variant={variant} t={props.t}
     openSettings={() => { void openSettingsPage() }} retry={retryCredentials}
     navigationFailed={navigationFailed} openPending={settingsPending}
     chrome={chrome} iconRef={iconRef} rootRef={rootRef} />
@@ -252,7 +249,6 @@ function SidebarQuotaBoard({
   return <SidebarFloatingFrame
     placement={placement}
     placementSnapshot={placementSnapshot}
-    appearanceTheme={appearanceTheme}
     contentRef={rootRef}
     collapsed={collapsed}
     onToggleCollapsed={toggleCollapsed}

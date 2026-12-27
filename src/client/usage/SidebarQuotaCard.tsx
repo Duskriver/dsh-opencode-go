@@ -2,7 +2,7 @@ import { historyMoney, historyNumber, clampPercent, poolAveragePercents, resetIn
 import shared from './UsagePill.module.css'
 import css from './SidebarQuota.module.css'
 import { type KeyboardEvent, useId, useEffect, useRef, useState, useSyncExternalStore, type RefObject } from 'react'
-import { USAGE_WINDOWS, type AnalyticsRange, type SidebarQuotaStyle, type AccountPoolStatus, type GoAccount, type GoUsage, type OpencodeGoTheme } from '../../shared/contracts.ts'
+import { USAGE_WINDOWS, type AnalyticsRange, type SidebarQuotaStyle, type AccountPoolStatus, type GoAccount, type GoUsage } from '../../shared/contracts.ts'
 import { type DailyReport, useAccountHistory, utcToday } from './use-account-history.ts'
 import { useAnalyticsReady } from './analytics-data.ts'
 import { formatDateTime, dayText } from '../format.ts'
@@ -39,12 +39,11 @@ function dragSurfaceProps(chrome: SidebarPlacementChrome | undefined, t: QuotaSu
 }
 
 export function SidebarSetup({
-  state, variant, t, appearanceTheme, openSettings, retry, navigationFailed, openPending, chrome, iconRef, rootRef,
+  state, variant, t, openSettings, retry, navigationFailed, openPending, chrome, iconRef, rootRef,
 }: {
   state: 'loading' | 'unconfigured' | 'failed' | 'paused' | 'unselected'
   variant: SidebarVariant
   t: QuotaSurfaceSharedProps['t']
-  appearanceTheme: OpencodeGoTheme
   openSettings?: () => void
   retry: () => void
   navigationFailed: boolean
@@ -53,7 +52,7 @@ export function SidebarSetup({
   iconRef: RefObject<HTMLButtonElement | null>
   rootRef: RefObject<HTMLSpanElement | null>
 }) {
-  const tokens = useGoThemeTokens(appearanceTheme)
+  const tokens = useGoThemeTokens()
   if (variant === 'sidebar-icon') {
     if (state === 'loading') {
       return <span ref={rootRef} className={shared.root} style={themeStyle(tokens)}>
@@ -119,6 +118,8 @@ function percentTone(percent: number): 'normal' | 'high' | 'limited' {
   if (percent >= 100) return 'limited'
   return percent >= 80 ? 'high' : 'normal'
 }
+
+const poolWindowLabel = { rolling: 'usageRollingShort', weekly: 'usageWeekShort', monthly: 'usageMonthShort' } as const
 
 function PoolSummary({ store, read, accounts, activeRef, refreshToken, t, compact = false }: {
   store: QuotaSurfaceSharedProps['usageStore']
@@ -214,7 +215,7 @@ function PoolSummary({ store, read, accounts, activeRef, refreshToken, t, compac
           const percent = values[index]!
           const tone = percentTone(percent)
           return <span className={css.poolCompactItem} key={key} data-level={tone}>
-            <i className={css.poolCompactDot} data-tier={key} data-level={tone} aria-hidden="true" />
+            <small>{t(poolWindowLabel[key])}</small>
             <b>{percent}%</b>
           </span>
         })}
@@ -234,15 +235,14 @@ function PoolSummary({ store, read, accounts, activeRef, refreshToken, t, compac
       {USAGE_WINDOWS.map((key, index) => {
         const percent = values[index]!
         const tone = percentTone(percent)
-        const shortKey = key === 'rolling' ? 'usageRollingShort' : key === 'weekly' ? 'usageWeekShort' : 'usageMonthShort'
         return <span className={css.poolMetric} key={key}>
           <span className={css.poolMetricTop}>
             <span className={css.poolMetricName}>{t(`usage_${key}`)}</span>
-            <span className={css.poolMetricShort} aria-hidden="true">{t(shortKey)}</span>
+            <span className={css.poolMetricShort} aria-hidden="true">{t(poolWindowLabel[key])}</span>
             <strong data-level={tone}>{percent}%</strong>
           </span>
           <span className={css.poolBar} aria-hidden="true">
-            <i className={css.poolBarFill} data-tier={key} data-level={tone} style={{ width: `${clampPercent(percent)}%` }} />
+            <i className={css.poolBarFill} data-level={tone} style={{ width: `${clampPercent(percent)}%` }} />
           </span>
         </span>
       })}
@@ -633,7 +633,7 @@ function SidebarTrend({ report, failure, loading, range, metric, onRange, onMetr
 
 export function SidebarQuotaCard({
   usageStore, readPool, readAnalytics, analyticsReady, quotaStyle, t, getLocale, accounts, activeRef, callingRef, analyticsOpen, onAnalyticsOpenChange,
-  onViewAccount, variant, appearanceTheme, placementChrome, iconRef, rootRef,
+  onViewAccount, variant, placementChrome, iconRef, rootRef,
 }: {
   usageStore: QuotaSurfaceSharedProps['usageStore']
   readPool?: () => Promise<AccountPoolStatus>
@@ -649,7 +649,6 @@ export function SidebarQuotaCard({
   onAnalyticsOpenChange: (open: boolean) => void
   onViewAccount?: (account?: GoAccount) => void
   variant: SidebarVariant
-  appearanceTheme: OpencodeGoTheme
   placementChrome?: SidebarPlacementChrome
   iconRef: RefObject<HTMLButtonElement | null>
   rootRef: RefObject<HTMLSpanElement | null>
@@ -657,7 +656,7 @@ export function SidebarQuotaCard({
   const { current, usage, failure, stale, refreshing, refresh } = useQuotaPolling(usageStore, accounts.length ? activeRef : undefined, false)
   const tabBaseId = useId()
   const [poolRefreshToken, setPoolRefreshToken] = useState(0)
-  const tokens = useGoThemeTokens(appearanceTheme)
+  const tokens = useGoThemeTokens()
   const accountName = accounts.find(account => account.apiKeyEnv === activeRef)?.name || t('accountDefault')
   const staleUpdated = stale && !failure && current
     ? ` · ${t('usageLastUpdated')} ${formatDateTime(current.updatedAt, getLocale?.(), { hour: '2-digit', minute: '2-digit' })}`
@@ -714,15 +713,13 @@ export function SidebarQuotaCard({
       </strong>
     </span>
     <progress aria-label={t(`usage_${key}`)} max={100} value={usage ? clampPercent(usage[key].percent) : 0}
-      data-level={usage ? windowTone(usage[key]) : undefined}
-      className={key === 'rolling' ? shared.progressRolling : key === 'weekly' ? shared.progressWeekly : shared.progressMonthly} />
+      data-level={usage ? windowTone(usage[key]) : undefined} />
   </span>
 
   const compactRow = (key: typeof USAGE_WINDOWS[number]) => <span className={css.sidebarCompactRow} key={key}>
     <span className={css.sidebarWindowLabel}>{t(`usage_${key}`)}</span>
     <progress aria-label={t(`usage_${key}`)} max={100} value={usage ? clampPercent(usage[key].percent) : 0}
-      data-level={usage ? windowTone(usage[key]) : undefined}
-      className={key === 'rolling' ? shared.progressRolling : key === 'weekly' ? shared.progressWeekly : shared.progressMonthly} />
+      data-level={usage ? windowTone(usage[key]) : undefined} />
     <b data-level={usage ? windowTone(usage[key]) : undefined}>{usage ? `${usage[key].percent}%` : failure ? '—' : '…'}</b>
     <small>{usage ? resetCountdown(usage[key].resetsAt, t, true) : ''}</small>
   </span>

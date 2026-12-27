@@ -5,7 +5,6 @@ import { Button } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import { USAGE_WINDOWS } from '../../shared/contracts.ts'
 import { formatDateTime } from '../format.ts'
 import type { Translate } from '../i18n/index.ts'
-import { quotaToneStyle } from '../theme/tokens.ts'
 import { quotaLevel } from '../usage/usage-shared.tsx'
 import type { GoAccountsActions, GoAccountsState, GoAccountView } from './controller.ts'
 
@@ -124,7 +123,7 @@ export function AccountDetails({ account, label, panelId, start, t, state, disab
             <span className={css.accountBentoLabel}>{t(`usage_${window}`)}</span>
             <strong className={css.accountBentoPct} data-level={level}>{account.usage![window].percent}%</strong>
           </div>
-          <progress style={quotaToneStyle(window)} data-level={level} max={100}
+          <progress data-level={level} max={100}
             value={Math.min(100, account.usage![window].percent)}
             aria-label={`${label} ${t(`usage_${window}`)}`} />
           <span className={css.accountBentoReset} title={`${t('usageResets')} ${formatDateTime(account.usage![window].resetsAt, locale)}`}>

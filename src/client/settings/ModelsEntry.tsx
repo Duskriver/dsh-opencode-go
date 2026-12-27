@@ -34,7 +34,7 @@ function SettingsModelsEntry(props: {
   readonly resolveSectionLabel: () => string
 }): ReactNode {
   const copy = props.resolveCopy()
-  const tokens = useGoThemeTokens('native')
+  const tokens = useGoThemeTokens()
   const [unavailable, setUnavailable] = useState(false)
   return <div className={css.card} style={themeStyle(tokens)}>
     <div className={css.head}>

@@ -6,8 +6,6 @@ import { GoRowIcon } from '../GoMark.tsx'
 import { UsageTriggerPreview } from '../usage/UsageTrigger.tsx'
 import { Switch } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { Translate } from '../i18n/index.ts'
-import { type GoThemeTokens, GO_THEME_TOKENS, quotaToneStyle, themeStyle } from '../theme/tokens.ts'
-import { useHostScheme } from '../theme/host-scheme.ts'
 import type { TextField, OpencodeGoSectionState } from './controller.ts'
 import {
   SIDEBAR_QUOTA_STYLES, resolveSidebarQuotaStyle,
@@ -20,11 +18,10 @@ import {
   DEFAULT_SHOW_MODEL_MULTIPLIER,
   type SidebarQuotaStyle,
   type UsagePillStyle,
-  OPENCODE_GO_THEMES,
 } from '../../shared/contracts.ts'
 import { HintMark, ValueField } from './Fields.tsx'
 
-const APPEARANCE_TAB_FIELDS = ['appearanceTheme', 'showSidebarQuota', 'showComposerUsage', 'sidebarQuotaStyle',
+const APPEARANCE_TAB_FIELDS = ['showSidebarQuota', 'showComposerUsage', 'sidebarQuotaStyle',
   'showModelMultiplier', 'usagePillStyle', 'usagePanelStyle', 'usagePillBorder', 'usagePillMonthlyBorder', 'usageDisplay'] as const
 
 const SANDBOX_NORMAL_WINDOWS = {
@@ -49,9 +46,6 @@ export function AppearanceSettings({ state, t, disabled, saving, onEdit, resetFi
   setSidebarEntry?: (next: boolean) => void
   surface?: 'settings' | 'page'
 }) {
-  const scheme = useHostScheme()
-  const draftTheme = state.appearanceTheme.text === 'classic' ? 'classic' : 'native'
-  const tokens = GO_THEME_TOKENS[draftTheme][scheme]
   const locked = disabled || state.saving
   const [sandboxAlert, setSandboxAlert] = useState(false)
   const sandboxWindows = sandboxAlert ? SANDBOX_ALERT_WINDOWS : SANDBOX_NORMAL_WINDOWS
@@ -62,8 +56,6 @@ export function AppearanceSettings({ state, t, disabled, saving, onEdit, resetFi
   const composerUsageEnabled = state.showComposerUsage.text !== 'false'
   const sidebarOff = state.showSidebarQuota.text !== 'true'
   const showSidebarLayouts = !sidebarOff || sidebarExpanded
-  const themeId = 'opencode-go-appearance-theme'
-  const themeDescribedBy = state.appearanceTheme.invalid ? `${themeId}-hint ${themeId}-error` : `${themeId}-hint`
   const styleId = 'opencode-go-usage-pill-style'
   const styleDescribedBy = state.usagePillStyle.invalid ? `${styleId}-hint ${styleId}-error` : `${styleId}-hint`
   const selectedStyle = (USAGE_PILL_STYLES as readonly string[]).includes(state.usagePillStyle?.text ?? '')
@@ -82,49 +74,8 @@ export function AppearanceSettings({ state, t, disabled, saving, onEdit, resetFi
   return <div className={css.root} data-surface={surface}>
     <section className={css.group}>
       <div className={css.groupHeader}>
-        <span className={css.groupTitle}>{t('appearanceGroupTheme')}</span>
-        <span className={css.groupNote}>{t('appearanceImmediateNote')}</span>
-      </div>
-      <div className={css.groupCard}>
-        <fieldset className={css.fieldset} role="radiogroup" aria-labelledby={`${themeId}-label`}
-          aria-describedby={themeDescribedBy} aria-invalid={state.appearanceTheme.invalid || undefined}>
-          <legend id={`${themeId}-label`} className={css.srOnly}>{t('appearanceThemeLabel')}</legend>
-          <p id={`${themeId}-hint`} className={css.srOnly}>{t('appearanceThemeHint')}</p>
-          <div className={css.themeGrid}>
-            {OPENCODE_GO_THEMES.map(value => {
-              const selected = state.appearanceTheme.text === value
-              return <label key={value} className={css.pickCard}
-                data-selected={selected} data-disabled={locked}>
-                <input type="radio" name={themeId} value={value} className={css.srOnly}
-                  aria-label={t(`appearanceTheme_${value}`)}
-                  checked={selected} disabled={locked} aria-describedby={themeDescribedBy}
-                  onChange={() => { onEdit('appearanceTheme', value) }} />
-                <span className={css.themeTop} style={themeStyle(GO_THEME_TOKENS[value][scheme])}>
-                  <span className={css.themeTitle} data-theme-id={value}>{t(`appearanceTheme_${value}`)}</span>
-                  <span className={css.themeSwatches} aria-hidden="true">
-                    <i className={css.swatchAccent} />
-                    <i className={css.swatchSuccess} />
-                    <i className={css.swatchWarn} />
-                  </span>
-                </span>
-                <span className={css.themeSub}>{t(`appearanceThemeTag_${value}`)}</span>
-                <span className={css.themeSampleRow} style={themeStyle(GO_THEME_TOKENS[value][scheme])} aria-hidden="true">
-                  <span className={css.themeSampleText}>{t('usageRollingShort')} 24% · {t('usageWeekShort')} 48%</span>
-                  <span className={css.themeSampleTrack}><i /></span>
-                </span>
-              </label>
-            })}
-          </div>
-          {state.appearanceTheme.invalid
-            ? <p id={`${themeId}-error`} className={shared.rowInvalid} role="alert">{t('invalidValue')}</p> : null}
-        </fieldset>
-      </div>
-    </section>
-
-    <section className={css.group}>
-      <div className={css.groupHeader}>
         <span className={css.groupTitle}>{t('appearanceGroupComposer')}</span>
-        {composerOff ? <span className={css.groupNote}>{t('usageDisplayOffNote')}</span> : null}
+        <span className={css.groupNote}>{t(composerOff ? 'usageDisplayOffNote' : 'appearanceImmediateNote')}</span>
       </div>
       <div className={css.groupCard}>
         <div className={css.fieldRow}>
@@ -160,7 +111,7 @@ export function AppearanceSettings({ state, t, disabled, saving, onEdit, resetFi
             </legend>
             <p id={`${styleId}-hint`} className={`${shared.settingDesc} ${css.blockDesc}`}>{t(`appearancePillDesc_${selectedStyle}`)}</p>
             <div className={css.pillTray}>
-              <div className={css.pillStage} style={themeStyle(tokens)} data-appearance-sandbox="">
+              <div className={css.pillStage} data-appearance-sandbox="">
                 <div className={css.stageBar}>
                   <span className={css.stageReadout} data-tone={sandboxAlert ? 'alert' : undefined}>
                     <i className={css.stageReadoutDot} aria-hidden="true" />
@@ -196,7 +147,6 @@ export function AppearanceSettings({ state, t, disabled, saving, onEdit, resetFi
                         monthly={sandboxWindows.monthly}
                         rollingShort={t('usageRollingShort')} weekShort={t('usageWeekShort')}
                         accountName={t('appearanceSandboxAccount')}
-                        measureKey={draftTheme}
                         className={css.appearanceSample} />
                       <span className={css.composerSend} aria-hidden="true">↑</span>
                     </span>
@@ -252,8 +202,8 @@ export function AppearanceSettings({ state, t, disabled, saving, onEdit, resetFi
             </legend>
             <p id={`${panelStyleId}-hint`} className={`${shared.settingDesc} ${css.blockDesc}`}>{t('usagePanelStyleHint')}</p>
             <div className={css.panelTray}>
-              <div className={css.previewStage} style={themeStyle(tokens)}>
-                <PanelStylePreview style={selectedPanelStyle} tokens={tokens} t={t} />
+              <div className={css.previewStage}>
+                <PanelStylePreview style={selectedPanelStyle} t={t} />
               </div>
               <div className={css.panelChipTrack}>
                 {USAGE_PANEL_STYLES.map(style => {
@@ -335,7 +285,7 @@ export function AppearanceSettings({ state, t, disabled, saving, onEdit, resetFi
                 <span className={css.quotaChrome} aria-hidden="true">
                   <i /><i />
                 </span>
-                <SidebarQuotaStylePreview style={style} tokens={tokens} t={t} />
+                <SidebarQuotaStylePreview style={style} t={t} />
                 <span className={css.choiceSub}>{t(`sidebarQuotaStyleTag_${style}`)}</span>
               </label>
             })}
@@ -400,8 +350,8 @@ function PillStyleGlyph({ style }: { style: UsagePillStyle }) {
   if (style === 'concentric') {
     return <span className={css.pillGlyph} aria-hidden="true">
       <svg viewBox="0 0 14 14" fill="none">
-        <circle cx="7" cy="7" r="5.3" stroke="var(--go-quota-rolling)" strokeWidth="1.5" />
-        <circle cx="7" cy="7" r="2.6" stroke="var(--go-quota-weekly)" strokeWidth="1.5" />
+        <circle cx="7" cy="7" r="5.3" stroke="var(--go-activity)" strokeWidth="1.5" />
+        <circle cx="7" cy="7" r="2.6" stroke="var(--go-activity)" strokeWidth="1.5" />
       </svg>
     </span>
   }
@@ -417,15 +367,14 @@ function PillStyleGlyph({ style }: { style: UsagePillStyle }) {
   }
   return <span className={css.pillGlyph} aria-hidden="true">
     <svg viewBox="0 0 18 12" fill="none">
-      <circle cx="5" cy="6" r="3.6" stroke="var(--go-quota-rolling)" strokeWidth="1.5" />
-      <circle cx="13" cy="6" r="3.6" stroke="var(--go-quota-weekly)" strokeWidth="1.5" />
+      <circle cx="5" cy="6" r="3.6" stroke="var(--go-activity)" strokeWidth="1.5" />
+      <circle cx="13" cy="6" r="3.6" stroke="var(--go-activity)" strokeWidth="1.5" />
     </svg>
   </span>
 }
 
-function PanelStylePreview({ style, tokens, t }: {
+function PanelStylePreview({ style, t }: {
   style: UsagePanelStyle
-  tokens: GoThemeTokens
   t: Translate
 }) {
   const accountName = t('appearanceSandboxAccount')
@@ -441,14 +390,14 @@ function PanelStylePreview({ style, tokens, t }: {
   ]
   const shortR = t('usageRollingShort')
   const shortW = t('usageWeekShort')
-  return <span className={css.panelPreviewWrap} style={themeStyle(tokens)} data-style={style} aria-hidden="true">
+  return <span className={css.panelPreviewWrap} data-style={style} aria-hidden="true">
     <span className={css.panelStylePreview} data-style={style}>
       <span className={css.panelStyleHead}>
         <span className={css.panelStyleTitle}>{t('usageTitle')}</span>
         <span className={css.panelStyleChip}><i /><span>{accountName}</span><em className={css.panelChipCaret}>▾</em></span>
       </span>
       <span className={css.panelStyleBody}>
-        {rows.map(row => <span key={row.key} className={css.panelStyleRow} style={quotaToneStyle(row.key)}>
+        {rows.map(row => <span key={row.key} className={css.panelStyleRow} data-window={row.key}>
           <span className={css.panelStyleMeta}>
             <span className={css.panelStyleLabel}>
               {style === 'tonal' ? <i /> : null}
@@ -487,7 +436,7 @@ function PanelStylePreview({ style, tokens, t }: {
             {style === 'tonal'
               ? <span className={css.miniPopBars}>
                 <span className={css.miniPopBar}><i style={{ width: `${acc.rolling}%` }} /></span>
-                <span className={css.miniPopBar} data-role="weekly"><i style={{ width: `${acc.weekly}%` }} /></span>
+                <span className={css.miniPopBar}><i style={{ width: `${acc.weekly}%` }} /></span>
               </span>
               : <span className={css.miniPopMeta}>
                 {style === 'segmented'
@@ -504,9 +453,8 @@ function PanelStylePreview({ style, tokens, t }: {
   </span>
 }
 
-function SidebarQuotaStylePreview({ style, tokens, t }: {
+function SidebarQuotaStylePreview({ style, t }: {
   style: SidebarQuotaStyle
-  tokens: GoThemeTokens
   t: Translate
 }) {
   const shortR = '5h'
@@ -525,11 +473,10 @@ function SidebarQuotaStylePreview({ style, tokens, t }: {
       <path d="M11 5 L25 2" stroke="currentColor" strokeWidth="1.2" strokeDasharray="2 2" strokeLinecap="round" opacity=".7" />
     </svg>
   </span>
-  return <span className={css.quotaStylePreview} style={themeStyle(tokens)} data-style={style} aria-hidden="true">
+  return <span className={css.quotaStylePreview} data-style={style} aria-hidden="true">
     <span className={css.quotaStylePreviewHead}>
       <span className={css.quotaStyleBrand}>
         <GoRowIcon size={12} className={css.quotaStyleLogo} />
-        <span>OpenCode Go</span>
       </span>
       {style === 'compact'
         ? <span className={css.quotaStyleQuickNav}>
@@ -554,7 +501,7 @@ function SidebarQuotaStylePreview({ style, tokens, t }: {
       <span className={css.quotaStyleCompactRows}>
         {rows.map(row => <span key={row.tier}>
           <small>{row.short}</small>
-          <span><i data-tier={row.tier} style={{ width: `${row.percent}%` }} /></span><b>{row.percent}%</b>
+          <span><i style={{ width: `${row.percent}%` }} /></span><b>{row.percent}%</b>
         </span>)}
       </span>
       {forecastStrip}
@@ -571,7 +518,7 @@ function SidebarQuotaStylePreview({ style, tokens, t }: {
         <span className={css.quotaStyleCompactRows}>
           {rows.slice(0, 2).map(row => <span key={row.tier}>
             <small>{row.short}</small>
-            <span><i data-tier={row.tier} style={{ width: `${row.percent}%` }} /></span><b>{row.percent}%</b>
+            <span><i style={{ width: `${row.percent}%` }} /></span><b>{row.percent}%</b>
           </span>)}
           <span className={css.quotaStyleCycle}>12d · {shortM}</span>
         </span>
@@ -584,7 +531,7 @@ function SidebarQuotaStylePreview({ style, tokens, t }: {
       <span className={css.quotaStyleCompactRows} data-centered="true">
         {rows.map(row => <span key={row.tier}>
           <small>{row.short}</small>
-          <span><i data-tier={row.tier} style={{ width: `${row.percent}%` }} /></span><b>{row.percent}%</b>
+          <span><i style={{ width: `${row.percent}%` }} /></span><b>{row.percent}%</b>
         </span>)}
       </span>
       {forecastStrip}
