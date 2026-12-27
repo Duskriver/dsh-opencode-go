@@ -41,6 +41,20 @@
 </details>
 
 <details>
+<summary>在 OpenHarmony / dsh-ohos 上安装自包含包</summary>
+
+[dsh-ohos](https://github.com/dengxiangtian114-cloud/dsh-ohos) 等 OpenHarmony 宿主不提供 pnpm/npm 依赖解析环境，普通 tgz 只含插件代码，不能直接安装。请在开发机执行：
+
+```sh
+npm ci
+npm run build:ohos-bundle
+```
+
+产物为 `dist/dsh-opencode-go-0.7.12-ohos-bundle.tgz`，其中已包含本插件的生产依赖 `node_modules`。把该文件放到开发机的 HTTP 服务目录（例如 `python3 -m http.server 8860`），然后在平板的 **插件 → 添加插件** 中填入 `http://<开发机地址>:8860/dsh-opencode-go-0.7.12-ohos-bundle.tgz`，安装完成后重启 DSH。OpenHarmony 上请使用这个自包含包，不要直接使用原始的 `dsh-opencode-go-0.7.12.tgz`。
+
+</details>
+
+<details>
 <summary>通过命令行安装 Web 或 Headless 版</summary>
 
 通过 npm 安装 DSH 时，请使用 Node.js 24.22.3 或更新的 24.x 版本，或 26.13.1 及以上版本。DSH 桌面版自带运行环境。

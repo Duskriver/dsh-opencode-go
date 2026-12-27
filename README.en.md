@@ -41,6 +41,20 @@ The native panels require a recent DSH Go app and a local engine. For SSH or rel
 </details>
 
 <details>
+<summary>Install the self-contained package on OpenHarmony / dsh-ohos</summary>
+
+OpenHarmony hosts such as [dsh-ohos](https://github.com/dengxiangtian114-cloud/dsh-ohos) do not provide a pnpm/npm dependency-resolution environment, so the regular plugin-only tarball is not enough. From a development machine run:
+
+```sh
+npm ci
+npm run build:ohos-bundle
+```
+
+This writes `dist/dsh-opencode-go-0.7.12-ohos-bundle.tgz` with the plugin's production `node_modules` included. Serve the file over HTTP from the development machine (for example, `python3 -m http.server 8860`), then open **Plugins → Add plugin** on the tablet, enter `http://<dev-machine>:8860/dsh-opencode-go-0.7.12-ohos-bundle.tgz`, install, and restart DSH. Use this self-contained bundle on OpenHarmony rather than the regular `dsh-opencode-go-0.7.12.tgz`.
+
+</details>
+
+<details>
 <summary>Install from the command line for Web or Headless</summary>
 
 For DSH installed via npm, use Node.js 24.22.3 or later in the 24.x series, or 26.13.1 or later. DSH Desktop includes its own runtime.

@@ -158,6 +158,7 @@
   },
   "scripts": {
     "compile": "node scripts/build.mjs",
+    "build:ohos-bundle": "node scripts/build-ohos-bundle.mjs",
     "prepare": "npm run compile",
     "check:dist": "node scripts/build.mjs --check",
     "check:pack": "npm run compile && node scripts/check-pack.mjs",
