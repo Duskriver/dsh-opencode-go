@@ -80,7 +80,7 @@ function StateTag({ available, t, on = 'aboutOk', off = 'aboutOff' }: {
 
 export function AboutPage({ state, actions, locale }: PageViewProps): ReactNode {
   const t = actions.t
-  const readme = locale?.startsWith('zh') ? 'README.md' : 'README.en.md'
+  const readme = locale?.startsWith('zh') ? 'README.zh-CN.md' : 'README.md'
   const [copyState, setCopyState] = useState<'idle' | 'copied' | 'failed'>('idle')
   const copyTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
   useEffect(() => () => { if (copyTimer.current !== undefined) clearTimeout(copyTimer.current) }, [])

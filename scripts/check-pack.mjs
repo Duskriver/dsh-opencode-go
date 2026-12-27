@@ -19,7 +19,7 @@ const REQUIRED_FILES = [
   'package.json',
   'LICENSE',
   'README.md',
-  'README.en.md',
+  'README.zh-CN.md',
   'docs/state-sync.md',
   'docs/context-budget.zh.md',
   'docs/context-budget.en.md',
