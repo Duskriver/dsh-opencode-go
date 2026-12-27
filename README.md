@@ -118,6 +118,10 @@ Enable **Sidebar entry** in **Settings → OpenCode Go → Appearance → Sideba
 - **Less uploading in long chats**. Supported models can continue with just the new content. If a connection drops and the plugin can't tell whether the last request ran, it stops automatic retries to reduce the risk of duplicate charges.
 - **Clearer system instructions**. Headings and instructions added during a conversation now keep their paragraph breaks.
 
+## Building from source
+
+For development, use the Node.js version in `.nvmrc` and run `npm ci` in the repository root. It installs the versions recorded in `package-lock.json` and compiles the plugin automatically. Run `npm run check:dist` to verify the build.
+
 ## Further reading
 
 - [Context budget and replay usage](docs/context-budget.en.md): how `max_tokens` is estimated and clamped from replayed usage, the post-pruning 400001 failure analysis, and long-session troubleshooting ([简体中文](docs/context-budget.zh.md)).
