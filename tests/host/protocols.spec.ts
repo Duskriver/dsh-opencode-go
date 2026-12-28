@@ -839,7 +839,7 @@ describe("Google transport and replay", () => {
     { label: 'two signed text parts in one chunk', chunks: [[signedA, signedB]], expected: [signedA, signedB] },
     { label: 'signed then unsigned parts', chunks: [[signedA, unsigned]], expected: [signedA, unsigned] },
     { label: 'unsigned then signed parts', chunks: [[unsigned, signedB]], expected: [unsigned, signedB] },
-    { label: 'two signed thinking parts',
+    { label: 'two signed thinking parts', reasoningOnly: true,
       chunks: [[{ ...signedA, thought: true }, { ...signedB, thought: true }]],
       expected: [{ ...signedA, thought: true }, { ...signedB, thought: true }] },
     { label: 'a separate signature-only text part', chunks: [[signedA, emptySigned]], expected: [signedA, emptySigned] },
@@ -851,7 +851,7 @@ describe("Google transport and replay", () => {
       expected: [{ text: signedA.text + unsigned.text, thoughtSignature: signatureA }] },
     { label: 'a final empty delta carrying the current part signature', chunks: [[unsigned], [emptySigned]],
       expected: [{ text: unsigned.text, thoughtSignature: signatureB }] },
-  ])('preserves Google part signatures through assembled, JSON-restored history: $label', async ({ chunks: partsByChunk, expected }) => {
+  ])('preserves Google part signatures through assembled, JSON-restored history: $label', async ({ chunks: partsByChunk, expected, reasoningOnly }) => {
     const { adapter, gateway, options } = await setup()
     gateway.pushCompletions({ events: partsByChunk.map((parts, index) => JSON.stringify({
       candidates: [{ content: { role: 'model', parts },
@@ -866,7 +866,9 @@ describe("Google transport and replay", () => {
       accumulator.push({ time: time++, chunk })
       assembler.push(chunk)
     }
-    expect(assembler.finish.kind).toBe('stop')
+    expect(assembler.finish).toMatchObject(reasoningOnly
+      ? { kind: 'error', failure: { code: 'EMPTY_RESPONSE' } }
+      : { kind: 'stop' })
     const assistant = JSON.parse(JSON.stringify(assembler.message({
       kind: 'model', provider: options.provider as never, model: id,
       replayState: assembler.replayState,
