@@ -61,6 +61,62 @@ describe('OpenCode stream outcomes', () => {
       .toEqual([{ type: 'finish', reason: { kind: 'error', failure: { code, message: expect.any(String) } }, replayState: expect.any(Object) }])
   })
 
+  it.each(['', '  \n\t', '\u200b\u200c\u200d\ufeff', ' \u2060\ufe0f\n'])('rejects blank text %j on stop and retains usage', async text => {
+    const message = Message.assistant([{ type: 'text', text }])
+    const result = await chunks(
+      { type: 'text-start', id: 't' },
+      { type: 'text-end', id: 't', text },
+      { type: 'finish', reason: 'stop', usage: { totalTokens: 5 }, message },
+    )
+    expect(result.slice(-2)).toMatchObject([
+      { type: 'usage', usage: { totalTokens: 5 } },
+      { type: 'finish', reason: { kind: 'error', failure: { code: 'EMPTY_RESPONSE' } } },
+    ])
+  })
+
+  it.each(['stop', 'tool-calls'])('accepts a tool call alongside reasoning on %s', async reason => {
+    const message = Message.assistant([
+      { type: 'reasoning', text: 'plan' },
+      { type: 'tool-call', id: 'a', name: 'probe', input: {} },
+    ])
+    const result = await chunks(
+      { type: 'reasoning-start', id: 'r' },
+      { type: 'reasoning-end', id: 'r', text: 'plan' },
+      { type: 'tool-call', id: 'a', name: 'probe', input: {} },
+      { type: 'finish', reason, message },
+    )
+    const assembler = new BlockAssembler()
+    for (const chunk of result) assembler.push(chunk)
+    expect(assembler.blocks()).toMatchObject([{ type: 'reasoning' }, { type: 'tool-call', name: 'probe' }])
+    expect(assembler.finish.kind).toBe('tool-calls')
+  })
+
+  it.each([
+    { reason: 'stop', message: Message.assistant('summary only') },
+    { reason: 'tool-calls', message: Message.assistant([{ type: 'tool-call', id: 'a', name: 'probe', input: {} }]) },
+  ])('rejects $reason when only the finish summary contains output', async ({ reason, message }) => {
+    const assembler = new BlockAssembler()
+    for (const chunk of await chunks({ type: 'finish', reason, message })) assembler.push(chunk)
+    expect(assembler.blocks()).toEqual([])
+    expect(assembler.finish).toMatchObject({ kind: 'error', failure: { code: 'EMPTY_RESPONSE' } })
+  })
+
+  it('does not count a tool call present only in the finish summary after streamed reasoning', async () => {
+    const result = await chunks(
+      { type: 'reasoning-start', id: 'r' },
+      { type: 'reasoning-end', id: 'r', text: 'plan' },
+      { type: 'finish', reason: 'tool-calls', message: Message.assistant([
+        { type: 'tool-call', id: 'a', name: 'probe', input: {} },
+      ]) },
+    )
+    expect(result.at(-1)).toMatchObject({ reason: { kind: 'error', failure: { code: 'EMPTY_RESPONSE' } } })
+  })
+
+  it('rejects tool-calls with no blocks', async () => {
+    expect((await chunks({ type: 'finish', reason: 'tool-calls', message: Message.assistant([]) })).at(-1))
+      .toMatchObject({ reason: { kind: 'error', failure: { code: 'EMPTY_RESPONSE' } } })
+  })
+
   it('maps stream finish reason content-filter to CONTENT_REFUSED', async () => {
     expect(await chunks({ type: 'finish', reason: 'content-filter', usage: { totalTokens: 0 }, message: Message.assistant([]) }))
       .toEqual([{ type: 'finish', reason: { kind: 'error', failure: { code: 'CONTENT_REFUSED', message: expect.any(String) } }, replayState: expect.any(Object) }])

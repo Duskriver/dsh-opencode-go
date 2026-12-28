@@ -1414,6 +1414,45 @@ describe("independent provider identity and durable continuation", () => {
     }
   })
 
+  it.each([
+    { finish: 'stop', content: null, kind: 'error' },
+    { finish: 'stop', content: 'answer', kind: 'stop' },
+    { finish: 'stop', content: '已完成', kind: 'stop' },
+    { finish: 'length', content: null, kind: 'max-tokens' },
+    { finish: 'stop', content: '\u200b', kind: 'error' },
+    { finish: 'tool_calls', content: null, kind: 'error' },
+    { finish: 'tool_calls', content: ' \u2060\n', kind: 'error' },
+    { finish: 'tool_calls', content: '👩‍💻', kind: 'stop' },
+  ])('checks $finish after reasoning_content with content=$content', async ({ finish, content, kind }) => {
+    vi.stubEnv('OPENCODE_API_KEY', 'test-key')
+    const model = 'deepseek-v4.1-flash'
+    const gateway = await mockGateway({ status: 200, body: listingBody([model]) })
+    gateway.pushCompletions({ events: [
+      '{"choices":[{"delta":{"role":"assistant","reasoning_content":"think"},"index":0,"finish_reason":null}]}',
+      JSON.stringify({ choices: [{ delta: { content }, index: 0, finish_reason: finish }], usage: { prompt_tokens: 3, completion_tokens: 1 } }),
+      '[DONE]',
+    ] })
+    const ctx = new Context()
+    await ctx.plugin(LlmRuntime)
+    try {
+      apply(ctx, configOf(gateway.url))
+      const chunks = await drain(ctx, { provider: route, model, messages: [user()] })
+      const blocks = chunks.filter(chunk => chunk.type === 'block-end').map(chunk => chunk.block)
+      expect(blocks).toContainEqual(expect.objectContaining({ type: 'reasoning', text: 'think' }))
+      if (content) expect(blocks).toContainEqual(expect.objectContaining({ type: 'text', text: content }))
+      else expect(blocks).toHaveLength(1)
+      expect(gateway.bodies).toHaveLength(1)
+      expect(chunks.filter(chunk => chunk.type === 'usage')).toMatchObject([{ usage: { totalTokens: 4 } }])
+      expect(chunks.at(-1)).toMatchObject({
+        type: 'finish',
+        reason: kind === 'error' ? { kind, failure: { code: 'EMPTY_RESPONSE' } } : { kind },
+        replayState: expect.any(Object),
+      })
+    } finally {
+      await ctx.fiber.dispose()
+    }
+  })
+
   it('preserves OpenCode reasoning replay across the DSH route and SDK provider identities', async () => {
     vi.stubEnv('OPENCODE_API_KEY', 'test-key')
     const gateway = await mockGateway({ status: 200, body: listingBody(['glm-5.3']) })
