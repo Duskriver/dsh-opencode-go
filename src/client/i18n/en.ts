@@ -425,7 +425,7 @@ export const en = {
   editor_announcedUndo: 'Undid last change',
   editor_announcedRedo: 'Redid change',
   editor_sample: 'Sample data · Auto-saved',
-  editor_drag: 'Drag to reorder, click to inspect · Alt + arrows supported.',
+  editor_drag: 'Drag to reorder. Click a module to edit its settings.',
   editor_remove: 'Remove',
   editor_replace: 'Replace with…',
   editor_library: 'Modules',

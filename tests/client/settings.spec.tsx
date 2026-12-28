@@ -368,6 +368,26 @@ describe("settings page and catalog capacities", () => {
       expect(dialog.hasAttribute('open')).toBe(false)
     })
 
+    it('leaves Alt+arrows to the host while plain arrows still navigate quota tabs', () => {
+      const { dialog, store } = openStatefulQuotaEditor()
+      fireEvent.click(screen.getByRole('button', { name: en.editor_customize }))
+      const editor = within(dialog)
+      const tool = dialog.querySelector('[data-drag-item="refresh"]')!
+      const content = dialog.querySelector('[data-drag-item="content"]')!
+      const quota = editor.getByRole('tab', { name: en.sidebarQuotaTabQuota })
+      const before = store.getSnapshot().sidebarQuotaModules.text
+      for (const target of [content, tool, quota]) {
+        fireEvent.click(target)
+        for (const key of ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight']) {
+          expect(fireEvent.keyDown(target, { key, altKey: true })).toBe(true)
+          expect(store.getSnapshot().sidebarQuotaModules.text).toBe(before)
+        }
+      }
+      expect(quota.getAttribute('aria-selected')).toBe('true')
+      fireEvent.keyDown(quota, { key: 'ArrowRight' })
+      expect(editor.getByRole('tab', { name: en.sidebarQuotaTabTrend }).getAttribute('aria-selected')).toBe('true')
+    })
+
     it('reorders modules via pointer drag without re-registering window listeners and cancels on Escape', () => {
       const { dialog } = openStatefulQuotaEditor()
       fireEvent.click(screen.getByRole('button', { name: en.editor_customize }))

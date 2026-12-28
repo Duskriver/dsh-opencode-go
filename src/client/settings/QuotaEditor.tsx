@@ -172,19 +172,8 @@ function EditorModalBody({
       event.preventDefault()
       if (event.key.toLowerCase() === 'y' || event.shiftKey) handleRedo()
       else handleUndo()
-      return
     }
-    if (event.altKey && !mod) {
-      const tag = (event.target as HTMLElement | null)?.tagName
-      if (tag === 'SELECT' || tag === 'INPUT') return
-      const isBlocks = groupOf(selected) === 'blocks'
-      if (isBlocks && (event.key === 'ArrowUp' || event.key === 'ArrowDown')) {
-        event.preventDefault(); moveByDelta(selected, event.key === 'ArrowUp' ? -1 : 1)
-      } else if (!isBlocks && (event.key === 'ArrowLeft' || event.key === 'ArrowRight')) {
-        event.preventDefault(); moveByDelta(selected, event.key === 'ArrowLeft' ? -1 : 1)
-      }
-    }
-  }, [disabled, handleRedo, handleUndo, moveByDelta, preview, selected])
+  }, [disabled, handleRedo, handleUndo, preview])
 
   return <div ref={shellRef} className={css.shell} onKeyDown={onEditorKeyDown}>
     <header className={css.bar}>
