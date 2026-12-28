@@ -107,7 +107,7 @@
   padding: 2px;
   border: 1px solid var(--go-border-subtle);
   border-radius: var(--go-radius-control);
-  background: var(--go-surface-sunken);
+  background: var(--go-segment-track);
 }
 .rangeGroup button,
 .segmented button {
@@ -125,7 +125,7 @@
 .segmented button:hover { color: var(--go-text); }
 .rangeGroup button[aria-pressed=true],
 .segmented button[aria-pressed=true] {
-  background: var(--go-surface-2);
+  background: var(--go-segment-selected);
   border-color: var(--go-border);
   color: var(--go-text);
   font-weight: 500;

@@ -132,6 +132,21 @@ describe('Native theme follows public Host semantics', () => {
 })
 
 describe('themeStyle', () => {
+  it('separates dark controls and content when DSH layer-3 equals module-platform', () => {
+    const style = themeStyle(GO_THEME_TOKENS.dark) as Record<string, string>
+    expect(style['--go-segment-track']).toContain('--dsw-alias-bg-layer-1')
+    expect(style['--go-segment-selected']).toContain('--dsw-alias-interactive-bg-active')
+    expect(style['--go-surface-content']).toContain('--dsw-alias-bg-layer-1')
+    expect(style['--go-surface-sunken']).toContain('--dsw-alias-bg-module-platform')
+  })
+
+  it('keeps light controls and content on the native platform and raised layers', () => {
+    const style = themeStyle(GO_THEME_TOKENS.light) as Record<string, string>
+    expect(style['--go-segment-track']).toBe(style['--go-surface-sunken'])
+    expect(style['--go-segment-selected']).toBe(style['--go-surface-3'])
+    expect(style['--go-surface-content']).toBe(style['--go-surface-elevated'])
+  })
+
   it.each(SCHEMES)('inherits host chart, surface and text scale in %s', scheme => {
     const style = themeStyle(GO_THEME_TOKENS[scheme]) as Record<string, string>
     expect(style['--go-model-0']).toContain('--dsw-alias-chart-messages')

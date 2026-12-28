@@ -302,7 +302,7 @@ button.sidebarIcon:focus-visible { outline: var(--go-focus-width) solid var(--go
 .srOnly { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden;
   clip-path: inset(50%); white-space: nowrap; border: 0; }
 .sidebarTabs { flex: none; display: flex; align-items: center; gap: 2px; padding: 2px; border: 1px solid var(--go-border);
-  border-radius: var(--go-radius-control); background: var(--go-surface-sunken); }
+  border-radius: var(--go-radius-control); background: var(--go-segment-track); }
 .sidebarBottomNav { flex: none; display: flex; align-items: center; gap: 6px; padding: 4px 0 0;
   border-top: 1px solid var(--go-border-subtle); background: transparent; }
 .sidebarTabs button { flex: 1; display: inline-flex; align-items: center; justify-content: center; gap: 5px;
@@ -311,7 +311,7 @@ button.sidebarIcon:focus-visible { outline: var(--go-focus-width) solid var(--go
   font: inherit; font-size: var(--go-fs-xs); line-height: 1.35; cursor: pointer;
   transition: background 120ms ease, color 120ms ease, border-color 120ms ease; }
 .sidebarTabs button:hover:not([aria-selected='true']) { color: var(--go-text); }
-.sidebarTabs button[aria-selected='true'] { color: var(--go-text); background: var(--go-surface-3);
+.sidebarTabs button[aria-selected='true'] { color: var(--go-text); background: var(--go-segment-selected);
   border-color: var(--go-border-elevated); font-weight: 600; }
 .sidebarBottomNav button { flex: 1; display: inline-flex; align-items: center; justify-content: center; gap: 5px;
   min-width: 0; min-height: 25px; padding: 0 8px; border: 1px solid transparent; border-radius: var(--go-radius-option);
@@ -401,12 +401,12 @@ button.sidebarIcon:focus-visible { outline: var(--go-focus-width) solid var(--go
   font-variant-numeric: tabular-nums; color: var(--go-text); }
 .sidebarCompactRow small { font-size: inherit; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: right; color: var(--go-muted-soft); }
 .sidebarQuickTabs { display: inline-flex; align-items: center; gap: 1px; padding: 2px; border: 1px solid var(--go-border);
-  border-radius: var(--go-radius-small); background: var(--go-surface-sunken); }
+  border-radius: var(--go-radius-small); background: var(--go-segment-track); }
 .sidebarQuickTabs button { display: grid; place-items: center; width: 22px; height: 20px; padding: 0; border: 1px solid transparent;
   border-radius: 3px; background: transparent; color: var(--go-muted); cursor: pointer;
   transition: background 120ms ease, color 120ms ease, border-color 120ms ease; }
 .sidebarQuickTabs button:hover:not([aria-selected='true']) { color: var(--go-text); }
-.sidebarQuickTabs button[aria-selected='true'] { color: var(--go-accent); background: var(--go-surface-3);
+.sidebarQuickTabs button[aria-selected='true'] { color: var(--go-accent); background: var(--go-segment-selected);
   border-color: var(--go-border-elevated); }
 .sidebarQuickTabs .icon { width: 12px; height: 12px; }
 
@@ -416,11 +416,11 @@ button.sidebarIcon:focus-visible { outline: var(--go-focus-width) solid var(--go
   font-size: var(--go-fs-xs); font-weight: 600; }
 .sidebarTrendHead small { color: var(--go-muted); font-size: var(--go-fs-2xs); font-weight: 400; }
 .sidebarTrendRanges { display: inline-flex; flex: none; gap: 1px; padding: 2px; border: 1px solid var(--go-border);
-  border-radius: var(--go-radius-small); background: var(--go-surface-sunken); }
+  border-radius: var(--go-radius-small); background: var(--go-segment-track); }
 .sidebarTrendRanges button { min-height: 22px; padding: 0 7px; border: 1px solid transparent; border-radius: 3px;
   background: transparent; color: var(--go-muted); font: inherit; font-size: var(--go-fs-2xs); cursor: pointer; }
 .sidebarTrendRanges button:hover:not([aria-pressed='true']) { color: var(--go-text); }
-.sidebarTrendRanges button[aria-pressed='true'] { color: var(--go-text); background: var(--go-surface-3);
+.sidebarTrendRanges button[aria-pressed='true'] { color: var(--go-text); background: var(--go-segment-selected);
   border-color: var(--go-border-elevated); font-weight: 600; }
 .sidebarTrendRanges button:focus-visible { outline: var(--go-focus-width) solid var(--go-accent); outline-offset: 1px; }
 .sidebarTrendMetrics { flex: none; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 5px; }

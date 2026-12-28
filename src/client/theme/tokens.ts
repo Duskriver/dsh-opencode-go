@@ -114,6 +114,11 @@ export function themeStyle(tokens: GoThemeTokens): CSSProperties {
   let style = themeStyleCache.get(tokens)
   if (style) return style
   const chart = CHART_PALETTES[tokens.scheme]
+  // DSH dark maps module-platform and layer-3 to the same color.
+  // Keep nested content and segmented controls independent of that pairing.
+  const dark = tokens.scheme === 'dark'
+  const platform = `var(--dsw-alias-bg-module-platform, ${tokens.surface2})`
+  const elevated = `var(--dsw-alias-bg-layer-3, ${tokens.surface})`
   style = {
     // DSH supplies three chart aliases. Keep separate series for additional models.
     '--go-model-0': `var(--dsw-alias-chart-messages, ${chart.series[0]})`,
@@ -129,11 +134,16 @@ export function themeStyle(tokens: GoThemeTokens): CSSProperties {
     '--go-surface-2': tokens.surface2,
     '--go-settings-fill': `var(--dsw-alias-settings-card-fill, ${tokens.surface})`,
     '--go-settings-stroke': `var(--dsw-alias-settings-card-stroke, ${tokens.border})`,
-    '--go-surface-sunken': `var(--dsw-alias-bg-module-platform, ${tokens.surface2})`,
+    '--go-surface-sunken': platform,
+    '--go-surface-content': dark ? tokens.surface : elevated,
+    '--go-segment-track': dark ? tokens.surface : platform,
+    '--go-segment-selected': dark
+      ? `var(--dsw-alias-interactive-bg-active, color-mix(in srgb, ${tokens.text} 14%, transparent))`
+      : elevated,
     '--go-surface-panel': `var(--dsw-alias-bg-module-platform, ${tokens.bg})`,
     '--go-surface-drawer': tokens.surface2,
-    '--go-surface-elevated': `var(--dsw-alias-bg-layer-3, ${tokens.surface})`,
-    '--go-surface-3': `var(--dsw-alias-bg-layer-3, ${tokens.surface})`,
+    '--go-surface-elevated': elevated,
+    '--go-surface-3': elevated,
     '--go-hover': `var(--dsw-alias-interactive-bg-hover, ${tokens.surface2})`,
     '--go-border': tokens.border,
     '--go-border-subtle': tokens.border,

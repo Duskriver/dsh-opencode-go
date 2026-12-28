@@ -230,7 +230,7 @@
   gap: 3px;
   border: 1px solid var(--go-border-subtle);
   border-radius: var(--go-radius-control);
-  background: var(--go-surface-sunken);
+  background: var(--go-segment-track);
 }
 .modeSelector button {
   padding: 7px 6px;
@@ -244,7 +244,7 @@
 }
 .modeSelector button:hover:not(:disabled) { color: var(--go-text); }
 .modeSelector button[aria-pressed='true'] {
-  background: var(--go-surface-elevated);
+  background: var(--go-segment-selected);
   color: var(--go-text);
   border-color: var(--go-border-subtle);
   font-weight: 600;

@@ -61,10 +61,10 @@
 
 .modelSearchRow { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; }
 .modelSearchRow > [type='search'] { flex: 1 1 150px; min-width: 130px; width: 0; height: 32px; padding: 0 10px; font-size: var(--go-fs-xs); }
-.modelQuickFilters { display: inline-flex; align-items: center; flex: none; gap: 2px; padding: 2px; border: 1px solid var(--go-border); border-radius: var(--go-radius-control); background: var(--go-surface-sunken); }
+.modelQuickFilters { display: inline-flex; align-items: center; flex: none; gap: 2px; padding: 2px; border: 1px solid var(--go-border); border-radius: var(--go-radius-control); background: var(--go-segment-track); }
 .modelQuickFilter { display: inline-flex; align-items: center; gap: 4px; height: 26px; padding: 0 8px; border: 1px solid transparent; border-radius: calc(var(--go-radius-control) - 2px); background: none; font: inherit; font-size: var(--go-fs-xs); line-height: 1; color: var(--go-muted); white-space: nowrap; cursor: pointer; transition: color 120ms ease, background 120ms ease; }
 .modelQuickFilter:hover { color: var(--go-text); }
-.modelQuickFilter[aria-pressed='true'] { background: var(--go-surface-3); border-color: var(--go-border-elevated); color: var(--go-text); font-weight: 500; }
+.modelQuickFilter[aria-pressed='true'] { background: var(--go-segment-selected); border-color: var(--go-border-elevated); color: var(--go-text); font-weight: 500; }
 .modelQuickFilter span { font-family: var(--go-number-font); font-size: var(--go-fs-2xs); font-variant-numeric: tabular-nums; opacity: .78; }
 .modelQuickFilter:focus-visible,
 .modelPopoverTrigger:focus-visible,
@@ -251,7 +251,7 @@
     transform: rotate(45deg);
   }
 }
-.modelDetails { overflow: hidden; min-height: 0; padding: 0; display: flex; flex-direction: column; background: var(--go-surface-elevated); }
+.modelDetails { overflow: hidden; min-height: 0; padding: 0; display: flex; flex-direction: column; background: var(--go-surface-content); }
 .modelDetailHeader { flex: none; display: flex; flex-direction: column; gap: 6px; padding: 16px 18px 11px; }
 .modelDetails h3 { font-family: var(--go-display-font); font-size: 21px; line-height: 1.25; letter-spacing: var(--go-display-tracking); font-weight: var(--go-display-weight); margin: 0; overflow-wrap: anywhere; }
 .modelHeading { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
