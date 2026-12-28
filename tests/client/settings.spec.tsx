@@ -365,6 +365,270 @@ describe("settings page and catalog capacities", () => {
       expect(blocks().map(el => el.dataset.dragItem)).toEqual(['content', 'pool', 'forecast', 'dashboard', 'tabs'])
     })
 
+    it.each([0.2, 0.8])('reorders a tall module to the bottom regardless of grab offset (%f height) with transformed rects', grabRatio => {
+      const state = stateOf({ showSidebarQuota: field('true') })
+      const store = renderSection(state, {
+        edit: (name, text) => {
+          const prev = store.getSnapshot()
+          store.set({ ...prev, [name]: field(text, { overridden: true }) })
+        },
+      }, { foldedModels: true })
+      selectTab('appearance')
+      const dialog = document.querySelector('dialog')!
+      dialog.showModal = () => dialog.setAttribute('open', '')
+      fireEvent.click(screen.getByRole('button', { name: en.editor_customize }))
+
+      const container = dialog.querySelector<HTMLElement>('[data-drag-container="blocks"]')!
+      const blocks = () => Array.from(container.querySelectorAll<HTMLElement>('[data-drag-item][data-drag-group="blocks"]'))
+      // Realistic block heights: tabs(32), content(180), pool(64), forecast(48), dashboard(30)
+      const heights = [32, 180, 64, 48, 30]
+      const gap = 16
+      let cursor = 0
+      const baseRects = heights.map(height => {
+        const top = cursor
+        cursor += height + gap
+        return { left: 0, right: 320, top, bottom: top + height, width: 320, height }
+      })
+      vi.spyOn(container, 'getBoundingClientRect').mockReturnValue({
+        left: 0, right: 320, top: 0, bottom: cursor, width: 320, height: cursor, x: 0, y: 0, toJSON: () => ({}),
+      })
+      // Simulate real browser behavior where CSS transform shifts getBoundingClientRect() of the dragged element.
+      blocks().forEach((el, index) => {
+        const base = baseRects[index]!
+        vi.spyOn(el, 'getBoundingClientRect').mockImplementation(() => {
+          const match = el.style.transform.match(/translate3d\(([-\d.]+)px,\s*([-\d.]+)px/)
+          const dx = match ? Number(match[1]) : 0
+          const dy = match ? Number(match[2]) : 0
+          return {
+            left: base.left + dx, right: base.right + dx,
+            top: base.top + dy, bottom: base.bottom + dy,
+            width: base.width, height: base.height,
+            x: base.left + dx, y: base.top + dy, toJSON: () => ({}),
+          }
+        })
+      })
+
+      const contentEl = blocks()[1]!
+      const contentBase = baseRects[1]!
+      const dashboardBase = baseRects[4]!
+      const grabY = contentBase.top + contentBase.height * grabRatio
+      const dropY = dashboardBase.bottom + 12
+
+      fireEvent.pointerDown(contentEl, { button: 0, pointerId: 1, clientX: 80, clientY: grabY })
+      fireEvent.pointerMove(window, { pointerId: 1, clientX: 80, clientY: grabY + 20 })
+      fireEvent.pointerMove(window, { pointerId: 1, clientX: 80, clientY: dropY })
+      fireEvent.pointerUp(window, { pointerId: 1, clientX: 80, clientY: dropY })
+
+      expect(blocks().map(el => el.dataset.dragItem)).toEqual(['tabs', 'pool', 'forecast', 'dashboard', 'content'])
+    })
+
+    it('flushes queued edits after the modal closes immediately and rolls back history cleanly on save failure', async () => {
+      const host = createConfigForm<OpencodeGoSettings>()
+      const gate1 = Promise.withResolvers<boolean>()
+      const gate2 = Promise.withResolvers<boolean>()
+      const applySet = async (fieldName: string, value: unknown, accepted: boolean) => {
+        if (accepted) {
+          const snap = host.form.getSnapshot()
+          host.publish({
+            revision: (snap.revision ?? 0) + 1,
+            value: { ...snap.value, [fieldName]: value },
+            user: { ...snap.user, [fieldName]: value },
+          })
+        }
+        return accepted
+      }
+      host.set
+        .mockImplementationOnce(async (fieldName, value) => applySet(fieldName, value, await gate1.promise))
+        .mockImplementationOnce(async (fieldName, value) => applySet(fieldName, value, await gate2.promise))
+      host.publish({
+        status: 'ready', writable: true, revision: 1,
+        base: { showSidebarQuota: true, sidebarQuotaStyle: 'segmented', sidebarQuotaModules: [] },
+        user: { showSidebarQuota: true },
+        value: { showSidebarQuota: true, sidebarQuotaStyle: 'segmented', sidebarQuotaModules: [] },
+      })
+      const controller = sectionController(host.form)
+      try {
+        const injected = controller.inject()
+        render(<OpencodeGoSection {...injected} useOpencodeGo={bindSnapshotSelector(injected.hooks.opencodeGo)} t={t} />)
+        selectTab('appearance')
+        const dialog = document.querySelector('dialog')!
+        dialog.showModal = () => dialog.setAttribute('open', '')
+        dialog.close = () => {
+          dialog.removeAttribute('open')
+          dialog.dispatchEvent(new Event('close'))
+        }
+
+        // P1 repro: click Quota only -> click Trend only -> immediately close modal while write 1 is in flight.
+        fireEvent.click(screen.getByRole('button', { name: en.editor_customize }))
+        let editor = within(dialog)
+        let presetsBar = within(editor.getByRole('group', { name: en.editor_presetsLabel }))
+        fireEvent.click(presetsBar.getByRole('button', { name: en.editor_quotaOnly }))
+        fireEvent.click(presetsBar.getByRole('button', { name: en.editor_trendOnly }))
+        fireEvent.click(editor.getByRole('button', { name: en.editor_close }))
+        expect(dialog.hasAttribute('open')).toBe(false)
+
+        await act(async () => { gate1.resolve(true); await Promise.resolve() })
+        await act(async () => { gate2.resolve(true); await Promise.resolve() })
+        expect(host.form.getSnapshot().value?.sidebarQuotaModules).toEqual(['account', 'refresh', 'trend', 'tabs', 'content'])
+
+        // P2 repro: reopen editor, succeed 1 edit (trendOnly -> quotaOnly), fail next edit (quotaOnly -> pool), then Undo works.
+        fireEvent.click(screen.getByRole('button', { name: en.editor_customize }))
+        editor = within(dialog)
+        presetsBar = within(editor.getByRole('group', { name: en.editor_presetsLabel }))
+        const undoBtn = () => editor.getByRole<HTMLButtonElement>('button', { name: new RegExp(en.editor_undo) })
+        expect(undoBtn().disabled).toBe(true)
+
+        // Failed first edit from clean history must roll back history and keep Undo disabled.
+        host.set.mockResolvedValueOnce(false)
+        await act(async () => {
+          fireEvent.click(presetsBar.getByRole('button', { name: en.editor_quotaOnly }))
+          await Promise.resolve()
+        })
+        expect(presetsBar.getByRole('button', { name: en.editor_trendOnly }).getAttribute('aria-pressed')).toBe('true')
+        expect(undoBtn().disabled).toBe(true)
+
+        // Successful edit followed by a failed edit keeps Undo pointing to the pre-success state and working on click.
+        host.set.mockImplementationOnce(async (fieldName, value) => applySet(fieldName, value, true))
+        await act(async () => {
+          fireEvent.click(presetsBar.getByRole('button', { name: en.editor_quotaOnly }))
+          await Promise.resolve()
+        })
+        expect(presetsBar.getByRole('button', { name: en.editor_quotaOnly }).getAttribute('aria-pressed')).toBe('true')
+        expect(undoBtn().disabled).toBe(false)
+
+        host.set.mockResolvedValueOnce(false)
+        await act(async () => {
+          fireEvent.click(presetsBar.getByRole('button', { name: en.editor_pool }))
+          await Promise.resolve()
+        })
+        expect(presetsBar.getByRole('button', { name: en.editor_quotaOnly }).getAttribute('aria-pressed')).toBe('true')
+        expect(undoBtn().disabled).toBe(false)
+
+        host.set.mockImplementationOnce(async (fieldName, value) => applySet(fieldName, value, true))
+        await act(async () => {
+          fireEvent.click(undoBtn())
+          await Promise.resolve()
+        })
+        expect(presetsBar.getByRole('button', { name: en.editor_trendOnly }).getAttribute('aria-pressed')).toBe('true')
+        expect(undoBtn().disabled).toBe(true)
+      } finally {
+        controller.dispose()
+      }
+    })
+
+    it('keeps the quota editor interactive during async saves, coalesces rapid edits, and batches multi-field resets atomically', async () => {
+      const host = createConfigForm<OpencodeGoSettings>()
+      const gate1 = Promise.withResolvers<boolean>()
+      const gate2 = Promise.withResolvers<boolean>()
+      host.set
+        .mockImplementationOnce(async (fieldName, value) => {
+          const accepted = await gate1.promise
+          if (accepted) {
+            const snap = host.form.getSnapshot()
+            host.publish({
+              revision: (snap.revision ?? 0) + 1,
+              value: { ...snap.value, [fieldName]: value },
+              user: { ...snap.user, [fieldName]: value },
+            })
+          }
+          return accepted
+        })
+        .mockImplementationOnce(async (fieldName, value) => {
+          const accepted = await gate2.promise
+          if (accepted) {
+            const snap = host.form.getSnapshot()
+            host.publish({
+              revision: (snap.revision ?? 0) + 1,
+              value: { ...snap.value, [fieldName]: value },
+              user: { ...snap.user, [fieldName]: value },
+            })
+          }
+          return accepted
+        })
+      host.mutate.mockImplementation(async ops => {
+        const snap = host.form.getSnapshot()
+        const nextValue = { ...snap.value } as Record<string, unknown>
+        const nextUser = { ...snap.user } as Record<string, unknown>
+        for (const op of ops) {
+          if (op.op === 'set' && op.path.length === 1) {
+            nextValue[op.path[0]!] = op.value
+            nextUser[op.path[0]!] = op.value
+          }
+        }
+        host.publish({
+          revision: (snap.revision ?? 0) + 1,
+          value: nextValue as OpencodeGoSettings,
+          user: nextUser as OpencodeGoSettings,
+        })
+        return true
+      })
+      host.publish({
+        status: 'ready', writable: true, revision: 1,
+        base: { showSidebarQuota: true, sidebarQuotaStyle: 'segmented', sidebarQuotaModules: [] },
+        user: { showSidebarQuota: true },
+        value: { showSidebarQuota: true, sidebarQuotaStyle: 'segmented', sidebarQuotaModules: [] },
+      })
+      const controller = sectionController(host.form)
+      try {
+        const injected = controller.inject()
+        render(<OpencodeGoSection {...injected} useOpencodeGo={bindSnapshotSelector(injected.hooks.opencodeGo)} t={t} />)
+        selectTab('appearance')
+        const dialog = document.querySelector('dialog')!
+        dialog.showModal = () => dialog.setAttribute('open', '')
+        fireEvent.click(screen.getByRole('button', { name: en.editor_customize }))
+        const editor = within(dialog)
+        const presetsBar = within(editor.getByRole('group', { name: en.editor_presetsLabel }))
+
+        // Click 1 starts an async write -> editor stays enabled (no disabled flash) and immediately shows quotaOnly active
+        fireEvent.click(presetsBar.getByRole('button', { name: en.editor_quotaOnly }))
+        expect(presetsBar.getByRole<HTMLButtonElement>('button', { name: en.editor_quotaOnly }).disabled).toBe(false)
+        expect(presetsBar.getByRole('button', { name: en.editor_quotaOnly }).getAttribute('aria-pressed')).toBe('true')
+        expect(host.set).toHaveBeenCalledTimes(1)
+
+        // Rapid clicks while first write is in flight coalesce instead of firing concurrent writes
+        fireEvent.click(presetsBar.getByRole('button', { name: en.editor_trendOnly }))
+        fireEvent.click(presetsBar.getByRole('button', { name: en.editor_pool }))
+        expect(presetsBar.getByRole('button', { name: en.editor_pool }).getAttribute('aria-pressed')).toBe('true')
+        expect(host.set).toHaveBeenCalledTimes(1)
+
+        // Resolving write 1 flushes the coalesced latest state (pool) without snapping back to quotaOnly
+        await act(async () => { gate1.resolve(true); await Promise.resolve() })
+        expect(presetsBar.getByRole('button', { name: en.editor_pool }).getAttribute('aria-pressed')).toBe('true')
+        expect(host.set).toHaveBeenCalledTimes(2)
+        expect(host.set).toHaveBeenLastCalledWith('sidebarQuotaModules', ['account', 'refresh', 'console', 'quota', 'tabs', 'content', 'pool'])
+
+        await act(async () => { gate2.resolve(true); await Promise.resolve() })
+        expect(presetsBar.getByRole('button', { name: en.editor_pool }).getAttribute('aria-pressed')).toBe('true')
+
+        // Change style so both modules and style differ from defaults, then Reset -> single atomic mutate
+        host.set.mockImplementationOnce(async (fieldName, value) => {
+          const snap = host.form.getSnapshot()
+          host.publish({
+            revision: (snap.revision ?? 0) + 1,
+            value: { ...snap.value, [fieldName]: value },
+            user: { ...snap.user, [fieldName]: value },
+          })
+          return true
+        })
+        await act(async () => {
+          fireEvent.click(editor.getByRole('button', { name: en.sidebarQuotaStyle_gauge }))
+          await Promise.resolve()
+        })
+        expect(editor.getByRole('button', { name: en.sidebarQuotaStyle_gauge }).getAttribute('aria-pressed')).toBe('true')
+        await act(async () => {
+          fireEvent.click(editor.getByRole('button', { name: en.editor_reset }))
+          await Promise.resolve()
+        })
+        expect(host.mutate).toHaveBeenCalledTimes(1)
+        expect(host.mutate).toHaveBeenCalledWith([
+          { op: 'set', path: ['sidebarQuotaModules'], value: [] },
+          { op: 'set', path: ['sidebarQuotaStyle'], value: 'segmented' },
+        ], 4)
+      } finally {
+        controller.dispose()
+      }
+    })
+
     it.each(['precision', 'tonal', 'segmented'] as const)('previews all quota windows in the %s layout', style => {
       renderSection(stateOf({ usagePanelStyle: field(style) }), actions(), { foldedModels: true })
       selectTab('appearance')

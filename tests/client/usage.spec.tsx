@@ -768,6 +768,74 @@ describe("conversation usage", () => {
     expect(readPool).not.toHaveBeenCalled()
   })
 
+  it('keeps SidebarQuotaCard mounted without losing trend range when reordering page modules', async () => {
+    const host = usageSettings({ showSidebarQuota: true, accounts: [twoAccounts[0]!], apiKeyEnv: 'ACCOUNT_A',
+      sidebarQuotaModules: ['quota', 'trend', 'tabs', 'content'] })
+    const read = vi.fn(async () => usage)
+    const readAnalytics = vi.fn(async () => createAnalyticsReport({ range: '30d' }))
+    await act(async () => {
+      render(<SidebarQuota wide settings={host.form} usageStore={testUsageStore(read, read)}
+        readAnalytics={readAnalytics} t={t} />)
+    })
+    const cardBefore = sidebarQuota()
+    await act(async () => { fireEvent.click(within(cardBefore).getByRole('tab', { name: en.sidebarQuotaTabTrend })) })
+    await act(async () => { fireEvent.click(within(cardBefore).getByRole('button', { name: en.sidebarQuotaTrendRange30d })) })
+    expect(within(cardBefore).getByRole('button', { name: en.sidebarQuotaTrendRange30d }).getAttribute('aria-pressed')).toBe('true')
+
+    await act(async () => {
+      const snap = host.form.getSnapshot()
+      host.publish({
+        revision: (snap.revision ?? 0) + 1,
+        value: { ...snap.value, sidebarQuotaModules: ['trend', 'quota', 'tabs', 'content'] },
+        user: { ...snap.user, sidebarQuotaModules: ['trend', 'quota', 'tabs', 'content'] },
+      })
+    })
+    expect(sidebarQuota()).toBe(cardBefore)
+    expect(within(cardBefore).getByRole('tab', { name: en.sidebarQuotaTabTrend }).getAttribute('aria-selected')).toBe('true')
+    expect(within(cardBefore).getByRole('button', { name: en.sidebarQuotaTrendRange30d }).getAttribute('aria-pressed')).toBe('true')
+  })
+
+  it('resets tab selection to the default first page after quota-only then restore-default without remounting', async () => {
+    const host = usageSettings({ showSidebarQuota: true, accounts: [twoAccounts[0]!], apiKeyEnv: 'ACCOUNT_A',
+      sidebarQuotaModules: [] })
+    const read = vi.fn(async () => usage)
+    const readAnalytics = vi.fn(async () => createAnalyticsReport({ range: '30d' }))
+    await act(async () => {
+      render(<SidebarQuota wide settings={host.form} usageStore={testUsageStore(read, read)}
+        readAnalytics={readAnalytics} t={t} />)
+    })
+    const cardBefore = sidebarQuota()
+    // 1. Switch live card to Trend tab and choose 30d range.
+    await act(async () => { fireEvent.click(within(cardBefore).getByRole('tab', { name: en.sidebarQuotaTabTrend })) })
+    await act(async () => { fireEvent.click(within(cardBefore).getByRole('button', { name: en.sidebarQuotaTrendRange30d })) })
+    expect(within(cardBefore).getByRole('tab', { name: en.sidebarQuotaTabTrend }).getAttribute('aria-selected')).toBe('true')
+
+    // 2. Switch layout to quota-only.
+    await act(async () => {
+      const snap = host.form.getSnapshot()
+      host.publish({
+        revision: (snap.revision ?? 0) + 1,
+        value: { ...snap.value, sidebarQuotaModules: ['quota', 'tabs', 'content'] },
+        user: { ...snap.user, sidebarQuotaModules: ['quota', 'tabs', 'content'] },
+      })
+    })
+
+    // 3. Restore default layout -> must land on Quota (matching preview), not stale Trend.
+    await act(async () => {
+      const snap = host.form.getSnapshot()
+      host.publish({
+        revision: (snap.revision ?? 0) + 1,
+        value: { ...snap.value, sidebarQuotaModules: [] },
+        user: { ...snap.user, sidebarQuotaModules: [] },
+      })
+    })
+    expect(sidebarQuota()).toBe(cardBefore)
+    expect(within(cardBefore).getByRole('tab', { name: en.sidebarQuotaTabQuota }).getAttribute('aria-selected')).toBe('true')
+    // Switching back to Trend confirms trend range state was preserved without remounting.
+    await act(async () => { fireEvent.click(within(cardBefore).getByRole('tab', { name: en.sidebarQuotaTabTrend })) })
+    expect(within(cardBefore).getByRole('button', { name: en.sidebarQuotaTrendRange30d }).getAttribute('aria-pressed')).toBe('true')
+  })
+
   it('keeps the composer pill mounted while the sidebar board floats', async () => {
     const placement = createSidebarQuotaPlacement({ getItem: () => null, setItem: () => {} })
     placement.setOverlayReady(true)

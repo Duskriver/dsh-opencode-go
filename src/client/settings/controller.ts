@@ -1,5 +1,6 @@
 import type { OpencodeGoModels, SharedModelCatalog } from '../models/model-catalog-store.ts'
 import type {} from '@deepseek-ai/dsh-api-settings-controller/remote'
+import type { SettingsPathOpView } from '@deepseek-ai/dsh-api-remotes/client'
 import { createSnapshotStore, type SnapshotStore } from '@deepseek-ai/dsh-client-store'
 import type { ConfigForm } from '@deepseek-ai/dsh-client-ui-settings/client'
 import {
@@ -25,6 +26,7 @@ export const OPENCODE_GO_NS = SETTINGS_NAMESPACE
 
 interface FormActions {
   edit(field: TextField, text: string): void
+  editMany?: (entries: ReadonlyArray<readonly [ImmediateTextField, string]>) => void
   resetField(field: TextField): void
   save(): void
   discard(): void
@@ -92,6 +94,8 @@ export class OpencodeGoSectionController {
   private sidebarEntryFailed = false
   private writeFailed: ImmediateTextField | undefined
   private immediateSaving = 0
+  private immediateQueue = new Map<ImmediateTextField, FieldWrite>()
+  private drainingImmediate = false
   private modelBudgetSaving = false
   private face: OpencodeGoSectionFace | undefined
   private syncing = false
@@ -168,6 +172,27 @@ export class OpencodeGoSectionController {
     this.editStaged(field, { kind: 'text', text })
   }
 
+  private editMany(entries: ReadonlyArray<readonly [ImmediateTextField, string]>): void {
+    if (entries.length === 0) return
+    const parsed: Array<readonly [ImmediateTextField, FieldWrite]> = []
+    for (const [field, text] of entries) {
+      const write = parseField(field, text)
+      if (write === undefined) {
+        this.writeFailed = field
+        this.publish()
+        return
+      }
+      parsed.push([field, write])
+    }
+    if (this.saving || this.pickerSaving || this.accounts.busy || !this.scope.getSnapshot().writable) return
+    for (const [field, write] of parsed) {
+      this.immediateQueue.set(field, write)
+    }
+    if (!this.drainingImmediate) {
+      void this.drainImmediateQueue()
+    }
+  }
+
   private editStaged(field: StagedTextField, draft: Draft): void {
     this.drafts = editDraft(this.drafts, field, draft)
     this.failed = false
@@ -187,6 +212,49 @@ export class OpencodeGoSectionController {
     } catch {
       this.writeFailed = field
     } finally {
+      this.immediateSaving--
+      this.publish()
+    }
+  }
+
+  private async drainImmediateQueue(): Promise<void> {
+    this.drainingImmediate = true
+    this.immediateSaving++
+    try {
+      while (!this.disposed && this.immediateQueue.size > 0) {
+        const snapshot = this.scope.getSnapshot()
+        if (!snapshot.writable) {
+          this.immediateQueue.clear()
+          break
+        }
+        const batch = [...this.immediateQueue.entries()]
+        this.immediateQueue.clear()
+        if (this.writeFailed !== undefined && batch.some(([field]) => field === this.writeFailed)) {
+          this.writeFailed = undefined
+        }
+        this.publish()
+        try {
+          let accepted = false
+          if (batch.length === 1) {
+            const [field, write] = batch[0]!
+            accepted = write.kind === 'clear'
+              ? await this.scope.unset(field)
+              : await this.scope.set(field, write.value as OpencodeGoConfig[ImmediateTextField])
+          } else if (snapshot.revision !== undefined) {
+            const ops: SettingsPathOpView[] = batch.map(([field, write]) => (
+              write.kind === 'clear'
+                ? { op: 'unset', path: [field] }
+                : { op: 'set', path: [field], value: write.value as Extract<SettingsPathOpView, { op: 'set' }>['value'] }
+            ))
+            accepted = await this.scope.mutate(ops, snapshot.revision)
+          }
+          if (!accepted) this.writeFailed = batch[0]![0]
+        } catch {
+          this.writeFailed = batch[0]![0]
+        }
+      }
+    } finally {
+      this.drainingImmediate = false
       this.immediateSaving--
       this.publish()
     }
@@ -328,6 +396,7 @@ export class OpencodeGoSectionController {
       setModelDefaultEffort: (id, effort) => this.setModelDefaultEffort(id, effort),
       setModelContextWindow: (id, value) => this.setModelContextWindow(id, value),
       edit: (field, text) => this.edit(field, text),
+      editMany: entries => this.editMany(entries),
       resetField: field => this.resetField(field), save: () => { void this.save() },
       discard: () => { this.drafts.clear(); this.failed = false; this.publish() },
       ...this.accounts.actions,

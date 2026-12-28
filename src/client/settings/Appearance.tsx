@@ -6,7 +6,7 @@ import css from './Appearance.module.css'
 import { UsageTriggerPreview } from '../usage/UsageTrigger.tsx'
 import { Switch } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { Translate } from '../i18n/index.ts'
-import type { TextField, OpencodeGoSectionState } from './controller.ts'
+import type { ImmediateTextField, TextField, OpencodeGoSectionState } from './controller.ts'
 import {
   resolveSidebarQuotaStyle,
   USAGE_DISPLAY_MODES,
@@ -35,12 +35,13 @@ const SANDBOX_ALERT_WINDOWS = {
   monthly: { status: 'ok' as const, percent: 62, resetsAt: '2026-12-01T00:00:00Z' },
 }
 
-export function AppearanceSettings({ state, t, disabled, saving, onEdit, resetField, setSidebarEntry, surface = 'settings' }: {
+export function AppearanceSettings({ state, t, disabled, saving, onEdit, onEditMany, resetField, setSidebarEntry, surface = 'settings' }: {
   state: OpencodeGoSectionState
   t: Translate
   disabled: boolean
   saving: boolean
   onEdit: (field: TextField, text: string) => void
+  onEditMany?: (entries: ReadonlyArray<readonly [ImmediateTextField, string]>) => void
   resetField: (field: TextField) => void
   setSidebarEntry?: (next: boolean) => void
   surface?: 'settings' | 'page'
@@ -252,8 +253,8 @@ export function AppearanceSettings({ state, t, disabled, saving, onEdit, resetFi
             onChange={next => { onEdit('showSidebarQuota', String(next)) }} />
         </div>
         <QuotaEditor t={t} style={selectedQuotaStyle} enabled={!sidebarOff}
-          text={state.sidebarQuotaModules?.text ?? '[]'} disabled={locked}
-          failed={writeFailed} onEdit={onEdit} />
+          text={state.sidebarQuotaModules?.text ?? '[]'} disabled={disabled} saving={state.saving}
+          failed={writeFailed} onEdit={onEdit} onEditMany={onEditMany} />
         {state.sidebarQuotaStyle?.invalid && <p className={shared.rowInvalid} role="alert">{t('invalidValue')}</p>}
       </div>
     </section>

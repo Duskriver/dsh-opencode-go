@@ -209,7 +209,7 @@ function SidebarQuotaBoard({
   const renderBoard = (chrome?: SidebarPlacementChrome) => credentialState.status === 'ready' && displayAccounts.length > 0 ? <>
     <SidebarQuotaCard
       key={JSON.stringify([config.value?.baseURL, config.value?.proxyURL, credentialRevision,
-        modules?.filter(id => id === 'quota' || id === 'trend'), displayAccounts.map(a => [a.id, a.apiKeyEnv])])}
+        displayAccounts.map(a => [a.id, a.apiKeyEnv])])}
       usageStore={usageStore}
       readAnalytics={props.readAnalytics}
       analyticsReady={props.analyticsReady}

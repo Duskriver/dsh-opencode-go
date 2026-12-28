@@ -747,8 +747,18 @@ export function SidebarQuotaCard({
 }) {
   const layout = layoutOf(modules, quotaStyle === 'gauge')
   const custom = modules?.includes('content') === true
-  const [selected, setPage] = useState<SidebarPage>()
-  const page = selected && layout.pages.includes(selected) ? selected : layout.pages[0]
+  const pageOrderKey = layout.pages.join(',')
+  const [pageState, setPageState] = useState<{ key: string; page: SidebarPage | undefined }>({
+    key: pageOrderKey,
+    page: undefined,
+  })
+  if (pageState.key !== pageOrderKey) {
+    setPageState({ key: pageOrderKey, page: undefined })
+  }
+  const activeSelection = pageState.key === pageOrderKey ? pageState.page : undefined
+  const page = activeSelection && layout.pages.includes(activeSelection)
+    ? activeSelection : layout.pages[0]
+  const setPage = (next: SidebarPage) => { setPageState({ key: pageOrderKey, page: next }) }
   const extras = page !== 'trend'
   const hasForecast = layout.blocks.includes('forecast')
   const needsQuota = variant === 'sidebar-icon' || placementChrome?.collapsed || layout.pages.includes('quota')
