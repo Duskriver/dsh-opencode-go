@@ -6,12 +6,12 @@ type MarkerBox = { x: number; y: number; w: number; h: number; axis: 'x' | 'y' }
 type ActivePlan = {
   rtl: boolean
   containerRect: DOMRect
-  scrollEl: HTMLElement | null
-  startScrollLeft: number
-  startScrollTop: number
+  startOriginX: number
+  startOriginY: number
   fromIndex: number
   stationary: Array<{ id: ModuleId; midpoint: number }>
   slotMarkers: Array<MarkerBox | null>
+  activeSlot: number | null
   insertBeforeId?: ModuleId | null
 }
 
@@ -22,6 +22,8 @@ type DragSession = {
   pointerId: number
   startX: number
   startY: number
+  lastX: number
+  lastY: number
   itemEl: HTMLElement
   containerEl: HTMLElement
   plan?: ActivePlan
@@ -47,6 +49,34 @@ const reducedMotion = () => (
   && window.matchMedia('(prefers-reduced-motion: reduce)').matches
 )
 
+function getContentOrigin(el: HTMLElement | null): { x: number; y: number } {
+  if (!el) return { x: 0, y: 0 }
+  const rect = el.getBoundingClientRect()
+  return {
+    x: rect.left + el.clientLeft - el.scrollLeft,
+    y: rect.top + el.clientTop - el.scrollTop,
+  }
+}
+
+function horizontalMarkerX(
+  prev: DOMRect | undefined,
+  next: DOMRect | undefined,
+  rtl: boolean,
+  movingForward: boolean,
+): number {
+  if (!prev) return rtl ? next!.right + 3 : next!.left - 3
+  if (!next) return rtl ? prev.left - 3 : prev.right + 3
+  const prevEdge = rtl ? prev.left : prev.right
+  const nextEdge = rtl ? next.right : next.left
+  const gap = rtl ? prevEdge - nextEdge : nextEdge - prevEdge
+  if (gap > 18) {
+    return movingForward
+      ? (rtl ? nextEdge + 4 : nextEdge - 4)
+      : (rtl ? prevEdge - 4 : prevEdge + 4)
+  }
+  return (prevEdge + nextEdge) / 2
+}
+
 function buildSlotMarkers(
   items: ReadonlyArray<{ id: ModuleId; rect: DOMRect }>,
   fromIndex: number,
@@ -65,13 +95,7 @@ function buildSlotMarkers(
           : (items[rawGap - 1]!.rect.bottom + items[rawGap]!.rect.top) / 2
       return { x: containerRect.left - offsetX, y: y - offsetY, w: containerRect.width, h: 2, axis: 'y' }
     }
-    const prev = items[rawGap - 1]?.rect
-    const next = items[rawGap]?.rect
-    const x = !prev ? (rtl ? next!.right + 3 : next!.left - 3)
-      : !next ? (rtl ? prev.left - 3 : prev.right + 3)
-        : (rtl ? prev.left - next.right : next.left - prev.right) > 18
-          ? (rawGap > fromIndex ? (rtl ? next.right + 4 : next.left - 4) : (rtl ? prev.left - 4 : prev.right + 4))
-          : (rtl ? (next.right + prev.left) / 2 : (prev.right + next.left) / 2)
+    const x = horizontalMarkerX(items[rawGap - 1]?.rect, items[rawGap]?.rect, rtl, rawGap > fromIndex)
     const refRect = items[Math.min(rawGap, items.length - 1)]!.rect
     return { x: x - offsetX, y: refRect.top - 2 - offsetY, w: 2, h: refRect.height + 4, axis: 'x' }
   })
@@ -166,19 +190,17 @@ export function useAxisDrag(options: UseAxisDragOptions) {
       const fromIndex = items.findIndex(item => item.id === session.id)
       const containerRect = session.containerEl.getBoundingClientRect()
       const rtl = session.axis === 'x' && getComputedStyle(session.containerEl).direction === 'rtl'
-      const scrollEl = canvasRef.current
-      const canvasRect = scrollEl?.getBoundingClientRect()
-      const offsetX = canvasRect ? canvasRect.left - scrollEl!.scrollLeft : 0
-      const offsetY = canvasRect ? canvasRect.top - scrollEl!.scrollTop : 0
+      const origin = getContentOrigin(canvasRef.current)
       session.plan = {
-        rtl, containerRect, scrollEl, fromIndex,
-        startScrollLeft: scrollEl?.scrollLeft ?? 0,
-        startScrollTop: scrollEl?.scrollTop ?? 0,
+        rtl, containerRect, fromIndex,
+        startOriginX: origin.x,
+        startOriginY: origin.y,
+        activeSlot: null,
         stationary: items.filter((_, i) => i !== fromIndex).map(({ id, rect }) => ({
           id, midpoint: session.axis === 'y' ? rect.top + rect.height / 2 : rect.left + rect.width / 2,
         })),
         slotMarkers: fromIndex >= 0 && items.length > 1
-          ? buildSlotMarkers(items, fromIndex, containerRect, session.axis, rtl, offsetX, offsetY) : [],
+          ? buildSlotMarkers(items, fromIndex, containerRect, session.axis, rtl, origin.x, origin.y) : [],
       }
       callbacksRef.current.onDragActiveChange?.(true)
       callbacksRef.current.onSelect(session.id)
@@ -189,12 +211,13 @@ export function useAxisDrag(options: UseAxisDragOptions) {
     }
 
     const plan = session.plan
-    const scrollDx = (plan.scrollEl?.scrollLeft ?? 0) - plan.startScrollLeft
-    const scrollDy = (plan.scrollEl?.scrollTop ?? 0) - plan.startScrollTop
+    const origin = getContentOrigin(canvasRef.current)
+    const scrollDx = plan.startOriginX - origin.x
+    const scrollDy = plan.startOriginY - origin.y
     session.itemEl.style.transform = `translate3d(${rawDx + scrollDx}px, ${rawDy + scrollDy}px, 0) scale(1.015)`
     if (plan.fromIndex < 0 || !plan.stationary.length) {
       plan.insertBeforeId = undefined
-      paintMarker(null)
+      if (plan.activeSlot !== null) { plan.activeSlot = null; paintMarker(null) }
       return
     }
     const pos = session.axis === 'y'
@@ -209,16 +232,32 @@ export function useAxisDrag(options: UseAxisDragOptions) {
     }
     if (targetSlot === plan.fromIndex) {
       plan.insertBeforeId = undefined
-      paintMarker(null)
+      if (plan.activeSlot !== null) { plan.activeSlot = null; paintMarker(null) }
       return
     }
     plan.insertBeforeId = targetSlot < plan.stationary.length ? plan.stationary[targetSlot]!.id : null
-    paintMarker(plan.slotMarkers[targetSlot] ?? null)
+    if (plan.activeSlot !== targetSlot) {
+      plan.activeSlot = targetSlot
+      paintMarker(plan.slotMarkers[targetSlot] ?? null)
+    }
   }, [canvasRef, paintMarker])
 
   useEffect(() => {
     const match = (event: PointerEvent) => sessionRef.current?.pointerId === event.pointerId
-    const onMove = (e: PointerEvent) => { if (match(e)) updateDragPosition(e.clientX, e.clientY) }
+    const onMove = (e: PointerEvent) => {
+      if (!match(e)) return
+      const session = sessionRef.current!
+      session.lastX = e.clientX
+      session.lastY = e.clientY
+      updateDragPosition(e.clientX, e.clientY)
+    }
+    const onScroll = (e: Event) => {
+      const session = sessionRef.current
+      if (!session?.plan) return
+      const target = e.target
+      if (target !== window && target !== document && (!(target instanceof Node) || !target.contains(session.itemEl))) return
+      updateDragPosition(session.lastX, session.lastY)
+    }
     const onUp = (e: PointerEvent) => { if (match(e)) endDrag(true) }
     const onCancel = (e: PointerEvent) => { if (match(e)) endDrag(false, true) }
     const onKey = (e: KeyboardEvent) => {
@@ -230,11 +269,13 @@ export function useAxisDrag(options: UseAxisDragOptions) {
     window.addEventListener('pointerup', onUp)
     window.addEventListener('pointercancel', onCancel)
     window.addEventListener('keydown', onKey, true)
+    window.addEventListener('scroll', onScroll, true)
     return () => {
       window.removeEventListener('pointermove', onMove)
       window.removeEventListener('pointerup', onUp)
       window.removeEventListener('pointercancel', onCancel)
       window.removeEventListener('keydown', onKey, true)
+      window.removeEventListener('scroll', onScroll, true)
     }
   }, [endDrag, updateDragPosition])
 
@@ -246,7 +287,7 @@ export function useAxisDrag(options: UseAxisDragOptions) {
     if (!containerEl || callbacksRef.current.visibleCount(group) <= 1) return
     sessionRef.current = {
       id, group, axis: group === 'blocks' ? 'y' : 'x', pointerId: event.pointerId,
-      startX: event.clientX, startY: event.clientY, itemEl, containerEl,
+      startX: event.clientX, startY: event.clientY, lastX: event.clientX, lastY: event.clientY, itemEl, containerEl,
     }
   }, [disabled])
 

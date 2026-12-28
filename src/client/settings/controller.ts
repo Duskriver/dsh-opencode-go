@@ -2,13 +2,13 @@ import type { OpencodeGoModels, SharedModelCatalog } from '../models/model-catal
 import type {} from '@deepseek-ai/dsh-api-settings-controller/remote'
 import type { SettingsPathOpView } from '@deepseek-ai/dsh-api-remotes/client'
 import { createSnapshotStore, type SnapshotStore } from '@deepseek-ai/dsh-client-store'
-import type { ConfigForm } from '@deepseek-ai/dsh-client-ui-settings/client'
+import type { ConfigForm, ConfigFormSnapshot } from '@deepseek-ai/dsh-client-ui-settings/client'
 import {
   autoEnableModelOps, SETTINGS_NAMESPACE, type OpencodeGoConfig,
   type OpencodeGoSettings,
 } from '../../shared/contracts.ts'
 import {
-  editDraft, isImmediateTextField, parseField, planDraft,
+  editDraft, formatField, isImmediateTextField, parseField, planDraft,
   type Draft, type FieldState, type FieldWrite, type ImmediateTextField, type StagedTextField, type TextField,
 } from './advanced-draft.ts'
 import { SectionAccounts, type AccountServices, type GoAccountsState } from './account-status.ts'
@@ -24,9 +24,16 @@ export type { OpencodeGoSettings } from '../../shared/contracts.ts'
 
 export const OPENCODE_GO_NS = SETTINGS_NAMESPACE
 
+export type EditMany = (
+  entries: ReadonlyArray<readonly [ImmediateTextField, string]>,
+  onSaved?: (value: OpencodeGoSettings) => void,
+) => void
+
+const isQuotaField = (field: ImmediateTextField) => field === 'sidebarQuotaModules' || field === 'sidebarQuotaStyle'
+
 interface FormActions {
   edit(field: TextField, text: string): void
-  editMany?: (entries: ReadonlyArray<readonly [ImmediateTextField, string]>) => void
+  editMany?: EditMany
   resetField(field: TextField): void
   save(): void
   discard(): void
@@ -55,6 +62,7 @@ export interface OpencodeGoSectionState extends FormShell, Record<TextField, Fie
   sidebarEntry: boolean
   sidebarEntryFailed: boolean
   writeFailed?: ImmediateTextField
+  pendingImmediate?: Partial<Record<ImmediateTextField, string>>
   autoEnableNewModels: boolean
   knownModelIds: readonly string[]
   deferredModelIds: readonly string[]
@@ -94,7 +102,9 @@ export class OpencodeGoSectionController {
   private sidebarEntryFailed = false
   private writeFailed: ImmediateTextField | undefined
   private immediateSaving = 0
+  private immediateActive = new Map<ImmediateTextField, FieldWrite>()
   private immediateQueue = new Map<ImmediateTextField, FieldWrite>()
+  private queuedCheckpoint?: (value: OpencodeGoSettings) => void
   private drainingImmediate = false
   private modelBudgetSaving = false
   private face: OpencodeGoSectionFace | undefined
@@ -140,9 +150,23 @@ export class OpencodeGoSectionController {
   private otherWriteBusy(): boolean {
     return this.saving || this.pickerSaving || this.accounts.busy || this.modelBudgetSaving
   }
+  private pendingImmediateSnapshot(
+    snapshot: ConfigFormSnapshot<OpencodeGoSettings>,
+  ): Partial<Record<ImmediateTextField, string>> | undefined {
+    if (this.immediateActive.size === 0 && this.immediateQueue.size === 0) return undefined
+    const pending: Partial<Record<ImmediateTextField, string>> = {}
+    const base = snapshot.base as OpencodeGoSettings | undefined
+    const record = (field: ImmediateTextField, write: FieldWrite) => {
+      pending[field] = formatField(field, write.kind === 'clear' ? base?.[field] : write.value)
+    }
+    for (const [field, write] of this.immediateActive) record(field, write)
+    for (const [field, write] of this.immediateQueue) record(field, write)
+    return pending
+  }
   private projection(): OpencodeGoSectionState {
     const snapshot = this.scope.getSnapshot()
     const plan = planDraft(snapshot, this.drafts)
+    const pendingImmediate = this.pendingImmediateSnapshot(snapshot)
     return {
       status: snapshot.status, writable: snapshot.writable,
       dirty: plan.dirty, invalid: plan.invalid,
@@ -150,6 +174,7 @@ export class OpencodeGoSectionController {
       accounts: this.accounts.state(), enabled: snapshot.value?.enabled ?? true,
       sidebarEntry: snapshot.value?.sidebarEntry === true, sidebarEntryFailed: this.sidebarEntryFailed,
       ...this.writeFailed === undefined ? {} : { writeFailed: this.writeFailed },
+      ...pendingImmediate === undefined ? {} : { pendingImmediate },
       ...plan.fields,
       retryInitialDelayMs: plan.retryInitialDelayMs,
       autoEnableNewModels: snapshot.value?.autoEnableNewModels !== false,
@@ -178,7 +203,7 @@ export class OpencodeGoSectionController {
     this.editStaged(field, { kind: 'text', text })
   }
 
-  private editMany(entries: ReadonlyArray<readonly [ImmediateTextField, string]>): void {
+  private editMany(entries: ReadonlyArray<readonly [ImmediateTextField, string]>, onSaved?: (value: OpencodeGoSettings) => void): void {
     if (entries.length === 0) return
     const parsed: Array<readonly [ImmediateTextField, FieldWrite]> = []
     for (const [field, text] of entries) {
@@ -191,6 +216,13 @@ export class OpencodeGoSectionController {
       parsed.push([field, write])
     }
     if (!this.scope.getSnapshot().writable) return
+    // A new edit can dismiss an already reported failure. A queued edit cannot
+    // acknowledge a failure that has not happened yet.
+    if (this.writeFailed && isQuotaField(this.writeFailed) && parsed.some(([field]) => isQuotaField(field))) {
+      this.writeFailed = undefined
+    }
+    // Coalesce history together with the target, even when undo revisits the same values.
+    this.queuedCheckpoint = onSaved
     for (const [field, write] of parsed) {
       this.immediateQueue.set(field, write)
     }
@@ -256,19 +288,24 @@ export class OpencodeGoSectionController {
         const snapshot = this.scope.getSnapshot()
         if (!snapshot.writable) {
           this.immediateQueue.clear()
+          this.queuedCheckpoint = undefined
           break
         }
         const batch = [...this.immediateQueue.entries()]
         this.immediateQueue.clear()
-        if (this.writeFailed !== undefined && batch.some(([field]) => field === this.writeFailed)) {
-          this.writeFailed = undefined
-        }
+        this.immediateActive = new Map(batch)
+        const checkpoint = this.queuedCheckpoint
+        this.queuedCheckpoint = undefined
+        if (this.writeFailed && batch.some(([field]) => field === this.writeFailed)) this.writeFailed = undefined
         this.publish()
         try {
           const accepted = await this.applyImmediateBatch(batch, snapshot.revision)
           if (!accepted) this.writeFailed = batch[0]![0]
+          else checkpoint?.(this.scope.getSnapshot().value ?? {})
         } catch {
           this.writeFailed = batch[0]![0]
+        } finally {
+          this.immediateActive.clear()
         }
       }
     } finally {
@@ -414,7 +451,7 @@ export class OpencodeGoSectionController {
       setModelDefaultEffort: (id, effort) => this.setModelDefaultEffort(id, effort),
       setModelContextWindow: (id, value) => this.setModelContextWindow(id, value),
       edit: (field, text) => this.edit(field, text),
-      editMany: entries => this.editMany(entries),
+      editMany: (entries, onSaved) => this.editMany(entries, onSaved),
       resetField: field => this.resetField(field), save: () => { void this.save() },
       discard: () => { this.drafts.clear(); this.failed = false; this.publish() },
       ...this.accounts.actions,

@@ -1,4 +1,4 @@
-import { resolveQuotaLayout, type Layout, type ModuleId } from '../../shared/quota-layout.ts'
+import { layoutOf, resolveQuotaPage, type Layout, type ModuleId } from '../../shared/quota-layout.ts'
 import { historyMoney, historyNumber, clampPercent, poolAveragePercents, resetInterval, windowTone, worstTone } from '../../shared/formatters.ts'
 import shared from './UsagePill.module.css'
 import css from './SidebarQuota.module.css'
@@ -745,8 +745,9 @@ export function SidebarQuotaCard({
   iconRef: RefObject<HTMLButtonElement | null>
   rootRef: RefObject<HTMLSpanElement | null>
 }) {
-  const initialLayout = resolveQuotaLayout({ modules, style: quotaStyle })
-  const pageOrderKey = initialLayout.pages.join(',')
+  const custom = Array.isArray(modules) && modules.includes('content')
+  const baseLayout = layoutOf(modules, quotaStyle === 'gauge')
+  const pageOrderKey = baseLayout.pages.join(',')
   const [pageState, setPageState] = useState<{ key: string; page: SidebarPage | undefined }>({
     key: pageOrderKey,
     page: undefined,
@@ -755,8 +756,8 @@ export function SidebarQuotaCard({
     setPageState({ key: pageOrderKey, page: undefined })
   }
   const activeSelection = pageState.key === pageOrderKey ? pageState.page : undefined
-  const layout = resolveQuotaLayout({ modules, style: quotaStyle, page: activeSelection })
-  const { custom, activePage: page, quickTabs } = layout
+  const layout = resolveQuotaPage(baseLayout, { custom, style: quotaStyle, page: activeSelection })
+  const { activePage: page, quickTabs } = layout
   const setPage = (next: SidebarPage) => { setPageState({ key: pageOrderKey, page: next }) }
   const extras = page !== 'trend'
   const hasForecast = layout.blocks.includes('forecast')

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { groups, parseModules, resolveQuotaLayout, type Group, type Layout, type ModuleId, type QuotaPage } from '../../../shared/quota-layout.ts'
-import type { SidebarQuotaStyle } from '../../../shared/contracts.ts'
-import type { ImmediateTextField } from '../controller.ts'
+import { resolveSidebarQuotaStyle, type SidebarQuotaStyle } from '../../../shared/contracts.ts'
+import type { EditMany, ImmediateTextField } from '../controller.ts'
 
 export type Page = QuotaPage
 export type PresetKey = keyof typeof PRESETS
@@ -10,7 +10,7 @@ export type EditorValue = { ids: ModuleId[]; style: SidebarQuotaStyle }
 export type Snapshot = EditorValue & { selected: ModuleId; tab?: Page }
 export type QuotaEditCallbacks = {
   onEdit: (field: 'sidebarQuotaModules' | 'sidebarQuotaStyle', text: string) => void
-  onEditMany?: (entries: ReadonlyArray<readonly [ImmediateTextField, string]>) => void
+  onEditMany?: EditMany
 }
 type HistoryTrack = { entries: Snapshot[]; cursor: number }
 
@@ -26,6 +26,7 @@ export const PREVIEW_WIDTHS: Record<PreviewWidth, number> = { narrow: 260, defau
 export const sameIds = (a: readonly ModuleId[], b: readonly ModuleId[]) => (
   a.length === b.length && a.every((id, index) => id === b[index])
 )
+const sameValue = (a: EditorValue, b: EditorValue) => a.style === b.style && sameIds(a.ids, b.ids)
 
 export function matchingPreset(ids: readonly ModuleId[]): PresetKey | undefined {
   return (Object.keys(PRESETS) as PresetKey[]).find(key => sameIds(ids, PRESETS[key]))
@@ -78,6 +79,12 @@ export function replaceToolInLayout(layout: Layout, current: ModuleId, replaceme
   return [...layout.tools.map(k => k === current ? replacement : k), ...layout.pages, ...layout.blocks]
 }
 
+function appendEdit(track: HistoryTrack, before: Snapshot, after: Snapshot): HistoryTrack {
+  const prefix = track.entries.slice(0, Math.max(0, track.cursor))
+  const entries = [...prefix, before, after].slice(-41)
+  return { entries, cursor: entries.length - 1 }
+}
+
 function findStepIndex(
   entries: readonly Snapshot[], start: number, dir: -1 | 1, ids: readonly ModuleId[], style: SidebarQuotaStyle,
 ): number {
@@ -88,40 +95,57 @@ function findStepIndex(
 }
 
 export function useQuotaEditorState({
-  text, style: propStyle, disabled, saving = false, failed = false, allowQuickTabs = false, onEdit, onEditMany,
+  text, style: propStyle, pendingText, pendingStyle, disabled, saving = false, failed = false, allowQuickTabs = false, onEdit, onEditMany,
 }: QuotaEditCallbacks & {
-  text: string; style: SidebarQuotaStyle; disabled: boolean; saving?: boolean; failed?: boolean; allowQuickTabs?: boolean
+  text: string; style: SidebarQuotaStyle; pendingText?: string; pendingStyle?: SidebarQuotaStyle
+  disabled: boolean; saving?: boolean; failed?: boolean; allowQuickTabs?: boolean
 }) {
   const propIds = useMemo(() => parseModules(text) ?? [], [text])
+  const pendingIds = useMemo(() => (pendingText === undefined ? undefined : parseModules(pendingText)), [pendingText])
   const [draft, setDraft] = useState<EditorValue | null>(null)
   const [selected, select] = useState<ModuleId>('content')
   const [tab, setTab] = useState<Page>()
   const [track, setTrack] = useState<HistoryTrack>({ entries: [], cursor: -1 })
   const rollbackRef = useRef<HistoryTrack | null>(null)
-  const wasSavingRef = useRef(false)
+  const wasSavingRef = useRef(saving)
 
-  const ids = draft ? draft.ids : propIds
-  const style = draft ? draft.style : propStyle
+  const ids = draft ? draft.ids : (pendingIds ?? propIds)
+  const style = draft ? draft.style : (pendingStyle ?? propStyle)
   const resolved = useMemo(
     () => resolveQuotaLayout({ modules: ids, style, page: tab, allowQuickTabs }),
     [ids, style, tab, allowQuickTabs],
   )
 
-  const dispatch = useCallback((target: EditorValue, previous: EditorValue) => {
+  const dispatch = useCallback((target: EditorValue, previous: EditorValue, nextTrack: HistoryTrack) => {
     const entries: Array<readonly [ImmediateTextField, string]> = []
     if (!sameIds(target.ids, previous.ids)) entries.push(['sidebarQuotaModules', JSON.stringify(target.ids)])
     if (target.style !== previous.style) entries.push(['sidebarQuotaStyle', target.style])
     if (!entries.length) return
-    if (onEditMany) { onEditMany(entries); return }
+    if (onEditMany) {
+      onEditMany(entries, saved => {
+        const value = { ids: saved.sidebarQuotaModules ?? [], style: resolveSidebarQuotaStyle(saved.sidebarQuotaStyle) }
+        if (sameValue(value, target)) {
+          rollbackRef.current = nextTrack
+        } else if (rollbackRef.current) {
+          // An earlier field failed but a different field landed. Keep only
+          // the successful change, without resurrecting the rejected layout.
+          const base = rollbackRef.current
+          const before = base.entries[base.cursor] ?? { ids: propIds, style: propStyle, selected, tab }
+          rollbackRef.current = appendEdit(base, before, { ...before, ...value })
+        }
+      })
+      return
+    }
     for (const [field, value] of entries) onEdit(field as 'sidebarQuotaModules' | 'sidebarQuotaStyle', value)
-  }, [onEdit, onEditMany])
+  }, [onEdit, onEditMany, propIds, propStyle, selected, tab])
 
   useEffect(() => {
+    const currentProp: EditorValue = { ids: propIds, style: propStyle }
     if (saving) { wasSavingRef.current = true; return }
     const settledAsync = wasSavingRef.current
     wasSavingRef.current = false
     if (draft !== null) {
-      const landed = sameIds(propIds, draft.ids) && propStyle === draft.style
+      const landed = sameValue(currentProp, draft)
       if ((failed || (settledAsync && !landed)) && rollbackRef.current !== null) setTrack(rollbackRef.current)
       rollbackRef.current = null
       setDraft(null)
@@ -136,11 +160,11 @@ export function useQuotaEditorState({
     if (rollbackRef.current === null) rollbackRef.current = track
     const before: Snapshot = { ids, style, selected, tab }
     const after: Snapshot = { ids: nextIds, style: nextStyle, selected, tab }
-    const prefix = track.cursor < 0 ? [before] : [...track.entries.slice(0, track.cursor), before]
-    const entries = [...prefix, after].slice(-41)
-    setTrack({ entries, cursor: entries.length - 1 })
-    setDraft({ ids: nextIds, style: nextStyle })
-    dispatch({ ids: nextIds, style: nextStyle }, { ids, style })
+    const nextTrack = appendEdit(track, before, after)
+    const nextValue: EditorValue = { ids: nextIds, style: nextStyle }
+    setTrack(nextTrack)
+    setDraft(nextValue)
+    dispatch(nextValue, { ids, style }, nextTrack)
   }, [disabled, dispatch, ids, selected, style, tab, track])
 
   const undoIndex = findStepIndex(track.entries, track.cursor - 1, -1, ids, style)
@@ -150,14 +174,16 @@ export function useQuotaEditorState({
     if (disabled || targetIndex < 0) return false
     const target = track.entries[targetIndex]!
     if (rollbackRef.current === null) rollbackRef.current = track
-    setTrack({
+    const nextTrack: HistoryTrack = {
       entries: track.entries.map((entry, i) => (i === track.cursor ? { ...entry, selected, tab } : entry)),
       cursor: targetIndex,
-    })
-    setDraft({ ids: target.ids, style: target.style })
+    }
+    const nextValue: EditorValue = { ids: target.ids, style: target.style }
+    setTrack(nextTrack)
+    setDraft(nextValue)
     select(target.selected)
     setTab(target.tab)
-    dispatch({ ids: target.ids, style: target.style }, { ids, style })
+    dispatch(nextValue, { ids, style }, nextTrack)
     return true
   }, [disabled, dispatch, ids, selected, style, tab, track])
 

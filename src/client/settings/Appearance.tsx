@@ -6,7 +6,7 @@ import css from './Appearance.module.css'
 import { UsageTriggerPreview } from '../usage/UsageTrigger.tsx'
 import { Switch } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { Translate } from '../i18n/index.ts'
-import type { ImmediateTextField, TextField, OpencodeGoSectionState } from './controller.ts'
+import type { EditMany, TextField, OpencodeGoSectionState } from './controller.ts'
 import {
   resolveSidebarQuotaStyle,
   USAGE_DISPLAY_MODES,
@@ -41,7 +41,7 @@ export function AppearanceSettings({ state, t, disabled, saving, onEdit, onEditM
   disabled: boolean
   saving: boolean
   onEdit: (field: TextField, text: string) => void
-  onEditMany?: (entries: ReadonlyArray<readonly [ImmediateTextField, string]>) => void
+  onEditMany?: EditMany
   resetField: (field: TextField) => void
   setSidebarEntry?: (next: boolean) => void
   surface?: 'settings' | 'page'
@@ -67,6 +67,10 @@ export function AppearanceSettings({ state, t, disabled, saving, onEdit, onEditM
   const canReset = APPEARANCE_TAB_FIELDS.some(field => state[field]?.overridden || state[field]?.invalid)
   const writeFailed = state.writeFailed !== undefined
     && (APPEARANCE_TAB_FIELDS as readonly string[]).includes(state.writeFailed)
+  const quotaEditorFailed = state.writeFailed === 'sidebarQuotaModules' || state.writeFailed === 'sidebarQuotaStyle'
+  const pendingQuotaStyle = state.pendingImmediate?.sidebarQuotaStyle !== undefined
+    ? resolveSidebarQuotaStyle(state.pendingImmediate.sidebarQuotaStyle)
+    : undefined
 
   return <div className={css.root} data-surface={surface}>
     <section className={css.group}>
@@ -253,8 +257,11 @@ export function AppearanceSettings({ state, t, disabled, saving, onEdit, onEditM
             onChange={next => { onEdit('showSidebarQuota', String(next)) }} />
         </div>
         <QuotaEditor t={t} style={selectedQuotaStyle} enabled={!sidebarOff}
-          text={state.sidebarQuotaModules?.text ?? '[]'} disabled={disabled} saving={state.saving}
-          failed={writeFailed} onEdit={onEdit} onEditMany={onEditMany} />
+          text={state.sidebarQuotaModules?.text ?? '[]'}
+          pendingStyle={pendingQuotaStyle}
+          pendingText={state.pendingImmediate?.sidebarQuotaModules}
+          disabled={disabled} saving={state.saving}
+          failed={quotaEditorFailed} onEdit={onEdit} onEditMany={onEditMany} />
         {state.sidebarQuotaStyle?.invalid && <p className={shared.rowInvalid} role="alert">{t('invalidValue')}</p>}
       </div>
     </section>

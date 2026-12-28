@@ -33,6 +33,31 @@ export function layoutOf(value: unknown, gauge = false): Layout {
   }
 }
 
+export function resolveQuotaPage(
+  layout: Layout,
+  {
+    custom,
+    style,
+    page,
+    allowQuickTabs = true,
+  }: {
+    custom: boolean
+    style: SidebarQuotaStyle
+    page?: QuotaPage
+    allowQuickTabs?: boolean
+  },
+): ResolvedQuotaLayout {
+  const { tools, pages, blocks } = layout
+  const activePage = page && pages.includes(page) ? page : pages[0]
+  const quickTabs = !custom && style === 'compact' && allowQuickTabs
+  const visibleBlocks = blocks.filter(id => {
+    if (id === 'tabs') return pages.length === 2 && !quickTabs
+    if (id === 'content') return !!activePage
+    return activePage !== 'trend' || id === 'dashboard'
+  })
+  return { custom, tools, pages, blocks, activePage, quickTabs, visibleBlocks }
+}
+
 export function resolveQuotaLayout({
   modules,
   style,
@@ -45,15 +70,7 @@ export function resolveQuotaLayout({
   allowQuickTabs?: boolean
 }): ResolvedQuotaLayout {
   const custom = Array.isArray(modules) && modules.includes('content')
-  const { tools, pages, blocks } = layoutOf(modules, style === 'gauge')
-  const activePage = page && pages.includes(page) ? page : pages[0]
-  const quickTabs = !custom && style === 'compact' && allowQuickTabs
-  const visibleBlocks = blocks.filter(id => {
-    if (id === 'tabs') return pages.length === 2 && !quickTabs
-    if (id === 'content') return !!activePage
-    return activePage !== 'trend' || id === 'dashboard'
-  })
-  return { custom, tools, pages, blocks, activePage, quickTabs, visibleBlocks }
+  return resolveQuotaPage(layoutOf(modules, style === 'gauge'), { custom, style, page, allowQuickTabs })
 }
 
 export function parseModules(text: string): ModuleId[] | undefined {

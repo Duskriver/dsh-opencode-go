@@ -447,6 +447,219 @@ describe("settings page and catalog capacities", () => {
       expect(blocks().map(el => el.dataset.dragItem)).toEqual(['tabs', 'pool', 'forecast', 'dashboard', 'content'])
     })
 
+    it('compensates for narrow-viewport ancestor scrolling during drag and recalculates slots on scroll', () => {
+      const { dialog } = openStatefulQuotaEditor()
+      fireEvent.click(screen.getByRole('button', { name: en.editor_customize }))
+
+      const container = dialog.querySelector<HTMLElement>('[data-drag-container="blocks"]')!
+      const blocks = () => Array.from(container.querySelectorAll<HTMLElement>('[data-drag-item][data-drag-group="blocks"]'))
+      const card = dialog.querySelector<HTMLElement>('[data-quota-style]')!
+      const canvas = card.parentElement!.parentElement!
+      const workspace = canvas.parentElement!
+
+      // Simulate narrow viewport where .workspace scrolls 170px while .canvas stays scrollTop=0.
+      let workspaceScrollTop = 0
+      vi.spyOn(canvas, 'getBoundingClientRect').mockImplementation(() => ({
+        left: 0, right: 474, top: 100 - workspaceScrollTop, bottom: 700 - workspaceScrollTop,
+        width: 474, height: 600, x: 0, y: 100 - workspaceScrollTop, toJSON: () => ({}),
+      }))
+      const heights = [32, 180, 64, 48, 30]
+      let cursor = 140
+      const baseRects = heights.map(height => {
+        const top = cursor
+        cursor += height + 16
+        return { left: 20, right: 340, top, bottom: top + height, width: 320, height }
+      })
+      vi.spyOn(container, 'getBoundingClientRect').mockReturnValue({
+        left: 20, right: 340, top: 140, bottom: cursor, width: 320, height: cursor - 140, x: 20, y: 140, toJSON: () => ({}),
+      })
+      blocks().forEach((el, index) => {
+        const base = baseRects[index]!
+        vi.spyOn(el, 'getBoundingClientRect').mockReturnValue({
+          ...base, x: base.left, y: base.top, toJSON: () => ({}),
+        })
+      })
+
+      const marker = canvas.lastElementChild as HTMLElement
+      fireEvent.pointerDown(blocks()[1]!, { button: 0, pointerId: 7, clientX: 80, clientY: 200 })
+      fireEvent.pointerMove(window, { pointerId: 7, clientX: 80, clientY: 334 })
+      expect(blocks()[1]!.style.transform).toMatch(/^translate3d\(0px,\s*134px,\s*0(?:px)?\)\s*scale\(1\.015\)$/)
+      expect(marker.style.display).toBe('none')
+
+      // Scroll ancestor .workspace by 170px without moving the pointer -> transform, marker & target slot update immediately.
+      workspaceScrollTop = 170
+      fireEvent.scroll(workspace)
+      expect(blocks()[1]!.style.transform).toMatch(/^translate3d\(0px,\s*304px,\s*0(?:px)?\)\s*scale\(1\.015\)$/)
+      expect(marker.style.display).toBe('block')
+      expect(marker.style.top).toBe('420px')
+
+      fireEvent.pointerUp(window, { pointerId: 7, clientX: 80, clientY: 334 })
+      expect(blocks().map(el => el.dataset.dragItem)).toEqual(['tabs', 'pool', 'forecast', 'content', 'dashboard'])
+    })
+
+    it('preserves effective pending layout across reopen during in-flight saves so selecting Default is not skipped', async () => {
+      const { host, controller, dialog, applySet } = createQuotaControllerHost()
+      const gate1 = Promise.withResolvers<boolean>()
+      const gate2 = Promise.withResolvers<boolean>()
+      host.set
+        .mockImplementationOnce(async (fieldName, value) => applySet(fieldName, value, await gate1.promise))
+        .mockImplementationOnce(async (fieldName, value) => applySet(fieldName, value, await gate2.promise))
+      try {
+        fireEvent.click(screen.getByRole('button', { name: en.editor_customize }))
+        let editor = within(dialog)
+        let presetsBar = within(editor.getByRole('group', { name: en.editor_presetsLabel }))
+        fireEvent.click(presetsBar.getByRole('button', { name: en.editor_quotaOnly }))
+        fireEvent.click(presetsBar.getByRole('button', { name: en.editor_trendOnly }))
+        fireEvent.click(editor.getByRole('button', { name: en.editor_close }))
+        expect(dialog.hasAttribute('open')).toBe(false)
+
+        // Reopen while write #1 is still in flight -> editor reflects pending Trend only and allows switching back to Default.
+        fireEvent.click(screen.getByRole('button', { name: en.editor_customize }))
+        editor = within(dialog)
+        presetsBar = within(editor.getByRole('group', { name: en.editor_presetsLabel }))
+        expect(presetsBar.getByRole('button', { name: en.editor_trendOnly }).getAttribute('aria-pressed')).toBe('true')
+        fireEvent.click(presetsBar.getByRole('button', { name: en.editor_standard }))
+        expect(presetsBar.getByRole('button', { name: en.editor_standard }).getAttribute('aria-pressed')).toBe('true')
+
+        await act(async () => { gate1.resolve(true); await Promise.resolve() })
+        await act(async () => { gate2.resolve(true); await Promise.resolve() })
+        expect(host.form.getSnapshot().value?.sidebarQuotaModules).toEqual([])
+      } finally {
+        controller.dispose()
+      }
+    })
+
+    it('advances rollback checkpoints across partial async save success and scopes failure state to quota editor writes', async () => {
+      const { host, controller, dialog, applySet } = createQuotaControllerHost()
+      try {
+        // 1. Default -> Quota only (succeeds) while Trend only (queued) fails -> settles on Quota only with Undo back to Default.
+        const gate1 = Promise.withResolvers<boolean>()
+        const gate2 = Promise.withResolvers<boolean>()
+        host.set
+          .mockImplementationOnce(async (fieldName, value) => applySet(fieldName, value, await gate1.promise))
+          .mockImplementationOnce(async (fieldName, value) => applySet(fieldName, value, await gate2.promise))
+        fireEvent.click(screen.getByRole('button', { name: en.editor_customize }))
+        const editor = within(dialog)
+        const presetsBar = within(editor.getByRole('group', { name: en.editor_presetsLabel }))
+        const undoBtn = () => editor.getByRole<HTMLButtonElement>('button', { name: new RegExp(en.editor_undo) })
+        const redoBtn = () => editor.getByRole<HTMLButtonElement>('button', { name: en.editor_redo })
+
+        fireEvent.click(presetsBar.getByRole('button', { name: en.editor_quotaOnly }))
+        fireEvent.click(presetsBar.getByRole('button', { name: en.editor_trendOnly }))
+        await act(async () => { gate1.resolve(true); await Promise.resolve() })
+        await act(async () => { gate2.resolve(false); await Promise.resolve() })
+        expect(presetsBar.getByRole('button', { name: en.editor_quotaOnly }).getAttribute('aria-pressed')).toBe('true')
+        expect(editor.getByRole('alert').textContent).toBe(en.immediateWriteFailed)
+        expect(undoBtn().disabled).toBe(false)
+
+        // 2. Style-only edit after a module failure clears quota-editor alert and preserves Undo.
+        host.set.mockImplementationOnce(async (fieldName, value) => applySet(fieldName, value, true))
+        await act(async () => {
+          fireEvent.click(editor.getByRole('button', { name: en.sidebarQuotaStyle_gauge }))
+          await Promise.resolve()
+        })
+        expect(editor.queryByRole('alert')).toBeNull()
+        expect(editor.getByRole('button', { name: en.sidebarQuotaStyle_gauge }).getAttribute('aria-pressed')).toBe('true')
+        expect(undoBtn().disabled).toBe(false)
+
+        // 3. Undo succeeds while a queued edit fails -> preserves both Undo (to Default) and Redo (to gauge).
+        const undoGate = Promise.withResolvers<boolean>()
+        const failGate = Promise.withResolvers<boolean>()
+        host.set
+          .mockImplementationOnce(async (fieldName, value) => applySet(fieldName, value, await undoGate.promise))
+          .mockImplementationOnce(async (fieldName, value) => applySet(fieldName, value, await failGate.promise))
+        fireEvent.click(undoBtn())
+        fireEvent.click(presetsBar.getByRole('button', { name: en.editor_pool }))
+        await act(async () => { undoGate.resolve(true); await Promise.resolve() })
+        await act(async () => { failGate.resolve(false); await Promise.resolve() })
+        expect(presetsBar.getByRole('button', { name: en.editor_quotaOnly }).getAttribute('aria-pressed')).toBe('true')
+        expect(editor.getByRole('button', { name: en.sidebarQuotaStyle_segmented }).getAttribute('aria-pressed')).toBe('true')
+        expect(undoBtn().disabled).toBe(false)
+        expect(redoBtn().disabled).toBe(false)
+
+        host.set.mockImplementationOnce(async (fieldName, value) => applySet(fieldName, value, true))
+        await act(async () => { fireEvent.click(undoBtn()); await Promise.resolve() })
+        expect(presetsBar.getByRole('button', { name: en.editor_standard }).getAttribute('aria-pressed')).toBe('true')
+
+        // 4. An unrelated Appearance failure (showSidebarQuota) must not leak into QuotaEditor or wipe Undo.
+        fireEvent.click(editor.getByRole('button', { name: en.editor_close }))
+        host.set.mockResolvedValueOnce(false)
+        await act(async () => {
+          fireEvent.click(screen.getByRole('switch', { name: en.showSidebarQuotaLabel }))
+          await Promise.resolve()
+        })
+        expect(host.form.getSnapshot().value?.showSidebarQuota).toBe(true)
+
+        fireEvent.click(screen.getByRole('button', { name: en.editor_customize }))
+        const reopened = within(dialog)
+        expect(reopened.queryByRole('alert')).toBeNull()
+        host.set.mockImplementationOnce(async (fieldName, value) => applySet(fieldName, value, true))
+        await act(async () => {
+          fireEvent.click(within(reopened.getByRole('group', { name: en.editor_presetsLabel })).getByRole('button', { name: en.editor_pool }))
+          await Promise.resolve()
+        })
+        expect(reopened.queryByRole('alert')).toBeNull()
+        expect(reopened.getByRole<HTMLButtonElement>('button', { name: new RegExp(en.editor_undo) }).disabled).toBe(false)
+      } finally {
+        controller.dispose()
+      }
+    })
+
+    it('reports a rejected layout even when the already queued style succeeds', async () => {
+      const { host, controller, dialog, applySet } = createQuotaControllerHost()
+      const layout = Promise.withResolvers<boolean>()
+      host.set
+        .mockImplementationOnce(async () => layout.promise)
+        .mockImplementationOnce(async (field, value) => applySet(field, value, true))
+      try {
+        fireEvent.click(screen.getByRole('button', { name: en.editor_customize }))
+        const editor = within(dialog)
+        const presets = within(editor.getByRole('group', { name: en.editor_presetsLabel }))
+        fireEvent.click(presets.getByRole('button', { name: en.editor_quotaOnly }))
+        fireEvent.click(editor.getByRole('button', { name: en.sidebarQuotaStyle_gauge }))
+        await act(async () => { layout.resolve(false) })
+        expect(host.form.getSnapshot().value).toMatchObject({ sidebarQuotaModules: [], sidebarQuotaStyle: 'gauge' })
+        expect(editor.getByRole('alert').textContent).toBe(en.immediateWriteFailed)
+        host.set.mockImplementationOnce(async (field, value) => applySet(field, value, true))
+        await act(async () => { fireEvent.click(editor.getByRole('button', { name: new RegExp(en.editor_undo) })) })
+        expect(host.form.getSnapshot().value).toMatchObject({ sidebarQuotaModules: [], sidebarQuotaStyle: 'segmented' })
+        expect(editor.queryByRole('alert')).toBeNull()
+      } finally { controller.dispose() }
+    })
+
+    it.each(['repeat', 'undo'])('checkpoints the exact coalesced edit for duplicate layouts (%s)', async mode => {
+      const { host, controller, dialog, applySet } = createQuotaControllerHost()
+      const first = Promise.withResolvers<boolean>()
+      const second = Promise.withResolvers<boolean>()
+      host.set
+        .mockImplementationOnce(async (field, value) => applySet(field, value, await first.promise))
+        .mockImplementationOnce(async (field, value) => applySet(field, value, await second.promise))
+        .mockResolvedValueOnce(false)
+        .mockImplementationOnce(async (field, value) => applySet(field, value, true))
+      try {
+        fireEvent.click(screen.getByRole('button', { name: en.editor_customize }))
+        const editor = within(dialog)
+        const presets = within(editor.getByRole('group', { name: en.editor_presetsLabel }))
+        const preset = (name: string) => fireEvent.click(presets.getByRole('button', { name }))
+        const undo = () => editor.getByRole('button', { name: new RegExp(en.editor_undo) })
+        preset(en.editor_quotaOnly)
+        preset(en.editor_trendOnly)
+        preset(en.editor_pool)
+        // Both histories end at Trend. Only the Undo path should offer Redo to Pool.
+        if (mode === 'undo') fireEvent.click(undo())
+        else preset(en.editor_trendOnly)
+        await act(async () => { first.resolve(true) })
+        preset(en.editor_standard)
+        await act(async () => { second.resolve(true) })
+        expect(presets.getByRole('button', { name: en.editor_trendOnly }).getAttribute('aria-pressed')).toBe('true')
+        expect(editor.getByRole('alert').textContent).toBe(en.immediateWriteFailed)
+        await act(async () => {
+          fireEvent.click(mode === 'undo' ? editor.getByRole('button', { name: en.editor_redo }) : undo())
+        })
+        expect(presets.getByRole('button', { name: en.editor_pool }).getAttribute('aria-pressed')).toBe('true')
+      } finally { controller.dispose() }
+    })
+
     it('flushes queued edits after the modal closes immediately, queues behind picker writes, and rolls back history on save failure', async () => {
       const { host, controller, dialog, applySet } = createQuotaControllerHost()
       const gate1 = Promise.withResolvers<boolean>()

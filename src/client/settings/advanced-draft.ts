@@ -71,7 +71,7 @@ export const NUMERIC_FIELD_LIMITS: Partial<Record<TextField, NumericFieldLimit>>
   retryMaxDelayMs: { step: 'any', min: 1, max: MAX_TIMER_DELAY_MS, unit: 'ms', defaultValue: DEFAULT_RETRY_MAX_DELAY_MS },
 }
 
-function formatField(field: TextField, value: unknown): string {
+export function formatField(field: TextField, value: unknown): string {
   if (field === 'sidebarQuotaModules') return JSON.stringify(value ?? [])
   if (field === 'usageDisplay') return typeof value === 'string' ? value : DEFAULT_USAGE_DISPLAY
   if (field === 'usagePillStyle') {

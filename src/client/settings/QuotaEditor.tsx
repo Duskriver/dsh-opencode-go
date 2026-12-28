@@ -13,7 +13,9 @@ import {
 } from './quota-editor/state.ts'
 
 export type EditorProps = QuotaEditCallbacks & {
-  t: Translate; style: SidebarQuotaStyle; text: string; disabled: boolean; saving?: boolean; failed: boolean
+  t: Translate; style: SidebarQuotaStyle; text: string
+  pendingStyle?: SidebarQuotaStyle; pendingText?: string
+  disabled: boolean; saving?: boolean; failed: boolean
 }
 
 const supportsClosedBy = () => typeof HTMLDialogElement !== 'undefined' && 'closedBy' in HTMLDialogElement.prototype
@@ -38,10 +40,12 @@ export function QuotaEditor({ enabled, ...props }: EditorProps & { enabled: bool
   const [open, setOpen] = useState(false)
   const pressedOutsideRef = useRef(false)
   const draggingInsideRef = useRef(false)
-  const { t, disabled, style, text } = props
+  const { t, disabled, style, text, pendingStyle, pendingText } = props
+  const displayStyle = pendingStyle ?? style
+  const displayText = pendingText ?? text
 
-  const ids = useMemo(() => parseModules(text) ?? [], [text])
-  const resolved = useMemo(() => resolveQuotaLayout({ modules: ids, style }), [ids, style])
+  const ids = useMemo(() => parseModules(displayText) ?? [], [displayText])
+  const resolved = useMemo(() => resolveQuotaLayout({ modules: ids, style: displayStyle }), [ids, displayStyle])
   const preset = matchingPreset(ids)
   const openEditor = useCallback(() => { if (!disabled) { setOpen(true); dialogRef.current?.showModal() } }, [disabled])
   const closeEditor = useCallback(() => { dialogRef.current?.close() }, [])
@@ -52,7 +56,7 @@ export function QuotaEditor({ enabled, ...props }: EditorProps & { enabled: bool
     <div className={css.heading}>
       <div className={css.headingMeta}>
         <span>{t(enabled ? 'editor_current' : 'editor_title')}</span>
-        <span className={css.summaryPill}>{t(`sidebarQuotaStyle_${style}`)} · {t(preset ? `editor_${preset}` : 'editor_custom')}</span>
+        <span className={css.summaryPill}>{t(`sidebarQuotaStyle_${displayStyle}`)} · {t(preset ? `editor_${preset}` : 'editor_custom')}</span>
       </div>
       <button type="button" className={css.launch} disabled={disabled} aria-haspopup="dialog" onClick={openEditor}>
         <CustomizeIcon /><span>{t('editor_customize')}</span>
@@ -60,7 +64,7 @@ export function QuotaEditor({ enabled, ...props }: EditorProps & { enabled: bool
     </div>
     {enabled && <div className={css.current} data-disabled={disabled ? 'true' : undefined} onClick={disabled ? undefined : openEditor}>
       <div className={css.currentCard} inert aria-hidden="true">
-        <QuotaCardPreview t={t} style={style} resolved={resolved} readOnly />
+        <QuotaCardPreview t={t} style={displayStyle} resolved={resolved} readOnly />
       </div>
       {!disabled && <span className={css.currentBadge} aria-hidden="true">{t('editor_clickToEdit')}</span>}
     </div>}
@@ -80,7 +84,7 @@ export function QuotaEditor({ enabled, ...props }: EditorProps & { enabled: bool
 }
 
 function EditorModalBody({
-  t, style: propStyle, text, disabled, saving, failed, onEdit, onEditMany, close, onDragActiveChange,
+  t, style: propStyle, text, pendingStyle, pendingText, disabled, saving, failed, onEdit, onEditMany, close, onDragActiveChange,
 }: EditorProps & { close: () => void; onDragActiveChange: (active: boolean) => void }) {
   const [preview, setPreview] = useState(false)
   const [previewWidth, setPreviewWidth] = useState<PreviewWidth>('default')
@@ -91,7 +95,7 @@ function EditorModalBody({
   const announceTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
 
   const state = useQuotaEditorState({
-    text, style: propStyle, disabled, saving, failed, allowQuickTabs: preview, onEdit, onEditMany,
+    text, style: propStyle, pendingText, pendingStyle, disabled, saving, failed, allowQuickTabs: preview, onEdit, onEditMany,
   })
   const { ids, style, resolved, selected, select, setTab, canUndo, canRedo, activePreset, isDefaultState, commit } = state
 
