@@ -10,7 +10,7 @@
 .launch { align-self: flex-start; color: var(--go-accent); border-color: var(--go-border); }
 .dialog {
   box-sizing: border-box; width: min(900px, 96vw); max-width: 96vw; max-height: 92vh; margin: auto;
-  color: var(--go-text); background: var(--go-surface-elevated); border: 1px solid var(--go-border);
+  color: var(--go-text); background: var(--go-surface-panel); border: 1px solid var(--go-border);
   border-radius: var(--go-radius-card); box-shadow: var(--go-shadow); padding: 18px;
   font: inherit; font-size: var(--go-fs-sm); text-align: left; overflow: auto;
 }
@@ -19,14 +19,15 @@
 .dialog > small, .panel small, .canvas > small { display: block; color: var(--go-muted); font-size: var(--go-fs-xs); line-height: 1.55; }
 .dialog > small { margin-top: 10px; }
 .dialog button:disabled { opacity: .4; cursor: default; }
-.launch:hover, .dialog button:hover:not(:disabled) { background: var(--go-hover); }
+.launch:hover, :is(.bar, .panel, .presets, .tools) > button:hover:not(:disabled),
+:is(.chips, .actions, .tiles) > button:hover:not(:disabled), .handle:hover, .remove:hover { background: var(--go-hover); }
 .dialog button:focus-visible, .launch:focus-visible { outline: 2px solid var(--go-accent); outline-offset: 1px; }
 .bar, .tools, .presets, .chips, .actions, .workspace, .tiles { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
 .bar { margin-bottom: 14px; }
 .bar strong { margin-right: auto; font-size: var(--go-font-size); }
-.bar .done, .dialog [aria-pressed=true], .tools [data-picked] {
+.bar .done, .panel [aria-pressed=true], .tools [data-picked] {
   color: var(--go-text); border-color: color-mix(in srgb, var(--go-accent) 50%, var(--go-border));
-  background: color-mix(in srgb, var(--go-accent) 12%, var(--go-surface));
+  background: var(--go-segment-selected);
 }
 .workspace { border: 1px solid var(--go-border); border-radius: var(--go-radius-card); align-items: stretch; gap: 0; }
 .canvas {
@@ -35,7 +36,7 @@
   flex: 1 1 410px; min-width: 0; padding: 18px 36px; border-radius: inherit;
 }
 .canvas > [data-quota-style] { max-width: 350px; margin: auto; box-shadow: var(--go-shadow); }
-.presets { background: var(--go-surface); border-radius: var(--go-radius-control); padding: 3px; justify-content: center; }
+.presets { background: var(--go-segment-track); border-radius: var(--go-radius-control); padding: 3px; justify-content: center; }
 .tools { justify-content: flex-end; gap: 4px; }
 .tools > button { display: grid; place-items: center; min-width: 26px; padding: 2px; height: 26px; color: var(--go-muted); }
 .tools [data-id=logo]:first-child { margin-right: auto; color: var(--go-accent); }
@@ -52,7 +53,7 @@
 .module:hover .remove, .module:focus-within .remove, .module[data-picked] .remove { opacity: 1; }
 .panel { flex: 1 1 270px; padding: 16px; margin: 0; min-width: 0; border: 0; display: flex; flex-direction: column; gap: 12px; }
 .panel button, .panel select { font-size: var(--go-fs-xs); border-color: var(--go-border); padding: 5px 7px; }
-.panel select { background: var(--go-surface); }
+.panel select { background: var(--go-surface-drawer); }
 .actions { border-bottom: 1px solid var(--go-border); padding-bottom: 14px; }
 .actions button:nth-child(3) { margin-left: auto; color: var(--go-danger); }
 .chips { margin-top: 5px; }

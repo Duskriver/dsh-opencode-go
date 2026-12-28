@@ -130,7 +130,7 @@
   padding: 2px;
   border: 1px solid var(--go-border-subtle);
   border-radius: var(--go-radius-control);
-  background: var(--go-surface-sunken);
+  background: var(--go-segment-track);
 }
 
 .modeSegBtn {
@@ -153,7 +153,7 @@
 }
 
 .modeSegBtn[data-active='true'] {
-  background: var(--go-surface-elevated);
+  background: var(--go-segment-selected);
   color: var(--go-text);
   font-weight: 600;
 }
@@ -422,7 +422,7 @@
   color: var(--go-text);
   font-weight: 600;
   border-color: var(--go-border-subtle);
-  background: var(--go-surface-elevated);
+  background: var(--go-segment-selected);
 }
 
 .pillChip:has(:focus-visible) {
@@ -466,7 +466,7 @@
 
 .panelChip[data-selected='true'] {
   border-color: var(--go-border-subtle);
-  background: var(--go-surface-elevated);
+  background: var(--go-segment-selected);
 }
 
 .panelChip:has(:focus-visible) {
@@ -778,7 +778,7 @@
   z-index: 2;
   border: 1px solid var(--go-border-elevated);
   border-radius: var(--go-radius-option);
-  background: var(--go-surface-elevated);
+  background: var(--go-surface);
   color: var(--go-text);
   box-shadow: var(--go-shadow);
   overflow: hidden;

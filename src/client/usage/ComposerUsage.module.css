@@ -46,13 +46,13 @@
 .refreshIcon { width: 13px; height: 13px; }
 
 .tabs { flex: none; display: flex; gap: 2px; margin: 0 12px; padding: 3px; border: 1px solid var(--go-border);
-  border-radius: var(--go-radius-control); background: var(--go-surface-sunken); }
+  border-radius: var(--go-radius-control); background: var(--go-segment-track); }
 .tabs button { flex: 1; min-height: 27px; padding: 0 8px; border: 1px solid transparent;
   border-radius: calc(var(--go-radius-control) - 3px); background: transparent; color: var(--go-muted);
   font: inherit; font-size: var(--go-fs-xs); cursor: pointer;
   transition: background 120ms ease, color 120ms ease, border-color 120ms ease; }
 .tabs button:hover:not([aria-selected='true']) { color: var(--go-text); }
-.tabs button[aria-selected='true'] { color: var(--go-text); background: var(--go-surface-3);
+.tabs button[aria-selected='true'] { color: var(--go-text); background: var(--go-segment-selected);
   border-color: var(--go-border-elevated); font-weight: 600; }
 .tabs button small { color: var(--go-muted); font-size: var(--go-fs-2xs); font-weight: 400; }
 .tabs button:focus-visible { outline: var(--go-focus-width) solid var(--go-accent); outline-offset: 1px; }
