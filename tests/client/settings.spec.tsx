@@ -249,6 +249,24 @@ describe("settings page and catalog capacities", () => {
       expect(preview.parentElement!.querySelector('path[stroke-dasharray="38 100"]')).not.toBeNull()
     })
 
+    it('edits the actual card through the appearance module library and replacement menu', () => {
+      const callbacks = actions()
+      renderSection(stateOf({ showSidebarQuota: field('true') }), callbacks, { foldedModels: true })
+      selectTab('appearance')
+      const dialog = document.querySelector('dialog')!
+      dialog.showModal = () => dialog.setAttribute('open', '')
+      fireEvent.click(screen.getByRole('button', { name: en.editor_title }))
+      const editor = within(dialog)
+      fireEvent.click(editor.getByRole('button', { name: en.editor_quotaOnly }))
+      expect(callbacks.edit).toHaveBeenLastCalledWith('sidebarQuotaModules', '["quota","tabs","content"]')
+      fireEvent.click(editor.getAllByRole('button', { name: en.editor_float })[0]!)
+      fireEvent.change(editor.getByRole('combobox'), { target: { value: 'console' } })
+      expect(callbacks.edit).toHaveBeenLastCalledWith('sidebarQuotaModules',
+        '["logo","account","refresh","console","quota","trend","tabs","content","pool","forecast","dashboard"]')
+      fireEvent.click(editor.getByRole('button', { name: en.editor_preview }))
+      expect(editor.queryByText(en.editor_library)).toBeNull()
+    })
+
     it.each(['precision', 'tonal', 'segmented'] as const)('previews all quota windows in the %s layout', style => {
       renderSection(stateOf({ usagePanelStyle: field(style) }), actions(), { foldedModels: true })
       selectTab('appearance')
@@ -1590,7 +1608,7 @@ describe('typed ConfigForm immediate writes and advanced drafts', () => {
     return { host, controller, actions, snapshot: actions.hooks.opencodeGo.getSnapshot }
   }
 
-  const immediateFields: ReadonlyArray<readonly [ImmediateTextField, string, string | boolean]> = [
+  const immediateFields: ReadonlyArray<readonly [ImmediateTextField, string, string | boolean | string[]]> = [
     ['usageDisplay', 'always', 'always'],
     ['usagePillStyle', 'concentric', 'concentric'],
     ['usagePanelStyle', 'tonal', 'tonal'],
@@ -1599,6 +1617,7 @@ describe('typed ConfigForm immediate writes and advanced drafts', () => {
     ['showSidebarQuota', 'true', true],
     ['showComposerUsage', 'false', false],
     ['sidebarQuotaStyle', 'gauge', 'gauge'],
+    ['sidebarQuotaModules', '["quota","tabs","content"]', ['quota', 'tabs', 'content']],
     ['showModelMultiplier', 'false', false],
   ]
 

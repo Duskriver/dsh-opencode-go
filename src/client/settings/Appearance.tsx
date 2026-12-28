@@ -1,3 +1,4 @@
+import { QuotaEditor } from './QuotaEditor.tsx'
 import { QuotaSegments } from '../usage/UsageDetails.tsx'
 import { useState } from 'react'
 import shared from './Section.module.css'
@@ -21,7 +22,7 @@ import {
 } from '../../shared/contracts.ts'
 import { HintMark, ValueField } from './Fields.tsx'
 
-const APPEARANCE_TAB_FIELDS = ['showSidebarQuota', 'showComposerUsage', 'sidebarQuotaStyle',
+const APPEARANCE_TAB_FIELDS = ['showSidebarQuota', 'showComposerUsage', 'sidebarQuotaStyle', 'sidebarQuotaModules',
   'showModelMultiplier', 'usagePillStyle', 'usagePanelStyle', 'usagePillBorder', 'usagePillMonthlyBorder', 'usageDisplay'] as const
 
 const SANDBOX_NORMAL_WINDOWS = {
@@ -255,6 +256,9 @@ export function AppearanceSettings({ state, t, disabled, saving, onEdit, resetFi
             disabled={locked}
             onChange={next => { onEdit('showSidebarQuota', String(next)) }} />
         </div>
+        {showSidebarLayouts && <QuotaEditor t={t} style={selectedQuotaStyle}
+          text={state.sidebarQuotaModules?.text ?? '[]'} disabled={locked}
+          failed={writeFailed} onEdit={onEdit} />}
         {showSidebarLayouts ? <fieldset className={css.blockField} role="radiogroup" aria-labelledby={`${quotaStyleId}-label`}
           aria-describedby={`${quotaStyleId}-hint`} aria-invalid={state.sidebarQuotaStyle?.invalid || undefined}>
           <legend className={css.blockLegendRow}>

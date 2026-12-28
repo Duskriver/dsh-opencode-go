@@ -498,3 +498,10 @@ div:has(> [data-slot="sidebar.footer.action"] > [data-plugin="dsh-opencode-go"] 
 [data-slot="sidebar.footer.action"] [data-plugin="dsh-opencode-go"] > .sidebarRoot {
   flex: none;
 }
+
+.sidebarStage[data-auto='quota'] { height: auto; overflow: visible; }
+.sidebarStage[data-auto='trend'] { height: calc(148px + var(--go-sidebar-extra)); }
+.sidebarHeadRight[data-custom] { flex-wrap: wrap; justify-content: flex-end; }
+.sidebarHead[data-draggable] .sidebarHeadRight[data-custom] { max-width: calc(100% - 20px); }
+.sidebarCardBody > :first-child:not(.sidebarStage) { border-top-width: 0; }
+.sidebarCard[data-floating] .sidebarStage[data-auto] { flex: none; max-height: none; }

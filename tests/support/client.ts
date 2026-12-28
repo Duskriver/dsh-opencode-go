@@ -183,6 +183,7 @@ export function sectionStateOf(overrides: Partial<OpencodeGoSectionState> = {}):
     usagePillMonthlyBorder: field('alert'),
     showSidebarQuota: field('false'),
     showComposerUsage: field('true'),
+    sidebarQuotaModules: field('[]'),
     sidebarQuotaStyle: field('segmented'),
     showModelMultiplier: field('true'),
     transport: field('websocket'),
