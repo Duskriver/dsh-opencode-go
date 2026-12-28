@@ -255,7 +255,7 @@ describe("settings page and catalog capacities", () => {
       selectTab('appearance')
       const dialog = document.querySelector('dialog')!
       dialog.showModal = () => dialog.setAttribute('open', '')
-      fireEvent.click(screen.getByRole('button', { name: en.editor_title }))
+      fireEvent.click(screen.getByRole('button', { name: en.editor_customize }))
       const editor = within(dialog)
       fireEvent.click(editor.getByRole('button', { name: en.editor_quotaOnly }))
       expect(callbacks.edit).toHaveBeenLastCalledWith('sidebarQuotaModules', '["quota","tabs","content"]')
@@ -278,17 +278,18 @@ describe("settings page and catalog capacities", () => {
       }
     })
 
-    it('restores visual previews for every sidebar quota layout', () => {
-      renderSection(stateOf({ showSidebarQuota: field('true') }), actions(), { foldedModels: true })
+    it.each(['segmented', 'gauge', 'compact'] as const)('shows only the saved %s card outside the editor', style => {
+      renderSection(stateOf({ showSidebarQuota: field('true'), sidebarQuotaStyle: field(style),
+        sidebarQuotaModules: field('["quota","tabs","content"]') }), actions(), { foldedModels: true })
       selectTab('appearance')
-      for (const style of ['segmented', 'gauge', 'compact'] as const) {
-        const radio = screen.getByRole('radio', { name: en[`sidebarQuotaStyle_${style}`] })
-        const card = radio.closest('label') as HTMLElement
-        const preview = card.querySelector(`[data-style="${style}"]`)
-        expect(preview?.getAttribute('aria-hidden')).toBe('true')
-        expect(preview?.querySelector('svg')).toBeTruthy()
-        expect(card.textContent).toContain(en[`sidebarQuotaStyleTag_${style}`])
-      }
+      const cards = document.querySelectorAll('[data-quota-style]')
+      expect(cards).toHaveLength(1)
+      expect(cards[0].getAttribute('data-quota-style')).toBe(style)
+      expect(cards[0].closest('[inert][aria-hidden="true"]')).toBeTruthy()
+      expect(cards[0].querySelectorAll('progress')).toHaveLength(3)
+      expect(cards[0].querySelector('button')).toBeNull()
+      expect(screen.queryByRole('radio', { name: en[`sidebarQuotaStyle_${style}`] })).toBeNull()
+      expect(screen.getByRole('button', { name: en.editor_customize }).getAttribute('aria-haspopup')).toBe('dialog')
     })
 
     it('disables appearance changes for read-only settings and resets saved appearance overrides', () => {

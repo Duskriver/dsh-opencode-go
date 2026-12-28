@@ -39,17 +39,42 @@ function ExampleTrend({ style, t }: { style: SidebarQuotaStyle; t: (key: string)
   </div>
 }
 
-export function QuotaEditor({ t, style, text, disabled, failed, onEdit }: {
+type EditorProps = {
   t: Translate
   style: SidebarQuotaStyle
   text: string
   disabled: boolean
   failed: boolean
   onEdit: (field: 'sidebarQuotaModules' | 'sidebarQuotaStyle', text: string) => void
-}) {
+}
+
+export function QuotaEditor({ enabled, ...props }: EditorProps & { enabled: boolean }) {
   const dialog = useRef<HTMLDialogElement>(null)
   const [open, setOpen] = useState(false)
-  const [preview, setPreview] = useState(false)
+  const { t, disabled } = props
+  return <div className={css.summary}>
+    <div className={css.heading}>
+      <span>{t(enabled ? 'editor_current' : 'editor_title')}</span>
+      <button type="button" className={css.launch} disabled={disabled} aria-haspopup="dialog"
+        onClick={() => {
+          setOpen(true)
+          dialog.current?.showModal()
+        }}>{t('editor_customize')}</button>
+    </div>
+    {enabled && <div className={css.current} inert aria-hidden="true">
+      <EditorContent {...props} readOnly />
+    </div>}
+    <dialog ref={dialog} className={css.dialog} aria-label={t('editor_title')} onClose={() => setOpen(false)}>
+      {open && <EditorContent {...props} close={() => dialog.current?.close()} />}
+    </dialog>
+  </div>
+}
+
+function EditorContent({ t, style, text, disabled, failed, onEdit, readOnly = false, close }: EditorProps & {
+  readOnly?: boolean
+  close?: () => void
+}) {
+  const [preview, setPreview] = useState(readOnly)
   const [selected, select] = useState<ModuleId>('content')
   const [tab, setTab] = useState<Page>()
   const [history, setHistory] = useState<Snapshot[]>([])
@@ -156,114 +181,104 @@ export function QuotaEditor({ t, style, text, disabled, failed, onEdit }: {
   }
   const remove = selected === 'content' ? page : selected
   const showStyles = page === 'quota' && (selected === 'content' || selected === 'quota')
+  const sample = tools.length || visibleBlocks.length ? <div className={card.sidebarCard} data-quota-style={style}>
+    {!!tools.length && <div className={css.tools}>
+      {tools.map(id => <Fragment key={id}>
+        {id === 'account' && quickTabs && <SidebarQuickTabs page={page} idPrefix={uid} t={translate} onChange={setTab} />}
+        <button type="button" {...dragProps(id)}
+          aria-label={label(id)} title={label(id)} data-id={id} data-picked={!preview && id === selected || undefined}
+          onClick={() => select(id)}>{icons[id]}</button>
+      </Fragment>)}
+    </div>}
+    {!!visibleBlocks.length && <div className={card.sidebarCardBody}>
+      {visibleBlocks.map(id => {
+        const removable = id === 'content' ? page : id
+        return <div key={id} className={css.module} {...dragProps(id)}
+          data-picked={!preview && selected === id || undefined}
+          onClick={event => { if (!(event.target as Element).closest('button')) select(id) }}>
+          {!preview && <button type="button" className={css.handle} aria-label={label(id)}
+            onClick={() => select(id)}>⠿</button>}
+          {content[id]}
+          {!preview && id !== 'tabs' && <button type="button" className={css.remove}
+            aria-label={t('editor_remove') + ' ' + label(removable)} onClick={() => toggle(removable)}>×</button>}
+        </div>
+      })}
+    </div>}
+  </div> : <small>{t('editor_empty')}</small>
+  if (readOnly) return sample
   return <>
-    <button type="button" className={css.launch} disabled={disabled} onClick={() => {
-      select('content')
-      setTab(undefined)
-      setPreview(false)
-      setOpen(true)
-      setHistory([])
-      dialog.current?.showModal()
-    }}>{t('editor_title')}</button>
-    <dialog ref={dialog} className={css.dialog} aria-label={t('editor_title')} onClose={() => setOpen(false)}>
-      {open && <>
-        <div className={css.bar}>
-          <strong>{t('editor_title')}</strong>
-          <button type="button" disabled={disabled || !history.length} onClick={() => {
-            const previous = history.at(-1)
-            if (previous) save(previous.ids, previous.style, true)
-            select('content')
-            setTab(undefined)
-          }}>↶ {t('editor_undo')}</button>
-          <button type="button" disabled={disabled} onClick={() => {
-            save([], 'segmented')
-            select('content')
-            setTab(undefined)
-          }}>{t('editor_reset')}</button>
-          <button type="button" onClick={() => setPreview(!preview)}>{t(preview ? 'editor_edit' : 'editor_preview')}</button>
-          <button type="button" className={css.done} onClick={() => dialog.current?.close()}>{t('editor_close')}</button>
-        </div>
-        <div className={css.workspace}>
-          <div className={css.canvas}>
-            {!preview && <div className={css.presets}>
-              {(Object.keys(presets) as Array<keyof typeof presets>).map(key =>
-                <button type="button" key={key} disabled={disabled} onClick={() => {
-                  save(presets[key])
-                  select('content')
-                  setTab(undefined)
-                }}>{t(`editor_${key}`)}</button>)}
-            </div>}
-            {tools.length || visibleBlocks.length ? <div className={card.sidebarCard} data-quota-style={style}>
-              {!!tools.length && <div className={css.tools}>
-                {tools.map(id => <Fragment key={id}>
-                  {id === 'account' && quickTabs && <SidebarQuickTabs page={page} idPrefix={uid} t={translate} onChange={setTab} />}
-                  <button type="button" {...dragProps(id)}
-                    aria-label={label(id)} title={label(id)} data-id={id} data-picked={!preview && id === selected || undefined}
-                    onClick={() => select(id)}>{icons[id]}</button>
-                </Fragment>)}
-              </div>}
-              {!!visibleBlocks.length && <div className={card.sidebarCardBody}>
-                {visibleBlocks.map(id => {
-                  const removable = id === 'content' ? page : id
-                  return <div key={id} className={css.module} {...dragProps(id)}
-                    data-picked={!preview && selected === id || undefined}
-                    onClick={event => { if (!(event.target as Element).closest('button')) select(id) }}>
-                    {!preview && <button type="button" className={css.handle} aria-label={label(id)}
-                      onClick={() => select(id)}>⠿</button>}
-                    {content[id]}
-                    {!preview && id !== 'tabs' && <button type="button" className={css.remove}
-                      aria-label={t('editor_remove') + ' ' + label(removable)} onClick={() => toggle(removable)}>×</button>}
-                  </div>
-                })}
-              </div>}
-            </div> : <small>{t('editor_empty')}</small>}
-            <small>{t(preview ? 'editor_sample' : 'editor_drag')}</small>
+    <div className={css.bar}>
+      <strong>{t('editor_title')}</strong>
+      <button type="button" disabled={disabled || !history.length} onClick={() => {
+        const previous = history.at(-1)
+        if (previous) save(previous.ids, previous.style, true)
+        select('content')
+        setTab(undefined)
+      }}>↶ {t('editor_undo')}</button>
+      <button type="button" disabled={disabled} onClick={() => {
+        save([], 'segmented')
+        select('content')
+        setTab(undefined)
+      }}>{t('editor_reset')}</button>
+      <button type="button" onClick={() => setPreview(!preview)}>{t(preview ? 'editor_edit' : 'editor_preview')}</button>
+      <button type="button" className={css.done} onClick={close}>{t('editor_close')}</button>
+    </div>
+    <div className={css.workspace}>
+      <div className={css.canvas}>
+        {!preview && <div className={css.presets}>
+          {(Object.keys(presets) as Array<keyof typeof presets>).map(key =>
+            <button type="button" key={key} disabled={disabled} onClick={() => {
+              save(presets[key])
+              select('content')
+              setTab(undefined)
+            }}>{t(`editor_${key}`)}</button>)}
+        </div>}
+        {sample}
+        <small>{t(preview ? 'editor_sample' : 'editor_drag')}</small>
+      </div>
+      {!preview && <fieldset className={css.panel} disabled={disabled}>
+        {index >= 0 && <>
+          <strong>{showStyles ? t('editor_style') : label(selected)}</strong>
+          {showStyles && <div className={css.tiles}>
+            {SIDEBAR_QUOTA_STYLES.map((value, i) => <button type="button" key={value}
+              aria-pressed={value === style} onClick={() => save(ids, value)}>
+              <svg viewBox="0 0 54 38" aria-hidden="true"><path d={[
+                'M3 6h12 M3 18h36 M3 30h24', 'M14 6a12 12 0 1 0 1 0 M34 12h17M34 24h10',
+                'M3 7h7 M17 7h34 M3 18h7 M17 18h22 M3 29h7 M17 29h26',
+              ][i]} /></svg>{t(`sidebarQuotaStyle_${value}`)}
+            </button>)}
+          </div>}
+          {selectedGroup === 'tools' && tools.length < groups.tools.length &&
+            <select aria-label={t('editor_replace')} value="" onChange={e => {
+              const id = groups.tools.find(k => k === e.target.value)
+              if (!id) return
+              save([...tools.map(k => k === selected ? id : k), ...pages, ...blocks])
+              select(id)
+            }}>
+              <option value="" disabled>{t('editor_replace')}</option>
+              {groups.tools.filter(id => !active(id)).map(id => <option key={id} value={id}>{label(id)}</option>)}
+            </select>}
+          <div className={css.actions}>
+            {([-1, 1] as const).map(delta => <button key={delta} type="button" disabled={!order[index + delta]}
+              onClick={() => move(selected, order[index + delta])}>
+              {(selectedGroup === 'blocks' ? delta < 0 ? '↑ ' : '↓ ' : delta < 0 ? '← ' : '→ ')}
+              {t(delta < 0 ? 'editor_before' : 'editor_after')}</button>)}
+            {selected !== 'tabs' && <button type="button" onClick={() => toggle(remove)}>{t('editor_remove')}</button>}
           </div>
-          {!preview && <fieldset className={css.panel} disabled={disabled}>
-            {index >= 0 && <>
-              <strong>{showStyles ? t('editor_style') : label(selected)}</strong>
-              {showStyles && <div className={css.tiles}>
-                {SIDEBAR_QUOTA_STYLES.map((value, i) => <button type="button" key={value}
-                  aria-pressed={value === style} onClick={() => save(ids, value)}>
-                  <svg viewBox="0 0 54 38" aria-hidden="true"><path d={[
-                    'M3 6h12 M3 18h36 M3 30h24', 'M14 6a12 12 0 1 0 1 0 M34 12h17M34 24h10',
-                    'M3 7h7 M17 7h34 M3 18h7 M17 18h22 M3 29h7 M17 29h26',
-                  ][i]} /></svg>{t(`sidebarQuotaStyle_${value}`)}
-                </button>)}
-              </div>}
-              {selectedGroup === 'tools' && tools.length < groups.tools.length &&
-                <select aria-label={t('editor_replace')} value="" onChange={e => {
-                  const id = groups.tools.find(k => k === e.target.value)
-                  if (!id) return
-                  save([...tools.map(k => k === selected ? id : k), ...pages, ...blocks])
-                  select(id)
-                }}>
-                  <option value="" disabled>{t('editor_replace')}</option>
-                  {groups.tools.filter(id => !active(id)).map(id => <option key={id} value={id}>{label(id)}</option>)}
-                </select>}
-              <div className={css.actions}>
-                {([-1, 1] as const).map(delta => <button key={delta} type="button" disabled={!order[index + delta]}
-                  onClick={() => move(selected, order[index + delta])}>
-                  {(selectedGroup === 'blocks' ? delta < 0 ? '↑ ' : '↓ ' : delta < 0 ? '← ' : '→ ')}
-                  {t(delta < 0 ? 'editor_before' : 'editor_after')}</button>)}
-                {selected !== 'tabs' && <button type="button" onClick={() => toggle(remove)}>{t('editor_remove')}</button>}
-              </div>
-            </>}
-            <strong>{t('editor_library')}</strong>
-            {(['tools', 'pages', 'blocks'] as const).map(group => <div key={group}>
-              <small>{label(group)}</small>
-              <div className={css.chips}>
-                {groups[group].map(id => id === 'tabs' || id === 'content' ? null :
-                  <button type="button" key={id} aria-pressed={active(id)} onClick={() => toggle(id)}>
-                    <span aria-hidden="true">{active(id) ? '✓ ' : '＋ '}</span>{label(id)}
-                  </button>)}
-              </div>
-            </div>)}
-            <small>{t('editor_hint')} {page === 'trend' ? t('editor_trendHint') : active('pool') ? t('editor_poolHint') : ''}</small>
-          </fieldset>}
-        </div>
-        {failed ? <p role="alert">{t('immediateWriteFailed')}</p> : !preview && <small>{t('editor_sample')}</small>}
-      </>}
-    </dialog>
+        </>}
+        <strong>{t('editor_library')}</strong>
+        {(['tools', 'pages', 'blocks'] as const).map(group => <div key={group}>
+          <small>{label(group)}</small>
+          <div className={css.chips}>
+            {groups[group].map(id => id === 'tabs' || id === 'content' ? null :
+              <button type="button" key={id} aria-pressed={active(id)} onClick={() => toggle(id)}>
+                <span aria-hidden="true">{active(id) ? '✓ ' : '＋ '}</span>{label(id)}
+              </button>)}
+          </div>
+        </div>)}
+        <small>{t('editor_hint')} {page === 'trend' ? t('editor_trendHint') : active('pool') ? t('editor_poolHint') : ''}</small>
+      </fieldset>}
+    </div>
+    {failed ? <p role="alert">{t('immediateWriteFailed')}</p> : !preview && <small>{t('editor_sample')}</small>}
   </>
 }

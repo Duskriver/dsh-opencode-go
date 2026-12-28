@@ -1,3 +1,8 @@
+.summary { border-top: 1px solid var(--go-border-subtle); padding: 12px 16px; }
+.heading { display: flex; align-items: center; justify-content: space-between; gap: 10px; font-size: var(--go-fs-sm); font-weight: 500; }
+.current { display: flex; justify-content: center; margin-top: 10px; padding: 14px 10px; background: var(--go-surface-sunken); border-radius: var(--go-radius-option); }
+.current > [data-quota-style] { max-width: 350px; font-size: var(--go-fs-sm); }
+.current > small { color: var(--go-muted); }
 .launch, .bar button, .panel button, .panel select, .presets button, .tools button, .handle, .remove {
   font: inherit; color: var(--go-text); background: transparent; border: 1px solid transparent;
   padding: 5px 9px; border-radius: var(--go-radius-control); cursor: pointer; line-height: 1.45;
