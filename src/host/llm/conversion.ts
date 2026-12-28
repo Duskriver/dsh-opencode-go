@@ -247,19 +247,24 @@ const MIN_ANSWER_ALLOWANCE = 1_024
 
 type Finish = Extract<StreamEvent, { type: 'finish' }>
 
-function mapStopReason(event: Finish, model: string, contextWindow?: number, reservedMaxTokens?: number): FinishReason {
+const VISIBLE_CHAR = /[^\s\p{Default_Ignorable_Code_Point}]/u
+
+function mapStopReason(
+  event: Finish, output: readonly ContentBlock[], model: string, contextWindow?: number, reservedMaxTokens?: number,
+): FinishReason {
   switch (event.reason) {
     case 'stop':
-      if (!event.message?.content.length) {
-        return {
-          kind: 'error',
-          failure: {
-            message: `model "${model}" returned a completed response with no content`,
-            code: EMPTY_RESPONSE_CODE,
-          },
-        }
+    case 'tool-calls':
+      // DSH only receives streamed blocks. The SDK finish summary cannot supply missing output.
+      if (output.some(block => block.type === 'tool-call')) return { kind: 'tool-calls' }
+      if (output.some(block => block.type === 'text' && VISIBLE_CHAR.test(block.text))) return { kind: 'stop' }
+      return {
+        kind: 'error',
+        failure: {
+          message: `model "${model}" stopped without an answer or tool call`,
+          code: EMPTY_RESPONSE_CODE,
+        },
       }
-      return { kind: 'stop' }
     case 'length':
       if (!event.message?.content.length) {
         const raiseOutputLimit = reservedMaxTokens !== undefined
@@ -278,7 +283,6 @@ function mapStopReason(event: Finish, model: string, contextWindow?: number, res
         }
       }
       return { kind: 'max-tokens' }
-    case 'tool-calls': return { kind: 'tool-calls' }
     case 'content-filter':
       return {
         kind: 'error',
@@ -373,7 +377,7 @@ export async function* toStreamChunks(
                   message: `model "${model}" emitted invalid JSON arguments for tool "${invalidToolName}"`,
                 },
               }
-            : mapStopReason(event, model, contextWindow, reservedMaxTokens)
+            : mapStopReason(event, output, model, contextWindow, reservedMaxTokens)
           if (reason.kind === 'error') reason.failure = gatewayFailure(diagnostics, LlmError.fromFailure(reason.failure))
           const usage = event.usage && mapUsage(event.usage)
           if (usage && (reason.kind !== 'error' || hasPositiveUsage(usage))) yield { type: 'usage', usage }
