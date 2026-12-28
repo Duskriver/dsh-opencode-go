@@ -174,7 +174,9 @@
   justify-content: center;
   min-height: 156px;
   padding: 18px 16px;
-  background-color: var(--go-surface-sunken);
+  background:
+    radial-gradient(color-mix(in srgb, var(--go-border-strong) 34%, transparent) .8px, transparent 1px) 0 0 / 16px 16px,
+    var(--go-surface-sunken);
   color: var(--go-text);
 }
 
@@ -201,7 +203,9 @@
   flex-direction: column;
   gap: 12px;
   padding: 12px 14px 16px;
-  background-color: var(--go-surface-sunken);
+  background:
+    radial-gradient(color-mix(in srgb, var(--go-border-strong) 34%, transparent) .8px, transparent 1px) 0 0 / 16px 16px,
+    var(--go-surface-sunken);
   color: var(--go-text);
 }
 
