@@ -26,7 +26,7 @@
     cursor: pointer;
   }
   .picker option:hover {
-    background: var(--go-surface-2);
+    background: var(--go-hover);
   }
   .picker option:checked {
     background: color-mix(in srgb, var(--go-accent) 12%, transparent);

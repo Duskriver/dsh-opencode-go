@@ -202,7 +202,7 @@
   padding: 3px;
   border: 1px solid var(--go-border-subtle);
   border-radius: var(--go-radius-control);
-  background: var(--go-surface-sunken);
+  background: linear-gradient(var(--go-segment-track), var(--go-segment-track)), var(--go-bg);
   box-shadow: 0 -2px 0 2px var(--go-bg), 0 6px 12px -2px var(--go-bg);
 }
 
@@ -227,7 +227,7 @@
 }
 
 .pageTab[aria-selected='true'] {
-  background: var(--go-surface-elevated);
+  background: var(--go-segment-selected);
   border-color: var(--go-border-subtle);
   color: var(--go-text);
   font-weight: 600;
