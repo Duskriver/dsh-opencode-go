@@ -1,4 +1,5 @@
 import { diagnosticURL } from './redaction.ts'
+import { MODULES } from '../shared/quota-layout.ts'
 import z from '@deepseek-ai/schemastery'
 import { installProfileMigrations, isRecord, migrateGatewayBaseURL, removeRetiredSettings } from './migrations.ts'
 import {
@@ -88,6 +89,7 @@ const fields = {
   showComposerQuota: z.boolean().default(true)
     .description({ zh: '输入框上方显示额度条（常驻显示当前账号 5h / 周 / 月已用）', en: 'Keep the Go quota above the composer' } as never),
   showComposerUsage: z.boolean().default(DEFAULT_SHOW_COMPOSER_USAGE),
+  sidebarQuotaModules: z.array(z.union(MODULES.map(id => z.const(id)))).default([]),
   sidebarQuotaStyle: z.union(SIDEBAR_QUOTA_STYLES.map(style => z.const(style))).default(DEFAULT_SIDEBAR_QUOTA_STYLE),
   showModelMultiplier: z.boolean().default(DEFAULT_SHOW_MODEL_MULTIPLIER),
   usagePillStyle: z.union(USAGE_PILL_STYLES.map(style => z.const(style)))
@@ -132,7 +134,7 @@ export const DEFAULT_CONFIG: Readonly<OpencodeGoConfig> = PlainConfig()
 export type LiveConfig = { [K in keyof OpencodeGoConfig]-?: { get(): OpencodeGoConfig[K] } }
 
 const DSH_GO_HIDDEN_FIELDS = new Set<keyof typeof fields>([
-  'sidebarEntry', 'usageDisplay', 'showSidebarQuota', 'showComposerUsage', 'sidebarQuotaStyle', 'showModelMultiplier',
+  'sidebarEntry', 'usageDisplay', 'showSidebarQuota', 'showComposerUsage', 'sidebarQuotaStyle', 'sidebarQuotaModules', 'showModelMultiplier',
   'usagePillStyle', 'usagePanelStyle', 'usagePillBorder', 'usagePillMonthlyBorder',
   'apiKeyEnv', 'accountMode', 'singleAccountId', 'accounts', 'autoEnableNewModels', 'knownModelIds', 'deferredModelIds', 'modelVisibility',
   'modelDefaultEffort', 'modelContextWindows',

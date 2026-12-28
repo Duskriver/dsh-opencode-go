@@ -111,6 +111,7 @@ function mountWeb(ctx: Context, settings: ConfigForm<OpencodeGoSettings>, mounte
       if (!result.ok) throw result.error
       return result.value
     },
+    openConsole: () => openPage('overview'),
     openSettings: () => openOpencodeGoSettings({ label: t('nav') }),
   }
 

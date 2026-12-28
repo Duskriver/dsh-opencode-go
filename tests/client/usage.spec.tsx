@@ -356,6 +356,44 @@ describe("conversation usage", () => {
     expect(nextPeriod({ ...old, reset: '2026-10-01' }, 'a', next, now).start).toBeUndefined()
   })
 
+  it.each(['segmented', 'gauge', 'compact'] as const)('shows quota alone with no empty sections in %s', async sidebarQuotaStyle => {
+    const accounts = twoAccounts.map(row => ({ ...row, enabled: true }))
+    const host = usageSettings({ showSidebarQuota: true, sidebarQuotaStyle, accounts, apiKeyEnv: 'ACCOUNT_A',
+      sidebarQuotaModules: ['quota', 'tabs', 'content'] })
+    const readPool = vi.fn()
+    const readAnalytics = vi.fn()
+    await act(async () => {
+      render(<SidebarQuota wide settings={host.form} usageStore={createSharedUsageStore({ readAccount: async () => usage, readActive: vi.fn() })}
+        readAnalytics={readAnalytics} readPool={readPool} t={t} />)
+    })
+    const card = sidebarQuota()
+    expect(card.querySelector('[data-auto="quota"]')).toBeTruthy()
+    expect(within(card).getAllByRole('progressbar')).toHaveLength(3)
+    expect(card.querySelector('button, [role="tablist"]')).toBeNull()
+    expect(card.textContent).not.toContain(en.sidebarQuotaForecastTitle)
+    expect(readPool).not.toHaveBeenCalled()
+    expect(readAnalytics).not.toHaveBeenCalled()
+  })
+
+  it('orders custom actions and falls back to settings when the console is unavailable', async () => {
+    const host = usageSettings({ showSidebarQuota: true, accounts: twoAccounts, apiKeyEnv: 'ACCOUNT_A',
+      sidebarQuotaModules: ['console', 'refresh', 'quota', 'tabs', 'forecast', 'content'] })
+    const openConsole = vi.fn(() => false)
+    const openSettings = vi.fn(async () => true)
+    await act(async () => {
+      render(<SidebarQuota wide settings={host.form} openConsole={openConsole} openSettings={openSettings}
+        usageStore={createSharedUsageStore({ readAccount: async () => usage, readActive: vi.fn() })} t={t} />)
+    })
+    const card = sidebarQuota()
+    const buttons = within(card).getAllByRole('button')
+    expect(buttons.map(button => button.getAttribute('aria-label'))).toEqual([en.editor_console, en.usageRefresh])
+    expect(card.textContent!.indexOf(en.sidebarQuotaForecastTitle)).toBeGreaterThanOrEqual(0)
+    expect(card.textContent!.indexOf(en.sidebarQuotaForecastTitle)).toBeLessThan(card.textContent!.indexOf(en.usage_rolling))
+    await act(async () => fireEvent.click(buttons[0]))
+    expect(openConsole).toHaveBeenCalledOnce()
+    expect(openSettings).toHaveBeenCalledOnce()
+  })
+
   it.each(['segmented', 'gauge', 'compact'] as const)('renders the selected sidebar quota layout %s with a fixed stage tabpanel', async sidebarQuotaStyle => {
     const accounts = twoAccounts.map(row => ({ ...row, enabled: true }))
     const host = usageSettings({ showSidebarQuota: true, sidebarQuotaStyle, accounts, apiKeyEnv: 'ACCOUNT_A' })
@@ -697,6 +735,118 @@ describe("conversation usage", () => {
       prototype.setPointerCapture = previousCapture
       prototype.releasePointerCapture = previousRelease
     }
+  })
+
+  it('keeps a way to dock a floating card with every toolbar module hidden', async () => {
+    const placement = createSidebarQuotaPlacement({ getItem: () => null, setItem: () => {} })
+    placement.setOverlayReady(true)
+    placement.setMode('floating', { x: 40, y: 50 })
+    const host = usageSettings({ showSidebarQuota: true, accounts: [twoAccounts[0]!], apiKeyEnv: 'ACCOUNT_A',
+      sidebarQuotaModules: ['quota', 'tabs', 'content'] })
+    const read = vi.fn(async () => usage)
+    const props = { settings: host.form, usageStore: testUsageStore(read, read), placement, t }
+    await act(async () => {
+      render(<><SidebarQuota {...props} wide /><SidebarQuotaOverlay {...props} /></>)
+    })
+    expect(screen.getByRole('button', { name: en.sidebarQuotaCollapse })).toBeTruthy()
+    await act(async () => fireEvent.click(screen.getByRole('button', { name: en.sidebarQuotaDock })))
+    expect(placement.getSnapshot().mode).toBe('docked')
+    expect(within(sidebarQuota()).queryByRole('button')).toBeNull()
+  })
+
+  it('does not poll quota or the pool on a trend-only card', async () => {
+    const host = usageSettings({ showSidebarQuota: true, accounts: twoAccounts, apiKeyEnv: 'ACCOUNT_A',
+      sidebarQuotaModules: ['trend', 'tabs', 'content', 'pool', 'forecast'] })
+    const read = vi.fn(async () => usage)
+    const readPool = vi.fn()
+    await act(async () => {
+      render(<SidebarQuota wide settings={host.form} usageStore={testUsageStore(read, read)} t={t} readPool={readPool} />)
+    })
+    expect(within(sidebarQuota()).queryByRole('tablist')).toBeNull()
+    expect(sidebarQuota().querySelector('[data-auto="trend"]')).toBeTruthy()
+    expect(read).not.toHaveBeenCalled()
+    expect(readPool).not.toHaveBeenCalled()
+  })
+
+  it('skips quota polling when only an unavailable pool block remains', async () => {
+    const host = usageSettings({ showSidebarQuota: true, accounts: [twoAccounts[0]!], apiKeyEnv: 'ACCOUNT_A',
+      sidebarQuotaModules: ['tabs', 'content', 'pool'] })
+    const read = vi.fn(async () => usage)
+    const readPool = vi.fn()
+    await act(async () => {
+      render(<SidebarQuota wide settings={host.form} usageStore={testUsageStore(read, read)} t={t} readPool={readPool} />)
+    })
+    expect(screen.queryByRole('group', { name: new RegExp(`^${en.usageTitle}:`) })).toBeNull()
+    expect(read).not.toHaveBeenCalled()
+    expect(readPool).not.toHaveBeenCalled()
+  })
+
+  it('keeps SidebarQuotaCard mounted without losing trend range when reordering page modules', async () => {
+    const host = usageSettings({ showSidebarQuota: true, accounts: [twoAccounts[0]!], apiKeyEnv: 'ACCOUNT_A',
+      sidebarQuotaModules: ['quota', 'trend', 'tabs', 'content'] })
+    const read = vi.fn(async () => usage)
+    const readAnalytics = vi.fn(async () => createAnalyticsReport({ range: '30d' }))
+    await act(async () => {
+      render(<SidebarQuota wide settings={host.form} usageStore={testUsageStore(read, read)}
+        readAnalytics={readAnalytics} t={t} />)
+    })
+    const cardBefore = sidebarQuota()
+    await act(async () => { fireEvent.click(within(cardBefore).getByRole('tab', { name: en.sidebarQuotaTabTrend })) })
+    await act(async () => { fireEvent.click(within(cardBefore).getByRole('button', { name: en.sidebarQuotaTrendRange30d })) })
+    expect(within(cardBefore).getByRole('button', { name: en.sidebarQuotaTrendRange30d }).getAttribute('aria-pressed')).toBe('true')
+
+    await act(async () => {
+      const snap = host.form.getSnapshot()
+      host.publish({
+        revision: (snap.revision ?? 0) + 1,
+        value: { ...snap.value, sidebarQuotaModules: ['trend', 'quota', 'tabs', 'content'] },
+        user: { ...snap.user, sidebarQuotaModules: ['trend', 'quota', 'tabs', 'content'] },
+      })
+    })
+    expect(sidebarQuota()).toBe(cardBefore)
+    expect(within(cardBefore).getByRole('tab', { name: en.sidebarQuotaTabTrend }).getAttribute('aria-selected')).toBe('true')
+    expect(within(cardBefore).getByRole('button', { name: en.sidebarQuotaTrendRange30d }).getAttribute('aria-pressed')).toBe('true')
+  })
+
+  it('resets tab selection to the default first page after quota-only then restore-default without remounting', async () => {
+    const host = usageSettings({ showSidebarQuota: true, accounts: [twoAccounts[0]!], apiKeyEnv: 'ACCOUNT_A',
+      sidebarQuotaModules: [] })
+    const read = vi.fn(async () => usage)
+    const readAnalytics = vi.fn(async () => createAnalyticsReport({ range: '30d' }))
+    await act(async () => {
+      render(<SidebarQuota wide settings={host.form} usageStore={testUsageStore(read, read)}
+        readAnalytics={readAnalytics} t={t} />)
+    })
+    const cardBefore = sidebarQuota()
+    // 1. Switch live card to Trend tab and choose 30d range.
+    await act(async () => { fireEvent.click(within(cardBefore).getByRole('tab', { name: en.sidebarQuotaTabTrend })) })
+    await act(async () => { fireEvent.click(within(cardBefore).getByRole('button', { name: en.sidebarQuotaTrendRange30d })) })
+    expect(within(cardBefore).getByRole('tab', { name: en.sidebarQuotaTabTrend }).getAttribute('aria-selected')).toBe('true')
+
+    // 2. Switch layout to quota-only.
+    await act(async () => {
+      const snap = host.form.getSnapshot()
+      host.publish({
+        revision: (snap.revision ?? 0) + 1,
+        value: { ...snap.value, sidebarQuotaModules: ['quota', 'tabs', 'content'] },
+        user: { ...snap.user, sidebarQuotaModules: ['quota', 'tabs', 'content'] },
+      })
+    })
+
+    // 3. Restore default layout -> must land on Quota (matching preview), not stale Trend.
+    await act(async () => {
+      const snap = host.form.getSnapshot()
+      host.publish({
+        revision: (snap.revision ?? 0) + 1,
+        value: { ...snap.value, sidebarQuotaModules: [] },
+        user: { ...snap.user, sidebarQuotaModules: [] },
+      })
+    })
+    expect(sidebarQuota()).toBe(cardBefore)
+    expect(within(cardBefore).getByRole('tab', { name: en.sidebarQuotaTabQuota }).getAttribute('aria-selected')).toBe('true')
+    // Switching back to Trend confirms trend range state was preserved without remounting.
+    await act(async () => { fireEvent.click(within(cardBefore).getByRole('tab', { name: en.sidebarQuotaTabTrend })) })
+    expect(within(cardBefore).getByRole('button', { name: en.sidebarQuotaTrendRange30d }).getAttribute('aria-pressed')).toBe('true')
   })
 
   it('keeps the composer pill mounted while the sidebar board floats', async () => {

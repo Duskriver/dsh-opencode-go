@@ -1,3 +1,4 @@
+import { parseModules } from '../../shared/quota-layout.ts'
 import { shallowEqual } from '@deepseek-ai/dsh-client-store'
 import type { SettingsPathOpView } from '@deepseek-ai/dsh-api-remotes/client'
 import { SETTING_LIMITS, type NumericFieldLimit } from '../../shared/setting-limits.ts'
@@ -35,7 +36,7 @@ import {
   hasQueryOrFragment,
 } from '../../shared/contracts.ts'
 
-export const IMMEDIATE_TEXT_FIELDS = ['usageDisplay', 'usagePillStyle', 'usagePanelStyle', 'usagePillBorder', 'usagePillMonthlyBorder', 'showSidebarQuota', 'showComposerUsage', 'sidebarQuotaStyle', 'showModelMultiplier'] as const
+export const IMMEDIATE_TEXT_FIELDS = ['usageDisplay', 'usagePillStyle', 'usagePanelStyle', 'usagePillBorder', 'usagePillMonthlyBorder', 'showSidebarQuota', 'showComposerUsage', 'sidebarQuotaStyle', 'sidebarQuotaModules', 'showModelMultiplier'] as const
 
 export type ImmediateTextField = typeof IMMEDIATE_TEXT_FIELDS[number]
 
@@ -70,7 +71,8 @@ export const NUMERIC_FIELD_LIMITS: Partial<Record<TextField, NumericFieldLimit>>
   retryMaxDelayMs: { step: 'any', min: 1, max: MAX_TIMER_DELAY_MS, unit: 'ms', defaultValue: DEFAULT_RETRY_MAX_DELAY_MS },
 }
 
-function formatField(field: TextField, value: unknown): string {
+export function formatField(field: TextField, value: unknown): string {
+  if (field === 'sidebarQuotaModules') return JSON.stringify(value ?? [])
   if (field === 'usageDisplay') return typeof value === 'string' ? value : DEFAULT_USAGE_DISPLAY
   if (field === 'usagePillStyle') {
     return typeof value === 'string' && (USAGE_PILL_STYLES as readonly string[]).includes(value)
@@ -88,6 +90,10 @@ function formatField(field: TextField, value: unknown): string {
 }
 
 export function parseField(field: TextField, text: string, retryInitialDelayMs = DEFAULT_RETRY_INITIAL_DELAY_MS): FieldWrite | undefined {
+  if (field === 'sidebarQuotaModules') {
+    const value = parseModules(text)
+    return value ? { kind: 'set', value } : undefined
+  }
   if (field === 'usageDisplay') return USAGE_DISPLAY_MODES.some(mode => mode === text) ? { kind: 'set', value: text as OpencodeGoConfig['usageDisplay'] } : undefined
   if (field === 'usagePillStyle') return USAGE_PILL_STYLES.some(style => style === text) ? { kind: 'set', value: text as UsagePillStyle } : undefined
   if (field === 'usagePanelStyle') {

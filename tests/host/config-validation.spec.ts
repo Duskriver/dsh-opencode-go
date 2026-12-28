@@ -43,12 +43,16 @@ describe('quota and composer appearance configuration', () => {
     expect(DEFAULT_USAGE_PILL_MONTHLY_BORDER).toBe('alert')
     expect(DEFAULT_SHOW_COMPOSER_USAGE).toBe(true)
     expect(PlainConfig({})).toMatchObject({
+      sidebarQuotaModules: [],
       sidebarQuotaStyle: 'segmented',
       usagePanelStyle: 'precision',
       usagePillMonthlyBorder: 'alert',
       showComposerUsage: true,
       showSidebarQuota: false,
     })
+    const sidebarQuotaModules = ['console', 'quota', 'tabs', 'content'] as const
+    expect(PlainConfig({ sidebarQuotaModules: [...sidebarQuotaModules] }).sidebarQuotaModules).toEqual(sidebarQuotaModules)
+    expect(() => PlainConfig({ sidebarQuotaModules: ['invalid' as never] })).toThrow()
     for (const sidebarQuotaStyle of SIDEBAR_QUOTA_STYLES) {
       expect(PlainConfig({ sidebarQuotaStyle }).sidebarQuotaStyle).toBe(sidebarQuotaStyle)
     }

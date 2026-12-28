@@ -28,6 +28,7 @@ import { SidebarSetup, SidebarQuotaCard, type SidebarVariant } from './SidebarQu
 
 export type SidebarQuotaProps = QuotaSurfaceSharedProps & {
   readPool?: () => Promise<AccountPoolStatus>
+  openConsole?: () => boolean
   wide: boolean
   activeConversation?: SnapshotStore<{ id: string; account?: GoSessionAccount } | undefined>
   surface?: 'docked' | 'overlay'
@@ -77,7 +78,7 @@ function usePlacementFocusHandoff(
 function SidebarQuotaBoard({
   settings, usageStore, openUsagePage, sessionId, sessionAccount,
   describeCredentials, openSettings, placement, variant, surface, ...props
-}: QuotaSurfaceSharedProps & Pick<SidebarQuotaProps, 'readPool'> & {
+}: QuotaSurfaceSharedProps & Pick<SidebarQuotaProps, 'readPool' | 'openConsole'> & {
   variant: SidebarVariant
   surface: 'docked' | 'overlay'
 }) {
@@ -133,7 +134,8 @@ function SidebarQuotaBoard({
     : displayAccounts.some(account => account.apiKeyEnv === sessionCallingRef) ? sessionCallingRef
       : displayAccounts.some(account => account.apiKeyEnv === defaultRef) ? defaultRef
         : displayAccounts[0]?.apiKeyEnv ?? sessionCallingRef
-  const viewContext = JSON.stringify([sessionId, callingRef, config.value?.baseURL, config.value?.proxyURL])
+  const modules = config.value?.sidebarQuotaModules
+  const viewContext = JSON.stringify([modules?.length && !modules.includes('account'), sessionId, callingRef, config.value?.baseURL, config.value?.proxyURL])
   const viewedAccount = variant === 'sidebar' && view?.context === viewContext
     ? displayAccounts.find(account => account.id === view.id) : undefined
   const activeRef = viewedAccount?.apiKeyEnv ?? callingRef
@@ -206,10 +208,15 @@ function SidebarQuotaBoard({
 
   const renderBoard = (chrome?: SidebarPlacementChrome) => credentialState.status === 'ready' && displayAccounts.length > 0 ? <>
     <SidebarQuotaCard
-      key={JSON.stringify([config.value?.baseURL, config.value?.proxyURL, credentialRevision, displayAccounts.map(a => [a.id, a.apiKeyEnv])])}
+      key={JSON.stringify([config.value?.baseURL, config.value?.proxyURL, credentialRevision,
+        displayAccounts.map(a => [a.id, a.apiKeyEnv])])}
       usageStore={usageStore}
       readAnalytics={props.readAnalytics}
       analyticsReady={props.analyticsReady}
+      modules={modules}
+      openConsole={() => { if (!props.openConsole?.()) void openSettingsPage() }}
+      openSettings={() => { void openSettingsPage() }}
+      navigationFailed={navigationFailed}
       quotaStyle={resolveSidebarQuotaStyle(config.value?.sidebarQuotaStyle)}
       t={props.t}
       getLocale={props.getLocale}

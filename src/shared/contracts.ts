@@ -216,6 +216,7 @@ export interface OpencodeGoConfig extends AccountSettings {
   showSidebarQuota: boolean
   showComposerQuota: boolean
   showComposerUsage: boolean
+  sidebarQuotaModules: import('./quota-layout.ts').ModuleId[]
   sidebarQuotaStyle: SidebarQuotaStyle
   showModelMultiplier: boolean
   usagePillStyle: UsagePillStyle

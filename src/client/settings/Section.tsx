@@ -79,7 +79,7 @@ export function SettingsContent({ tab, state, actions, locale, surface }: {
         />
     case 'appearance':
       return <AppearanceSettings state={state} t={t} disabled={disabled} saving={state.saving}
-        onEdit={edit} resetField={resetField} surface={surface}
+        onEdit={edit} onEditMany={actions.editMany} resetField={resetField} surface={surface}
         setSidebarEntry={surface === 'settings' ? actions.setSidebarEntry : undefined} />
     case 'advanced':
       return <AdvancedSettings state={state} t={t} locale={locale} disabled={disabled} saving={state.saving}
