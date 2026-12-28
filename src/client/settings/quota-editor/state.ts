@@ -1,31 +1,18 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { groups, layoutOf, parseModules, type Group, type Layout, type ModuleId } from '../../../shared/quota-layout.ts'
+import { groups, parseModules, resolveQuotaLayout, type Group, type Layout, type ModuleId, type QuotaPage } from '../../../shared/quota-layout.ts'
 import type { SidebarQuotaStyle } from '../../../shared/contracts.ts'
 import type { ImmediateTextField } from '../controller.ts'
 
-export type Page = Layout['pages'][number]
+export type Page = QuotaPage
 export type PresetKey = keyof typeof PRESETS
 export type PreviewWidth = 'narrow' | 'default' | 'wide'
-
-export type EditorValue = {
-  ids: ModuleId[]
-  style: SidebarQuotaStyle
-}
-
-export type Snapshot = EditorValue & {
-  selected: ModuleId
-  tab?: Page
-}
-
+export type EditorValue = { ids: ModuleId[]; style: SidebarQuotaStyle }
+export type Snapshot = EditorValue & { selected: ModuleId; tab?: Page }
 export type QuotaEditCallbacks = {
   onEdit: (field: 'sidebarQuotaModules' | 'sidebarQuotaStyle', text: string) => void
   onEditMany?: (entries: ReadonlyArray<readonly [ImmediateTextField, string]>) => void
 }
-
-type HistoryBackup = {
-  history: Snapshot[]
-  future: Snapshot[]
-}
+type HistoryTrack = { entries: Snapshot[]; cursor: number }
 
 export const PRESETS = {
   standard: [],
@@ -34,46 +21,21 @@ export const PRESETS = {
   trendOnly: ['account', 'refresh', 'trend', 'tabs', 'content'],
 } satisfies Record<string, ModuleId[]>
 
-export const PREVIEW_WIDTHS: Record<PreviewWidth, number> = {
-  narrow: 260,
-  default: 320,
-  wide: 380,
-}
+export const PREVIEW_WIDTHS: Record<PreviewWidth, number> = { narrow: 260, default: 320, wide: 380 }
 
-export function sameIds(a: readonly ModuleId[], b: readonly ModuleId[]): boolean {
-  return a.length === b.length && a.every((id, index) => id === b[index])
-}
+export const sameIds = (a: readonly ModuleId[], b: readonly ModuleId[]) => (
+  a.length === b.length && a.every((id, index) => id === b[index])
+)
 
 export function matchingPreset(ids: readonly ModuleId[]): PresetKey | undefined {
-  for (const key of Object.keys(PRESETS) as PresetKey[]) {
-    if (sameIds(ids, PRESETS[key])) return key
-  }
-  return undefined
+  return (Object.keys(PRESETS) as PresetKey[]).find(key => sameIds(ids, PRESETS[key]))
 }
 
 export function groupOf(id: ModuleId): Group {
-  if (groups.tools.some(k => k === id)) return 'tools'
-  if (groups.pages.some(k => k === id)) return 'pages'
-  return 'blocks'
+  return groups.tools.some(k => k === id) ? 'tools' : groups.pages.some(k => k === id) ? 'pages' : 'blocks'
 }
 
-export function visibleBlocksOf(
-  blocks: readonly Layout['blocks'][number][],
-  pages: readonly Page[],
-  page: Page | undefined,
-  quickTabs: boolean,
-): Layout['blocks'][number][] {
-  return blocks.filter(id => {
-    if (id === 'tabs') return pages.length === 2 && !quickTabs
-    if (id === 'content') return !!page
-    return page !== 'trend' || id === 'dashboard'
-  })
-}
-
-export function toggleModuleInLayout(
-  layout: Layout,
-  id: ModuleId,
-): { next: ModuleId[]; added: boolean } {
+export function toggleModuleInLayout(layout: Layout, id: ModuleId): { next: ModuleId[]; added: boolean } {
   const group = groupOf(id)
   const next: ModuleId[] = [...layout.tools, ...layout.pages, ...layout.blocks]
   const existing = next.indexOf(id)
@@ -104,11 +66,9 @@ export function moveModuleToSlotInLayout(
     if (targetIndex < 0) return undefined
     next.splice(targetIndex, 0, from)
   } else {
-    const remainingVisible = groupOrder.filter(item => item !== from)
-    const lastVisible = remainingVisible.at(-1)
+    const lastVisible = groupOrder.filter(item => item !== from).at(-1)
     const lastIndex = lastVisible ? next.indexOf(lastVisible) : -1
-    if (lastIndex < 0) next.push(from)
-    else next.splice(lastIndex + 1, 0, from)
+    next.splice(lastIndex < 0 ? next.length : lastIndex + 1, 0, from)
   }
   const nextVisible = next.filter(item => groupOrder.includes(item))
   return { next, newPosition: nextVisible.indexOf(from) + 1, total: nextVisible.length }
@@ -118,147 +78,97 @@ export function replaceToolInLayout(layout: Layout, current: ModuleId, replaceme
   return [...layout.tools.map(k => k === current ? replacement : k), ...layout.pages, ...layout.blocks]
 }
 
-function findActionableIndex(stack: readonly Snapshot[], ids: readonly ModuleId[], style: SidebarQuotaStyle): number {
-  for (let i = stack.length - 1; i >= 0; i--) {
-    const entry = stack[i]!
-    if (!sameIds(entry.ids, ids) || entry.style !== style) return i
+function findStepIndex(
+  entries: readonly Snapshot[], start: number, dir: -1 | 1, ids: readonly ModuleId[], style: SidebarQuotaStyle,
+): number {
+  for (let i = start; i >= 0 && i < entries.length; i += dir) {
+    if (!sameIds(entries[i]!.ids, ids) || entries[i]!.style !== style) return i
   }
   return -1
 }
 
 export function useQuotaEditorState({
-  text,
-  style: propStyle,
-  disabled,
-  saving = false,
-  failed = false,
-  onEdit,
-  onEditMany,
+  text, style: propStyle, disabled, saving = false, failed = false, allowQuickTabs = false, onEdit, onEditMany,
 }: QuotaEditCallbacks & {
-  text: string
-  style: SidebarQuotaStyle
-  disabled: boolean
-  saving?: boolean
-  failed?: boolean
+  text: string; style: SidebarQuotaStyle; disabled: boolean; saving?: boolean; failed?: boolean; allowQuickTabs?: boolean
 }) {
   const propIds = useMemo(() => parseModules(text) ?? [], [text])
   const [draft, setDraft] = useState<EditorValue | null>(null)
   const [selected, select] = useState<ModuleId>('content')
   const [tab, setTab] = useState<Page>()
-  const [history, setHistory] = useState<Snapshot[]>([])
-  const [future, setFuture] = useState<Snapshot[]>([])
-  const rollbackRef = useRef<HistoryBackup | null>(null)
+  const [track, setTrack] = useState<HistoryTrack>({ entries: [], cursor: -1 })
+  const rollbackRef = useRef<HistoryTrack | null>(null)
   const wasSavingRef = useRef(false)
 
   const ids = draft ? draft.ids : propIds
   const style = draft ? draft.style : propStyle
-  const layout = useMemo(() => layoutOf(ids, style === 'gauge'), [ids, style])
-  const page = tab && layout.pages.includes(tab) ? tab : layout.pages[0]
+  const resolved = useMemo(
+    () => resolveQuotaLayout({ modules: ids, style, page: tab, allowQuickTabs }),
+    [ids, style, tab, allowQuickTabs],
+  )
 
   const dispatch = useCallback((target: EditorValue, previous: EditorValue) => {
     const entries: Array<readonly [ImmediateTextField, string]> = []
-    if (!sameIds(target.ids, previous.ids)) {
-      entries.push(['sidebarQuotaModules', JSON.stringify(target.ids)])
-    }
-    if (target.style !== previous.style) {
-      entries.push(['sidebarQuotaStyle', target.style])
-    }
-    if (entries.length === 0) return
-    if (onEditMany) {
-      onEditMany(entries)
-      return
-    }
-    for (const [field, value] of entries) {
-      onEdit(field as 'sidebarQuotaModules' | 'sidebarQuotaStyle', value)
-    }
+    if (!sameIds(target.ids, previous.ids)) entries.push(['sidebarQuotaModules', JSON.stringify(target.ids)])
+    if (target.style !== previous.style) entries.push(['sidebarQuotaStyle', target.style])
+    if (!entries.length) return
+    if (onEditMany) { onEditMany(entries); return }
+    for (const [field, value] of entries) onEdit(field as 'sidebarQuotaModules' | 'sidebarQuotaStyle', value)
   }, [onEdit, onEditMany])
 
   useEffect(() => {
-    if (saving) {
-      wasSavingRef.current = true
-      return
-    }
+    if (saving) { wasSavingRef.current = true; return }
     const settledAsync = wasSavingRef.current
     wasSavingRef.current = false
     if (draft !== null) {
       const landed = sameIds(propIds, draft.ids) && propStyle === draft.style
-      if ((failed || (settledAsync && !landed)) && rollbackRef.current !== null) {
-        setHistory(rollbackRef.current.history)
-        setFuture(rollbackRef.current.future)
-      }
+      if ((failed || (settledAsync && !landed)) && rollbackRef.current !== null) setTrack(rollbackRef.current)
       rollbackRef.current = null
       setDraft(null)
     } else if (failed && rollbackRef.current !== null) {
-      setHistory(rollbackRef.current.history)
-      setFuture(rollbackRef.current.future)
+      setTrack(rollbackRef.current)
       rollbackRef.current = null
     }
   }, [saving, failed, propIds, propStyle, draft])
 
-  const commit = useCallback((
-    nextIds: ModuleId[],
-    nextStyle: SidebarQuotaStyle = style,
-    mode: 'edit' | 'undo' | 'redo' = 'edit',
-    sliceIndex?: number,
-  ) => {
-    if (disabled) return
-    if (sameIds(nextIds, ids) && nextStyle === style) return
-    if (rollbackRef.current === null) {
-      rollbackRef.current = { history, future }
-    }
-    const snapshot: Snapshot = { ids, style, selected, tab }
-    if (mode === 'edit') {
-      setHistory(old => [...old.slice(-39), snapshot])
-      setFuture([])
-    } else if (mode === 'undo') {
-      setHistory(old => old.slice(0, sliceIndex ?? Math.max(0, old.length - 1)))
-      setFuture(old => [...old.slice(-39), snapshot])
-    } else {
-      setFuture(old => old.slice(0, sliceIndex ?? Math.max(0, old.length - 1)))
-      setHistory(old => [...old.slice(-39), snapshot])
-    }
-    const previous: EditorValue = { ids, style }
-    const target: EditorValue = { ids: nextIds, style: nextStyle }
-    setDraft(target)
-    dispatch(target, previous)
-  }, [disabled, dispatch, future, history, ids, selected, style, tab])
+  const commit = useCallback((nextIds: ModuleId[], nextStyle: SidebarQuotaStyle = style) => {
+    if (disabled || (sameIds(nextIds, ids) && nextStyle === style)) return
+    if (rollbackRef.current === null) rollbackRef.current = track
+    const before: Snapshot = { ids, style, selected, tab }
+    const after: Snapshot = { ids: nextIds, style: nextStyle, selected, tab }
+    const prefix = track.cursor < 0 ? [before] : [...track.entries.slice(0, track.cursor), before]
+    const entries = [...prefix, after].slice(-41)
+    setTrack({ entries, cursor: entries.length - 1 })
+    setDraft({ ids: nextIds, style: nextStyle })
+    dispatch({ ids: nextIds, style: nextStyle }, { ids, style })
+  }, [disabled, dispatch, ids, selected, style, tab, track])
 
-  const undoIndex = findActionableIndex(history, ids, style)
-  const redoIndex = findActionableIndex(future, ids, style)
+  const undoIndex = findStepIndex(track.entries, track.cursor - 1, -1, ids, style)
+  const redoIndex = findStepIndex(track.entries, track.cursor + 1, 1, ids, style)
 
-  const undo = useCallback((): boolean => {
-    if (disabled || undoIndex < 0) return false
-    const previous = history[undoIndex]!
-    commit(previous.ids, previous.style, 'undo', undoIndex)
-    select(previous.selected)
-    setTab(previous.tab)
+  const stepTo = useCallback((targetIndex: number): boolean => {
+    if (disabled || targetIndex < 0) return false
+    const target = track.entries[targetIndex]!
+    if (rollbackRef.current === null) rollbackRef.current = track
+    setTrack({
+      entries: track.entries.map((entry, i) => (i === track.cursor ? { ...entry, selected, tab } : entry)),
+      cursor: targetIndex,
+    })
+    setDraft({ ids: target.ids, style: target.style })
+    select(target.selected)
+    setTab(target.tab)
+    dispatch({ ids: target.ids, style: target.style }, { ids, style })
     return true
-  }, [commit, disabled, history, undoIndex])
-
-  const redo = useCallback((): boolean => {
-    if (disabled || redoIndex < 0) return false
-    const next = future[redoIndex]!
-    commit(next.ids, next.style, 'redo', redoIndex)
-    select(next.selected)
-    setTab(next.tab)
-    return true
-  }, [commit, disabled, future, redoIndex])
+  }, [disabled, dispatch, ids, selected, style, tab, track])
 
   return {
-    ids,
-    style,
-    layout,
-    page,
-    selected,
-    select,
-    tab,
-    setTab,
+    ids, style, resolved, selected, select, setTab,
     canUndo: undoIndex >= 0,
     canRedo: redoIndex >= 0,
     activePreset: matchingPreset(ids),
     isDefaultState: ids.length === 0 && style === 'segmented',
     commit,
-    undo,
-    redo,
+    undo: useCallback(() => stepTo(undoIndex), [stepTo, undoIndex]),
+    redo: useCallback(() => stepTo(redoIndex), [stepTo, redoIndex]),
   }
 }

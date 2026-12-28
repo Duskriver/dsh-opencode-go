@@ -1,34 +1,18 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent, type RefObject } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type RefObject } from 'react'
 import type { Group, ModuleId } from '../../../shared/quota-layout.ts'
 
-export type DragMarker = {
-  x: number
-  y: number
-  w: number
-  h: number
-  axis: 'x' | 'y'
-}
+type MarkerBox = { x: number; y: number; w: number; h: number; axis: 'x' | 'y' }
 
-export type DragVisual = {
-  id: ModuleId
-  group: Group
-  dx: number
-  dy: number
-  marker?: DragMarker
-}
-
-type RectBox = {
-  left: number
-  right: number
-  top: number
-  bottom: number
-  width: number
-  height: number
-}
-
-type SnapshotItem = {
-  id: ModuleId
-  rect: RectBox
+type ActivePlan = {
+  rtl: boolean
+  containerRect: DOMRect
+  scrollEl: HTMLElement | null
+  startScrollLeft: number
+  startScrollTop: number
+  fromIndex: number
+  stationary: Array<{ id: ModuleId; midpoint: number }>
+  slotMarkers: Array<MarkerBox | null>
+  insertBeforeId?: ModuleId | null
 }
 
 type DragSession = {
@@ -40,269 +24,217 @@ type DragSession = {
   startY: number
   itemEl: HTMLElement
   containerEl: HTMLElement
-  scrollEl: HTMLElement | null
-  startScrollLeft: number
-  startScrollTop: number
-  active: boolean
-  rtl: boolean
-  containerRect: RectBox | null
-  initialItems: SnapshotItem[]
-  fromIndex: number
-  insertBeforeId?: ModuleId | null
+  plan?: ActivePlan
 }
 
-const DRAG_THRESHOLD_PX = 5
-
-function reducedMotion(): boolean {
-  return typeof window !== 'undefined' && typeof window.matchMedia === 'function'
-    && window.matchMedia('(prefers-reduced-motion: reduce)').matches
-}
-
-function copyRect(rect: DOMRect): RectBox {
-  return {
-    left: rect.left,
-    right: rect.right,
-    top: rect.top,
-    bottom: rect.bottom,
-    width: rect.width,
-    height: rect.height,
-  }
-}
-
-function shiftRect(rect: RectBox, scrollDx: number, scrollDy: number): RectBox {
-  return {
-    left: rect.left - scrollDx,
-    right: rect.right - scrollDx,
-    top: rect.top - scrollDy,
-    bottom: rect.bottom - scrollDy,
-    width: rect.width,
-    height: rect.height,
-  }
-}
-
-export function useAxisDrag({
-  disabled,
-  layoutKey,
-  shellRef,
-  cardRef,
-  visibleCount,
-  onSelect,
-  onDropSlot,
-  onCancel,
-  onDragActiveChange,
-}: {
+export type UseAxisDragOptions = {
   disabled: boolean
   layoutKey: string
-  shellRef: RefObject<HTMLDivElement | null>
+  canvasRef: RefObject<HTMLDivElement | null>
   cardRef: RefObject<HTMLDivElement | null>
+  markerRef: RefObject<HTMLDivElement | null>
   visibleCount: (group: Group) => number
   onSelect: (id: ModuleId) => void
   onDropSlot: (from: ModuleId, group: Group, insertBeforeId: ModuleId | null) => void
   onCancel: () => void
   onDragActiveChange?: (active: boolean) => void
-}) {
-  const [dragVisual, setDragVisual] = useState<DragVisual | null>(null)
+}
+
+const DRAG_THRESHOLD_PX = 5
+
+const reducedMotion = () => (
+  typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+  && window.matchMedia('(prefers-reduced-motion: reduce)').matches
+)
+
+function buildSlotMarkers(
+  items: ReadonlyArray<{ id: ModuleId; rect: DOMRect }>,
+  fromIndex: number,
+  containerRect: DOMRect,
+  axis: 'x' | 'y',
+  rtl: boolean,
+  offsetX: number,
+  offsetY: number,
+): Array<MarkerBox | null> {
+  return items.map((_, targetSlot) => {
+    if (targetSlot === fromIndex) return null
+    const rawGap = targetSlot > fromIndex ? targetSlot + 1 : targetSlot
+    if (axis === 'y') {
+      const y = rawGap === 0 ? items[0]!.rect.top - 5
+        : rawGap === items.length ? items[items.length - 1]!.rect.bottom + 5
+          : (items[rawGap - 1]!.rect.bottom + items[rawGap]!.rect.top) / 2
+      return { x: containerRect.left - offsetX, y: y - offsetY, w: containerRect.width, h: 2, axis: 'y' }
+    }
+    const prev = items[rawGap - 1]?.rect
+    const next = items[rawGap]?.rect
+    const x = !prev ? (rtl ? next!.right + 3 : next!.left - 3)
+      : !next ? (rtl ? prev.left - 3 : prev.right + 3)
+        : (rtl ? prev.left - next.right : next.left - prev.right) > 18
+          ? (rawGap > fromIndex ? (rtl ? next.right + 4 : next.left - 4) : (rtl ? prev.left - 4 : prev.right + 4))
+          : (rtl ? (next.right + prev.left) / 2 : (prev.right + next.left) / 2)
+    const refRect = items[Math.min(rawGap, items.length - 1)]!.rect
+    return { x: x - offsetX, y: refRect.top - 2 - offsetY, w: 2, h: refRect.height + 4, axis: 'x' }
+  })
+}
+
+export function useAxisDrag(options: UseAxisDragOptions) {
+  const { disabled, layoutKey, canvasRef, cardRef, markerRef } = options
+  const [draggingId, setDraggingId] = useState<ModuleId | null>(null)
   const sessionRef = useRef<DragSession | null>(null)
   const suppressClickRef = useRef(false)
   const flipRectsRef = useRef<Map<string, DOMRect>>(new Map())
+  const callbacksRef = useRef(options)
+  callbacksRef.current = options
 
   const captureFlipRects = useCallback(() => {
-    if (reducedMotion()) {
-      flipRectsRef.current.clear()
-      return
-    }
-    const cardEl = cardRef.current
-    if (!cardEl) return
+    const cardEl = !reducedMotion() ? cardRef.current : null
     const map = new Map<string, DOMRect>()
-    for (const node of cardEl.querySelectorAll<HTMLElement>('[data-drag-item]')) {
-      const id = node.dataset.dragItem
-      if (id) map.set(id, node.getBoundingClientRect())
+    if (cardEl) {
+      for (const node of cardEl.querySelectorAll<HTMLElement>('[data-drag-item]')) {
+        if (node.dataset.dragItem) map.set(node.dataset.dragItem, node.getBoundingClientRect())
+      }
     }
     flipRectsRef.current = map
   }, [cardRef])
 
   useLayoutEffect(() => {
     const previous = flipRectsRef.current
-    if (!previous.size || reducedMotion()) {
-      previous.clear()
-      return
-    }
-    const cardEl = cardRef.current
-    if (!cardEl) {
-      previous.clear()
-      return
-    }
-    for (const node of cardEl.querySelectorAll<HTMLElement>('[data-drag-item]')) {
-      const id = node.dataset.dragItem
-      if (!id) continue
-      const before = previous.get(id)
-      if (!before) continue
-      const after = node.getBoundingClientRect()
-      const dx = before.left - after.left
-      const dy = before.top - after.top
-      if ((Math.abs(dx) > 0.5 || Math.abs(dy) > 0.5) && typeof node.animate === 'function') {
-        node.animate(
-          [{ translate: `${dx}px ${dy}px` }, { translate: '0 0' }],
-          { duration: 190, easing: 'cubic-bezier(0.2, 0, 0, 1)' },
-        )
+    const cardEl = previous.size && !reducedMotion() ? cardRef.current : null
+    if (cardEl) {
+      for (const node of cardEl.querySelectorAll<HTMLElement>('[data-drag-item]')) {
+        const before = node.dataset.dragItem ? previous.get(node.dataset.dragItem) : undefined
+        if (!before) continue
+        const after = node.getBoundingClientRect()
+        const dx = before.left - after.left
+        const dy = before.top - after.top
+        if ((Math.abs(dx) > 0.5 || Math.abs(dy) > 0.5) && typeof node.animate === 'function') {
+          node.animate([{ translate: `${dx}px ${dy}px` }, { translate: '0 0' }], { duration: 190, easing: 'cubic-bezier(0.2, 0, 0, 1)' })
+        }
       }
     }
     previous.clear()
   }, [cardRef, layoutKey])
 
+  const paintMarker = useCallback((box: MarkerBox | null) => {
+    const el = markerRef.current
+    if (!el) return
+    if (!box) { el.style.display = 'none'; return }
+    el.dataset.axis = box.axis
+    el.style.display = 'block'
+    el.style.left = `${box.x}px`
+    el.style.top = `${box.y}px`
+    el.style.width = `${box.w}px`
+    el.style.height = `${box.h}px`
+  }, [markerRef])
+
   const endDrag = useCallback((commitDrop: boolean, cancelled = false) => {
     const session = sessionRef.current
     if (!session) return
     sessionRef.current = null
-    if (session.active) {
-      onDragActiveChange?.(false)
-      if (typeof session.itemEl.hasPointerCapture === 'function' && session.itemEl.hasPointerCapture(session.pointerId)) {
-        try { session.itemEl.releasePointerCapture(session.pointerId) } catch { /* ignore */ }
-      }
-      if (commitDrop && session.insertBeforeId !== undefined) {
-        onDropSlot(session.id, session.group, session.insertBeforeId)
-      } else if (cancelled) {
-        onCancel()
-      }
-      suppressClickRef.current = true
-      setTimeout(() => { suppressClickRef.current = false }, 0)
+    if (!session.plan) return
+    paintMarker(null)
+    if (typeof session.itemEl.hasPointerCapture === 'function' && session.itemEl.hasPointerCapture(session.pointerId)) {
+      try { session.itemEl.releasePointerCapture(session.pointerId) } catch { /* ignore */ }
     }
-    setDragVisual(null)
-  }, [onCancel, onDragActiveChange, onDropSlot])
+    if (commitDrop && session.plan.insertBeforeId !== undefined) {
+      captureFlipRects()
+      session.itemEl.style.transform = ''
+      callbacksRef.current.onDropSlot(session.id, session.group, session.plan.insertBeforeId)
+    } else {
+      session.itemEl.style.transform = ''
+      if (cancelled) callbacksRef.current.onCancel()
+    }
+    callbacksRef.current.onDragActiveChange?.(false)
+    suppressClickRef.current = true
+    setTimeout(() => { suppressClickRef.current = false }, 0)
+    setDraggingId(null)
+  }, [captureFlipRects, paintMarker])
+
+  useEffect(() => { if (disabled) endDrag(false) }, [disabled, endDrag])
 
   const updateDragPosition = useCallback((clientX: number, clientY: number) => {
     const session = sessionRef.current
     if (!session) return
     const rawDx = clientX - session.startX
     const rawDy = clientY - session.startY
-    if (!session.active) {
+    if (!session.plan) {
       if (Math.hypot(rawDx, rawDy) < DRAG_THRESHOLD_PX) return
-      // Snapshot the untransformed layout once before the lifted transform is applied.
-      const siblingNodes = Array.from(
-        session.containerEl.querySelectorAll<HTMLElement>(`[data-drag-item][data-drag-group="${session.group}"]`),
-      )
-      session.initialItems = siblingNodes
-        .map(el => ({ id: el.dataset.dragItem as ModuleId | undefined, rect: copyRect(el.getBoundingClientRect()) }))
-        .filter((entry): entry is SnapshotItem => Boolean(entry.id))
-      session.fromIndex = session.initialItems.findIndex(item => item.id === session.id)
-      session.containerRect = copyRect(session.containerEl.getBoundingClientRect())
-      session.rtl = session.axis === 'x' && getComputedStyle(session.containerEl).direction === 'rtl'
-      session.scrollEl = session.containerEl.closest<HTMLElement>('[data-drag-scroll]')
-      session.startScrollLeft = session.scrollEl?.scrollLeft ?? 0
-      session.startScrollTop = session.scrollEl?.scrollTop ?? 0
-      session.active = true
-      onDragActiveChange?.(true)
-      onSelect(session.id)
+      const nodes = Array.from(session.containerEl.querySelectorAll<HTMLElement>(`[data-drag-item][data-drag-group="${session.group}"]`))
+      const items = nodes
+        .map(el => ({ id: el.dataset.dragItem as ModuleId | undefined, rect: el.getBoundingClientRect() }))
+        .filter((entry): entry is { id: ModuleId; rect: DOMRect } => Boolean(entry.id))
+      const fromIndex = items.findIndex(item => item.id === session.id)
+      const containerRect = session.containerEl.getBoundingClientRect()
+      const rtl = session.axis === 'x' && getComputedStyle(session.containerEl).direction === 'rtl'
+      const scrollEl = canvasRef.current
+      const canvasRect = scrollEl?.getBoundingClientRect()
+      const offsetX = canvasRect ? canvasRect.left - scrollEl!.scrollLeft : 0
+      const offsetY = canvasRect ? canvasRect.top - scrollEl!.scrollTop : 0
+      session.plan = {
+        rtl, containerRect, scrollEl, fromIndex,
+        startScrollLeft: scrollEl?.scrollLeft ?? 0,
+        startScrollTop: scrollEl?.scrollTop ?? 0,
+        stationary: items.filter((_, i) => i !== fromIndex).map(({ id, rect }) => ({
+          id, midpoint: session.axis === 'y' ? rect.top + rect.height / 2 : rect.left + rect.width / 2,
+        })),
+        slotMarkers: fromIndex >= 0 && items.length > 1
+          ? buildSlotMarkers(items, fromIndex, containerRect, session.axis, rtl, offsetX, offsetY) : [],
+      }
+      callbacksRef.current.onDragActiveChange?.(true)
+      callbacksRef.current.onSelect(session.id)
+      setDraggingId(session.id)
       if (typeof session.itemEl.setPointerCapture === 'function') {
         try { session.itemEl.setPointerCapture(session.pointerId) } catch { /* ignore */ }
       }
     }
 
-    const scrollDx = (session.scrollEl?.scrollLeft ?? 0) - session.startScrollLeft
-    const scrollDy = (session.scrollEl?.scrollTop ?? 0) - session.startScrollTop
-    const dx = rawDx + scrollDx
-    const dy = rawDy + scrollDy
-    const { fromIndex, containerRect: baseContainer, rtl } = session
-    if (fromIndex < 0 || session.initialItems.length <= 1 || baseContainer === null) {
-      session.insertBeforeId = undefined
-      setDragVisual({ id: session.id, group: session.group, dx, dy })
+    const plan = session.plan
+    const scrollDx = (plan.scrollEl?.scrollLeft ?? 0) - plan.startScrollLeft
+    const scrollDy = (plan.scrollEl?.scrollTop ?? 0) - plan.startScrollTop
+    session.itemEl.style.transform = `translate3d(${rawDx + scrollDx}px, ${rawDy + scrollDy}px, 0) scale(1.015)`
+    if (plan.fromIndex < 0 || !plan.stationary.length) {
+      plan.insertBeforeId = undefined
+      paintMarker(null)
       return
     }
-
-    const items = session.initialItems.map(item => ({ id: item.id, rect: shiftRect(item.rect, scrollDx, scrollDy) }))
-    const stationary = items.filter((_, index) => index !== fromIndex)
-    const containerRect = shiftRect(baseContainer, scrollDx, scrollDy)
     const pos = session.axis === 'y'
-      ? Math.max(containerRect.top, Math.min(containerRect.bottom, clientY))
-      : Math.max(containerRect.left, Math.min(containerRect.right, clientX))
-
-    let targetSlot = stationary.length
-    for (let i = 0; i < stationary.length; i++) {
-      const rect = stationary[i]!.rect
-      const midpoint = session.axis === 'y' ? rect.top + rect.height / 2 : rect.left + rect.width / 2
-      if (rtl ? pos > midpoint : pos < midpoint) {
+      ? Math.max(plan.containerRect.top, Math.min(plan.containerRect.bottom, clientY + scrollDy))
+      : Math.max(plan.containerRect.left, Math.min(plan.containerRect.right, clientX + scrollDx))
+    let targetSlot = plan.stationary.length
+    for (let i = 0; i < plan.stationary.length; i++) {
+      if (plan.rtl ? pos > plan.stationary[i]!.midpoint : pos < plan.stationary[i]!.midpoint) {
         targetSlot = i
         break
       }
     }
-
-    if (targetSlot === fromIndex) {
-      session.insertBeforeId = undefined
-      setDragVisual({ id: session.id, group: session.group, dx, dy })
+    if (targetSlot === plan.fromIndex) {
+      plan.insertBeforeId = undefined
+      paintMarker(null)
       return
     }
-
-    session.insertBeforeId = targetSlot < stationary.length ? stationary[targetSlot]!.id : null
-    const rawGap = targetSlot > fromIndex ? targetSlot + 1 : targetSlot
-    const shellRect = shellRef.current?.getBoundingClientRect()
-    const offsetX = shellRect?.left ?? 0
-    const offsetY = shellRect?.top ?? 0
-    let marker: DragMarker
-    if (session.axis === 'y') {
-      const y = rawGap === 0
-        ? items[0]!.rect.top - 5
-        : rawGap === items.length
-          ? items[items.length - 1]!.rect.bottom + 5
-          : (items[rawGap - 1]!.rect.bottom + items[rawGap]!.rect.top) / 2
-      marker = { x: containerRect.left - offsetX, y: y - offsetY, w: containerRect.width, h: 2, axis: 'y' }
-    } else {
-      let x: number
-      if (rawGap === 0) {
-        x = rtl ? items[0]!.rect.right + 3 : items[0]!.rect.left - 3
-      } else if (rawGap === items.length) {
-        const last = items[items.length - 1]!.rect
-        x = rtl ? last.left - 3 : last.right + 3
-      } else {
-        const prev = items[rawGap - 1]!.rect
-        const next = items[rawGap]!.rect
-        const gap = rtl ? prev.left - next.right : next.left - prev.right
-        if (gap > 18) {
-          x = rawGap > fromIndex
-            ? (rtl ? next.right + 4 : next.left - 4)
-            : (rtl ? prev.left - 4 : prev.right + 4)
-        } else {
-          x = rtl ? (next.right + prev.left) / 2 : (prev.right + next.left) / 2
-        }
-      }
-      const refRect = items[Math.min(rawGap, items.length - 1)]!.rect
-      marker = { x: x - offsetX, y: refRect.top - 2 - offsetY, w: 2, h: refRect.height + 4, axis: 'x' }
-    }
-    setDragVisual({ id: session.id, group: session.group, dx, dy, marker })
-  }, [onDragActiveChange, onSelect, shellRef])
+    plan.insertBeforeId = targetSlot < plan.stationary.length ? plan.stationary[targetSlot]!.id : null
+    paintMarker(plan.slotMarkers[targetSlot] ?? null)
+  }, [canvasRef, paintMarker])
 
   useEffect(() => {
-    const onPointerMove = (event: PointerEvent) => {
-      const session = sessionRef.current
-      if (!session || event.pointerId !== session.pointerId) return
-      updateDragPosition(event.clientX, event.clientY)
-    }
-    const onPointerUp = (event: PointerEvent) => {
-      const session = sessionRef.current
-      if (!session || event.pointerId !== session.pointerId) return
-      endDrag(true)
-    }
-    const onPointerCancel = (event: PointerEvent) => {
-      const session = sessionRef.current
-      if (!session || event.pointerId !== session.pointerId) return
-      endDrag(false, true)
-    }
-    const onKeyDown = (event: KeyboardEvent) => {
-      const session = sessionRef.current
-      if (session?.active && event.key === 'Escape') {
-        event.preventDefault()
-        event.stopPropagation()
-        endDrag(false, true)
+    const match = (event: PointerEvent) => sessionRef.current?.pointerId === event.pointerId
+    const onMove = (e: PointerEvent) => { if (match(e)) updateDragPosition(e.clientX, e.clientY) }
+    const onUp = (e: PointerEvent) => { if (match(e)) endDrag(true) }
+    const onCancel = (e: PointerEvent) => { if (match(e)) endDrag(false, true) }
+    const onKey = (e: KeyboardEvent) => {
+      if (sessionRef.current?.plan && e.key === 'Escape') {
+        e.preventDefault(); e.stopPropagation(); endDrag(false, true)
       }
     }
-    window.addEventListener('pointermove', onPointerMove)
-    window.addEventListener('pointerup', onPointerUp)
-    window.addEventListener('pointercancel', onPointerCancel)
-    window.addEventListener('keydown', onKeyDown, true)
+    window.addEventListener('pointermove', onMove)
+    window.addEventListener('pointerup', onUp)
+    window.addEventListener('pointercancel', onCancel)
+    window.addEventListener('keydown', onKey, true)
     return () => {
-      window.removeEventListener('pointermove', onPointerMove)
-      window.removeEventListener('pointerup', onPointerUp)
-      window.removeEventListener('pointercancel', onPointerCancel)
-      window.removeEventListener('keydown', onKeyDown, true)
+      window.removeEventListener('pointermove', onMove)
+      window.removeEventListener('pointerup', onUp)
+      window.removeEventListener('pointercancel', onCancel)
+      window.removeEventListener('keydown', onKey, true)
     }
   }, [endDrag, updateDragPosition])
 
@@ -311,39 +243,12 @@ export function useAxisDrag({
     if ((event.target as Element).closest('[data-no-drag]')) return
     const itemEl = event.currentTarget
     const containerEl = itemEl.closest<HTMLElement>(`[data-drag-container="${group}"]`) ?? itemEl.parentElement
-    if (!containerEl || visibleCount(group) <= 1) return
+    if (!containerEl || callbacksRef.current.visibleCount(group) <= 1) return
     sessionRef.current = {
-      id,
-      group,
-      axis: group === 'blocks' ? 'y' : 'x',
-      pointerId: event.pointerId,
-      startX: event.clientX,
-      startY: event.clientY,
-      itemEl,
-      containerEl,
-      scrollEl: null,
-      startScrollLeft: 0,
-      startScrollTop: 0,
-      active: false,
-      rtl: false,
-      containerRect: null,
-      initialItems: [],
-      fromIndex: -1,
+      id, group, axis: group === 'blocks' ? 'y' : 'x', pointerId: event.pointerId,
+      startX: event.clientX, startY: event.clientY, itemEl, containerEl,
     }
-  }, [disabled, visibleCount])
+  }, [disabled])
 
-  const dragItemStyle = useCallback((id: ModuleId): CSSProperties | undefined => (
-    dragVisual?.id === id
-      ? { transform: `translate3d(${dragVisual.dx}px, ${dragVisual.dy}px, 0) scale(1.015)` }
-      : undefined
-  ), [dragVisual])
-
-  return {
-    dragVisual,
-    startPointerDrag,
-    endDrag,
-    dragItemStyle,
-    suppressClickRef,
-    captureFlipRects,
-  }
+  return { draggingId, startPointerDrag, suppressClickRef, captureFlipRects }
 }

@@ -1,8 +1,8 @@
 import {
-  Fragment, useId, useMemo, useState,
-  type CSSProperties, type PointerEvent as ReactPointerEvent, type ReactNode, type RefObject,
+  Fragment, useId, useMemo, useRef, useState,
+  type PointerEvent as ReactPointerEvent, type ReactNode, type RefObject,
 } from 'react'
-import type { Group, Layout, ModuleId } from '../../../shared/quota-layout.ts'
+import type { Group, Layout, ModuleId, ResolvedQuotaLayout } from '../../../shared/quota-layout.ts'
 import type { AnalyticsRange, SidebarQuotaStyle } from '../../../shared/contracts.ts'
 import { GoRowIcon } from '../../GoMark.tsx'
 import type { OpencodeGoKey, Translate } from '../../i18n/index.ts'
@@ -14,11 +14,19 @@ import {
 import card from '../../usage/SidebarQuota.module.css'
 import css from '../QuotaEditor.module.css'
 import { PRESETS, PREVIEW_WIDTHS, type Page, type PresetKey, type PreviewWidth } from './state.ts'
-import type { DragVisual } from './use-axis-drag.ts'
+import { useAxisDrag } from './use-axis-drag.ts'
 
-function exampleWindow(percent: number, hours: number) {
-  return { status: 'ok' as const, percent, resetsAt: new Date(Date.now() + hours * 3600000).toISOString() }
+export type CardActionHandlers = {
+  onSelect?: (id: ModuleId) => void
+  onChangeTab?: (page: Page) => void
+  onMoveByDelta?: (id: ModuleId, delta: -1 | 1) => void
+  onToggle?: (id: ModuleId) => void
+  onReset?: () => void
 }
+
+const exampleWindow = (percent: number, hours: number) => (
+  { status: 'ok' as const, percent, resetsAt: new Date(Date.now() + hours * 3600000).toISOString() }
+)
 
 function ExampleTrend({ style, t }: { style: SidebarQuotaStyle; t: (key: string) => string }) {
   const [range, setRange] = useState<AnalyticsRange>('7d')
@@ -42,102 +50,48 @@ function ExampleTrend({ style, t }: { style: SidebarQuotaStyle; t: (key: string)
 
 function GripIcon() {
   return <svg className={css.gripIcon} viewBox="0 0 12 12" fill="currentColor" aria-hidden="true">
-    <circle cx="4" cy="2.5" r="1" />
-    <circle cx="8" cy="2.5" r="1" />
-    <circle cx="4" cy="6" r="1" />
-    <circle cx="8" cy="6" r="1" />
-    <circle cx="4" cy="9.5" r="1" />
-    <circle cx="8" cy="9.5" r="1" />
+    <circle cx="4" cy="2.5" r="1" /><circle cx="8" cy="2.5" r="1" />
+    <circle cx="4" cy="6" r="1" /><circle cx="8" cy="6" r="1" />
+    <circle cx="4" cy="9.5" r="1" /><circle cx="8" cy="9.5" r="1" />
   </svg>
 }
 
 export function QuotaCardPreview({
-  t,
-  style,
-  layout,
-  page,
-  visibleBlocks,
-  quickTabs,
-  readOnly = false,
-  preview = false,
-  disabled = false,
-  selected,
-  hoveredId,
-  dragVisual,
-  cardRef,
-  suppressClickRef,
-  dragItemStyle,
-  onStartDrag,
-  onSelect,
-  onChangeTab,
-  onMoveByDelta,
-  onToggle,
-  onReset,
-}: {
-  t: Translate
-  style: SidebarQuotaStyle
-  layout: Layout
-  page: Page | undefined
-  visibleBlocks: readonly Layout['blocks'][number][]
-  quickTabs: boolean
-  readOnly?: boolean
-  preview?: boolean
-  disabled?: boolean
-  selected?: ModuleId
-  hoveredId?: ModuleId
-  dragVisual?: DragVisual | null
-  cardRef?: RefObject<HTMLDivElement | null>
-  suppressClickRef?: RefObject<boolean>
-  dragItemStyle?: (id: ModuleId) => CSSProperties | undefined
+  t, style, resolved, readOnly = false, preview = false, disabled = false,
+  selected, hoveredId, draggingId, cardRef, suppressClickRef, onStartDrag,
+  onSelect, onChangeTab, onMoveByDelta, onToggle, onReset,
+}: CardActionHandlers & {
+  t: Translate; style: SidebarQuotaStyle; resolved: ResolvedQuotaLayout
+  readOnly?: boolean; preview?: boolean; disabled?: boolean
+  selected?: ModuleId; hoveredId?: ModuleId; draggingId?: ModuleId | null
+  cardRef?: RefObject<HTMLDivElement | null>; suppressClickRef?: RefObject<boolean>
   onStartDrag?: (event: ReactPointerEvent<HTMLElement>, id: ModuleId, group: Group) => void
-  onSelect?: (id: ModuleId) => void
-  onChangeTab?: (page: Page) => void
-  onMoveByDelta?: (id: ModuleId, delta: -1 | 1) => void
-  onToggle?: (id: ModuleId) => void
-  onReset?: () => void
 }) {
   const uid = useId()
-  const usage = useMemo(() => ({
-    rolling: exampleWindow(12, 4),
-    weekly: exampleWindow(28, 136),
-    monthly: exampleWindow(45, 96),
-  }), [])
-
+  const usage = useMemo(() => ({ rolling: exampleWindow(12, 4), weekly: exampleWindow(28, 136), monthly: exampleWindow(45, 96) }), [])
   const label = (id: ModuleId | Group) => t(`editor_${id}`)
   const translate = (key: string, params?: Record<string, unknown>) => t(key as OpencodeGoKey, params)
   const isEditing = !preview && !readOnly
-  const { tools, pages } = layout
+  const { tools, pages, activePage: page, quickTabs, visibleBlocks } = resolved
 
   const pageDragProps = (id: Page) => ({
-    'data-drag-item': id,
-    'data-drag-group': 'pages',
-    'data-dragging': dragVisual?.id === id ? 'true' : undefined,
+    'data-drag-item': id, 'data-drag-group': 'pages',
+    'data-dragging': draggingId === id ? 'true' : undefined,
     'data-picked': isEditing && selected === id ? 'true' : undefined,
     'data-spotlight': isEditing && hoveredId === id ? 'true' : undefined,
-    style: dragItemStyle?.(id),
-    onPointerDown: (e: ReactPointerEvent<HTMLButtonElement>) => {
-      e.stopPropagation()
-      onStartDrag?.(e, id, 'pages')
-    },
+    onPointerDown: (e: ReactPointerEvent<HTMLButtonElement>) => { e.stopPropagation(); onStartDrag?.(e, id, 'pages') },
   })
 
   const icons: Record<Layout['tools'][number], ReactNode> = {
-    logo: <GoRowIcon size={21} />,
-    account: <span className={css.accountMock}>Demo ▾</span>,
-    refresh: <RefreshIcon />,
-    float: <FloatIcon />,
-    console: <NavigationIcon settings={false} />,
-    settings: <NavigationIcon settings />,
+    logo: <GoRowIcon size={21} />, account: <span className={css.accountMock}>Demo ▾</span>,
+    refresh: <RefreshIcon />, float: <FloatIcon />,
+    console: <NavigationIcon settings={false} />, settings: <NavigationIcon settings />,
   }
 
   const content: Record<Layout['blocks'][number], ReactNode> = {
     tabs: <SidebarPageTabs dragPage={isEditing ? pageDragProps : undefined} pages={pages} page={page!} idPrefix={uid}
       t={translate} bottom={style === 'gauge'}
-      onChange={id => {
-        if (suppressClickRef?.current) return
-        onChangeTab?.(id)
-        if (isEditing) onSelect?.(id)
-      }} />,
+      onChange={id => { if (suppressClickRef?.current) return; onChangeTab?.(id); if (isEditing) onSelect?.(id) }} />,
     content: page === 'quota' ? <QuotaVisual t={translate} usage={usage} quotaStyle={style} />
       : <ExampleTrend t={translate} style={style} />,
     pool: <PoolVisual values={[10, 16, 55]} ready={2} total={2} t={translate} compact={style === 'compact'} />,
@@ -159,30 +113,21 @@ export function QuotaCardPreview({
     data-quota-style={style} data-editing={isEditing ? 'true' : undefined}>
     {(tools.length > 0 || isEditing) && (
       <div className={css.tools} data-drag-container="tools" data-empty={!tools.length ? 'true' : undefined}>
-        {tools.length === 0 ? (
-          <span className={css.emptyToolsHint}>{t('editor_emptyToolbar')}</span>
-        ) : tools.map(id => <Fragment key={id}>
-          {id === 'account' && quickTabs && (
-            <SidebarQuickTabs page={page ?? 'quota'} idPrefix={uid} t={translate} onChange={next => onChangeTab?.(next)} />
-          )}
-          <button type="button"
-            data-drag-item={id}
-            data-drag-group="tools"
-            data-id={id}
-            data-picked={isEditing && id === selected ? 'true' : undefined}
-            data-dragging={dragVisual?.id === id ? 'true' : undefined}
-            data-spotlight={isEditing && hoveredId === id ? 'true' : undefined}
-            style={dragItemStyle?.(id)}
-            aria-label={label(id)}
-            title={label(id)}
-            onPointerDown={e => onStartDrag?.(e, id, 'tools')}
-            onClick={() => {
-              if (suppressClickRef?.current || !isEditing) return
-              onSelect?.(id)
-            }}>
-            {icons[id]}
-          </button>
-        </Fragment>)}
+        {tools.length === 0 ? <span className={css.emptyToolsHint}>{t('editor_emptyToolbar')}</span>
+          : tools.map(id => <Fragment key={id}>
+            {id === 'account' && quickTabs && (
+              <SidebarQuickTabs page={page ?? 'quota'} idPrefix={uid} t={translate} onChange={next => onChangeTab?.(next)} />
+            )}
+            <button type="button" data-drag-item={id} data-drag-group="tools" data-id={id}
+              data-picked={isEditing && id === selected ? 'true' : undefined}
+              data-dragging={draggingId === id ? 'true' : undefined}
+              data-spotlight={isEditing && hoveredId === id ? 'true' : undefined}
+              aria-label={label(id)} title={label(id)}
+              onPointerDown={e => onStartDrag?.(e, id, 'tools')}
+              onClick={() => { if (!suppressClickRef?.current && isEditing) onSelect?.(id) }}>
+              {icons[id]}
+            </button>
+          </Fragment>)}
       </div>
     )}
     {!!visibleBlocks.length && (
@@ -193,17 +138,12 @@ export function QuotaCardPreview({
           const picked = isEditing && (selected === id || (id === 'tabs' && (selected === 'quota' || selected === 'trend')))
           const directPicked = isEditing && selected === id
           const spotlighted = isEditing && (hoveredId === id || (id === 'content' && hoveredId === page))
-          return <div key={id}
-            className={css.module}
-            data-drag-item={id}
-            data-drag-group="blocks"
-            data-block={id}
+          return <div key={id} className={css.module} data-drag-item={id} data-drag-group="blocks" data-block={id}
             data-editable={isEditing ? 'true' : undefined}
             data-picked={directPicked ? 'true' : undefined}
             data-child-picked={picked && !directPicked ? 'true' : undefined}
-            data-dragging={dragVisual?.id === id ? 'true' : undefined}
+            data-dragging={draggingId === id ? 'true' : undefined}
             data-spotlight={spotlighted ? 'true' : undefined}
-            style={dragItemStyle?.(id)}
             onPointerDown={e => onStartDrag?.(e, id, 'blocks')}
             onClick={event => {
               if (suppressClickRef?.current || !isEditing) return
@@ -214,34 +154,24 @@ export function QuotaCardPreview({
             {isEditing && <div className={css.moduleOverlay}>
               <button type="button" className={css.moduleTag}
                 aria-label={formatTranslated(translate, 'editor_dragHandle', { name: blockLabel })}
-                onClick={e => {
-                  e.stopPropagation()
-                  if (suppressClickRef?.current) return
-                  onSelect?.(id)
-                }}>
-                <GripIcon />
-                <span>{blockLabel}</span>
+                onClick={e => { e.stopPropagation(); if (!suppressClickRef?.current) onSelect?.(id) }}>
+                <GripIcon /><span>{blockLabel}</span>
               </button>
               <div className={css.moduleQuick} data-no-drag="">
                 <button type="button" className={css.quickBtn} disabled={disabled || blockIndex === 0}
-                  aria-label={`${t('editor_moveUp')} ${blockLabel}`}
-                  title={t('editor_moveUp')}
+                  aria-label={`${t('editor_moveUp')} ${blockLabel}`} title={t('editor_moveUp')}
                   onClick={e => { e.stopPropagation(); onMoveByDelta?.(id, -1) }}>↑</button>
                 <button type="button" className={css.quickBtn} disabled={disabled || blockIndex === visibleBlocks.length - 1}
-                  aria-label={`${t('editor_moveDown')} ${blockLabel}`}
-                  title={t('editor_moveDown')}
+                  aria-label={`${t('editor_moveDown')} ${blockLabel}`} title={t('editor_moveDown')}
                   onClick={e => { e.stopPropagation(); onMoveByDelta?.(id, 1) }}>↓</button>
                 {id !== 'tabs' && removable && (
                   <button type="button" className={`${css.quickBtn} ${css.quickDanger}`} disabled={disabled}
-                    aria-label={`${t('editor_remove')} ${label(removable)}`}
-                    title={t('editor_remove')}
+                    aria-label={`${t('editor_remove')} ${label(removable)}`} title={t('editor_remove')}
                     onClick={e => { e.stopPropagation(); onToggle?.(removable) }}>×</button>
                 )}
               </div>
             </div>}
-            {isEditing && id !== 'tabs'
-              ? <div className={css.moduleBody} inert>{content[id]}</div>
-              : content[id]}
+            {isEditing && id !== 'tabs' ? <div className={css.moduleBody} inert>{content[id]}</div> : content[id]}
           </div>
         })}
       </div>
@@ -250,51 +180,57 @@ export function QuotaCardPreview({
 }
 
 export function QuotaEditorCanvas({
-  t,
-  preview,
-  previewWidth,
-  activePreset,
-  disabled,
-  onSelectPreset,
-  onPreviewWidth,
-  children,
-}: {
-  t: Translate
-  preview: boolean
-  previewWidth: PreviewWidth
-  activePreset: PresetKey | undefined
-  disabled: boolean
+  t, style, resolved, preview, previewWidth, activePreset, disabled, selected, hoveredId, flipCaptureRef,
+  onSelectPreset, onPreviewWidth, onDropSlot, onCancelDrag, onDragActiveChange, ...cardHandlers
+}: Required<CardActionHandlers> & {
+  t: Translate; style: SidebarQuotaStyle; resolved: ResolvedQuotaLayout
+  preview: boolean; previewWidth: PreviewWidth; activePreset: PresetKey | undefined
+  disabled: boolean; selected: ModuleId; hoveredId: ModuleId | undefined
+  flipCaptureRef: RefObject<(() => void) | null>
   onSelectPreset: (preset: PresetKey) => void
   onPreviewWidth: (size: PreviewWidth) => void
-  children: ReactNode
+  onDropSlot: (from: ModuleId, group: Group, insertBeforeId: ModuleId | null) => void
+  onCancelDrag: () => void
+  onDragActiveChange: (active: boolean) => void
 }) {
-  return <div className={css.canvas} data-drag-scroll="">
+  const canvasRef = useRef<HTMLDivElement>(null)
+  const cardRef = useRef<HTMLDivElement>(null)
+  const markerRef = useRef<HTMLDivElement>(null)
+  const layoutKey = `${style}|${resolved.activePage ?? ''}|${resolved.tools.join(',')}|${resolved.pages.join(',')}|${resolved.visibleBlocks.join(',')}`
+
+  const drag = useAxisDrag({
+    disabled: preview || disabled, layoutKey, canvasRef, cardRef, markerRef,
+    visibleCount: group => (
+      group === 'tools' ? resolved.tools.length : group === 'pages' ? resolved.pages.length : resolved.visibleBlocks.length
+    ),
+    onSelect: cardHandlers.onSelect, onDropSlot, onCancel: onCancelDrag, onDragActiveChange,
+  })
+  flipCaptureRef.current = drag.captureFlipRects
+
+  return <div ref={canvasRef} className={css.canvas}>
     {!preview ? (
       <div className={`${css.segTrack} ${css.presets}`} role="group" aria-label={t('editor_presetsLabel')}>
         {(Object.keys(PRESETS) as PresetKey[]).map(key => (
-          <button type="button" key={key} className={css.segBtn}
-            disabled={disabled}
-            aria-pressed={activePreset === key}
-            onClick={() => onSelectPreset(key)}>{t(`editor_${key}`)}</button>
+          <button type="button" key={key} className={css.segBtn} disabled={disabled}
+            aria-pressed={activePreset === key} onClick={() => onSelectPreset(key)}>{t(`editor_${key}`)}</button>
         ))}
       </div>
     ) : (
       <div className={`${css.segTrack} ${css.presets}`} role="group" aria-label={t('editor_widthLabel')}>
         {(['narrow', 'default', 'wide'] as const).map(size => (
-          <button type="button" key={size} className={css.segBtn}
-            aria-pressed={previewWidth === size}
+          <button type="button" key={size} className={css.segBtn} aria-pressed={previewWidth === size}
             onClick={() => onPreviewWidth(size)}>
             {t(`editor_width${size[0]!.toUpperCase()}${size.slice(1)}` as OpencodeGoKey)} · {PREVIEW_WIDTHS[size]}px
           </button>
         ))}
       </div>
     )}
-
-    <div className={css.stageWrap}
-      style={{ maxWidth: preview ? `${PREVIEW_WIDTHS[previewWidth]}px` : undefined }}>
-      {children}
+    <div className={css.stageWrap} style={{ maxWidth: preview ? `${PREVIEW_WIDTHS[previewWidth]}px` : undefined }}>
+      <QuotaCardPreview t={t} style={style} resolved={resolved} preview={preview} disabled={disabled}
+        selected={selected} hoveredId={hoveredId} draggingId={drag.draggingId} cardRef={cardRef}
+        suppressClickRef={drag.suppressClickRef} onStartDrag={drag.startPointerDrag} {...cardHandlers} />
     </div>
-
     <small className={css.canvasHint}>{t(preview ? 'editor_previewHint' : 'editor_drag')}</small>
+    <div ref={markerRef} className={css.dropMarker} aria-hidden="true" style={{ display: 'none' }} />
   </div>
 }

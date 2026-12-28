@@ -768,6 +768,19 @@ describe("conversation usage", () => {
     expect(readPool).not.toHaveBeenCalled()
   })
 
+  it('skips quota polling when only an unavailable pool block remains', async () => {
+    const host = usageSettings({ showSidebarQuota: true, accounts: [twoAccounts[0]!], apiKeyEnv: 'ACCOUNT_A',
+      sidebarQuotaModules: ['tabs', 'content', 'pool'] })
+    const read = vi.fn(async () => usage)
+    const readPool = vi.fn()
+    await act(async () => {
+      render(<SidebarQuota wide settings={host.form} usageStore={testUsageStore(read, read)} t={t} readPool={readPool} />)
+    })
+    expect(screen.queryByRole('group', { name: new RegExp(`^${en.usageTitle}:`) })).toBeNull()
+    expect(read).not.toHaveBeenCalled()
+    expect(readPool).not.toHaveBeenCalled()
+  })
+
   it('keeps SidebarQuotaCard mounted without losing trend range when reordering page modules', async () => {
     const host = usageSettings({ showSidebarQuota: true, accounts: [twoAccounts[0]!], apiKeyEnv: 'ACCOUNT_A',
       sidebarQuotaModules: ['quota', 'trend', 'tabs', 'content'] })

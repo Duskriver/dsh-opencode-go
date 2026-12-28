@@ -106,7 +106,10 @@ export class OpencodeGoSectionController {
     private readonly scope: ConfigForm<OpencodeGoSettings>,
     private readonly services: SectionServices,
   ) {
-    this.accounts = new SectionAccounts(scope, services, () => this.blocked(), () => this.publish())
+    this.accounts = new SectionAccounts(scope, services, () => this.blocked(), () => {
+      this.maybeDrainImmediateQueue()
+      this.publish()
+    })
     this.store = createSnapshotStore(this.projection())
     const stopCatalog = services.catalog.subscribe(() => this.publish())
     const stopUsage = services.usage.subscribe(() => this.publish())
@@ -132,7 +135,10 @@ export class OpencodeGoSectionController {
 
   private publish(): void { if (!this.disposed && !this.syncing) this.store.set(this.projection()) }
   private blocked(): boolean {
-    return this.saving || this.pickerSaving || this.immediateSaving > 0 || this.modelBudgetSaving
+    return this.saving || this.pickerSaving || this.immediateSaving > 0 || this.immediateQueue.size > 0 || this.modelBudgetSaving
+  }
+  private otherWriteBusy(): boolean {
+    return this.saving || this.pickerSaving || this.accounts.busy || this.modelBudgetSaving
   }
   private projection(): OpencodeGoSectionState {
     const snapshot = this.scope.getSnapshot()
@@ -140,7 +146,7 @@ export class OpencodeGoSectionController {
     return {
       status: snapshot.status, writable: snapshot.writable,
       dirty: plan.dirty, invalid: plan.invalid,
-      saving: this.saving || this.accounts.busy || this.immediateSaving > 0, failed: this.failed,
+      saving: this.saving || this.accounts.busy || this.immediateSaving > 0 || this.immediateQueue.size > 0, failed: this.failed,
       accounts: this.accounts.state(), enabled: snapshot.value?.enabled ?? true,
       sidebarEntry: snapshot.value?.sidebarEntry === true, sidebarEntryFailed: this.sidebarEntryFailed,
       ...this.writeFailed === undefined ? {} : { writeFailed: this.writeFailed },
@@ -184,12 +190,12 @@ export class OpencodeGoSectionController {
       }
       parsed.push([field, write])
     }
-    if (this.saving || this.pickerSaving || this.accounts.busy || !this.scope.getSnapshot().writable) return
+    if (!this.scope.getSnapshot().writable) return
     for (const [field, write] of parsed) {
       this.immediateQueue.set(field, write)
     }
-    if (!this.drainingImmediate) {
-      void this.drainImmediateQueue()
+    if (!this.maybeDrainImmediateQueue()) {
+      this.publish()
     }
   }
 
@@ -199,15 +205,32 @@ export class OpencodeGoSectionController {
     this.publish()
   }
 
+  private applyImmediateBatch(
+    batch: ReadonlyArray<readonly [ImmediateTextField, FieldWrite]>,
+    revision?: number,
+  ): Promise<boolean> {
+    if (batch.length === 1) {
+      const [field, write] = batch[0]!
+      return write.kind === 'clear'
+        ? this.scope.unset(field)
+        : this.scope.set(field, write.value as OpencodeGoConfig[ImmediateTextField])
+    }
+    if (revision === undefined) return Promise.resolve(false)
+    const ops: SettingsPathOpView[] = batch.map(([field, write]) => (
+      write.kind === 'clear'
+        ? { op: 'unset', path: [field] }
+        : { op: 'set', path: [field], value: write.value as Extract<SettingsPathOpView, { op: 'set' }>['value'] }
+    ))
+    return this.scope.mutate(ops, revision)
+  }
+
   private async writeImmediate(field: ImmediateTextField, write: FieldWrite): Promise<void> {
-    if (this.saving || this.pickerSaving || this.accounts.busy || !this.scope.getSnapshot().writable) return
+    if (this.otherWriteBusy() || !this.scope.getSnapshot().writable) return
     this.immediateSaving++
     if (this.writeFailed === field) this.writeFailed = undefined
     this.publish()
     try {
-      const accepted = write.kind === 'clear'
-        ? await this.scope.unset(field)
-        : await this.scope.set(field, write.value as OpencodeGoConfig[ImmediateTextField])
+      const accepted = await this.applyImmediateBatch([[field, write]])
       if (!accepted) this.writeFailed = field
     } catch {
       this.writeFailed = field
@@ -217,11 +240,19 @@ export class OpencodeGoSectionController {
     }
   }
 
+  private maybeDrainImmediateQueue(): boolean {
+    if (this.disposed || this.drainingImmediate || this.immediateQueue.size === 0 || this.otherWriteBusy()) {
+      return false
+    }
+    void this.drainImmediateQueue()
+    return true
+  }
+
   private async drainImmediateQueue(): Promise<void> {
     this.drainingImmediate = true
     this.immediateSaving++
     try {
-      while (!this.disposed && this.immediateQueue.size > 0) {
+      while (!this.disposed && this.immediateQueue.size > 0 && !this.otherWriteBusy()) {
         const snapshot = this.scope.getSnapshot()
         if (!snapshot.writable) {
           this.immediateQueue.clear()
@@ -234,20 +265,7 @@ export class OpencodeGoSectionController {
         }
         this.publish()
         try {
-          let accepted = false
-          if (batch.length === 1) {
-            const [field, write] = batch[0]!
-            accepted = write.kind === 'clear'
-              ? await this.scope.unset(field)
-              : await this.scope.set(field, write.value as OpencodeGoConfig[ImmediateTextField])
-          } else if (snapshot.revision !== undefined) {
-            const ops: SettingsPathOpView[] = batch.map(([field, write]) => (
-              write.kind === 'clear'
-                ? { op: 'unset', path: [field] }
-                : { op: 'set', path: [field], value: write.value as Extract<SettingsPathOpView, { op: 'set' }>['value'] }
-            ))
-            accepted = await this.scope.mutate(ops, snapshot.revision)
-          }
+          const accepted = await this.applyImmediateBatch(batch, snapshot.revision)
           if (!accepted) this.writeFailed = batch[0]![0]
         } catch {
           this.writeFailed = batch[0]![0]
@@ -283,7 +301,7 @@ export class OpencodeGoSectionController {
         for (const [field, draft] of plan.applied) if (this.drafts.get(field) === draft) this.drafts.delete(field)
       }
     } catch { this.failed = true }
-    finally { this.saving = false; this.publish() }
+    finally { this.saving = false; this.maybeDrainImmediateQueue(); this.publish() }
   }
 
   async setEnabled(next: boolean): Promise<void> {
@@ -355,7 +373,7 @@ export class OpencodeGoSectionController {
     try {
       return await this.scope.mutate([op], revision)
     } catch { return false }
-    finally { this.modelBudgetSaving = false; this.publish() }
+    finally { this.modelBudgetSaving = false; this.maybeDrainImmediateQueue(); this.publish() }
   }
 
   private async writePickerSetting(
@@ -382,7 +400,7 @@ export class OpencodeGoSectionController {
       else if (field === 'modelDefaultEffort') this.effortFailed = true
       else this.pickerFailed = true
       return false
-    } finally { this.pickerSaving = false; this.publish() }
+    } finally { this.pickerSaving = false; this.maybeDrainImmediateQueue(); this.publish() }
   }
 
   inject(): OpencodeGoSectionFace {

@@ -42,30 +42,11 @@ function StyleWireframe({ style }: { style: SidebarQuotaStyle }) {
 }
 
 export function QuotaEditorPanel({
-  t,
-  disabled,
-  ids,
-  style,
-  layout,
-  page,
-  selected,
-  order,
-  active,
-  onSelectStyle,
-  onSelectTab,
-  onReplaceTool,
-  onMoveByDelta,
-  onToggle,
-  onHover,
+  t, disabled, ids, style, layout, page, selected, order, active,
+  onSelectStyle, onSelectTab, onReplaceTool, onMoveByDelta, onToggle, onHover,
 }: {
-  t: Translate
-  disabled: boolean
-  ids: readonly ModuleId[]
-  style: SidebarQuotaStyle
-  layout: Layout
-  page: Page | undefined
-  selected: ModuleId
-  order: readonly ModuleId[]
+  t: Translate; disabled: boolean; ids: readonly ModuleId[]; style: SidebarQuotaStyle
+  layout: Layout; page: Page | undefined; selected: ModuleId; order: readonly ModuleId[]
   active: (id: ModuleId) => boolean
   onSelectStyle: (style: SidebarQuotaStyle) => void
   onSelectTab: (page: Page) => void
@@ -76,34 +57,26 @@ export function QuotaEditorPanel({
 }) {
   const moveBackRef = useRef<HTMLButtonElement>(null)
   const moveForwardRef = useRef<HTMLButtonElement>(null)
-
   const label = (id: ModuleId | Group) => t(`editor_${id}`)
   const translate = (key: string, params?: Record<string, unknown>) => t(key as OpencodeGoKey, params)
   const selectedGroup = groupOf(selected)
   const index = order.indexOf(selected)
   const removeTarget = selected === 'content' ? page : selected
-  const canRemoveSelected = selected !== 'tabs' && removeTarget !== undefined
   const selectedTitle = selected === 'content' && page ? `${label('content')} · ${label(page)}` : label(selected)
   const unusedTools = groups.tools.filter(id => !active(id))
 
   return <fieldset className={css.panel} disabled={disabled}>
     <section className={css.panelSection}>
-      <div className={css.sectionHead}>
-        <strong>{t('editor_style')}</strong>
-      </div>
+      <div className={css.sectionHead}><strong>{t('editor_style')}</strong></div>
       <div className={css.tiles}>
         {SIDEBAR_QUOTA_STYLES.map(value => (
-          <button type="button" key={value} className={css.tileBtn}
-            aria-pressed={value === style}
+          <button type="button" key={value} className={css.tileBtn} aria-pressed={value === style}
             onClick={() => onSelectStyle(value)}>
-            <StyleWireframe style={value} />
-            <span>{t(`sidebarQuotaStyle_${value}`)}</span>
+            <StyleWireframe style={value} /><span>{t(`sidebarQuotaStyle_${value}`)}</span>
           </button>
         ))}
       </div>
-      {style === 'compact' && !ids.length && (
-        <small className={css.sectionNote}>{t('editor_compactTabsHint')}</small>
-      )}
+      {style === 'compact' && !ids.length && <small className={css.sectionNote}>{t('editor_compactTabsHint')}</small>}
     </section>
 
     <section className={css.panelSection}>
@@ -111,90 +84,71 @@ export function QuotaEditorPanel({
         <strong>{t('editor_selected')}</strong>
         {index >= 0 && <span className={css.metaBadge}>{index + 1} / {order.length}</span>}
       </div>
-      {index >= 0 ? (
-        <div className={css.inspectorCard}>
-          <div className={css.inspectorIdentity}>
-            <span className={css.groupBadge}>{label(selectedGroup)}</span>
-            <span className={css.inspectorName}>{selectedTitle}</span>
-          </div>
-          {selected === 'content' && layout.pages.length === 2 && (
-            <div className={css.inlinePages} role="group" aria-label={t('editor_activePage')}>
-              <span className={css.inlineLabel}>{t('editor_activePage')}</span>
-              <div className={css.miniSeg}>
-                {layout.pages.map(p => (
-                  <button key={p} type="button" aria-pressed={page === p}
-                    onClick={() => onSelectTab(p)}>{label(p)}</button>
-                ))}
-              </div>
-            </div>
-          )}
-          {selectedGroup === 'tools' && unusedTools.length > 0 && (
-            <select className={`${css.replaceSelect} ${selectCss.picker}`}
-              aria-label={t('editor_replace')} value=""
-              onChange={e => {
-                const nextId = groups.tools.find(k => k === e.target.value)
-                if (nextId) onReplaceTool(selected, nextId)
-              }}>
-              <option value="" disabled>{t('editor_replace')}</option>
-              {unusedTools.map(id => <option key={id} value={id}>{label(id)}</option>)}
-            </select>
-          )}
-          <div className={css.actions}>
-            <button ref={moveBackRef} type="button" className={css.actionBtn}
-              disabled={index <= 0}
-              onClick={() => onMoveByDelta(selected, -1, () => {
-                requestAnimationFrame(() => moveForwardRef.current?.focus({ preventScroll: true }))
-              })}>
-              {selectedGroup === 'blocks' ? '↑ ' : '← '}
-              {t(selectedGroup === 'blocks' ? 'editor_moveUp' : 'editor_moveLeft')}
-            </button>
-            <button ref={moveForwardRef} type="button" className={css.actionBtn}
-              disabled={index >= order.length - 1}
-              onClick={() => onMoveByDelta(selected, 1, () => {
-                requestAnimationFrame(() => moveBackRef.current?.focus({ preventScroll: true }))
-              })}>
-              {selectedGroup === 'blocks' ? '↓ ' : '→ '}
-              {t(selectedGroup === 'blocks' ? 'editor_moveDown' : 'editor_moveRight')}
-            </button>
-            {canRemoveSelected && (
-              <button type="button" className={`${css.actionBtn} ${css.dangerBtn}`}
-                onClick={() => onToggle(removeTarget)}>
-                {selected === 'content'
-                  ? formatTranslated(translate, 'editor_removePage', { page: label(removeTarget) })
-                  : t('editor_remove')}
-              </button>
-            )}
-          </div>
+      {index >= 0 ? <div className={css.inspectorCard}>
+        <div className={css.inspectorIdentity}>
+          <span className={css.groupBadge}>{label(selectedGroup)}</span>
+          <span className={css.inspectorName}>{selectedTitle}</span>
         </div>
-      ) : (
-        <small className={css.sectionNote}>{t('editor_noSelection')}</small>
-      )}
+        {selected === 'content' && layout.pages.length === 2 && (
+          <div className={css.inlinePages} role="group" aria-label={t('editor_activePage')}>
+            <span className={css.inlineLabel}>{t('editor_activePage')}</span>
+            <div className={css.miniSeg}>
+              {layout.pages.map(p => (
+                <button key={p} type="button" aria-pressed={page === p} onClick={() => onSelectTab(p)}>{label(p)}</button>
+              ))}
+            </div>
+          </div>
+        )}
+        {selectedGroup === 'tools' && unusedTools.length > 0 && (
+          <select className={`${css.replaceSelect} ${selectCss.picker}`} aria-label={t('editor_replace')} value=""
+            onChange={e => {
+              const nextId = groups.tools.find(k => k === e.target.value)
+              if (nextId) onReplaceTool(selected, nextId)
+            }}>
+            <option value="" disabled>{t('editor_replace')}</option>
+            {unusedTools.map(id => <option key={id} value={id}>{label(id)}</option>)}
+          </select>
+        )}
+        <div className={css.actions}>
+          <button ref={moveBackRef} type="button" className={css.actionBtn} disabled={index <= 0}
+            onClick={() => onMoveByDelta(selected, -1, () => {
+              requestAnimationFrame(() => moveForwardRef.current?.focus({ preventScroll: true }))
+            })}>
+            {selectedGroup === 'blocks' ? '↑ ' : '← '}{t(selectedGroup === 'blocks' ? 'editor_moveUp' : 'editor_moveLeft')}
+          </button>
+          <button ref={moveForwardRef} type="button" className={css.actionBtn} disabled={index >= order.length - 1}
+            onClick={() => onMoveByDelta(selected, 1, () => {
+              requestAnimationFrame(() => moveBackRef.current?.focus({ preventScroll: true }))
+            })}>
+            {selectedGroup === 'blocks' ? '↓ ' : '→ '}{t(selectedGroup === 'blocks' ? 'editor_moveDown' : 'editor_moveRight')}
+          </button>
+          {selected !== 'tabs' && removeTarget !== undefined && (
+            <button type="button" className={`${css.actionBtn} ${css.dangerBtn}`} onClick={() => onToggle(removeTarget)}>
+              {selected === 'content' ? formatTranslated(translate, 'editor_removePage', { page: label(removeTarget) }) : t('editor_remove')}
+            </button>
+          )}
+        </div>
+      </div> : <small className={css.sectionNote}>{t('editor_noSelection')}</small>}
     </section>
 
     <section className={css.panelSection}>
-      <div className={css.sectionHead}>
-        <strong>{t('editor_library')}</strong>
-      </div>
+      <div className={css.sectionHead}><strong>{t('editor_library')}</strong></div>
       {(['tools', 'pages', 'blocks'] as const).map(group => {
         const items = groups[group].filter(id => id !== 'tabs' && id !== 'content')
-        const enabledCount = items.filter(id => active(id)).length
         return <div key={group} className={css.libGroup}>
           <div className={css.libGroupHead}>
             <small>{label(group)}</small>
-            <span className={css.metaBadge}>{enabledCount}/{items.length}</span>
+            <span className={css.metaBadge}>{items.filter(id => active(id)).length}/{items.length}</span>
           </div>
           <div className={css.chips}>
             {items.map(id => {
               const isOn = active(id)
               const hiddenOnTrend = isOn && page === 'trend' && (id === 'pool' || id === 'forecast')
-              return <button type="button" key={id} className={css.chipBtn}
-                aria-pressed={isOn}
+              return <button type="button" key={id} className={css.chipBtn} aria-pressed={isOn}
                 data-muted-on-tab={hiddenOnTrend ? 'true' : undefined}
                 title={hiddenOnTrend ? t('editor_trendHint') : undefined}
-                onMouseEnter={() => { if (isOn) onHover(id) }}
-                onMouseLeave={() => onHover(undefined)}
-                onFocus={() => { if (isOn) onHover(id) }}
-                onBlur={() => onHover(undefined)}
+                onMouseEnter={() => { if (isOn) onHover(id) }} onMouseLeave={() => onHover(undefined)}
+                onFocus={() => { if (isOn) onHover(id) }} onBlur={() => onHover(undefined)}
                 onClick={() => onToggle(id)}>
                 <span className={css.chipIcon} aria-hidden="true">{isOn ? '✓' : '＋'}</span>
                 <span>{label(id)}</span>

@@ -249,12 +249,75 @@ describe("settings page and catalog capacities", () => {
       expect(preview.parentElement!.querySelector('path[stroke-dasharray="38 100"]')).not.toBeNull()
     })
 
+    function stubQuotaDialog(): HTMLDialogElement {
+      const dialog = document.querySelector('dialog')!
+      dialog.showModal = () => dialog.setAttribute('open', '')
+      dialog.close = () => {
+        dialog.removeAttribute('open')
+        dialog.dispatchEvent(new Event('close'))
+      }
+      return dialog
+    }
+
+    function openStatefulQuotaEditor() {
+      const store = renderSection(stateOf({ showSidebarQuota: field('true') }), {
+        edit: (name, text) => {
+          const prev = store.getSnapshot()
+          store.set({ ...prev, [name]: field(text, { overridden: true }) })
+        },
+      }, { foldedModels: true })
+      selectTab('appearance')
+      return { store, dialog: stubQuotaDialog() }
+    }
+
+    function createQuotaControllerHost() {
+      const host = createConfigForm<OpencodeGoSettings>()
+      const applySet = (fieldName: string, value: unknown, accepted: boolean) => {
+        if (accepted) {
+          const snap = host.form.getSnapshot()
+          host.publish({
+            revision: (snap.revision ?? 0) + 1,
+            value: { ...snap.value, [fieldName]: value },
+            user: { ...snap.user, [fieldName]: value },
+          })
+        }
+        return accepted
+      }
+      host.mutate.mockImplementation(async ops => {
+        const snap = host.form.getSnapshot()
+        const nextValue = { ...snap.value } as Record<string, unknown>
+        const nextUser = { ...snap.user } as Record<string, unknown>
+        for (const op of ops) {
+          if (op.op === 'set' && op.path.length === 1) {
+            nextValue[op.path[0]!] = op.value
+            nextUser[op.path[0]!] = op.value
+          }
+        }
+        host.publish({
+          revision: (snap.revision ?? 0) + 1,
+          value: nextValue as OpencodeGoSettings,
+          user: nextUser as OpencodeGoSettings,
+        })
+        return true
+      })
+      host.publish({
+        status: 'ready', writable: true, revision: 1,
+        base: { showSidebarQuota: true, sidebarQuotaStyle: 'segmented', sidebarQuotaModules: [] },
+        user: { showSidebarQuota: true },
+        value: { showSidebarQuota: true, sidebarQuotaStyle: 'segmented', sidebarQuotaModules: [] },
+      })
+      const controller = sectionController(host.form)
+      const injected = controller.inject()
+      render(<OpencodeGoSection {...injected} useOpencodeGo={bindSnapshotSelector(injected.hooks.opencodeGo)} t={t} />)
+      selectTab('appearance')
+      return { host, controller, dialog: stubQuotaDialog(), applySet }
+    }
+
     it('edits the actual card through the appearance module library and replacement menu', () => {
       const callbacks = actions()
       renderSection(stateOf({ showSidebarQuota: field('true') }), callbacks, { foldedModels: true })
       selectTab('appearance')
-      const dialog = document.querySelector('dialog')!
-      dialog.showModal = () => dialog.setAttribute('open', '')
+      const dialog = stubQuotaDialog()
       fireEvent.click(screen.getByRole('button', { name: en.editor_customize }))
       const editor = within(dialog)
       expect(editor.getByRole('button', { name: en.editor_standard }).getAttribute('aria-pressed')).toBe('true')
@@ -271,20 +334,7 @@ describe("settings page and catalog capacities", () => {
     })
 
     it('supports clicking the outer preview, undo/redo shortcuts, responsive preview widths, and light dismiss', () => {
-      const state = stateOf({ showSidebarQuota: field('true') })
-      const store = renderSection(state, {
-        edit: (name, text) => {
-          const prev = store.getSnapshot()
-          store.set({ ...prev, [name]: field(text, { overridden: true }) })
-        },
-      }, { foldedModels: true })
-      selectTab('appearance')
-      const dialog = document.querySelector('dialog')!
-      dialog.showModal = () => dialog.setAttribute('open', '')
-      dialog.close = () => {
-        dialog.removeAttribute('open')
-        dialog.dispatchEvent(new Event('close'))
-      }
+      const { dialog } = openStatefulQuotaEditor()
       const previewCard = document.querySelector('[data-quota-style]')!
       fireEvent.click(previewCard.parentElement!.parentElement!)
       expect(dialog.hasAttribute('open')).toBe(true)
@@ -318,21 +368,8 @@ describe("settings page and catalog capacities", () => {
       expect(dialog.hasAttribute('open')).toBe(false)
     })
 
-    it('reorders modules via pointer drag with exact insertion slots and cancels on Escape', () => {
-      const state = stateOf({ showSidebarQuota: field('true') })
-      const store = renderSection(state, {
-        edit: (name, text) => {
-          const prev = store.getSnapshot()
-          store.set({ ...prev, [name]: field(text, { overridden: true }) })
-        },
-      }, { foldedModels: true })
-      selectTab('appearance')
-      const dialog = document.querySelector('dialog')!
-      dialog.showModal = () => dialog.setAttribute('open', '')
-      dialog.close = () => {
-        dialog.removeAttribute('open')
-        dialog.dispatchEvent(new Event('close'))
-      }
+    it('reorders modules via pointer drag without re-registering window listeners and cancels on Escape', () => {
+      const { dialog } = openStatefulQuotaEditor()
       fireEvent.click(screen.getByRole('button', { name: en.editor_customize }))
 
       const container = dialog.querySelector<HTMLElement>('[data-drag-container="blocks"]')!
@@ -349,9 +386,15 @@ describe("settings page and catalog capacities", () => {
       }
       mockRects()
 
-      // Drag first block (tabs) below the last block (dashboard)
+      const addSpy = vi.spyOn(window, 'addEventListener')
+      const removeSpy = vi.spyOn(window, 'removeEventListener')
+      // Drag first block (tabs) below the last block (dashboard) across 20 pointer moves.
       fireEvent.pointerDown(blocks()[0]!, { button: 0, pointerId: 1, clientX: 50, clientY: 40 })
-      fireEvent.pointerMove(window, { pointerId: 1, clientX: 50, clientY: 480 })
+      for (let step = 1; step <= 20; step++) {
+        fireEvent.pointerMove(window, { pointerId: 1, clientX: 50, clientY: 40 + step * 22 })
+      }
+      expect(addSpy).not.toHaveBeenCalled()
+      expect(removeSpy).not.toHaveBeenCalled()
       fireEvent.pointerUp(window, { pointerId: 1, clientX: 50, clientY: 480 })
       expect(blocks().map(el => el.dataset.dragItem)).toEqual(['content', 'pool', 'forecast', 'dashboard', 'tabs'])
 
@@ -366,33 +409,22 @@ describe("settings page and catalog capacities", () => {
     })
 
     it.each([0.2, 0.8])('reorders a tall module to the bottom regardless of grab offset (%f height) with transformed rects', grabRatio => {
-      const state = stateOf({ showSidebarQuota: field('true') })
-      const store = renderSection(state, {
-        edit: (name, text) => {
-          const prev = store.getSnapshot()
-          store.set({ ...prev, [name]: field(text, { overridden: true }) })
-        },
-      }, { foldedModels: true })
-      selectTab('appearance')
-      const dialog = document.querySelector('dialog')!
-      dialog.showModal = () => dialog.setAttribute('open', '')
+      const { dialog } = openStatefulQuotaEditor()
       fireEvent.click(screen.getByRole('button', { name: en.editor_customize }))
 
       const container = dialog.querySelector<HTMLElement>('[data-drag-container="blocks"]')!
       const blocks = () => Array.from(container.querySelectorAll<HTMLElement>('[data-drag-item][data-drag-group="blocks"]'))
       // Realistic block heights: tabs(32), content(180), pool(64), forecast(48), dashboard(30)
       const heights = [32, 180, 64, 48, 30]
-      const gap = 16
       let cursor = 0
       const baseRects = heights.map(height => {
         const top = cursor
-        cursor += height + gap
+        cursor += height + 16
         return { left: 0, right: 320, top, bottom: top + height, width: 320, height }
       })
       vi.spyOn(container, 'getBoundingClientRect').mockReturnValue({
         left: 0, right: 320, top: 0, bottom: cursor, width: 320, height: cursor, x: 0, y: 0, toJSON: () => ({}),
       })
-      // Simulate real browser behavior where CSS transform shifts getBoundingClientRect() of the dragged element.
       blocks().forEach((el, index) => {
         const base = baseRects[index]!
         vi.spyOn(el, 'getBoundingClientRect').mockImplementation(() => {
@@ -400,64 +432,29 @@ describe("settings page and catalog capacities", () => {
           const dx = match ? Number(match[1]) : 0
           const dy = match ? Number(match[2]) : 0
           return {
-            left: base.left + dx, right: base.right + dx,
-            top: base.top + dy, bottom: base.bottom + dy,
-            width: base.width, height: base.height,
-            x: base.left + dx, y: base.top + dy, toJSON: () => ({}),
+            left: base.left + dx, right: base.right + dx, top: base.top + dy, bottom: base.bottom + dy,
+            width: base.width, height: base.height, x: base.left + dx, y: base.top + dy, toJSON: () => ({}),
           }
         })
       })
 
-      const contentEl = blocks()[1]!
-      const contentBase = baseRects[1]!
-      const dashboardBase = baseRects[4]!
-      const grabY = contentBase.top + contentBase.height * grabRatio
-      const dropY = dashboardBase.bottom + 12
-
-      fireEvent.pointerDown(contentEl, { button: 0, pointerId: 1, clientX: 80, clientY: grabY })
+      const grabY = baseRects[1]!.top + baseRects[1]!.height * grabRatio
+      const dropY = baseRects[4]!.bottom + 12
+      fireEvent.pointerDown(blocks()[1]!, { button: 0, pointerId: 1, clientX: 80, clientY: grabY })
       fireEvent.pointerMove(window, { pointerId: 1, clientX: 80, clientY: grabY + 20 })
       fireEvent.pointerMove(window, { pointerId: 1, clientX: 80, clientY: dropY })
       fireEvent.pointerUp(window, { pointerId: 1, clientX: 80, clientY: dropY })
-
       expect(blocks().map(el => el.dataset.dragItem)).toEqual(['tabs', 'pool', 'forecast', 'dashboard', 'content'])
     })
 
-    it('flushes queued edits after the modal closes immediately and rolls back history cleanly on save failure', async () => {
-      const host = createConfigForm<OpencodeGoSettings>()
+    it('flushes queued edits after the modal closes immediately, queues behind picker writes, and rolls back history on save failure', async () => {
+      const { host, controller, dialog, applySet } = createQuotaControllerHost()
       const gate1 = Promise.withResolvers<boolean>()
       const gate2 = Promise.withResolvers<boolean>()
-      const applySet = async (fieldName: string, value: unknown, accepted: boolean) => {
-        if (accepted) {
-          const snap = host.form.getSnapshot()
-          host.publish({
-            revision: (snap.revision ?? 0) + 1,
-            value: { ...snap.value, [fieldName]: value },
-            user: { ...snap.user, [fieldName]: value },
-          })
-        }
-        return accepted
-      }
       host.set
         .mockImplementationOnce(async (fieldName, value) => applySet(fieldName, value, await gate1.promise))
         .mockImplementationOnce(async (fieldName, value) => applySet(fieldName, value, await gate2.promise))
-      host.publish({
-        status: 'ready', writable: true, revision: 1,
-        base: { showSidebarQuota: true, sidebarQuotaStyle: 'segmented', sidebarQuotaModules: [] },
-        user: { showSidebarQuota: true },
-        value: { showSidebarQuota: true, sidebarQuotaStyle: 'segmented', sidebarQuotaModules: [] },
-      })
-      const controller = sectionController(host.form)
       try {
-        const injected = controller.inject()
-        render(<OpencodeGoSection {...injected} useOpencodeGo={bindSnapshotSelector(injected.hooks.opencodeGo)} t={t} />)
-        selectTab('appearance')
-        const dialog = document.querySelector('dialog')!
-        dialog.showModal = () => dialog.setAttribute('open', '')
-        dialog.close = () => {
-          dialog.removeAttribute('open')
-          dialog.dispatchEvent(new Event('close'))
-        }
-
         // P1 repro: click Quota only -> click Trend only -> immediately close modal while write 1 is in flight.
         fireEvent.click(screen.getByRole('button', { name: en.editor_customize }))
         let editor = within(dialog)
@@ -471,34 +468,49 @@ describe("settings page and catalog capacities", () => {
         await act(async () => { gate2.resolve(true); await Promise.resolve() })
         expect(host.form.getSnapshot().value?.sidebarQuotaModules).toEqual(['account', 'refresh', 'trend', 'tabs', 'content'])
 
-        // P2 repro: reopen editor, succeed 1 edit (trendOnly -> quotaOnly), fail next edit (quotaOnly -> pool), then Undo works.
+        // Codex PR #238 repro: layout edit issued while a picker write (setSidebarEntry) is in flight must queue and flush.
+        const pickerGate = Promise.withResolvers<boolean>()
+        host.set
+          .mockImplementationOnce(async (fieldName, value) => applySet(fieldName, value, await pickerGate.promise))
+          .mockImplementationOnce(async (fieldName, value) => applySet(fieldName, value, true))
+        const pickerPromise = controller.setSidebarEntry(true)
+        fireEvent.click(screen.getByRole('button', { name: en.editor_customize }))
+        editor = within(dialog)
+        presetsBar = within(editor.getByRole('group', { name: en.editor_presetsLabel }))
+        fireEvent.click(presetsBar.getByRole('button', { name: en.editor_pool }))
+        expect(presetsBar.getByRole('button', { name: en.editor_pool }).getAttribute('aria-pressed')).toBe('true')
+        expect(host.set).toHaveBeenCalledTimes(3) // 2 prior + 1 picker; layout write waits in queue
+        await act(async () => { pickerGate.resolve(true); await pickerPromise; await Promise.resolve() })
+        expect(host.form.getSnapshot().value?.sidebarEntry).toBe(true)
+        expect(host.form.getSnapshot().value?.sidebarQuotaModules).toEqual(['account', 'refresh', 'console', 'quota', 'tabs', 'content', 'pool'])
+
+        // P2 repro: reopen fresh editor, failed first edit rolls back history and keeps Undo disabled;
+        // successful edit followed by failed edit keeps Undo working cleanly.
+        fireEvent.click(editor.getByRole('button', { name: en.editor_close }))
         fireEvent.click(screen.getByRole('button', { name: en.editor_customize }))
         editor = within(dialog)
         presetsBar = within(editor.getByRole('group', { name: en.editor_presetsLabel }))
         const undoBtn = () => editor.getByRole<HTMLButtonElement>('button', { name: new RegExp(en.editor_undo) })
         expect(undoBtn().disabled).toBe(true)
 
-        // Failed first edit from clean history must roll back history and keep Undo disabled.
         host.set.mockResolvedValueOnce(false)
         await act(async () => {
           fireEvent.click(presetsBar.getByRole('button', { name: en.editor_quotaOnly }))
           await Promise.resolve()
         })
-        expect(presetsBar.getByRole('button', { name: en.editor_trendOnly }).getAttribute('aria-pressed')).toBe('true')
+        expect(presetsBar.getByRole('button', { name: en.editor_pool }).getAttribute('aria-pressed')).toBe('true')
         expect(undoBtn().disabled).toBe(true)
 
-        // Successful edit followed by a failed edit keeps Undo pointing to the pre-success state and working on click.
         host.set.mockImplementationOnce(async (fieldName, value) => applySet(fieldName, value, true))
         await act(async () => {
           fireEvent.click(presetsBar.getByRole('button', { name: en.editor_quotaOnly }))
           await Promise.resolve()
         })
-        expect(presetsBar.getByRole('button', { name: en.editor_quotaOnly }).getAttribute('aria-pressed')).toBe('true')
         expect(undoBtn().disabled).toBe(false)
 
         host.set.mockResolvedValueOnce(false)
         await act(async () => {
-          fireEvent.click(presetsBar.getByRole('button', { name: en.editor_pool }))
+          fireEvent.click(presetsBar.getByRole('button', { name: en.editor_trendOnly }))
           await Promise.resolve()
         })
         expect(presetsBar.getByRole('button', { name: en.editor_quotaOnly }).getAttribute('aria-pressed')).toBe('true')
@@ -509,7 +521,7 @@ describe("settings page and catalog capacities", () => {
           fireEvent.click(undoBtn())
           await Promise.resolve()
         })
-        expect(presetsBar.getByRole('button', { name: en.editor_trendOnly }).getAttribute('aria-pressed')).toBe('true')
+        expect(presetsBar.getByRole('button', { name: en.editor_pool }).getAttribute('aria-pressed')).toBe('true')
         expect(undoBtn().disabled).toBe(true)
       } finally {
         controller.dispose()
@@ -517,64 +529,13 @@ describe("settings page and catalog capacities", () => {
     })
 
     it('keeps the quota editor interactive during async saves, coalesces rapid edits, and batches multi-field resets atomically', async () => {
-      const host = createConfigForm<OpencodeGoSettings>()
+      const { host, controller, dialog, applySet } = createQuotaControllerHost()
       const gate1 = Promise.withResolvers<boolean>()
       const gate2 = Promise.withResolvers<boolean>()
       host.set
-        .mockImplementationOnce(async (fieldName, value) => {
-          const accepted = await gate1.promise
-          if (accepted) {
-            const snap = host.form.getSnapshot()
-            host.publish({
-              revision: (snap.revision ?? 0) + 1,
-              value: { ...snap.value, [fieldName]: value },
-              user: { ...snap.user, [fieldName]: value },
-            })
-          }
-          return accepted
-        })
-        .mockImplementationOnce(async (fieldName, value) => {
-          const accepted = await gate2.promise
-          if (accepted) {
-            const snap = host.form.getSnapshot()
-            host.publish({
-              revision: (snap.revision ?? 0) + 1,
-              value: { ...snap.value, [fieldName]: value },
-              user: { ...snap.user, [fieldName]: value },
-            })
-          }
-          return accepted
-        })
-      host.mutate.mockImplementation(async ops => {
-        const snap = host.form.getSnapshot()
-        const nextValue = { ...snap.value } as Record<string, unknown>
-        const nextUser = { ...snap.user } as Record<string, unknown>
-        for (const op of ops) {
-          if (op.op === 'set' && op.path.length === 1) {
-            nextValue[op.path[0]!] = op.value
-            nextUser[op.path[0]!] = op.value
-          }
-        }
-        host.publish({
-          revision: (snap.revision ?? 0) + 1,
-          value: nextValue as OpencodeGoSettings,
-          user: nextUser as OpencodeGoSettings,
-        })
-        return true
-      })
-      host.publish({
-        status: 'ready', writable: true, revision: 1,
-        base: { showSidebarQuota: true, sidebarQuotaStyle: 'segmented', sidebarQuotaModules: [] },
-        user: { showSidebarQuota: true },
-        value: { showSidebarQuota: true, sidebarQuotaStyle: 'segmented', sidebarQuotaModules: [] },
-      })
-      const controller = sectionController(host.form)
+        .mockImplementationOnce(async (fieldName, value) => applySet(fieldName, value, await gate1.promise))
+        .mockImplementationOnce(async (fieldName, value) => applySet(fieldName, value, await gate2.promise))
       try {
-        const injected = controller.inject()
-        render(<OpencodeGoSection {...injected} useOpencodeGo={bindSnapshotSelector(injected.hooks.opencodeGo)} t={t} />)
-        selectTab('appearance')
-        const dialog = document.querySelector('dialog')!
-        dialog.showModal = () => dialog.setAttribute('open', '')
         fireEvent.click(screen.getByRole('button', { name: en.editor_customize }))
         const editor = within(dialog)
         const presetsBar = within(editor.getByRole('group', { name: en.editor_presetsLabel }))
@@ -601,15 +562,7 @@ describe("settings page and catalog capacities", () => {
         expect(presetsBar.getByRole('button', { name: en.editor_pool }).getAttribute('aria-pressed')).toBe('true')
 
         // Change style so both modules and style differ from defaults, then Reset -> single atomic mutate
-        host.set.mockImplementationOnce(async (fieldName, value) => {
-          const snap = host.form.getSnapshot()
-          host.publish({
-            revision: (snap.revision ?? 0) + 1,
-            value: { ...snap.value, [fieldName]: value },
-            user: { ...snap.user, [fieldName]: value },
-          })
-          return true
-        })
+        host.set.mockImplementationOnce(async (fieldName, value) => applySet(fieldName, value, true))
         await act(async () => {
           fireEvent.click(editor.getByRole('button', { name: en.sidebarQuotaStyle_gauge }))
           await Promise.resolve()

@@ -1,4 +1,4 @@
-import { layoutOf, type Layout, type ModuleId } from '../../shared/quota-layout.ts'
+import { resolveQuotaLayout, type Layout, type ModuleId } from '../../shared/quota-layout.ts'
 import { historyMoney, historyNumber, clampPercent, poolAveragePercents, resetInterval, windowTone, worstTone } from '../../shared/formatters.ts'
 import shared from './UsagePill.module.css'
 import css from './SidebarQuota.module.css'
@@ -745,9 +745,8 @@ export function SidebarQuotaCard({
   iconRef: RefObject<HTMLButtonElement | null>
   rootRef: RefObject<HTMLSpanElement | null>
 }) {
-  const layout = layoutOf(modules, quotaStyle === 'gauge')
-  const custom = modules?.includes('content') === true
-  const pageOrderKey = layout.pages.join(',')
+  const initialLayout = resolveQuotaLayout({ modules, style: quotaStyle })
+  const pageOrderKey = initialLayout.pages.join(',')
   const [pageState, setPageState] = useState<{ key: string; page: SidebarPage | undefined }>({
     key: pageOrderKey,
     page: undefined,
@@ -756,13 +755,14 @@ export function SidebarQuotaCard({
     setPageState({ key: pageOrderKey, page: undefined })
   }
   const activeSelection = pageState.key === pageOrderKey ? pageState.page : undefined
-  const page = activeSelection && layout.pages.includes(activeSelection)
-    ? activeSelection : layout.pages[0]
+  const layout = resolveQuotaLayout({ modules, style: quotaStyle, page: activeSelection })
+  const { custom, activePage: page, quickTabs } = layout
   const setPage = (next: SidebarPage) => { setPageState({ key: pageOrderKey, page: next }) }
   const extras = page !== 'trend'
   const hasForecast = layout.blocks.includes('forecast')
+  const showPool = (!custom || extras) && layout.blocks.includes('pool') && readPool !== undefined && accounts.length > 1
   const needsQuota = variant === 'sidebar-icon' || placementChrome?.collapsed || layout.pages.includes('quota')
-    || (extras && (hasForecast || layout.blocks.includes('pool')))
+    || (extras && hasForecast) || showPool
   const { current, usage, failure, stale, refreshing, refresh } = useQuotaPolling(usageStore, !needsQuota ? '' : accounts.length ? activeRef : undefined, false)
   const tabBaseId = useId()
   const [poolRefreshToken, setPoolRefreshToken] = useState(0)
@@ -790,7 +790,7 @@ export function SidebarQuotaCard({
   )
   const refreshAll = (): void => {
     refresh()
-    if (readPool && extras && layout.blocks.includes('pool') && accounts.length > 1) setPoolRefreshToken(value => value + 1)
+    if (showPool) setPoolRefreshToken(value => value + 1)
     if (page === 'trend') refreshTrend()
   }
 
@@ -810,7 +810,6 @@ export function SidebarQuotaCard({
     {statusBadge}
   </span> : null
 
-  const showPool = (!custom || extras) && layout.blocks.includes('pool') && readPool !== undefined && accounts.length > 1
   const poolSummary = (compact = false) => showPool
     ? <PoolSummary store={usageStore} read={readPool} accounts={accounts} activeRef={activeRef}
       refreshToken={poolRefreshToken} t={t} compact={compact} />
@@ -913,7 +912,7 @@ export function SidebarQuotaCard({
         {hasHead && <span className={css.sidebarHead} {...dragSurfaceProps(placementChrome, t)}>
           {visibleTools[0] === 'logo' && tools.logo}
           <span className={css.sidebarHeadRight} data-custom={custom ? '' : undefined}>
-            {!custom && quotaStyle === 'compact' ? <SidebarQuickTabs page={page ?? 'quota'} onChange={setPage} t={t} idPrefix={tabBaseId} /> : null}
+            {quickTabs ? <SidebarQuickTabs page={page ?? 'quota'} onChange={setPage} t={t} idPrefix={tabBaseId} /> : null}
             {visibleTools.map((id, index) => id === 'logo' && !index ? null : <Fragment key={id}>{tools[id]}</Fragment>)}
             {floating && <>
               <SidebarCollapseToggle chrome={placementChrome} t={t} />

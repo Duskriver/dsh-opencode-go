@@ -60,7 +60,7 @@
 
 /* Shared shell & interactive controls */
 .shell { position: relative; display: flex; flex-direction: column; flex: 1 1 auto; min-height: 0; min-width: 0; }
-.shell[data-dragging-active='true'], .shell[data-dragging-active='true'] * { cursor: grabbing; }
+.shell[data-dragging-active], .shell[data-dragging-active] * { cursor: grabbing; }
 .shell button:disabled { opacity: .4; cursor: default; }
 .shell button:focus-visible, .shell select:focus-visible { outline: var(--go-focus-width) solid var(--go-accent); outline-offset: 1px; }
 
@@ -100,7 +100,7 @@
 .workspace { flex: 1 1 auto; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) 316px; }
 .workspace[data-preview='true'] { grid-template-columns: minmax(0, 1fr); }
 .canvas {
-  display: flex; flex-direction: column; align-items: center; justify-content: space-between; gap: 20px;
+  position: relative; display: flex; flex-direction: column; align-items: center; justify-content: space-between; gap: 20px;
   min-width: 0; min-height: 0; padding: 18px 24px 16px; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin;
   background: radial-gradient(color-mix(in srgb, var(--go-border-strong) 34%, transparent) .85px, transparent 1px) 0 0 / 16px 16px, var(--go-surface-sunken);
 }
