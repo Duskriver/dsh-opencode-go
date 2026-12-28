@@ -727,6 +727,8 @@ describe("conversation usage", () => {
       expect(placement.getSnapshot()).toMatchObject({ mode: 'floating', x: 92, y: 62 })
 
       header.focus()
+      expect(fireEvent.keyDown(header, { key: 'ArrowRight', altKey: true })).toBe(true)
+      expect(placement.getSnapshot()).toMatchObject({ x: 92, y: 62 })
       fireEvent.keyDown(header, { key: 'ArrowRight' })
       expect(placement.getSnapshot()).toMatchObject({ x: 108, y: 62 })
       fireEvent.keyDown(header, { key: 'ArrowDown', shiftKey: true })

@@ -427,7 +427,7 @@ export const zh: typeof en = {
   editor_announcedUndo: '已撤销上一步更改',
   editor_announcedRedo: '已重做更改',
   editor_sample: '示例数据 · 更改自动保存',
-  editor_drag: '拖动模块排序，点选后调整 · 支持 Alt + 方向键微调。',
+  editor_drag: '拖动模块排序，点击模块调整设置。',
   editor_remove: '移除',
   editor_replace: '替换为…',
   editor_library: '模块库',

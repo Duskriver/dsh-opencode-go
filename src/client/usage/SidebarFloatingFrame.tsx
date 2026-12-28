@@ -327,7 +327,7 @@ export function SidebarFloatingFrame({
       onToggleCollapsed()
     },
     onKeyDown: event => {
-      if (event.target !== event.currentTarget || pointRef.current === undefined) return
+      if (event.altKey || event.target !== event.currentTarget || pointRef.current === undefined) return
       const step = event.shiftKey ? 48 : 16
       let dx = 0
       let dy = 0

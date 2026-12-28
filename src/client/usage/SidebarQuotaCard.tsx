@@ -404,7 +404,7 @@ function ForecastSpark({ state, percent, projected }: {
 }
 
 function moveSidebarTab(event: KeyboardEvent<HTMLSpanElement>): void {
-  if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return
+  if (event.altKey || !['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return
   const tabs = event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="tab"]')
   const index = event.key === 'Home' ? 0 : event.key === 'End' ? 1 : tabs[0]?.getAttribute('aria-selected') === 'true' ? 1 : 0
   event.preventDefault()
