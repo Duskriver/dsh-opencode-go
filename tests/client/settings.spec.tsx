@@ -257,14 +257,112 @@ describe("settings page and catalog capacities", () => {
       dialog.showModal = () => dialog.setAttribute('open', '')
       fireEvent.click(screen.getByRole('button', { name: en.editor_customize }))
       const editor = within(dialog)
+      expect(editor.getByRole('button', { name: en.editor_standard }).getAttribute('aria-pressed')).toBe('true')
       fireEvent.click(editor.getByRole('button', { name: en.editor_quotaOnly }))
       expect(callbacks.edit).toHaveBeenLastCalledWith('sidebarQuotaModules', '["quota","tabs","content"]')
       fireEvent.click(editor.getAllByRole('button', { name: en.editor_float })[0]!)
+      expect(editor.getByRole('button', { name: en.sidebarQuotaStyle_gauge })).toBeTruthy()
       fireEvent.change(editor.getByRole('combobox'), { target: { value: 'console' } })
       expect(callbacks.edit).toHaveBeenLastCalledWith('sidebarQuotaModules',
         '["logo","account","refresh","console","quota","trend","tabs","content","pool","forecast","dashboard"]')
       fireEvent.click(editor.getByRole('button', { name: en.editor_preview }))
       expect(editor.queryByText(en.editor_library)).toBeNull()
+      expect(editor.getByRole('group', { name: en.editor_widthLabel })).toBeTruthy()
+    })
+
+    it('supports clicking the outer preview, undo/redo shortcuts, responsive preview widths, and light dismiss', () => {
+      const state = stateOf({ showSidebarQuota: field('true') })
+      const store = renderSection(state, {
+        edit: (name, text) => {
+          const prev = store.getSnapshot()
+          store.set({ ...prev, [name]: field(text, { overridden: true }) })
+        },
+      }, { foldedModels: true })
+      selectTab('appearance')
+      const dialog = document.querySelector('dialog')!
+      dialog.showModal = () => dialog.setAttribute('open', '')
+      dialog.close = () => {
+        dialog.removeAttribute('open')
+        dialog.dispatchEvent(new Event('close'))
+      }
+      const previewCard = document.querySelector('[data-quota-style]')!
+      fireEvent.click(previewCard.parentElement!.parentElement!)
+      expect(dialog.hasAttribute('open')).toBe(true)
+
+      const editor = within(dialog)
+      fireEvent.click(editor.getByRole('button', { name: en.editor_quotaOnly }))
+      expect(editor.getByRole('button', { name: en.editor_quotaOnly }).getAttribute('aria-pressed')).toBe('true')
+      expect(editor.getByRole('button', { name: en.editor_standard }).getAttribute('aria-pressed')).toBe('false')
+
+      // Undo & Redo via keyboard shortcuts
+      fireEvent.keyDown(editor.getByRole('button', { name: en.editor_quotaOnly }), { key: 'z', ctrlKey: true })
+      expect(editor.getByRole('button', { name: en.editor_standard }).getAttribute('aria-pressed')).toBe('true')
+      fireEvent.keyDown(editor.getByRole('button', { name: en.editor_standard }), { key: 'z', ctrlKey: true, shiftKey: true })
+      expect(editor.getByRole('button', { name: en.editor_quotaOnly }).getAttribute('aria-pressed')).toBe('true')
+
+      // Reset to default and verify style selector stays visible on Trend page
+      fireEvent.click(editor.getByRole('button', { name: en.editor_reset }))
+      fireEvent.click(editor.getByRole('tab', { name: en.sidebarQuotaTabTrend }))
+      expect(editor.getByRole('button', { name: en.sidebarQuotaStyle_compact })).toBeTruthy()
+      expect(editor.getAllByText(en.editor_quotaOnlyTag)).toHaveLength(2)
+
+      // Light-dismiss fallback closes dialog when pressing and releasing outside dialog bounds
+      vi.spyOn(dialog, 'getBoundingClientRect').mockReturnValue({
+        left: 100, right: 900, top: 100, bottom: 700, width: 800, height: 600, x: 100, y: 100, toJSON: () => ({}),
+      })
+      fireEvent.pointerDown(dialog, { clientX: 200, clientY: 200 })
+      fireEvent.pointerUp(dialog, { clientX: 20, clientY: 20 })
+      expect(dialog.hasAttribute('open')).toBe(true)
+      fireEvent.pointerDown(dialog, { clientX: 20, clientY: 20 })
+      fireEvent.pointerUp(dialog, { clientX: 20, clientY: 20 })
+      expect(dialog.hasAttribute('open')).toBe(false)
+    })
+
+    it('reorders modules via pointer drag with exact insertion slots and cancels on Escape', () => {
+      const state = stateOf({ showSidebarQuota: field('true') })
+      const store = renderSection(state, {
+        edit: (name, text) => {
+          const prev = store.getSnapshot()
+          store.set({ ...prev, [name]: field(text, { overridden: true }) })
+        },
+      }, { foldedModels: true })
+      selectTab('appearance')
+      const dialog = document.querySelector('dialog')!
+      dialog.showModal = () => dialog.setAttribute('open', '')
+      dialog.close = () => {
+        dialog.removeAttribute('open')
+        dialog.dispatchEvent(new Event('close'))
+      }
+      fireEvent.click(screen.getByRole('button', { name: en.editor_customize }))
+
+      const container = dialog.querySelector<HTMLElement>('[data-drag-container="blocks"]')!
+      const blocks = () => Array.from(container.querySelectorAll<HTMLElement>('[data-drag-item][data-drag-group="blocks"]'))
+      const mockRects = () => {
+        vi.spyOn(container, 'getBoundingClientRect').mockReturnValue({
+          left: 0, right: 320, top: 0, bottom: 500, width: 320, height: 500, x: 0, y: 0, toJSON: () => ({}),
+        })
+        blocks().forEach((el, i) => {
+          vi.spyOn(el, 'getBoundingClientRect').mockReturnValue({
+            left: 0, right: 320, top: i * 100, bottom: (i + 1) * 100 - 10, width: 320, height: 90, x: 0, y: i * 100, toJSON: () => ({}),
+          })
+        })
+      }
+      mockRects()
+
+      // Drag first block (tabs) below the last block (dashboard)
+      fireEvent.pointerDown(blocks()[0]!, { button: 0, pointerId: 1, clientX: 50, clientY: 40 })
+      fireEvent.pointerMove(window, { pointerId: 1, clientX: 50, clientY: 480 })
+      fireEvent.pointerUp(window, { pointerId: 1, clientX: 50, clientY: 480 })
+      expect(blocks().map(el => el.dataset.dragItem)).toEqual(['content', 'pool', 'forecast', 'dashboard', 'tabs'])
+
+      // Start dragging content and press Escape -> cancels reorder without closing dialog
+      mockRects()
+      fireEvent.pointerDown(blocks()[0]!, { button: 0, pointerId: 2, clientX: 50, clientY: 40 })
+      fireEvent.pointerMove(window, { pointerId: 2, clientX: 50, clientY: 280 })
+      fireEvent.keyDown(window, { key: 'Escape' })
+      fireEvent.pointerUp(window, { pointerId: 2, clientX: 50, clientY: 280 })
+      expect(dialog.hasAttribute('open')).toBe(true)
+      expect(blocks().map(el => el.dataset.dragItem)).toEqual(['content', 'pool', 'forecast', 'dashboard', 'tabs'])
     })
 
     it.each(['precision', 'tonal', 'segmented'] as const)('previews all quota windows in the %s layout', style => {
