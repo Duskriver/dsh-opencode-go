@@ -131,20 +131,191 @@ describe('Native theme follows public Host semantics', () => {
   })
 })
 
+interface Rgba {
+  r: number
+  g: number
+  b: number
+  a: number
+}
+
+function splitTopLevel(input: string, delimiter: string): string[] {
+  const parts: string[] = []
+  let depth = 0
+  let start = 0
+  for (let index = 0; index < input.length; index += 1) {
+    const ch = input[index]
+    if (ch === '(') depth += 1
+    else if (ch === ')') depth -= 1
+    else if (ch === delimiter && depth === 0) {
+      parts.push(input.slice(start, index).trim())
+      start = index + 1
+    }
+  }
+  parts.push(input.slice(start).trim())
+  return parts
+}
+
+function parseColor(raw: string, vars: Readonly<Record<string, string>>): Rgba {
+  const value = raw.trim()
+  if (value === 'transparent') return { r: 0, g: 0, b: 0, a: 0 }
+  if (value.startsWith('var(') && value.endsWith(')')) {
+    const inner = value.slice(4, -1)
+    const parts = splitTopLevel(inner, ',')
+    const name = parts[0]!
+    if (name in vars) return parseColor(vars[name]!, vars)
+    const fallback = parts.slice(1).join(',').trim()
+    if (!fallback) throw new Error(`Unresolved CSS variable: ${name}`)
+    return parseColor(fallback, vars)
+  }
+  if (value.startsWith('color-mix(') && value.endsWith(')')) {
+    const inner = value.slice('color-mix('.length, -1)
+    const parts = splitTopLevel(inner, ',')
+    const parseStop = (stop: string): { color: Rgba; weight?: number } => {
+      const match = stop.match(/^(.*?)\s+(\d+(?:\.\d+)?)%$/)
+      if (match) return { color: parseColor(match[1]!, vars), weight: Number(match[2]) / 100 }
+      return { color: parseColor(stop, vars) }
+    }
+    const first = parseStop(parts[1]!)
+    const second = parseStop(parts[2]!)
+    const w1 = first.weight ?? (second.weight !== undefined ? 1 - second.weight : 0.5)
+    const w2 = second.weight ?? (1 - w1)
+    const a = first.color.a * w1 + second.color.a * w2
+    if (a === 0) return { r: 0, g: 0, b: 0, a: 0 }
+    return {
+      r: (first.color.r * first.color.a * w1 + second.color.r * second.color.a * w2) / a,
+      g: (first.color.g * first.color.a * w1 + second.color.g * second.color.a * w2) / a,
+      b: (first.color.b * first.color.a * w1 + second.color.b * second.color.a * w2) / a,
+      a,
+    }
+  }
+  const rgbaMatch = value.match(/^rgba?\(\s*([\d.]+)\s*,\s*([\d.]+)\s*,\s*([\d.]+)(?:\s*,\s*([\d.]+))?\s*\)$/)
+  if (rgbaMatch) {
+    return {
+      r: Number(rgbaMatch[1]),
+      g: Number(rgbaMatch[2]),
+      b: Number(rgbaMatch[3]),
+      a: rgbaMatch[4] === undefined ? 1 : Number(rgbaMatch[4]),
+    }
+  }
+  if (/^#[0-9a-f]{6}$/i.test(value)) {
+    return {
+      r: parseInt(value.slice(1, 3), 16),
+      g: parseInt(value.slice(3, 5), 16),
+      b: parseInt(value.slice(5, 7), 16),
+      a: 1,
+    }
+  }
+  throw new Error(`Unsupported color expression: ${value}`)
+}
+
+function composite(fg: Rgba, bg: Rgba): Rgba {
+  const a = fg.a + bg.a * (1 - fg.a)
+  if (a === 0) return { r: 0, g: 0, b: 0, a: 0 }
+  return {
+    r: (fg.r * fg.a + bg.r * bg.a * (1 - fg.a)) / a,
+    g: (fg.g * fg.a + bg.g * bg.a * (1 - fg.a)) / a,
+    b: (fg.b * fg.a + bg.b * bg.a * (1 - fg.a)) / a,
+    a,
+  }
+}
+
+function toHex(color: Rgba): string {
+  const channel = (value: number): string => Math.round(Math.max(0, Math.min(255, value))).toString(16).padStart(2, '0')
+  return `#${channel(color.r)}${channel(color.g)}${channel(color.b)}`
+}
+
+function rgbDistance(first: Rgba, second: Rgba): number {
+  return Math.max(Math.abs(first.r - second.r), Math.abs(first.g - second.g), Math.abs(first.b - second.b))
+}
+
+// Mirrors @deepseek-ai/dsh-client-ui-theme/src/styles/design-platform.css & base.css.
+const DSH_HOST_VARS: Record<GoThemeScheme, Readonly<Record<string, string>>> = {
+  light: {
+    '--dsw-alias-bg-base': '#ffffff',
+    '--dsw-alias-bg-layer-1': '#ffffff',
+    '--dsw-alias-bg-layer-2': '#ffffff',
+    '--dsw-alias-bg-layer-3': '#ffffff',
+    '--dsw-alias-settings-card-fill': '#ffffff',
+    '--dsw-alias-bg-module-platform': '#f5f6f7',
+    '--dsw-alias-interactive-bg-hover': 'rgba(38, 49, 72, 0.06)',
+    '--dsw-alias-interactive-bg-active': 'rgba(38, 49, 72, 0.1)',
+    '--dsw-alias-label-primary': '#0f1115',
+  },
+  dark: {
+    '--dsw-alias-bg-base': '#151517',
+    '--dsw-alias-bg-layer-1': '#232324',
+    '--dsw-alias-bg-layer-2': '#2c2c2e',
+    '--dsw-alias-bg-layer-3': '#353638',
+    '--dsw-alias-settings-card-fill': '#2c2c2e',
+    '--dsw-alias-bg-module-platform': '#353638',
+    '--dsw-alias-interactive-bg-hover': 'rgba(255, 255, 255, 0.08)',
+    '--dsw-alias-interactive-bg-active': 'rgba(255, 255, 255, 0.14)',
+    '--dsw-alias-label-primary': '#f9fafb',
+  },
+}
+
 describe('themeStyle', () => {
-  it('separates dark controls and content when DSH layer-3 equals module-platform', () => {
+  it('maintains a strictly ascending dark surface ladder in both DSH and fallback modes', () => {
     const style = themeStyle(GO_THEME_TOKENS.dark) as Record<string, string>
-    expect(style['--go-segment-track']).toContain('--dsw-alias-bg-layer-1')
-    expect(style['--go-segment-selected']).toContain('--dsw-alias-interactive-bg-active')
-    expect(style['--go-surface-content']).toContain('--dsw-alias-bg-layer-1')
-    expect(style['--go-surface-sunken']).toContain('--dsw-alias-bg-module-platform')
+    const ladder = [
+      '--go-bg',
+      '--go-surface-sunken',
+      '--go-surface',
+      '--go-surface-2',
+      '--go-surface-elevated',
+      '--go-elevated-hover',
+    ] as const
+    for (const [env, vars] of [['DSH dark', DSH_HOST_VARS.dark], ['fallback dark', {}]] as const) {
+      const lum = ladder.map(token => {
+        const resolved = parseColor(style[token]!, vars)
+        expect(resolved.a, `${env} ${token} must be opaque`).toBe(1)
+        return luminance(toHex(resolved))
+      })
+      for (let index = 1; index < ladder.length; index += 1) {
+        expect(lum[index], `${env}: ${ladder[index]} must be brighter than ${ladder[index - 1]}`)
+          .toBeGreaterThan(lum[index - 1]!)
+      }
+    }
   })
 
-  it('keeps light controls and content on the native platform and raised layers', () => {
-    const style = themeStyle(GO_THEME_TOKENS.light) as Record<string, string>
-    expect(style['--go-segment-track']).toBe(style['--go-surface-sunken'])
-    expect(style['--go-segment-selected']).toBe(style['--go-surface-3'])
-    expect(style['--go-surface-content']).toBe(style['--go-surface-elevated'])
+  it.each(SCHEMES)('keeps segmented tracks and active selections distinct on every host surface in %s', scheme => {
+    const style = themeStyle(GO_THEME_TOKENS[scheme]) as Record<string, string>
+    const hostSurfaces = ['--go-bg', '--go-surface', '--go-settings-fill', '--go-surface-sunken'] as const
+    for (const [env, vars] of [[`DSH ${scheme}`, DSH_HOST_VARS[scheme]], [`fallback ${scheme}`, {}]] as const) {
+      const textHex = toHex(parseColor(style['--go-text']!, vars))
+      const trackRaw = parseColor(style['--go-segment-track']!, vars)
+      const selectedRaw = parseColor(style['--go-segment-selected']!, vars)
+      for (const surface of hostSurfaces) {
+        const host = parseColor(style[surface]!, vars)
+        const track = composite(trackRaw, host)
+        const selected = composite(selectedRaw, track)
+        expect(rgbDistance(track, host), `${env}: track on ${surface}`).toBeGreaterThanOrEqual(5)
+        expect(rgbDistance(selected, track), `${env}: selected on ${surface}`).toBeGreaterThanOrEqual(8)
+        expect(contrast(textHex, toHex(selected)), `${env}: text on selected (${surface})`).toBeGreaterThanOrEqual(4.5)
+      }
+    }
+  })
+
+  it.each(SCHEMES)('keeps tonal panels, elevated inner cards, and hover/active states distinct in %s', scheme => {
+    const style = themeStyle(GO_THEME_TOKENS[scheme]) as Record<string, string>
+    for (const [env, vars] of [[`DSH ${scheme}`, DSH_HOST_VARS[scheme]], [`fallback ${scheme}`, {}]] as const) {
+      const panel = parseColor(style['--go-surface-panel']!, vars)
+      const elevated = parseColor(style['--go-surface-elevated']!, vars)
+      const elevatedHover = parseColor(style['--go-elevated-hover']!, vars)
+      expect(rgbDistance(elevated, panel), `${env}: tonal card vs panel`).toBeGreaterThanOrEqual(5)
+      expect(rgbDistance(elevatedHover, elevated), `${env}: tonal hover vs card`).toBeGreaterThanOrEqual(8)
+      expect(rgbDistance(elevatedHover, panel), `${env}: tonal hover vs panel`).toBeGreaterThanOrEqual(5)
+
+      const surface = parseColor(style['--go-surface']!, vars)
+      const surfaceHover = parseColor(style['--go-surface-hover']!, vars)
+      expect(surfaceHover.a, `${env}: --go-surface-hover must be opaque for sticky columns`).toBe(1)
+      expect(rgbDistance(surfaceHover, surface), `${env}: surface hover vs surface`).toBeGreaterThanOrEqual(8)
+
+      const hoverOver = composite(parseColor(style['--go-hover']!, vars), surface)
+      const activeOver = composite(parseColor(style['--go-active']!, vars), surface)
+      expect(rgbDistance(hoverOver, surface), `${env}: hover over surface`).toBeGreaterThanOrEqual(6)
+      expect(rgbDistance(activeOver, hoverOver), `${env}: active over surface vs hover`).toBeGreaterThanOrEqual(6)
+    }
   })
 
   it.each(SCHEMES)('inherits host chart, surface and text scale in %s', scheme => {
@@ -152,10 +323,25 @@ describe('themeStyle', () => {
     expect(style['--go-model-0']).toContain('--dsw-alias-chart-messages')
     expect(style['--go-model-1']).toContain('--dsw-alias-chart-tools')
     expect(style['--go-chart-cache-read']).toContain('--dsw-alias-chart-system')
-    expect(style['--go-surface-sunken']).toContain('--dsw-alias-bg-module-platform')
+    expect(style['--go-surface-sunken']).toContain(
+      scheme === 'light' ? '--dsw-alias-bg-module-platform' : '--dsw-alias-bg-base',
+    )
     expect(style['--go-surface-elevated']).toContain('--dsw-alias-bg-layer-3')
+    expect(style['--go-segment-track']).toContain('--dsw-alias-interactive-bg-hover')
+    expect(style['--go-active']).toContain('--dsw-alias-interactive-bg-active')
     expect(style['--go-font-size']).toContain('--dsh-content-font-size')
     expect(style['--go-warning-text']).toContain('--dsw-alias-state-warn-primary')
+  })
+
+  it('keeps sticky segmented tracks, tonal hovers, and sticky table rows opaque and non-colliding', () => {
+    const sectionCss = readFileSync(new URL('../../src/client/settings/Section.module.css', import.meta.url), 'utf8')
+    const pillCss = readFileSync(new URL('../../src/client/usage/UsagePill.module.css', import.meta.url), 'utf8')
+    const analyticsCss = readFileSync(new URL('../../src/client/usage/AnalyticsDialog.module.css', import.meta.url), 'utf8')
+    expect(sectionCss).toMatch(/\.pageTabs\s*\{[^}]*background:\s*linear-gradient\(var\(--go-segment-track\),\s*var\(--go-segment-track\)\),\s*var\(--go-bg\)/)
+    expect(pillCss).toContain('.panel[data-panel-style=\'tonal\'] button.accChip:hover:not(:disabled) { background: var(--go-elevated-hover);')
+    expect(pillCss).toContain('.panel[data-panel-style=\'tonal\'] .actions .hist:hover, .panel[data-panel-style=\'tonal\'] .actions .hist:active { background: var(--go-elevated-hover); }')
+    expect(pillCss).toContain('.accountPopover[data-panel-style=\'tonal\'] .option:hover:not(:disabled):not([data-selected]) { background: var(--go-elevated-hover); }')
+    expect(analyticsCss).toMatch(/\.modelRow\[data-focused='true'\]\s+th\.stickyCol\s*\{\s*background:\s*var\(--go-surface-hover\)/)
   })
 
   it('publishes every internal derived variable without fetching fonts', () => {

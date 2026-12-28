@@ -318,7 +318,7 @@ button.sidebarIcon:focus-visible { outline: var(--go-focus-width) solid var(--go
   background: transparent; color: var(--go-muted); font: inherit; font-size: var(--go-fs-xs); line-height: 1.35; cursor: pointer;
   transition: background 120ms ease, color 120ms ease, border-color 120ms ease; }
 .sidebarBottomNav button:hover:not([aria-selected='true']) { color: var(--go-text); background: var(--go-hover); }
-.sidebarBottomNav button[aria-selected='true'] { color: var(--go-text); background: var(--go-surface-sunken);
+.sidebarBottomNav button[aria-selected='true'] { color: var(--go-text); background: var(--go-active);
   border-color: var(--go-border); font-weight: 600; }
 .sidebarTabs .icon, .sidebarBottomNav .icon { width: 13px; height: 13px; }
 .sidebarTabs button[aria-selected='true'] .icon, .sidebarBottomNav button[aria-selected='true'] .icon { color: var(--go-accent); }

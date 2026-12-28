@@ -625,7 +625,7 @@
 .panelStylePreview[data-style='tonal'] .panelStyleChip {
   border-color: transparent;
   border-radius: 4px;
-  background: var(--go-surface-content);
+  background: var(--go-surface-elevated);
 }
 
 .panelStylePreview[data-style='segmented'] .panelStyleChip {
@@ -651,7 +651,7 @@
   margin: 0 8px 6px;
   padding: 0 9px;
   border-radius: var(--go-radius-small);
-  background: var(--go-surface-content);
+  background: var(--go-surface-elevated);
   box-shadow: inset 0 0 0 1px var(--go-border-subtle);
 }
 
@@ -782,7 +782,7 @@
 .panelStylePreview[data-style='tonal'] .panelFootBtn {
   padding: 2px 6px;
   border-radius: var(--go-radius-small);
-  background: var(--go-surface-content);
+  background: var(--go-surface-elevated);
   box-shadow: inset 0 0 0 1px var(--go-border-subtle);
 }
 
@@ -824,7 +824,7 @@
   z-index: 2;
   border: 1px solid var(--go-border-elevated);
   border-radius: var(--go-radius-option);
-  background: var(--go-surface-content);
+  background: var(--go-surface);
   color: var(--go-text);
   box-shadow: var(--go-shadow);
   overflow: hidden;
@@ -895,7 +895,7 @@
 
 .panelStyleMiniPop[data-style='tonal'] .miniPopRow {
   border-radius: 6px;
-  background: var(--go-surface-content);
+  background: var(--go-surface-elevated);
   box-shadow: inset 0 0 0 1px var(--go-border-subtle);
 }
 

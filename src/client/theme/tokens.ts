@@ -114,11 +114,14 @@ export function themeStyle(tokens: GoThemeTokens): CSSProperties {
   let style = themeStyleCache.get(tokens)
   if (style) return style
   const chart = CHART_PALETTES[tokens.scheme]
-  // DSH dark maps module-platform and layer-3 to the same color.
-  // Keep nested content and segmented controls independent of that pairing.
+  // DSH dark maps bg-module-platform to the same #353638 as bg-layer-3 (brightest layer),
+  // whereas light uses it as a recessed well. Keep dark sunken between bg and surface,
+  // panel backdrops on layer-1, and segmented tracks translucent so they adapt to any host surface.
   const dark = tokens.scheme === 'dark'
   const platform = `var(--dsw-alias-bg-module-platform, ${tokens.surface2})`
-  const elevated = `var(--dsw-alias-bg-layer-3, ${tokens.surface})`
+  const elevated = `var(--dsw-alias-bg-layer-3, ${dark ? `color-mix(in srgb, ${tokens.surface2} 94%, #ffffff)` : tokens.surface})`
+  const hover = `var(--dsw-alias-interactive-bg-hover, color-mix(in srgb, ${tokens.text} ${dark ? 8 : 6}%, transparent))`
+  const active = `var(--dsw-alias-interactive-bg-active, color-mix(in srgb, ${tokens.text} ${dark ? 14 : 10}%, transparent))`
   style = {
     // DSH supplies three chart aliases. Keep separate series for additional models.
     '--go-model-0': `var(--dsw-alias-chart-messages, ${chart.series[0]})`,
@@ -134,17 +137,17 @@ export function themeStyle(tokens: GoThemeTokens): CSSProperties {
     '--go-surface-2': tokens.surface2,
     '--go-settings-fill': `var(--dsw-alias-settings-card-fill, ${tokens.surface})`,
     '--go-settings-stroke': `var(--dsw-alias-settings-card-stroke, ${tokens.border})`,
-    '--go-surface-sunken': platform,
-    '--go-surface-content': dark ? tokens.surface : elevated,
-    '--go-segment-track': dark ? tokens.surface : platform,
-    '--go-segment-selected': dark
-      ? `var(--dsw-alias-interactive-bg-active, color-mix(in srgb, ${tokens.text} 14%, transparent))`
-      : elevated,
-    '--go-surface-panel': `var(--dsw-alias-bg-module-platform, ${tokens.bg})`,
+    '--go-surface-sunken': dark ? `color-mix(in srgb, ${tokens.bg} 55%, ${tokens.surface})` : platform,
+    '--go-surface-panel': dark ? tokens.surface : `var(--dsw-alias-bg-module-platform, ${tokens.bg})`,
     '--go-surface-drawer': tokens.surface2,
     '--go-surface-elevated': elevated,
     '--go-surface-3': elevated,
-    '--go-hover': `var(--dsw-alias-interactive-bg-hover, ${tokens.surface2})`,
+    '--go-hover': hover,
+    '--go-active': active,
+    '--go-surface-hover': `color-mix(in srgb, ${tokens.text} 6%, ${tokens.surface})`,
+    '--go-elevated-hover': `color-mix(in srgb, ${tokens.text} 7%, ${elevated})`,
+    '--go-segment-track': hover,
+    '--go-segment-selected': dark ? active : elevated,
     '--go-border': tokens.border,
     '--go-border-subtle': tokens.border,
     '--go-border-strong': tokens.borderStrong,
