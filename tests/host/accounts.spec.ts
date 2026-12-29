@@ -63,14 +63,21 @@ describe("seamless account fallback", () => {
   ])('settles the correct session primary after HTTP 429 %s', async (type, reason, ref) => {
     const gateway = await mockGateway({ status: 200, body: listingBody([request().model]) })
     const host = accountHarness(configOf(gateway.url, { accounts, apiKeyEnv: 'ACCOUNT_A' }))
+    const timings: string[] = []
     const adapter = new OpencodeGoAdapter({
       config: host.value, accountRouter: createGoAccountRouter(host.manager), resolveApiKey: async cfg => cfg.apiKeyEnv,
+      onTiming: line => timings.push(line),
     })
     try {
       gateway.pushCompletions({ status: 429, body: JSON.stringify({ error: { type, message: 'denied' } }) })
       gateway.pushCompletions({ events: textEvents })
       expect((await drain(adapter.stream(request()))).at(-1)).toMatchObject({ reason: { kind: 'stop' } })
       expect(host.manager.sessionAccount(request().sessionId)).toMatchObject({ ref, notice: { reason } })
+      expect(timings.map(line => JSON.parse(line))).toMatchObject([
+        { accountAttempt: 1, httpAttempts: 1, httpStatus: 429, outputStarted: false },
+        { accountAttempt: 2, httpAttempts: 1, httpStatus: 200, outputStarted: true, outcome: 'stop' },
+      ])
+      expect(timings.join('')).not.toMatch(/ACCOUNT_A|ACCOUNT_B|account-session/)
       expect(gateway.headers.filter(h => h.authorization).map(h => h.authorization))
         .toEqual(['Bearer ACCOUNT_A', 'Bearer ACCOUNT_B'])
     } finally { await adapter.dispose(); host.disconnect() }

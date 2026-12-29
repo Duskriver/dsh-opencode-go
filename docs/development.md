@@ -86,6 +86,19 @@ OpenCode Go 网关支持基于会话粘性的 Prompt Cache 复用。插件会将
 
 排查延迟时，在启动 DSH 前设置环境变量 `DSH_GO_TIMING=1`，查看宿主日志中的 `llm-opencode-go timing`。每次账号尝试记录模型、传输方式、连接复用、结果和各阶段相对起点的毫秒数。握手耗时为 `open - connect`，等待首帧为 `frame - wsSend`，HTTP 等待响应头为 `headers - httpSend`，首字为 `text`。未经过的阶段不记录。默认关闭，不记录请求正文、会话 ID、凭据或响应内容。明确的推理服务过载不会触发插件切号或 HTTP 重发。
 
+| 诊断字段 | 如何解读 |
+| --- | --- |
+| `api`、`configuredTransport`、`actualTransport` | 目录协议、配置偏好、最后实际使用的协议。准备阶段失败时为 `unsent`。原有 `transport` 保留完整路径，包括 `websocket→http`。 |
+| `transportReason` | `configured` 按配置选择，`model-protocol` 模型协议要求 HTTP，`no-stable-session` 无稳定会话或辅助请求，`custom-endpoint` 非官方端点，`ws-fallback` 本轮回退，`circuit-open` 命中短熔断。 |
+| `proxyConfigured` | 仅表示插件是否显式配置代理。留空沿用宿主网络设置，不能据此判断流量一定直连。插件不会主动读取 Windows 系统代理。 |
+| `phase`、`networkCode` | 最后观察到的阶段和可识别的 HTTP 网络错误码。阶段包括准备 `prepare`、连接 `connect`、WebSocket 写入前 `send`、等待帧 `wait-frame`、等待 HTTP 响应头 `wait-headers`、接收响应 `stream`。只记录已知网络错误码。 |
+| `headersReceived`、`httpStatus` | 最后一次 HTTP 请求是否收到响应头及其状态码。WebSocket 握手不计入。 |
+| `responseLifecycle`、`outputStarted`、`positiveUsage` | 是否观察到 Responses 的 created、queued 或 in_progress 事件，是否已进入输出阶段，是否收到正用量块。这些信号不能单独证明计费。 |
+| `accountAttempt`、`httpAttempts`、`wsSendAttempts` | 单次适配器调用中的账号尝试序号（从 1 开始），以及该账号尝试内调用 fetch 和 WebSocket 写入的次数。握手不算写入，宿主重新调用适配器时重新计数。 |
+| `elapsedMs`、`outcome` | 本次账号尝试耗时（同 `ms.total`）及结果，不含宿主重试间隔。`ms` 中各时间点取阶段首次出现的偏移量，跨多次发送时不能据此计算最后一次发送的耗时。 |
+
+例如，`phase=connect` 且 `networkCode=UND_ERR_CONNECT_TIMEOUT` 表示连接建立超时，可先检查网关和代理连通性。`phase=wait-headers` 只表示 fetch 已开始且尚未收到响应头，无法判断 POST 是否送达。诊断开关不改变重试决策。
+
 排查大请求时，`wsIncremental` 和 `wsFrameBytes` 分别表示 SDK 最后生成的 WebSocket 消息是否使用增量续接及其字节数。`wsSentBytes` 累计本次账号尝试中成功提交给 WebSocket 的字节数，包括重试，跳过发送的消息不计入。`httpBytes` 是最后一次交给 fetch 的请求体字节数。收到网关关闭码时记录 `wsCloseCode`；`wsFrames` 和 `wsLastEvent` 分别记录收到帧数与最后协议事件类型名；发生同协议全量自愈、单次 HTTP 回退或命中网关短熔断时记录 `wsFallback`、`wsFullRetry` 与 `wsCircuitOpen`。这些字段不含正文或凭据，字节数不含协议开销，无法证明服务端已收到请求。
 
 本预览版锁定 `@opencode/ai@0.0.0-dev-1608`。插件从 Go 的 `/models` 读取协议、能力、价格、倍率和上下文上限。推理采用 Chat Completions、Responses、Anthropic Messages、Google Generate Content 或 Google Interactions。旧对话保留可读内容和可恢复的签名，无法恢复的私有字段会被忽略。已下线渠道的历史会话不会自动切换到付费 Go 请求。

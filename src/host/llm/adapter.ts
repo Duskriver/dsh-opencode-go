@@ -326,6 +326,7 @@ export class OpencodeGoAdapter extends LlmAdapter {
     const preferAllowance = accountModeOf(routeConfig) !== 'single' && !isFreePrice(snapshot.model.price)
     const pool = this.accountHealth.candidates(routeConfig, gateway, preferAllowance)
     const { preferred, roster, ordered } = accountCandidates(routeConfig, session, pool)
+    let accountAttempt = 0
     const attemptedKeys = new Set<string>()
     let bestCooldown: GoCooldown | undefined
     let trace: AccountTrace | undefined
@@ -406,7 +407,7 @@ export class OpencodeGoAdapter extends LlmAdapter {
           // Model limits are prepared, but credential lookup must use the roster that selected this ref.
           config: { ...snapshot.config, accounts: routeConfig.accounts, apiKeyEnv: ref },
           model: snapshot.model,
-          credentialVersion: candidateVersion, sessionId: snapshot.sessionId,
+          accountAttempt: ++accountAttempt, credentialVersion: candidateVersion, sessionId: snapshot.sessionId,
           checkApiKey: key => {
             fingerprint = credentialFingerprint(key)
             check(ref, candidateVersion, fingerprint)

@@ -21,6 +21,7 @@ export interface CompletionsScript {
   headers?: Record<string, string>
   delayMs?: number
   hangOpen?: boolean
+  beforeHeaders?: 'disconnect' | 'stall'
   onClose?: () => void
 }
 
@@ -84,6 +85,8 @@ export async function mockGateway(modelListing: {
         return
       }
       if (behavior.onClose) response.once('close', behavior.onClose)
+      if (behavior.beforeHeaders === 'disconnect') { response.destroy(); return }
+      if (behavior.beforeHeaders === 'stall') return
       if (behavior.status !== undefined && behavior.status !== 200) {
         response.writeHead(behavior.status, { 'content-type': 'application/json', ...behavior.headers })
         response.end(behavior.body ?? '{}')
@@ -96,6 +99,7 @@ export async function mockGateway(modelListing: {
       }
       response.writeHead(200, { 'content-type': 'text/event-stream', ...behavior.headers })
       if (behavior.hangOpen === true) {
+        response.flushHeaders()
         for (const event of behavior.events ?? []) response.write(`data: ${event}\n\n`)
         return
       }

@@ -7,7 +7,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { BlockAssembler, ReasoningEffortId, createToolResultMessage, createUserMessage, ToolCallId, type GenerateOptions } from '@deepseek-ai/dsh-llm'
 import { DEFAULT_BASE_URL } from '../../src/shared/contracts.ts'
 import { OpencodeGoAdapter } from '../../src/host/llm/adapter.ts'
-import { connectSocket, isResponsesApi, selectTransport, type SocketSettings } from '../../src/host/llm/inference.ts'
+import { connectSocket, type SocketSettings } from '../../src/host/llm/inference.ts'
+import { isResponsesApi, selectTransport } from '../../src/host/llm/transport-policy.ts'
 import { modelBaseURL, type DirectoryModel } from '../../src/host/llm/directory.ts'
 import { ProxyTransport } from '../../src/host/transport.ts'
 import { configOf, drain, requestOf } from '../support/host.ts'
@@ -351,6 +352,9 @@ describe('Go WebSocket transport', () => {
   it('reprojects the full history with the HTTP budget on 1009, without reading attachments twice', async () => {
     const read = vi.fn(async (ref: ImageAttachmentRef) => ({ ref, data: Buffer.alloc(ref.bytes, 1) }))
     const g = await gateway('responses', {}, { ...imageAccess, resolveAttachments: () => ({ readImage: read }) as never })
+    // This fixture serializes and parses over 28 MiB after the WS rejection.
+    // Leave room for that work under parallel CI load within the 15s test limit.
+    g.config.streamIdleTimeoutMs = 12_000
     const picture = pictures([3 * 1024 * 1024])[0]
     const messages = [createUserMessage({ content: Array(7).fill(picture), source: { kind: 'plugin', plugin: 'test' } })]
     g.actions.push('too-large')
@@ -362,13 +366,15 @@ describe('Go WebSocket transport', () => {
   })
 
   it('keeps 413 recovery on circuit-open HTTP and restores WS once the breaker expires', async () => {
+    const now = Date.now()
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(now)
     const g = await gateway('responses', { circuitBreakerMs: 120 }, imageAccess)
     const messages = [createUserMessage({ content: pictures([3, 3, 3, 3]), source: { kind: 'plugin', plugin: 'test' } })]
     g.actions.push('unsupported_transport', 'http-413')
     await g.answer({ messages })
     // While the gateway breaker is open, subsequent turns stay on HTTP with its learned HTTP cap.
     await g.answer({ messages })
-    await new Promise(resolve => setTimeout(resolve, 150))
+    clock.mockReturnValue(now + 120)
     // Once the short breaker expires, WS resumes with its isolated 4-image WS cap.
     await g.answer({ messages, sessionId: 'session-b' as never })
     g.config.transport = 'http'
@@ -376,7 +382,9 @@ describe('Go WebSocket transport', () => {
     const http = '/inference/go/openai/v1/responses'
     expect(g.history.map(row => row.method)).toEqual(['ws', http, http, http, 'ws', http])
     expect(g.history.map(row => JSON.stringify(row.body).split('data:image/').length - 1)).toEqual([4, 4, 1, 1, 4, 1])
-    expect(JSON.parse(g.timings[1]!)).toMatchObject({ transport: 'http', wsCircuitOpen: true, wsFallback: 'unsupported_transport' })
+    expect(JSON.parse(g.timings[0]!)).toMatchObject({ httpAttempts: 2, wsSendAttempts: 1, httpStatus: 200, imageRecoveries: 1 })
+    expect(JSON.parse(g.timings[1]!)).toMatchObject({ transport: 'http', wsCircuitOpen: true, wsFallback: 'unsupported_transport',
+      transportReason: 'circuit-open', wsSendAttempts: 0, httpAttempts: 1 })
   })
 
   it('applies learned WS counts only to WS even when the configured transport stays WebSocket', async () => {
@@ -508,6 +516,8 @@ describe('Go WebSocket transport', () => {
 
   it.each(['handshake', 'unsupported_transport', 'unsupported_protocol', 'websocket_not_supported'] as const)(
     'trips the short gateway circuit breaker on %s across sessions and recovers after cooldown or network change', async action => {
+      const now = Date.now()
+      const clock = vi.spyOn(Date, 'now').mockReturnValue(now)
       const g = await gateway('responses', { circuitBreakerMs: 120 })
       g.actions.push(action)
       await g.answer()
@@ -516,13 +526,14 @@ describe('Go WebSocket transport', () => {
       const handshakesBefore = g.handshakes.length
 
       // Another session on the same gateway skips WS while the breaker is open.
+      clock.mockReturnValue(now + 119)
       await g.answer({ sessionId: 'session-b' as never })
       expect(g.history.at(-1)?.method).toBe('/inference/go/openai/v1/responses')
       expect(g.handshakes).toHaveLength(handshakesBefore)
       expect(JSON.parse(g.timings.at(-1)!)).toMatchObject({ transport: 'http', wsCircuitOpen: true, wsFallback: action })
 
       // After cooldown expires, WS automatically resumes.
-      await new Promise(resolve => setTimeout(resolve, 150))
+      clock.mockReturnValue(now + 120)
       await g.answer({ sessionId: 'session-b' as never })
       expect(g.history.at(-1)?.method).toBe('ws')
       expect(g.handshakes).toHaveLength(handshakesBefore + 1)
@@ -589,9 +600,12 @@ describe('Go WebSocket transport', () => {
     await g.answer()
     const records = g.timings.map(line => JSON.parse(line))
     expect(records[0]).toMatchObject({ transport: 'websocket', reused: false, outcome: 'stop',
+      actualTransport: 'websocket', transportReason: 'configured', wsSendAttempts: 1, httpAttempts: 0,
+      responseLifecycle: true, positiveUsage: true, outputStarted: true,
       ms: { connect: expect.any(Number), open: expect.any(Number), frame: expect.any(Number), text: expect.any(Number) } })
     expect(records[1]).toMatchObject({ transport: 'websocket', reused: true })
-    expect(records[2]).toMatchObject({ transport: 'websocket→http', ms: { httpSend: expect.any(Number), headers: expect.any(Number) } })
+    expect(records[2]).toMatchObject({ transport: 'websocket→http', actualTransport: 'http', transportReason: 'ws-fallback',
+      wsSendAttempts: 1, httpAttempts: 1, httpStatus: 200, ms: { httpSend: expect.any(Number), headers: expect.any(Number) } })
     expect(g.timings.join('')).not.toMatch(/session-a|fixture|context |Bearer/)
   })
 
@@ -1276,13 +1290,13 @@ describe('selectTransport capability rules', () => {
     const chatModel = modelOf({ api: 'chat-completions' })
     const messagesModel = modelOf({ api: 'messages' })
 
-    expect(selectTransport(cfg, responsesModel, true)).toBe('websocket')
-    expect(selectTransport(cfg, compatModel, true)).toBe('websocket')
-    expect(selectTransport(cfg, responsesModel, false)).toBe('http')
-    expect(selectTransport(cfg, chatModel, true)).toBe('http')
-    expect(selectTransport(cfg, messagesModel, true)).toBe('http')
-    expect(selectTransport({ ...cfg, transport: 'http' }, responsesModel, true)).toBe('http')
-    expect(selectTransport({ ...cfg, baseURL: 'https://proxy.example/v1' }, responsesModel, true)).toBe('http')
+    expect(selectTransport(cfg, responsesModel, true)).toEqual({ transport: 'websocket', reason: 'configured' })
+    expect(selectTransport(cfg, compatModel, true)).toEqual({ transport: 'websocket', reason: 'configured' })
+    expect(selectTransport(cfg, responsesModel, false)).toEqual({ transport: 'http', reason: 'no-stable-session' })
+    expect(selectTransport(cfg, chatModel, true)).toEqual({ transport: 'http', reason: 'model-protocol' })
+    expect(selectTransport(cfg, messagesModel, true)).toEqual({ transport: 'http', reason: 'model-protocol' })
+    expect(selectTransport({ ...cfg, transport: 'http' }, responsesModel, true)).toEqual({ transport: 'http', reason: 'configured' })
+    expect(selectTransport({ ...cfg, baseURL: 'https://proxy.example/v1' }, responsesModel, true)).toEqual({ transport: 'http', reason: 'custom-endpoint' })
 
     expect(isResponsesApi('responses')).toBe(true)
     expect(isResponsesApi('compatible-responses')).toBe(true)

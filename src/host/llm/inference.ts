@@ -10,11 +10,13 @@ import { model as google } from '@opencode/ai/providers/google'
 import { model as interactions } from '@opencode/ai/providers/google/interactions'
 import { model as compatibleResponses } from '@opencode/ai/providers/openai-compatible/responses'
 import { LlmError } from '@deepseek-ai/dsh-llm'
-import { accountsOf, enabledAccounts, DEFAULT_BASE_URL, type OpencodeGoConfig } from '../../shared/contracts.ts'
+import { accountsOf, enabledAccounts, type OpencodeGoConfig } from '../../shared/contracts.ts'
 import type { ProxyTransport } from '../transport.ts'
-import { gatewayCode, type ContextBudget } from './errors.ts'
-import { assertBaseURL } from '../config.ts'
-import { modelBaseURL, type Api, type DirectoryModel } from './directory.ts'
+import { gatewayCode, networkCodeOf, type ContextBudget } from './errors.ts'
+import type { TransportTiming } from './timing.ts'
+import { executionEvidence, LIFECYCLE_EVENTS } from './evidence.ts'
+import { isResponsesApi } from './transport-policy.ts'
+import type { Api, DirectoryModel } from './directory.ts'
 import type { ImageRejection, ImageTransport } from './image-limits.ts'
 import type { InferenceContext } from './conversion.ts'
 import { record } from './replay.ts'
@@ -37,25 +39,6 @@ export interface SocketSettings {
   circuitBreakerMs?: number
 }
 
-// Monotonic offsets from the start of one account attempt. Never retain payloads or credentials.
-export class TransportTiming {
-  private readonly start = performance.now()
-  readonly marks: Partial<Record<'connect' | 'open' | 'wsSend' | 'frame' | 'httpSend' | 'headers' | 'text', number>> = {}
-  wsFrameBytes?: number
-  wsSentBytes = 0
-  wsIncremental?: boolean
-  wsCloseCode?: number
-  wsFrames?: number
-  wsLastEvent?: string
-  wsFallback?: string
-  wsFullRetry?: boolean
-  wsCircuitOpen?: boolean
-  httpBytes?: number
-  imageRecoveries?: number
-  elapsed() { return Math.round(performance.now() - this.start) }
-  mark(stage: keyof TransportTiming['marks']) { this.marks[stage] ??= this.elapsed() }
-}
-
 interface Request {
   timing?: TransportTiming
   model: DirectoryModel
@@ -76,7 +59,7 @@ interface Request {
   fetch: typeof globalThis.fetch
   signal: AbortSignal
   beforeSend: () => void
-  delivery: { pending: boolean; outputStarted: boolean }
+  delivery: { wsPending: boolean; outputStarted: boolean }
 }
 
 interface Attempt {
@@ -106,6 +89,7 @@ interface CircuitBreaker {
 }
 
 export interface ConnectSocketOptions {
+  onHandshakeError?: (error: unknown) => void
   heartbeatMs?: number
   errorCloseGraceMs?: number
   isActive?: () => boolean
@@ -178,10 +162,11 @@ export function connectSocket(
           missedIdlePongs = 0
           if (!ended) controller.enqueue(typeof data === 'string' ? data : new Uint8Array(data))
         })
-        socket.addEventListener('error', () => {
+        socket.addEventListener('error', event => {
           if (ended) return
           socketFailed = true
           if (!opened) {
+            options.onHandshakeError?.(event.error)
             finish(undefined, true)
             return
           }
@@ -270,28 +255,13 @@ async function sendMessage(entry: SessionConnection, channel: WebSocket.Channel,
       phase: 'send', delivery: 'not-sent', code: 'message-too-large',
     }) })
   }
-  delivery.pending = true
+  delivery.wsPending = true
   timing?.mark('wsSend')
   await channel.send(frame)
   if (timing) timing.wsSentBytes += bytes
 }
 
 export const RESPONSES_MIN_OUTPUT_TOKENS = 16
-
-export function isResponsesApi(api: Api): boolean {
-  return api === 'responses' || api === 'compatible-responses'
-}
-
-export function selectTransport(
-  config: OpencodeGoConfig,
-  model: DirectoryModel,
-  stableSession: boolean,
-): ImageTransport {
-  if (config.transport !== 'websocket' || !stableSession) return 'http'
-  if (!isResponsesApi(model.api)) return 'http'
-  if (assertBaseURL(config.baseURL) !== DEFAULT_BASE_URL || model.baseURL !== modelBaseURL(model.api, DEFAULT_BASE_URL)) return 'http'
-  return 'websocket'
-}
 
 function route(api: Api, req: Request) {
   const { model: { id, baseURL }, apiKey, headers } = req
@@ -357,10 +327,6 @@ const POST_ACCEPT_FALLBACK_CODES = new Set([
   'first_frame_timeout', 'websocket_connection_limit_reached',
 ])
 
-const LIFECYCLE_EVENTS = new Set([
-  'response.created', 'response.in_progress', 'response.queued',
-])
-
 // Deterministic non-retryable rejections safe to surface directly even after
 // partial output (account rotation is separately blocked by delivery.outputStarted).
 // Transient codes (SERVER, RATE_LIMIT, TIMEOUT, TRANSPORT) are wrapped as
@@ -406,15 +372,17 @@ function processReceivedFrame(attempt: Attempt | undefined, frame: string): stri
     if (timing && safeType) timing.wsLastEvent = safeType
 
     if (type === 'error' || type === 'response.failed') {
+      if (timing && executionEvidence(data) === 'usage') timing.positiveUsage = true
       if (!attempt.outputStarted) attempt.errorFrame ??= frame
       else attempt.postOutputErrorFrame ??= frame
     } else if (type !== undefined && LIFECYCLE_EVENTS.has(type)) {
       attempt.accepted = true
-      if (hasExecutionEvidence(data)) {
+      if (timing) timing.responseLifecycle = true
+      if (executionEvidence(data)) {
         attempt.outputStarted = true
         delivery.outputStarted = true
       }
-    } else if (type === undefined || type.startsWith('response.') || hasExecutionEvidence(data)) {
+    } else if (type === undefined || type.startsWith('response.') || executionEvidence(data)) {
       // Keepalives and provider notifications outside `response.*` carry no response
       // state (matching @opencode/ai open-responses-channel.js).
       attempt.outputStarted = true
@@ -502,48 +470,18 @@ function extractFrameError(frame: string, cause: unknown, budget?: ContextBudget
   return { data, status, code, hint, message: String(message), retryAfterMs }
 }
 
-// A rejected raw frame may only report cache or reasoning counts under
-// token details. Inspect those before allowing any transport replay.
-function hasReportedUsage(usage: unknown): boolean {
-  const pending = [usage]
-  while (pending.length) {
-    const value = pending.pop()
-    if ((typeof value === 'number' || typeof value === 'string') && Number(value) > 0) return true
-    if (value && typeof value === 'object') {
-      for (const child of Object.values(value)) pending.push(child)
-    }
-  }
-  return false
-}
-
-// The SDK may classify a rejection before emitting any stream events. Inspect
-// provider response envelopes only, never the request or prompt echoed by a proxy.
-function hasExecutionEvidence(data: unknown): boolean {
-  const pending = [data]
-  while (pending.length) {
-    const item = pending.pop()
-    if (Array.isArray(item)) {
-      for (const child of item) pending.push(child)
-      continue
-    }
-    if (!record(item)) continue
-    if (hasReportedUsage(item.usage) || hasReportedUsage(item.usageMetadata) || hasReportedUsage(item.usage_metadata)) return true
-    for (const output of [item.output, item.output_text, item.choices, item.content, item.tool_calls,
-      item.candidates, item.outputs, item.steps, item.step, item.delta, item.content_block]) {
-      if (typeof output === 'string' || Array.isArray(output)) {
-        if (output.length) return true
-      } else if (record(output) && Object.keys(output).length) return true
-    }
-    pending.push(item.error, item.errors, item.response, item.interaction, item.message)
-  }
-  return false
+export function ambiguousDelivery(transport: 'WebSocket' | 'HTTP' = 'WebSocket', closeCode?: number): LlmError {
+  const detail = closeCode !== undefined ? ` (code ${closeCode})` : ''
+  return LlmError.fromFailure({
+    code: 'AMBIGUOUS_DELIVERY', message: `${transport} delivery uncertain${detail}. Check this turn before retrying.`,
+  })
 }
 
 function httpExecutionReported(error: unknown): boolean {
   if (!(error instanceof AIError) || !error.reason.body) return false
   let data: unknown
   try { data = JSON.parse(error.reason.body) } catch { return false } // Plain-text 413s are valid rejections.
-  return hasExecutionEvidence(data)
+  return Boolean(executionEvidence(data))
 }
 
 // Only a classified rejection can shrink the next request. Both transports
@@ -578,7 +516,7 @@ function assertSafeReplay(attempt: Attempt, cause: unknown): ReplayAction {
     if (attempt.postOutputErrorFrame !== undefined) {
       const parsed = extractFrameError(attempt.postOutputErrorFrame, cause, budget)
       if (parsed) {
-        delivery.pending = false
+        delivery.wsPending = false
         if (POST_OUTPUT_DIRECT_CODES.has(parsed.code)) {
           throw LlmError.fromFailure({
             code: parsed.code, message: parsed.message,
@@ -603,15 +541,15 @@ function assertSafeReplay(attempt: Attempt, cause: unknown): ReplayAction {
         : outcome
       return { kind: 'fallback-http', reason: fallbackReason, tripBreaker: isHandshake }
     }
-    throw delivery.pending ? ambiguousDelivery('WebSocket', closeCode) : cause
+    throw delivery.wsPending ? ambiguousDelivery('WebSocket', closeCode) : cause
   }
 
   const parsed = extractFrameError(attempt.errorFrame, cause, budget)
-  if (!parsed || hasExecutionEvidence(parsed.data)) throw ambiguousDelivery('WebSocket', closeCode)
+  if (!parsed || executionEvidence(parsed.data)) throw ambiguousDelivery('WebSocket', closeCode)
 
   const { status, code, hint, message, retryAfterMs } = parsed
   if (code === 'INVALID_REQUEST' && imageRejection(cause)) {
-    delivery.pending = false
+    delivery.wsPending = false
     throw cause
   }
 
@@ -644,7 +582,7 @@ function assertSafeReplay(attempt: Attempt, cause: unknown): ReplayAction {
   if (!attempt.accepted && outcome === 'rejected' && (code === 'INVALID_REQUEST' || code === 'AI_ERROR')) {
     return { kind: 'fallback-http', reason: safeFallbackReason(hint) ?? 'rejected', tripBreaker: false }
   }
-  delivery.pending = false
+  delivery.wsPending = false
   throw LlmError.fromFailure({
     code, message,
     ...(status >= 400 ? { status } : {}),
@@ -658,13 +596,6 @@ function digest(values: unknown[]): string {
 
 function networkKey(config: OpencodeGoConfig): string {
   return digest([config.enabled, config.baseURL, config.proxyURL, config.transport])
-}
-
-export function ambiguousDelivery(transport: 'WebSocket' | 'HTTP' = 'WebSocket', closeCode?: number): LlmError {
-  const detail = closeCode !== undefined ? ` (code ${closeCode})` : ''
-  return LlmError.fromFailure({
-    code: 'AMBIGUOUS_DELIVERY', message: `${transport} delivery uncertain${detail}. Check this turn before retrying.`,
-  })
 }
 
 type SocketOutcome =
@@ -706,6 +637,7 @@ export class Inference {
         request.timing?.mark('connect')
         const connecting = settings.connect ? settings.connect(poolKey, handshake)
           : connectSocket(handshake, transport, request.config.proxyURL, entry.lifetime.signal, {
+            onHandshakeError: error => { if (request.timing) request.timing.wsNetworkCode = networkCodeOf(error) },
             heartbeatMs: settings.heartbeatMs,
             errorCloseGraceMs: settings.errorCloseGraceMs,
             isActive: () => Boolean(entry.active),
@@ -825,7 +757,8 @@ export class Inference {
     const api = poolKey ? 'responses' : req.model.api
     const native = nativeOptions(api, req)
     return this.client.stream({
-      ...req.context, model: route(api, req), native, maxTokens: req.maxTokens, includeRaw: api === 'generate-content',
+      ...req.context, model: route(api, req), native, maxTokens: req.maxTokens,
+      includeRaw: api === 'generate-content' || Boolean(req.timing && !poolKey && isResponsesApi(api)),
       temperature: req.model.temperature === false ? undefined : req.temperature,
       affinity: req.sessionId, stop: req.stop,
       http: { fetch: req.fetch, timeout: false },
@@ -863,14 +796,22 @@ export class Inference {
           req = { ...req, transport: 'http', context }
         }
         for await (const event of this.run(req)) {
+          if (event.type === 'raw' && isResponsesApi(req.model.api)) {
+            if (req.timing && record(event.data) && typeof event.data.type === 'string' && LIFECYCLE_EVENTS.has(event.data.type)) {
+              req.timing.responseLifecycle = true
+            }
+            continue
+          }
           observed = true
           yield event
         }
         return
       } catch (error) {
-        // Block account failover as well as image retries, including on text-only calls.
-        if (req.transport === 'http' && httpExecutionReported(error)) throw ambiguousDelivery('HTTP')
-        if (observed || req.delivery.pending || !req.projectImages || retries >= 4) throw error
+        if (req.transport === 'http') {
+          req.timing?.networkFailure(error)
+          if (httpExecutionReported(error)) throw ambiguousDelivery('HTTP')
+        }
+        if (observed || req.delivery.wsPending || !req.projectImages || retries >= 4) throw error
         req.signal.throwIfAborted()
         const failure = imageRejection(error)
         if (!failure) throw error
@@ -894,6 +835,7 @@ export class Inference {
       ? existing
       : this.openEntry(sessionId, account, networkKey(config), fingerprint)
     const attempt: Attempt = { request: req, incremental: false, accepted: false, outputStarted: false }
+    if (req.timing) req.timing.responseLifecycle = false
     entry.active = attempt
     const abort = () => { if (this.sessions.get(sessionId) === entry) this.closeEntry(entry) }
     signal.addEventListener('abort', abort, { once: true })
@@ -916,11 +858,11 @@ export class Inference {
       signal.throwIfAborted()
       if (entry.lifetime.signal.aborted) {
         if (attempt.outputStarted) throw streamClosed(wsCloseCodeOf(error))
-        if (req.delivery.pending) throw ambiguousDelivery()
+        if (req.delivery.wsPending) throw ambiguousDelivery()
         throw new LlmError('WebSocket session closed', 'INVALID_PREPARED_CALL')
       }
       action = assertSafeReplay(attempt, error)
-      req.delivery.pending = false
+      req.delivery.wsPending = false
     } finally {
       signal.removeEventListener('abort', abort)
       entry.active = undefined

@@ -4,19 +4,13 @@ import { DEFAULT_REQUEST_PREPARATION_TIMEOUT_MS, modelDefaultEffortOf, type Open
 import type { DirectoryModel } from './directory.ts'
 import { waitWithSignal, type ProxyTransport } from '../transport.ts'
 import { toContext, toStreamChunks } from './conversion.ts'
-import { hasGoOutput } from './failover.ts'
+import { hasGoOutput, hasPositiveUsage } from './failover.ts'
 import { ImageProcessor } from './image-processor.ts'
 import { ImageLimits } from './image-limits.ts'
 import { imageContextForRequest, type OpencodeGoImageAccess } from './images.ts'
-import {
-  ambiguousDelivery,
-  Inference,
-  isResponsesApi,
-  RESPONSES_MIN_OUTPUT_TOKENS,
-  selectTransport,
-  TransportTiming,
-  type SocketSettings,
-} from './inference.ts'
+import { ambiguousDelivery, Inference, RESPONSES_MIN_OUTPUT_TOKENS, type SocketSettings } from './inference.ts'
+import { TransportTiming } from './timing.ts'
+import { isResponsesApi, selectTransport } from './transport-policy.ts'
 import { contextBudget } from './replay.ts'
 
 const CONTEXT_MARGIN = 4_096
@@ -44,6 +38,7 @@ export interface OpencodeGoRequestExecutorOptions {
 interface OpencodeGoRequestSnapshot {
   config: OpencodeGoConfig
   model: DirectoryModel
+  accountAttempt: number
   credentialVersion: number
   sessionId: string
   checkApiKey: (key: string) => void
@@ -77,12 +72,9 @@ export class OpencodeGoRequestExecutor {
 
     const budget = contextBudget(options)
     const reservedMaxTokens = requested === undefined ? undefined : Math.min(requested, model.maxTokens)
-    let transport = selectTransport(config, model, Boolean(options.sessionId?.trim() && !options.purpose))
-    let circuitReason: string | undefined
-    if (transport === 'websocket') {
-      circuitReason = this.inference.wsCircuitOpen(config)
-      if (circuitReason !== undefined) transport = 'http'
-    }
+    const choice = selectTransport(config, model, Boolean(options.sessionId?.trim() && !options.purpose))
+    const circuitReason = choice.transport === 'websocket' ? this.inference.wsCircuitOpen(config) : undefined
+    const transport = circuitReason === undefined ? choice.transport : 'http'
     const usesResponses = isResponsesApi(model.api)
     const minRoom = usesResponses ? Math.min(RESPONSES_MIN_OUTPUT_TOKENS, model.maxTokens) : 1
     // Keep upstream request protection and gateway error diagnostics anchored to the model's real catalog capacity.
@@ -113,7 +105,7 @@ export class OpencodeGoRequestExecutor {
     let timedOutOutcome = false
     let outputStarted = false
     const delivery = {
-      pending: false,
+      wsPending: false,
       get outputStarted() { return outputStarted },
       set outputStarted(value: boolean) {
         if (value && !outputStarted) {
@@ -173,14 +165,11 @@ export class OpencodeGoRequestExecutor {
         temperature: options.temperature, stop: options.stop,
         fetch: (input, init) => {
           beforeSend()
-          if (timing) {
-            const body = init?.body
-            if (typeof body === 'string') timing.httpBytes = Buffer.byteLength(body)
-            else if (ArrayBuffer.isView(body) || body instanceof ArrayBuffer) timing.httpBytes = body.byteLength
-          }
-          timing?.mark('httpSend')
-          const response = fetch(input, init)
-          return timing ? response.then(value => { timing.mark('headers'); return value }) : response
+          timing?.httpSend(init?.body)
+          return fetch(input, init).then(value => {
+            timing?.headers(value.status)
+            return value
+          })
         },
       })
       const iterator = toStreamChunks(events, model.api, diagnostics)
@@ -198,13 +187,13 @@ export class OpencodeGoRequestExecutor {
             return
           }
           const chunk = result.value
+          if (timing && chunk.type === 'usage' && hasPositiveUsage(chunk.usage)) timing.positiveUsage = true
           if (!outputStarted && chunk.type !== 'finish' && chunk.type !== 'usage' && hasGoOutput(chunk)) {
             delivery.outputStarted = true
           }
           if (chunk.type === 'text-delta' && chunk.text) timing?.mark('text')
           if (chunk.type === 'finish') {
-            // Once SSE has produced output, respect the user's mid-stream retry setting.
-            if (delivery.outputStarted && chunk.reason.kind === 'error'
+            if (outputStarted && chunk.reason.kind === 'error'
               && (chunk.reason.failure.code === 'TRANSPORT' || chunk.reason.failure.code === 'TIMEOUT')) {
               chunk.reason.failure = { ...chunk.reason.failure, code: 'STREAM_CLOSED' }
             }
@@ -228,19 +217,17 @@ export class OpencodeGoRequestExecutor {
     } catch (error: unknown) {
       const timedOut = timeoutOf(watchdog.signal, 'LLM_REQUEST_TIMEOUT') !== undefined
         || timeoutOf(watchdog.signal, 'LLM_STREAM_IDLE_TIMEOUT') !== undefined
-      timedOutOutcome = timedOut
-      outcome = timedOut
-        ? delivery.outputStarted ? 'STREAM_CLOSED' : delivery.pending ? 'AMBIGUOUS_DELIVERY' : 'TIMEOUT'
+      const preparationTimedOut = timeoutOf(preparation.signal, 'LLM_PREPARATION_TIMEOUT') !== undefined
+      timedOutOutcome = timedOut || preparationTimedOut
+      outcome = timedOutOutcome
+        ? outputStarted ? 'STREAM_CLOSED' : delivery.wsPending ? 'AMBIGUOUS_DELIVERY' : 'TIMEOUT'
         : options.signal?.aborted ? 'aborted'
         : error instanceof LlmError ? error.code : 'error'
-      // TIMEOUT is always retryable in Normal mode. A sent WebSocket turn may still be
-      // executing; once output has started, report STREAM_CLOSED so retries obey the
-      // user's STREAM_CLOSED retry policy (auto-retried by default, or manual Continue if off).
-      if (delivery.outputStarted && timedOut) {
+      if (outputStarted && timedOut) {
         throw new LlmError('OpenCode stream timed out after partial output', 'STREAM_CLOSED', { cause: error })
       }
-      if (delivery.pending && timedOut) throw ambiguousDelivery()
-      if (timeoutOf(preparation.signal, 'LLM_PREPARATION_TIMEOUT')) {
+      if (delivery.wsPending && timedOut) throw ambiguousDelivery()
+      if (preparationTimedOut) {
         throw new LlmError('opencode-go credential/image preparation timeout', 'TIMEOUT', { cause: error })
       }
       if (timeoutOf(watchdog.signal, 'LLM_REQUEST_TIMEOUT')) {
@@ -255,20 +242,8 @@ export class OpencodeGoRequestExecutor {
       throw sendRejection ? sendRejection.error : error
     } finally {
       if (timing) {
-        const marks = timing.marks
-        const ws = marks.connect !== undefined || timing.wsFrameBytes !== undefined
-        const transport = ws ? marks.httpSend === undefined ? 'websocket' : 'websocket→http'
-          : marks.httpSend === undefined ? 'unsent' : 'http'
-        observe(() => this.options.onTiming?.(JSON.stringify({
-          model: model.id, transport, reused: timing.wsFrameBytes !== undefined && marks.connect === undefined,
-          wsFrameBytes: timing.wsFrameBytes, wsSentBytes: timing.wsFrameBytes === undefined ? undefined : timing.wsSentBytes,
-          imageRecoveries: timing.imageRecoveries,
-          wsIncremental: timing.wsIncremental, wsCloseCode: timing.wsCloseCode,
-          wsFrames: timing.wsFrames, wsLastEvent: timing.wsLastEvent,
-          wsFallback: timing.wsFallback, wsFullRetry: timing.wsFullRetry, wsCircuitOpen: timing.wsCircuitOpen,
-          httpBytes: timing.httpBytes,
-          ms: { ...marks, total: timing.elapsed() }, outcome: options.signal?.aborted && !timedOutOutcome ? 'aborted' : outcome,
-        })))
+        const result = options.signal?.aborted && !timedOutOutcome ? 'aborted' : outcome
+        observe(() => this.options.onTiming?.(timing.record(model, config, choice, snapshot.accountAttempt, outputStarted, result)))
       }
     }
   }
