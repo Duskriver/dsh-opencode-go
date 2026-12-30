@@ -101,6 +101,18 @@ describe("route lifecycle", () => {
     expect(await pool()).toMatchObject({ coolingRefs: ['KEY_A'] })
   })
 
+  it('prefers Cordis use when both registration APIs exist', async () => {
+    const ctx = context()
+    await ctx.plugin(LlmRuntime)
+    const use = vi.fn(ctx.plugin.bind(ctx))
+    Object.defineProperty(ctx, 'use', { value: use, configurable: true })
+    const gateway = await mockGateway({ status: 200, body: listingBody(['deepseek-v4.1-flash']) })
+    vi.stubEnv('OPENCODE_API_KEY', 'fixture-cordis-use')
+    apply(ctx, configOf(gateway.url))
+    await waitForRoute(ctx)
+    expect(use).toHaveBeenCalledTimes(5)
+  })
+
   it('preserves the loop identity at the host stream seam and leaves auxiliary calls unmarked', async () => {
     const ctx = context()
     await ctx.plugin(LlmRuntime)
@@ -1335,7 +1347,7 @@ describe('profile forms and live configuration', () => {
       for (const includePrerelease of [true, false]) {
         for (const version of [
           '0.3.0-rc.1', '0.3.0-rc.2', '0.3.0-rc.3', '0.3.0-rc.4', '0.3.0', '0.3.1',
-          '0.4.0-alpha.1', '0.4.0-alpha.2', '0.4.0-alpha.10', '0.4.0-beta.1', '0.4.0-rc.1', '0.4.0', '0.4.1',
+          '0.4.0-alpha.1', '0.4.0-alpha.2', '0.4.0-alpha.10', '0.4.0-beta.1', '0.4.0-rc.1', '0.4.0-rc.2', '0.4.0', '0.4.1-alpha.1', '0.4.1',
         ]) {
           expect(satisfies(version, range, { includePrerelease }), `${name}@${version}`).toBe(true)
         }
@@ -1344,16 +1356,16 @@ describe('profile forms and live configuration', () => {
         }
       }
     }
-    for (const version of ['4.2.0', '4.2.1', '4.2.2-alpha.3', '4.2.2-alpha.4', '4.2.2']) {
+    for (const version of ['4.2.0', '4.2.1', '4.2.2-alpha.3', '4.2.2-alpha.4', '4.2.2', '4.3.0', '4.3.1-alpha.1']) {
       expect(satisfies(version, pkg.peerDependencies['@deepseek-ai/cordis']), `cordis@${version}`).toBe(true)
     }
-    for (const version of ['4.1.0', '4.2.2-alpha.2', '4.3.0-alpha.1', '4.3.0']) {
+    for (const version of ['4.1.0', '4.2.2-alpha.2', '4.3.0-alpha.1', '4.4.0']) {
       expect(satisfies(version, pkg.peerDependencies['@deepseek-ai/cordis']), `cordis@${version}`).toBe(false)
     }
-    for (const version of ['3.20.0', '3.20.1', '3.20.2-alpha.3', '3.20.2-alpha.4', '3.20.2']) {
+    for (const version of ['3.20.0', '3.20.1', '3.20.2-alpha.3', '3.20.2-alpha.4', '3.20.2', '3.21.0', '3.21.1-alpha.1']) {
       expect(satisfies(version, pkg.peerDependencies['@deepseek-ai/schemastery']), `schemastery@${version}`).toBe(true)
     }
-    for (const version of ['3.19.0', '3.20.2-alpha.2', '3.21.0-alpha.1', '3.21.0']) {
+    for (const version of ['3.19.0', '3.20.2-alpha.2', '3.21.0-alpha.1', '3.22.0']) {
       expect(satisfies(version, pkg.peerDependencies['@deepseek-ai/schemastery']), `schemastery@${version}`).toBe(false)
     }
     for (const entry of ['.', './client']) {

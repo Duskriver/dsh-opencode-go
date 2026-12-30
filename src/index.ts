@@ -53,12 +53,15 @@ export function apply(ctx: Context, raw?: OpencodeGoConfig | LiveConfig): void {
   validateGoConfig(current())
 
   const resolveApiKey = (cfg: OpencodeGoConfig) => resolveGoApiKey(ctx, cfg)
+  // Cordis 4.3.1 renamed plugin() to use(). Keep the 4.2/4.3.0 registration path.
+  // Check membership first: older injected contexts throw on unknown property reads.
+  const use = ('use' in ctx ? ctx.use as Context['plugin'] : ctx.plugin).bind(ctx)
   registerGoRemotes(ctx)
   const affinity = new SessionAffinity()
   ctx.effect(() => () => affinity.flush())
   const accountManager = new GoAccountManager(current, ctx.logger, new GoAccountHealth(), id => adapter.drainSession(id), affinity)
   ctx.on('api-session/removed', sessionId => { accountManager.removeSession(String(sessionId)); adapter.closeSession(String(sessionId)) })
-  ctx.plugin(GoAccountsService, { manager: accountManager })
+  use(GoAccountsService, { manager: accountManager })
   ctx.inject(['settings', 'credentials'], ready => {
     ready.effect(() => accountManager.connect(ready.settings, ready.credentials))
     ready.on('settings/document-updated', ns => { if (ns === PROFILE_ENTRY_ID) accountManager.settingsChanged() })
@@ -75,7 +78,7 @@ export function apply(ctx: Context, raw?: OpencodeGoConfig | LiveConfig): void {
     },
     accountRefs: () => accountsOf(current()).map(account => account.apiKeyEnv),
   }
-  ctx.plugin(GoUsageService, {
+  use(GoUsageService, {
     ...accountServiceOptions,
     activeRef: () => previewRefOf(current()),
     onUsage: (ref, key, gateway, usage) => {
@@ -129,12 +132,12 @@ export function apply(ctx: Context, raw?: OpencodeGoConfig | LiveConfig): void {
     }
   })
   const refreshPickers = installRouteSync(ctx, { current, adapter, accountManager, catalogs })
-  ctx.plugin(GoModelsService, {
+  use(GoModelsService, {
     catalog: () => catalogs.forConfig(current()),
     config: current,
     onRefresh: refreshPickers,
   })
-  ctx.plugin(GoAnalyticsService, accountServiceOptions)
+  use(GoAnalyticsService, accountServiceOptions)
   const priceOf = (modelId: string): SessionModelPrice | undefined => {
     const snapshot = catalogs.forConfig(current()).peek()
     const model = snapshot?.models.get(modelId)
@@ -145,7 +148,7 @@ export function apply(ctx: Context, raw?: OpencodeGoConfig | LiveConfig): void {
       ...(entry.pricingMultipliers === undefined ? {} : { multipliers: entry.pricingMultipliers }),
     }
   }
-  ctx.plugin(GoSessionUsageService, {
+  use(GoSessionUsageService, {
     sessions: () => ctx.get('sessions'),
     sessionPersistence: () => (ctx as unknown as { get(name: string): unknown }).get('sessionPersistence') as never,
     priceOf,

@@ -31,13 +31,14 @@ class FakeRemote extends Service {
 }
 
 const ctx = new Context()
+const use = ('use' in ctx ? ctx.use : ctx.plugin).bind(ctx)
 const slots = new Set()
 const registrations = new Map()
 const noop = () => {}
 const form = { getSnapshot: () => ({ status: 'loading' }), subscribe: () => noop }
 let sessionUsageReadId
 try {
-  ctx.plugin(FakeRemote)
+  use(FakeRemote)
   ctx.provide('slots', {
     inject(name, callback) {
       slots.add(name)
@@ -55,7 +56,7 @@ try {
   ctx.provide('theme', { getTheme: () => ({ preference: 'system', active: { id: 'default', colorScheme: 'light' } }) })
   ctx.provide('locale', { bind: () => id => id, getLocale: () => ({ active: 'en' }), register: () => noop })
   ctx.provide(key('credentials'), { describe: async () => ({ ok: true, value: {} }) })
-  await ctx.plugin(client)
+  await use(client)
   assert.ok(mounted, 'client must mount the remote contribution')
 
   ctx.provide('configForms', { get: () => form })

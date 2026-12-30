@@ -39,6 +39,7 @@ const server = createServer((request, response) => {
   })
 })
 const ctx = new Context()
+const use = ('use' in ctx ? ctx.use : ctx.plugin).bind(ctx)
 const previous = { key: process.env.OPENCODE_GO_INSTALL_TEST_KEY, home: process.env.DSH_HOME, fetch: globalThis.fetch }
 const smokeHome = await mkdtemp(join(tmpdir(), 'dsh-go-installed-'))
 process.env.DSH_HOME = smokeHome
@@ -52,7 +53,7 @@ try {
   server.listen(0, '127.0.0.1')
   await once(server, 'listening')
   ctx.baseUrl = pathToFileURL(resolve(consumer, 'package.json')).href
-  await ctx.plugin(Loader)
+  await use(Loader)
   await ctx.loader.create({ name: '@deepseek-ai/dsh-llm' })
   const accounts = [{ id: 'smoke', name: 'Smoke', apiKeyEnv: 'OPENCODE_GO_INSTALL_TEST_KEY' }]
   const adapterId = await ctx.loader.create({
