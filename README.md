@@ -115,8 +115,16 @@ Enable **Sidebar entry** in **Settings → OpenCode Go → Appearance → Sideba
 ## What's improved
 
 - **Chats with more images**. Large images resize automatically. When a conversation has too many images, the plugin prioritizes recent ones and keeps your original attachments and chat history intact. Resend an older image if the model needs to see it again.
-- **Less uploading in long chats**. Supported models can continue with just the new content. If a connection drops and the plugin can't tell whether the last request ran, it stops automatic retries to reduce the risk of duplicate charges.
+- **Less uploading in long chats**. Supported models can continue over WebSocket with just the new content.
 - **Clearer system instructions**. Headings and instructions added during a conversation now keep their paragraph breaks.
+
+## Troubleshooting connection timeouts
+
+For `UND_ERR_CONNECT_TIMEOUT`, check connectivity to the gateway or proxy first. This error alone does not establish model overload. Chat Completions models use HTTP even when WebSocket is preferred.
+
+The plugin does not read Windows proxy settings automatically. A blank proxy address uses the host network settings. If a proxy is required, enter its HTTP(S) or SOCKS5 address under **Settings → OpenCode Go → Advanced**, test the connection and save. The test only checks the model catalog. Verify with a chat request too.
+
+Set `DSH_GO_TIMING=1` before starting DSH to log request phases.
 
 ## Building from source
 

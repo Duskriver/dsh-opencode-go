@@ -407,6 +407,8 @@ describe("bounded HTTP", () => {
         cause: Object.assign(new Error('secret credential'), { code: 'ECONNRESET' }),
       }) })
       expect(transportFailure(error)).toBe('network error (ECONNRESET)')
+      expect(transportFailure(new AggregateError([error, error]))).toBe('network error (ECONNRESET)')
+      expect(transportFailure({ code: 'PRIVATE_CREDENTIAL' })).toBe('network request failed')
       expect(transportFailure(new Error('secret credential'))).toBe('network request failed')
       expect(transportFailure(new DOMException('secret credential', 'TimeoutError'))).toBe('request timed out or was aborted')
     })
