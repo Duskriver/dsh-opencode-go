@@ -1,4 +1,5 @@
 import shared from './Section.module.css'
+import segCss from '../Segmented.module.css'
 import css from './Accounts.module.css'
 import {
   Button,
@@ -116,7 +117,7 @@ export function AccountsCard({ state, actions, writable, t, locale, defaultOpen 
       </span>
     </div>
     {open ? <div id="opencode-go-accounts" className={shared.cardBody}>
-      <div className={css.modeSelector} role="group" aria-label={t('accountMode')}>
+      <div className={`${segCss.track} ${css.modeSelector}`} role="group" aria-label={t('accountMode')}>
         {(['single', 'smart'] as const).map(mode => (
           <button type="button" key={mode} aria-pressed={(state.mode ?? 'smart') === mode} disabled={disabled}
             onClick={() => { if (mode !== state.mode) void actions.setAccountMode(mode) }}>

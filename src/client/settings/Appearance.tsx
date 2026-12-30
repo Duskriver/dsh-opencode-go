@@ -2,6 +2,7 @@ import { QuotaEditor } from './QuotaEditor.tsx'
 import { QuotaSegments } from '../usage/UsageDetails.tsx'
 import { useState } from 'react'
 import shared from './Section.module.css'
+import segCss from '../Segmented.module.css'
 import css from './Appearance.module.css'
 import { UsageTriggerPreview } from '../usage/UsageTrigger.tsx'
 import { Switch } from '@deepseek-ai/dsh-client-ui-primitives/client'
@@ -119,7 +120,7 @@ export function AppearanceSettings({ state, t, disabled, saving, onEdit, onEditM
                     <span>{t('appearanceSandboxMonthlyReadout', { percent: sandboxWindows.monthly.percent })
                       .replaceAll('{percent}', String(sandboxWindows.monthly.percent))}</span>
                   </span>
-                  <div className={css.modeSeg} role="group" aria-label={t('appearanceSandboxTitle')}>
+                  <div className={`${segCss.track} ${css.modeSeg}`} role="group" aria-label={t('appearanceSandboxTitle')}>
                     <button type="button" className={css.modeSegBtn}
                       data-active={!sandboxAlert ? 'true' : undefined}
                       aria-pressed={!sandboxAlert}

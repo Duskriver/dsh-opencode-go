@@ -1,3 +1,4 @@
+import segCss from '../Segmented.module.css'
 import css from './ComposerUsage.module.css'
 import { useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { createPortal } from 'react-dom'
@@ -849,7 +850,7 @@ function ComposerUsageContent({
           </button>
         </span>
       </div>
-      <div className={css.tabs} role="tablist" aria-label={props.t('composerUsageTitle')}
+      <div className={`${segCss.track} ${css.tabs}`} role="tablist" aria-label={props.t('composerUsageTitle')}
         onKeyDown={event => {
           if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return
           event.preventDefault()

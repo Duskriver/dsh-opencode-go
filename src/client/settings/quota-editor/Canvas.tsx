@@ -11,6 +11,7 @@ import {
   ForecastPanel, NavigationIcon, PoolVisual, QuotaVisual,
   SidebarPageTabs, SidebarQuickTabs, SidebarTrend, type TrendMetric,
 } from '../../usage/SidebarQuotaCard.tsx'
+import segCss from '../../Segmented.module.css'
 import card from '../../usage/SidebarQuota.module.css'
 import css from '../QuotaEditor.module.css'
 import { PRESETS, PREVIEW_WIDTHS, type Page, type PresetKey, type PreviewWidth } from './state.ts'
@@ -209,14 +210,14 @@ export function QuotaEditorCanvas({
 
   return <div ref={canvasRef} className={css.canvas}>
     {!preview ? (
-      <div className={`${css.segTrack} ${css.presets}`} role="group" aria-label={t('editor_presetsLabel')}>
+      <div className={`${segCss.track} ${css.segTrack}`} role="group" aria-label={t('editor_presetsLabel')}>
         {(Object.keys(PRESETS) as PresetKey[]).map(key => (
           <button type="button" key={key} className={css.segBtn} disabled={disabled}
             aria-pressed={activePreset === key} onClick={() => onSelectPreset(key)}>{t(`editor_${key}`)}</button>
         ))}
       </div>
     ) : (
-      <div className={`${css.segTrack} ${css.presets}`} role="group" aria-label={t('editor_widthLabel')}>
+      <div className={`${segCss.track} ${css.segTrack}`} role="group" aria-label={t('editor_widthLabel')}>
         {(['narrow', 'default', 'wide'] as const).map(size => (
           <button type="button" key={size} className={css.segBtn} aria-pressed={previewWidth === size}
             onClick={() => onPreviewWidth(size)}>

@@ -1,4 +1,5 @@
 import shared from './Section.module.css'
+import segCss from '../Segmented.module.css'
 import css from './Models.module.css'
 import {
   Tooltip,
@@ -178,7 +179,7 @@ export function ModelEditor({ enabledModels, t, locale, disabled, visibilitySavi
         <label className={shared.visuallyHidden} htmlFor="opencode-go-model-filter">{t('limitsFilterLabel')}</label>
         <input id="opencode-go-model-filter" className={shared.input} type="search" autoComplete="off"
           placeholder={t('limitsFilterPlaceholder')} value={query} onChange={event => { setQuery(event.target.value) }} />
-        <div className={css.modelQuickFilters} role="group" aria-label={t('filterLabel')}>
+        <div className={`${segCss.track} ${css.modelQuickFilters}`} role="group" aria-label={t('filterLabel')}>
           {VISIBILITY_FILTERS.map(key => <button key={key} type="button" className={css.modelQuickFilter}
             aria-pressed={filters.visibility === key}
             onClick={() => { setFilters(current => current.visibility === key ? current : { ...current, visibility: key }) }}>

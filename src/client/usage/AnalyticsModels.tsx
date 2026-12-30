@@ -4,6 +4,7 @@ import type { AnalyticsModelRow, AnalyticsTotals } from '../../shared/contracts.
 import type { en, Translate } from '../i18n/index.ts'
 import { AnalyticsIcon } from './AnalyticsIcons.tsx'
 import { TOKEN_PARTS, TOKEN_PART_LABELS, type AnalyticsMetric } from './analytics-data.ts'
+import segCss from '../Segmented.module.css'
 import css from './AnalyticsDialog.module.css'
 
 type SortField = keyof AnalyticsTotals | 'cacheHitRate' | 'share'
@@ -119,7 +120,7 @@ export function AnalyticsModels({
           <span className={css.sectionMeta}>{rows.length} {t(rows.length === 1 ? 'analyticsModelOne' : 'analyticsModels')} · {t('analyticsClickRowHint')}</span>
         </div>
         <div className={css.sectionActions}>
-          <div className={css.segmented} role="group" aria-label={t('analyticsByModel')}>
+          <div className={`${segCss.track} ${css.segmented}`} role="group" aria-label={t('analyticsByModel')}>
             {(['tokens', 'requests', 'costMicroCents'] as const).map(value => (
               <button
                 type="button"

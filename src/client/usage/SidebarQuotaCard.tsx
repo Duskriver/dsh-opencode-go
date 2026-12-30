@@ -1,5 +1,6 @@
 import { layoutOf, resolveQuotaPage, type Layout, type ModuleId } from '../../shared/quota-layout.ts'
 import { historyMoney, historyNumber, clampPercent, poolAveragePercents, resetInterval, windowTone, worstTone } from '../../shared/formatters.ts'
+import segCss from '../Segmented.module.css'
 import shared from './UsagePill.module.css'
 import css from './SidebarQuota.module.css'
 import { Fragment, type KeyboardEvent, useId, useEffect, useRef, useState, useSyncExternalStore, type RefObject } from 'react'
@@ -422,7 +423,7 @@ export function SidebarPageTabs({ pages = ['quota', 'trend'], dragPage, page, on
   pages?: SidebarPage[]
   bottom?: boolean
 }) {
-  return <span className={bottom ? css.sidebarBottomNav : css.sidebarTabs} role="tablist" onKeyDown={moveSidebarTab}
+  return <span className={bottom ? css.sidebarBottomNav : `${segCss.track} ${css.sidebarTabs}`} role="tablist" onKeyDown={moveSidebarTab}
     aria-label={t('sidebarQuotaQuickNav')}>
     {pages.map(id => <button key={id} {...dragPage?.(id)} id={`${idPrefix}-tab-${id}`} type="button" role="tab"
       aria-selected={page === id} tabIndex={page === id ? 0 : -1} onClick={() => onChange(id)}>
@@ -438,7 +439,7 @@ export function SidebarQuickTabs({ page, onChange, t, idPrefix }: {
   t: QuotaSurfaceSharedProps['t']
   idPrefix: string
 }) {
-  return <span className={css.sidebarQuickTabs} role="tablist" onKeyDown={moveSidebarTab} aria-label={t('sidebarQuotaQuickNav')}>
+  return <span className={`${segCss.mini} ${css.sidebarQuickTabs}`} role="tablist" onKeyDown={moveSidebarTab} aria-label={t('sidebarQuotaQuickNav')}>
     <button id={`${idPrefix}-tab-quota`} type="button" role="tab" aria-selected={page === 'quota'} tabIndex={page === 'quota' ? 0 : -1}
       aria-label={t('sidebarQuotaTabQuota')} title={t('sidebarQuotaTabQuota')} onClick={() => { onChange('quota') }}>
       <QuotaIcon />
@@ -606,7 +607,7 @@ export function SidebarTrend({ report, failure, loading, range, metric, onRange,
   return <span className={css.sidebarTrend} data-compact={compactTrend ? '' : undefined}>
     <span className={css.sidebarTrendHead}>
       <strong>{t('sidebarQuotaTabTrend')} <small>{t('sidebarQuotaTrendUtc')}</small></strong>
-      <span className={css.sidebarTrendRanges} role="group" aria-label={t('sidebarQuotaTabTrend')}>
+      <span className={`${segCss.mini} ${css.sidebarTrendRanges}`} role="group" aria-label={t('sidebarQuotaTabTrend')}>
         <button type="button" aria-pressed={range === '7d'} onClick={() => { onRange('7d') }}>{t('sidebarQuotaTrendRange7d')}</button>
         <button type="button" aria-pressed={range === '30d'} onClick={() => { onRange('30d') }}>{t('sidebarQuotaTrendRange30d')}</button>
       </span>

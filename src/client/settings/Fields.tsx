@@ -1,4 +1,5 @@
 import shared from './Section.module.css'
+import segCss from '../Segmented.module.css'
 import css from './Fields.module.css'
 import { Switch, Tooltip, IconQuestionOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { OpencodeGoSectionState } from './controller.ts'
@@ -70,7 +71,7 @@ export function ValueField(props: ValueFieldProps) {
             />
           ) : options ? (
             <div
-              className={css.seg}
+              className={`${segCss.sliding} ${css.seg}`}
               role="radiogroup"
               aria-labelledby={labelId}
               aria-describedby={describedBy}

@@ -1,9 +1,9 @@
 .sidebarRoot { display: flex; width: 100%; min-width: 0; }
 .sidebarRoot[data-wide='false'] { width: 36px; min-width: 36px; flex: none; }
 .sidebarCard, .sidebarIcon { box-sizing: border-box; border: 1px solid var(--go-border); background: var(--go-surface); color: var(--go-text); font: inherit; }
-.sidebarCard { position: relative; display: flex; flex-direction: column; align-items: stretch; gap: 6px; width: 100%; min-width: 0; padding: 7px 12px 5px; border-radius: var(--go-radius-card); text-align: left; container-type: inline-size; }
+.sidebarCard { position: relative; display: flex; flex-direction: column; align-items: stretch; gap: 6px; width: 100%; min-width: 0; padding: 8px 12px 6px; border-radius: var(--go-radius-card); text-align: left; container-type: inline-size; }
 .sidebarHead { display: flex; align-items: center; gap: 6px; min-width: 0; }
-.sidebarBrand { display: inline-flex; align-items: center; gap: 5px; flex: 0 1 auto; min-width: 0; }
+.sidebarBrand { display: inline-flex; align-items: center; gap: 6px; flex: 0 1 auto; min-width: 0; }
 .sidebarLogo { flex: none; color: var(--go-accent); }
 .sidebarHead > strong, .sidebarTitle { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; font-family: var(--go-display-font); font-size: var(--go-fs-sm); font-weight: var(--go-display-weight); white-space: nowrap; letter-spacing: var(--go-display-tracking); color: var(--go-text); }
 .sidebarCard[data-quota-style] .sidebarBrand { flex: none; justify-content: center; width: 26px; height: 26px; }
@@ -15,13 +15,13 @@
 .sidebarResizeHandle[data-resize='w'] { left: -4px; }
 .sidebarResizeHandle[data-resize='e'] { right: -4px; }
 .sidebarResizeHandle::after { content: ''; position: absolute; top: 50%; left: 50%; width: 2px; height: 28px;
-  border-radius: 99px; background: var(--go-accent); opacity: 0; transform: translate(-50%, -50%);
-  transition: opacity .14s ease, height .14s ease; }
+  border-radius: 999px; background: var(--go-accent); opacity: 0; transform: translate(-50%, -50%);
+  transition: opacity 120ms ease, height 120ms ease; }
 .sidebarResizeHandle:hover::after { opacity: .65; }
 .sidebarFloatCard[data-resizing='w'] .sidebarResizeHandle[data-resize='w']::after,
 .sidebarFloatCard[data-resizing='e'] .sidebarResizeHandle[data-resize='e']::after { opacity: .85; height: 40px; }
 .sidebarHeadRight { display: inline-flex; align-items: center; gap: 4px; margin-left: auto; min-width: 0; }
-.sidebarBadge { display: inline-flex; align-items: center; gap: 4px; min-width: 0; padding: 1px 5px; border: 1px solid transparent; border-radius: var(--go-radius-small);
+.sidebarBadge { display: inline-flex; align-items: center; gap: 4px; min-width: 0; padding: 1px 6px; border: 1px solid transparent; border-radius: var(--go-radius-small);
   background: transparent; color: var(--go-muted); font-size: var(--go-fs-2xs); line-height: 1.7; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .sidebarBadgeText { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .sidebarPicker { position: relative; display: inline-flex; min-width: 0; }
@@ -39,12 +39,12 @@
 .sidebarFloat:focus-visible { outline: var(--go-focus-width) solid var(--go-accent); outline-offset: 1px; }
 .sidebarFloat svg { width: 13px; height: 13px; }
 .sidebarSetupText { margin: 2px 0 0; color: var(--go-muted); font-size: var(--go-fs-xs); line-height: 18px; }
-.sidebarSetupAction { align-self: flex-start; padding: 5px 9px; border: 1px solid var(--go-border); border-radius: var(--go-radius-control); background: transparent; color: var(--go-accent); font: inherit; font-size: var(--go-fs-xs); line-height: 17px; cursor: pointer; }
+.sidebarSetupAction { align-self: flex-start; padding: 6px 10px; border: 1px solid var(--go-border); border-radius: var(--go-radius-control); background: transparent; color: var(--go-accent); font: inherit; font-size: var(--go-fs-xs); line-height: 17px; cursor: pointer; }
 .sidebarSetupAction:hover:not(:disabled) { background: var(--go-hover); border-color: var(--go-accent); }
 .sidebarSetupAction:disabled { opacity: .55; cursor: default; }
 .sidebarSetupAction:focus-visible { outline: var(--go-focus-width) solid var(--go-accent); outline-offset: 2px; }
 .sidebarSetupStatus { margin: 0; color: var(--go-warning-text); font-size: var(--go-fs-2xs); line-height: 16px; }
-.sidebarCardBody { display: flex; flex-direction: column; align-items: stretch; gap: 5px; min-height: 0; }
+.sidebarCardBody { display: flex; flex-direction: column; align-items: stretch; gap: 6px; min-height: 0; }
 /* Both tabs use the same stage. Allow twelve lines of growth above the default 14px host size. */
 .sidebarStage { --go-sidebar-extra: max(0px, calc((var(--go-font-size) - 14px) * 12));
   --go-sidebar-stage-h: calc(148px + var(--go-sidebar-extra)); display: flex; flex-direction: column; flex: 0 0 auto; height: var(--go-sidebar-stage-h); min-height: 0; min-width: 0; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; }
@@ -67,8 +67,8 @@
 .sidebarFloatCard[data-collapsed] { width: auto; }
 .sidebarFloatCard .sidebarRoot { width: 100%; }
 .sidebarFloatCard[data-collapsed] .sidebarRoot { width: auto; }
-.sidebarCompactPill { box-sizing: border-box; display: inline-flex; align-items: center; gap: 7px; max-width: 100%;
-  padding: 5px 6px 5px 11px; border: 1px solid var(--go-border-strong); border-radius: var(--go-radius-pill);
+.sidebarCompactPill { box-sizing: border-box; display: inline-flex; align-items: center; gap: 8px; max-width: 100%;
+  padding: 6px 6px 6px 12px; border: 1px solid var(--go-border-strong); border-radius: var(--go-radius-pill);
   background: var(--go-surface); color: var(--go-text); box-shadow: var(--go-shadow); font-size: var(--go-fs-xs); line-height: 1.4;
   white-space: nowrap; cursor: grab; touch-action: none; -webkit-user-select: none; user-select: none; }
 .sidebarCompactPill[data-dragging] { cursor: grabbing; }
@@ -77,11 +77,11 @@
 .sidebarCompactReading { flex: none; font-family: var(--go-font); font-variant-numeric: tabular-nums; letter-spacing: -.01em; }
 .sidebarCompactMuted { color: var(--go-muted); font-size: var(--go-fs-xs); }
 .sidebarCompactAccount { max-width: 84px; overflow: hidden; text-overflow: ellipsis; color: var(--go-muted); font-size: var(--go-fs-2xs); }
-.sidebarCompactAction { padding: 2px 7px; border: 1px solid var(--go-border); border-radius: var(--go-radius-small);
+.sidebarCompactAction { padding: 2px 8px; border: 1px solid var(--go-border); border-radius: var(--go-radius-small);
   background: transparent; color: var(--go-accent); font: inherit; font-size: var(--go-fs-2xs); line-height: 1.4; cursor: pointer; }
 .sidebarCompactAction:hover:not(:disabled) { background: var(--go-hover); border-color: var(--go-accent); }
 .sidebarCompactAction:focus-visible { outline: var(--go-focus-width) solid var(--go-accent); outline-offset: 1px; }
-.sidebarCompactActions { display: inline-flex; align-items: center; gap: 4px; margin-left: 2px; padding-left: 5px;
+.sidebarCompactActions { display: inline-flex; align-items: center; gap: 4px; margin-left: 2px; padding-left: 6px;
   border-left: 1px solid var(--go-border); }
 .sidebarAccountGroup { display: inline-flex; align-items: stretch; min-width: 0; }
 .sidebarAccountGroup[data-split] { border: 1px solid var(--go-border); border-radius: var(--go-radius-small); overflow: hidden; }
@@ -124,7 +124,7 @@
 .sidebarStatus { flex: none; margin-left: auto; padding: 1px 6px; border-radius: var(--go-radius-small);
   background: color-mix(in srgb, var(--go-warning) 15%, transparent); color: var(--go-warning-text);
   font-size: var(--go-fs-2xs); line-height: 1.45; white-space: nowrap; }
-.sidebarHistory { flex: 1 1 auto; display: flex; align-items: center; gap: 7px; min-width: 0; min-height: 26px; padding: 0;
+.sidebarHistory { flex: 1 1 auto; display: flex; align-items: center; gap: 6px; min-width: 0; min-height: 26px; padding: 0;
   border: 0; background: transparent; color: var(--go-muted); font: inherit; font-size: var(--go-fs-xs); text-align: left; cursor: pointer; }
 .sidebarHistory span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .sidebarHistory > svg:first-child { flex: none; color: var(--go-accent); }
@@ -147,7 +147,7 @@ button.sidebarIcon:focus-visible { outline: var(--go-focus-width) solid var(--go
   flex-direction: column;
   gap: 3px;
   min-width: 0;
-  padding: 5px 0 3px;
+  padding: 6px 0 3px;
   border-top: 1px solid var(--go-border);
 }
 .poolHead {
@@ -161,7 +161,7 @@ button.sidebarIcon:focus-visible { outline: var(--go-focus-width) solid var(--go
 .poolLabel {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
+  gap: 6px;
   min-width: 0;
 }
 .poolLabel strong {
@@ -238,14 +238,14 @@ button.sidebarIcon:focus-visible { outline: var(--go-focus-width) solid var(--go
   display: block;
   width: 100%;
   height: 3px;
-  border-radius: 99px;
+  border-radius: 999px;
   background: var(--go-track);
   overflow: clip;
 }
 .poolBarFill {
   display: block;
   height: 100%;
-  border-radius: 99px;
+  border-radius: 999px;
   background: var(--go-activity);
 }
 .poolBarFill[data-level='high'] { background: var(--go-warning); }
@@ -259,7 +259,7 @@ button.sidebarIcon:focus-visible { outline: var(--go-focus-width) solid var(--go
   flex-wrap: wrap;
   gap: 3px 6px;
   min-width: 0;
-  padding: 5px 0 3px;
+  padding: 6px 0 3px;
   border-top: 1px solid var(--go-border);
   font-size: var(--go-fs-2xs);
   line-height: 1.3;
@@ -283,7 +283,7 @@ button.sidebarIcon:focus-visible { outline: var(--go-focus-width) solid var(--go
   font-size: var(--go-fs-2xs);
   display: inline-flex;
   align-items: center;
-  gap: 5px;
+  gap: 6px;
   font-family: var(--go-number-font);
   font-variant-numeric: tabular-nums;
 }
@@ -301,19 +301,12 @@ button.sidebarIcon:focus-visible { outline: var(--go-focus-width) solid var(--go
 }
 .srOnly { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden;
   clip-path: inset(50%); white-space: nowrap; border: 0; }
-.sidebarTabs { flex: none; display: flex; align-items: center; gap: 2px; padding: 2px; border: 1px solid var(--go-border);
-  border-radius: var(--go-radius-control); background: var(--go-segment-track); }
+.sidebarTabs { flex: none; display: flex; }
 .sidebarBottomNav { flex: none; display: flex; align-items: center; gap: 6px; padding: 4px 0 0;
   border-top: 1px solid var(--go-border-subtle); background: transparent; }
-.sidebarTabs button { flex: 1; display: inline-flex; align-items: center; justify-content: center; gap: 5px;
-  min-width: 0; min-height: 24px; padding: 0 8px; border: 1px solid transparent;
-  border-radius: calc(var(--go-radius-control) - 3px); background: transparent; color: var(--go-muted);
-  font: inherit; font-size: var(--go-fs-xs); line-height: 1.35; cursor: pointer;
-  transition: background 120ms ease, color 120ms ease, border-color 120ms ease; }
-.sidebarTabs button:hover:not([aria-selected='true']) { color: var(--go-text); }
-.sidebarTabs button[aria-selected='true'] { color: var(--go-text); background: var(--go-segment-selected);
-  border-color: var(--go-border-elevated); font-weight: 600; }
-.sidebarBottomNav button { flex: 1; display: inline-flex; align-items: center; justify-content: center; gap: 5px;
+.sidebarTabs button { flex: 1; display: inline-flex; align-items: center; justify-content: center; gap: 4px;
+  min-width: 0; min-height: 24px; padding: 0 8px; line-height: 1.35; }
+.sidebarBottomNav button { flex: 1; display: inline-flex; align-items: center; justify-content: center; gap: 4px;
   min-width: 0; min-height: 25px; padding: 0 8px; border: 1px solid transparent; border-radius: var(--go-radius-option);
   background: transparent; color: var(--go-muted); font: inherit; font-size: var(--go-fs-xs); line-height: 1.35; cursor: pointer;
   transition: background 120ms ease, color 120ms ease, border-color 120ms ease; }
@@ -322,11 +315,10 @@ button.sidebarIcon:focus-visible { outline: var(--go-focus-width) solid var(--go
   border-color: var(--go-border); font-weight: 600; }
 .sidebarTabs .icon, .sidebarBottomNav .icon { width: 13px; height: 13px; }
 .sidebarTabs button[aria-selected='true'] .icon, .sidebarBottomNav button[aria-selected='true'] .icon { color: var(--go-accent); }
-.sidebarTabs button:focus-visible, .sidebarBottomNav button:focus-visible,
-.sidebarQuickTabs button:focus-visible { outline: var(--go-focus-width) solid var(--go-accent); outline-offset: 1px; }
+.sidebarBottomNav button:focus-visible { outline: var(--go-focus-width) solid var(--go-accent); outline-offset: 1px; }
 
-.sidebarQuotaPage, .sidebarTrendPage { flex: 1 1 auto; display: flex; flex-direction: column; gap: 5px; min-height: 0; min-width: 0; }
-.sidebarQuotaLines { flex: 1 1 auto; display: flex; flex-direction: column; justify-content: center; gap: 5px; min-height: 0; min-width: 0; }
+.sidebarQuotaPage, .sidebarTrendPage { flex: 1 1 auto; display: flex; flex-direction: column; gap: 6px; min-height: 0; min-width: 0; }
+.sidebarQuotaLines { flex: 1 1 auto; display: flex; flex-direction: column; justify-content: center; gap: 6px; min-height: 0; min-width: 0; }
 .sidebarQuotaLine { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
 .sidebarQuotaLineHead { display: flex; align-items: baseline; gap: 6px; min-width: 0; line-height: 1.4; }
 .sidebarWindowLabel { flex: none; color: var(--go-text); font-size: var(--go-fs-xs); font-weight: 500; }
@@ -337,20 +329,20 @@ button.sidebarIcon:focus-visible { outline: var(--go-focus-width) solid var(--go
 .sidebarQuotaPercent[data-level='high'], .sidebarCompactRow b[data-level='high'] { color: var(--go-warning-text); }
 .sidebarQuotaPercent[data-level='limited'], .sidebarCompactRow b[data-level='limited'] { color: var(--go-danger); }
 .sidebarQuotaLine progress { display: block; width: 100%; min-width: 0; height: 6px; appearance: none;
-  border: 0; border-radius: 99px; overflow: clip; background: var(--go-track); }
+  border: 0; border-radius: 999px; overflow: clip; background: var(--go-track); }
 .sidebarCompactRow progress { display: block; width: 100%; min-width: 0; height: 5px; appearance: none;
-  border: 0; border-radius: 99px; overflow: clip; background: var(--go-track); }
-.sidebarQuotaLine progress::-webkit-progress-bar { background: transparent; border-radius: 99px; }
-.sidebarCompactRow progress::-webkit-progress-bar { background: transparent; border-radius: 99px; }
+  border: 0; border-radius: 999px; overflow: clip; background: var(--go-track); }
+.sidebarQuotaLine progress::-webkit-progress-bar { background: transparent; border-radius: 999px; }
+.sidebarCompactRow progress::-webkit-progress-bar { background: transparent; border-radius: 999px; }
 .sidebarQuotaLine progress::-webkit-progress-value, .sidebarCompactRow progress::-webkit-progress-value {
-  background: var(--go-progress, var(--go-activity)); border-radius: 99px; }
+  background: var(--go-progress, var(--go-activity)); border-radius: 999px; }
 .sidebarQuotaLine progress::-moz-progress-bar, .sidebarCompactRow progress::-moz-progress-bar {
-  background: var(--go-progress, var(--go-activity)); border-radius: 99px; }
+  background: var(--go-progress, var(--go-activity)); border-radius: 999px; }
 .sidebarQuotaLine progress[data-level='high'], .sidebarCompactRow progress[data-level='high'] { --go-progress: var(--go-warning); }
 .sidebarQuotaLine progress[data-level='limited'], .sidebarCompactRow progress[data-level='limited'] { --go-progress: var(--go-danger); }
 
 .sidebarForecast { flex: none; --forecast-tone: var(--go-success); display: flex; align-items: center; justify-content: space-between;
-  gap: 10px; min-width: 0; padding: 5px 0 3px; border-top: 1px solid var(--go-border); }
+  gap: 10px; min-width: 0; padding: 6px 0 3px; border-top: 1px solid var(--go-border); }
 .sidebarForecast[data-state='risk'] { --forecast-tone: var(--go-warning); }
 .sidebarForecast[data-state='limited'] { --forecast-tone: var(--go-danger); }
 .sidebarForecast[data-state='pending'] { --forecast-tone: var(--go-muted); }
@@ -358,7 +350,7 @@ button.sidebarIcon:focus-visible { outline: var(--go-focus-width) solid var(--go
 .sidebarForecastTop { display: flex; align-items: baseline; flex-wrap: nowrap; gap: 6px; min-width: 0; }
 .sidebarForecastTitle { flex: none; color: var(--go-muted); font-size: var(--go-fs-2xs); white-space: nowrap; }
 .sidebarForecastCopy strong { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--go-text); font-family: var(--go-number-font); font-size: var(--go-fs-sm);
-  font-weight: 650; letter-spacing: -.02em; font-variant-numeric: tabular-nums; }
+  font-weight: 600; letter-spacing: -.02em; font-variant-numeric: tabular-nums; }
 .sidebarForecast[data-state='risk'] .sidebarForecastCopy strong { color: var(--go-warning-text); }
 .sidebarForecast[data-state='limited'] .sidebarForecastCopy strong { color: var(--go-danger); }
 .sidebarForecastCopy small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--go-muted); font-size: var(--go-fs-2xs); }
@@ -380,34 +372,28 @@ button.sidebarIcon:focus-visible { outline: var(--go-focus-width) solid var(--go
 .sidebarGaugeSvg { display: block; width: 100%; height: 100%; transform: rotate(-90deg); }
 .sidebarGaugeTrack { fill: none; stroke: var(--go-track); stroke-width: 8; }
 .sidebarGaugeArc { fill: none; stroke: var(--go-activity); stroke-width: 8; stroke-linecap: round;
-  transition: stroke-dashoffset .25s ease, stroke .18s ease; }
+  transition: stroke-dashoffset 240ms ease, stroke 120ms ease; }
 .sidebarGaugeArc[data-level='high'] { stroke: var(--go-warning); }
 .sidebarGaugeArc[data-level='limited'] { stroke: var(--go-danger); }
 .sidebarGaugeCenter { position: absolute; display: flex; flex-direction: column; align-items: center; line-height: 1.15; }
 .sidebarGaugeCenter small { color: var(--go-muted); font-size: min(12px, var(--go-fs-2xs)); text-align: center; }
-.sidebarGaugeCenter strong { font-family: var(--go-number-font); font-size: 20px; font-weight: 650;
+.sidebarGaugeCenter strong { font-family: var(--go-number-font); font-size: 20px; font-weight: 600;
   letter-spacing: -.04em; font-variant-numeric: tabular-nums; color: var(--go-text); }
 .sidebarGaugeCenter strong[data-level='high'] { color: var(--go-warning-text); }
 .sidebarGaugeCenter strong[data-level='limited'] { color: var(--go-danger); }
-.sidebarGaugeRows { display: flex; flex-direction: column; gap: 5px; min-width: 0; }
+.sidebarGaugeRows { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
 .sidebarCycleText { line-height: 1.25; text-wrap: balance; color: var(--go-muted-soft); font-size: var(--go-fs-2xs); }
 .sidebarGaugeArea .sidebarQuotaLine progress { height: 5px; }
 
-.sidebarCompactRows { flex: 1 1 auto; display: flex; flex-direction: column; justify-content: center; gap: 5px; min-height: 0; min-width: 0; }
-.sidebarCompactRow { display: grid; grid-template-columns: 4.3em minmax(0, 1fr) 2.6em 2.5em; align-items: center; gap: 7px;
+.sidebarCompactRows { flex: 1 1 auto; display: flex; flex-direction: column; justify-content: center; gap: 6px; min-height: 0; min-width: 0; }
+.sidebarCompactRow { display: grid; grid-template-columns: 4.3em minmax(0, 1fr) 2.6em 2.5em; align-items: center; gap: 6px;
   min-width: 0; font-size: var(--go-fs-2xs); }
 .sidebarCompactRow .sidebarWindowLabel { white-space: nowrap; color: var(--go-muted); font-size: var(--go-fs-2xs); font-weight: 400; }
 .sidebarCompactRow b { white-space: nowrap; text-align: right; font-family: var(--go-number-font); font-size: var(--go-fs-2xs); font-weight: 600;
   font-variant-numeric: tabular-nums; color: var(--go-text); }
 .sidebarCompactRow small { font-size: inherit; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: right; color: var(--go-muted-soft); }
-.sidebarQuickTabs { display: inline-flex; align-items: center; gap: 1px; padding: 2px; border: 1px solid var(--go-border);
-  border-radius: var(--go-radius-small); background: var(--go-segment-track); }
-.sidebarQuickTabs button { display: grid; place-items: center; width: 22px; height: 20px; padding: 0; border: 1px solid transparent;
-  border-radius: 3px; background: transparent; color: var(--go-muted); cursor: pointer;
-  transition: background 120ms ease, color 120ms ease, border-color 120ms ease; }
-.sidebarQuickTabs button:hover:not([aria-selected='true']) { color: var(--go-text); }
-.sidebarQuickTabs button[aria-selected='true'] { color: var(--go-accent); background: var(--go-segment-selected);
-  border-color: var(--go-border-elevated); }
+.sidebarQuickTabs button { display: grid; place-items: center; width: 22px; height: 20px; padding: 0; }
+.sidebarQuickTabs button[aria-selected='true'] { color: var(--go-accent); }
 .sidebarQuickTabs .icon { width: 12px; height: 12px; }
 
 .sidebarTrend { flex: 1 1 auto; display: flex; flex-direction: column; gap: 3px; min-height: 0; min-width: 0; }
@@ -415,17 +401,11 @@ button.sidebarIcon:focus-visible { outline: var(--go-focus-width) solid var(--go
 .sidebarTrendHead > strong { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
   font-size: var(--go-fs-xs); font-weight: 600; }
 .sidebarTrendHead small { color: var(--go-muted); font-size: var(--go-fs-2xs); font-weight: 400; }
-.sidebarTrendRanges { display: inline-flex; flex: none; gap: 1px; padding: 2px; border: 1px solid var(--go-border);
-  border-radius: var(--go-radius-small); background: var(--go-segment-track); }
-.sidebarTrendRanges button { min-height: 22px; padding: 0 7px; border: 1px solid transparent; border-radius: 3px;
-  background: transparent; color: var(--go-muted); font: inherit; font-size: var(--go-fs-2xs); cursor: pointer; }
-.sidebarTrendRanges button:hover:not([aria-pressed='true']) { color: var(--go-text); }
-.sidebarTrendRanges button[aria-pressed='true'] { color: var(--go-text); background: var(--go-segment-selected);
-  border-color: var(--go-border-elevated); font-weight: 600; }
-.sidebarTrendRanges button:focus-visible { outline: var(--go-focus-width) solid var(--go-accent); outline-offset: 1px; }
-.sidebarTrendMetrics { flex: none; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 5px; }
+.sidebarTrendRanges { flex: none; }
+.sidebarTrendRanges button { min-height: 22px; padding: 0 6px; }
+.sidebarTrendMetrics { flex: none; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px; }
 .sidebarTrendMetrics button { display: flex; flex-direction: column; align-items: flex-start; gap: 1px; min-width: 0;
-  padding: 3px 7px; border: 1px solid var(--go-border-subtle); border-radius: var(--go-radius-option);
+  padding: 3px 6px; border: 1px solid var(--go-border-subtle); border-radius: var(--go-radius-option);
   background: var(--go-surface-sunken); color: var(--go-muted); font: inherit; text-align: left; cursor: pointer;
   transition: border-color 120ms ease, background 120ms ease; }
 .sidebarTrendMetrics[data-compact] button { flex-direction: row; align-items: center; justify-content: center;
@@ -448,7 +428,7 @@ button.sidebarIcon:focus-visible { outline: var(--go-focus-width) solid var(--go
   opacity: var(--go-chart-bar-opacity, .88); transition: opacity 120ms ease; }
 .sidebarTrendBar:not([data-latest]):not([data-active]) i { opacity: calc(var(--go-chart-bar-opacity, .88) * .82); }
 .sidebarTrendBar:hover i, .sidebarTrendBar[data-active] i { opacity: 1; }
-.sidebarTrendZero { display: block; width: 4px; height: 4px; border-radius: 99px; background: var(--go-border-strong); opacity: .6;
+.sidebarTrendZero { display: block; width: 4px; height: 4px; border-radius: 999px; background: var(--go-border-strong); opacity: .6;
   transition: transform 120ms ease, background 120ms ease, opacity 120ms ease; }
 .sidebarTrendBar:hover .sidebarTrendZero, .sidebarTrendBar[data-active] .sidebarTrendZero {
   background: var(--go-model-0); opacity: 1; transform: scale(1.25); }
@@ -476,12 +456,12 @@ button.sidebarIcon:focus-visible { outline: var(--go-focus-width) solid var(--go
 
 @container (max-width: 290px) {
   .sidebarTitle { font-size: var(--go-fs-xs); max-width: 66px; }
-  .sidebarGaugeArea { grid-template-columns: minmax(74px, 38%) minmax(0, 1fr); gap: 9px; }
+  .sidebarGaugeArea { grid-template-columns: minmax(74px, 38%) minmax(0, 1fr); gap: 8px; }
   .sidebarGaugeCenter strong { font-size: 18px; }
-  .sidebarCompactRow { gap: 5px; }
+  .sidebarCompactRow { gap: 4px; }
   .sidebarForecastCopy strong { font-size: var(--go-fs-sm); }
   .sidebarForecastSpark { width: 36px; height: 22px; }
-  .sidebarTabs button, .sidebarBottomNav button { padding: 0 5px; }
+  .sidebarTabs button, .sidebarBottomNav button { padding: 0 4px; }
   .poolMetricName { display: none; }
   .poolMetricShort { display: inline; }
   .poolMetrics { gap: 6px; }

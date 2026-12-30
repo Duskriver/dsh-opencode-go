@@ -15,9 +15,9 @@
   transition: border-color 120ms ease;
 }
 .root[data-size='sm'] {
-  gap: 7px;
+  gap: 6px;
   height: 28px;
-  padding-inline: 9px 7px;
+  padding-inline: 8px 6px;
 }
 .root:hover:not(:has(select:disabled)) { border-color: var(--go-border-strong); }
 .root:has(select:disabled) { opacity: .55; }

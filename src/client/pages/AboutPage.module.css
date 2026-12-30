@@ -7,7 +7,7 @@
 
 .card {
   min-width: 0;
-  padding: 16px 17px;
+  padding: 16px;
   border: 1px solid var(--go-border);
   border-radius: var(--go-radius-card);
   background: var(--go-surface);
@@ -30,7 +30,7 @@
 .cardTitle { margin: 0; font-size: var(--go-fs-sm); line-height: 20px; font-weight: 600; color: var(--go-text); }
 
 .rows { display: flex; flex-direction: column; margin: 0; }
-.row { display: flex; align-items: baseline; justify-content: space-between; gap: 14px; padding: 5px 0; }
+.row { display: flex; align-items: baseline; justify-content: space-between; gap: 14px; padding: 6px 0; }
 .rowLabel { flex: none; color: var(--go-muted); font-size: var(--go-fs-xs); line-height: 1.5; }
 .rowValue {
   margin: 0;
