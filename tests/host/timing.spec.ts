@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import { errors } from 'undici'
-import { networkCodeOf } from '../../src/host/llm/errors.ts'
+import { networkDiagnostic } from '../../src/host/network-errors.ts'
 import { OpencodeGoAdapter } from '../../src/host/llm/adapter.ts'
 import { modelEntry, modelsDocument, protocolEntry } from '../support/data.ts'
 import { mockGateway, textEvents } from '../support/gateway.ts'
@@ -13,6 +13,8 @@ const listing = modelsDocument({
 })
 
 describe('inference diagnostics', () => {
+  const networkCodeOf = (error: unknown) => networkDiagnostic(error)?.code
+
   it('distinguishes tunnel and dual-stack connection failures from ambiguous resets', () => {
     const reset = Object.assign(new Error('closed'), { code: 'UND_ERR_SOCKET' })
     const refused = Object.assign(new Error('refused'), { code: 'ECONNREFUSED' })
@@ -21,11 +23,22 @@ describe('inference diagnostics', () => {
     expect(networkCodeOf(new errors.Socks5ProxyError('private', 'UND_ERR_SOCKS5_REPLY_5'))).toBe('UND_ERR_SOCKS5_REPLY_5')
     expect(networkCodeOf(new errors.RequestAbortedError('Proxy response (502) !== 200 when HTTP Tunneling'))).toBe('PROXY_TUNNEL_REJECTED')
     expect(networkCodeOf(new errors.RequestAbortedError('client aborted'))).toBeUndefined()
+    expect(networkCodeOf(new AggregateError([refused, refused]))).toBe('ECONNREFUSED')
+    const connect = { code: 'ETIMEDOUT', syscall: 'connect' }
+    const read = { code: 'ETIMEDOUT', syscall: 'read' }
+    expect(networkDiagnostic(new AggregateError([unreachable, connect]))).toEqual({ code: 'MULTIPLE_CONNECT_FAILURES', connect: true })
+    expect(networkDiagnostic(new AggregateError([connect, read]))).toEqual({ code: 'ETIMEDOUT', connect: false })
+    expect(networkDiagnostic({ code: 'ETIMEDOUT' })?.connect).toBe(false)
+    expect(networkDiagnostic(new AggregateError([unreachable, read]))?.connect).toBe(false)
     expect(networkCodeOf(new AggregateError([unreachable, refused]))).toBe('MULTIPLE_CONNECT_FAILURES')
     expect(networkCodeOf(new AggregateError([refused, reset]))).toBe('MULTIPLE_NETWORK_FAILURES')
   })
   it.each([
     ['UND_ERR_CONNECT_TIMEOUT', '', 'set its address'],
+    ['ECONNREFUSED', 'http://private.invalid:8080', 'configured proxy'],
+    ['ENOTFOUND', '', 'DNS'],
+    ['UND_ERR_SOCKS5_AUTH_FAILED', '', 'SOCKS5'],
+    ['UND_ERR_PRX_CONN', '', 'proxy tunnel'],
     ['ERR_TLS_HANDSHAKE_TIMEOUT', 'http://user:private-password@private.invalid:8080', 'configured proxy'],
   ])('reports a nested %s without exposing network details or changing retries', async (code, proxyURL, hint) => {
     const records: string[] = []
@@ -34,7 +47,7 @@ describe('inference diagnostics', () => {
       config: () => config, resolveApiKey: async () => 'private-key', onTiming: line => records.push(line),
     })
     const post = vi.fn(async () => {
-      const cause = Object.assign(new Error('private-address ' + proxyURL), { code })
+      const cause = Object.assign(new Error('private-address ' + proxyURL + ', timeout: 10000ms)'), { code })
       throw new TypeError('fetch failed', { cause })
     })
     vi.stubGlobal('fetch', async (input: RequestInfo | URL) =>
@@ -42,16 +55,36 @@ describe('inference diagnostics', () => {
     try {
       const chunks = await drain(adapter.stream(request))
       expect(chunks.at(-1)).toMatchObject({ reason: { failure: { code: 'TRANSPORT', message: expect.stringContaining(hint) } } })
+      if (code === 'UND_ERR_CONNECT_TIMEOUT') expect(JSON.stringify(chunks)).toContain('10000ms')
       expect(post).toHaveBeenCalledOnce()
       expect(records).toHaveLength(1)
       const record = JSON.parse(records[0]!)
+      expect(record).not.toHaveProperty('httpStatus')
+      expect(record.ms.total).toBeGreaterThanOrEqual(0)
       expect(record).toMatchObject({
         model: request.model, api: 'chat-completions', configuredTransport: 'websocket',
         actualTransport: 'http', transportReason: 'model-protocol', proxyConfigured: Boolean(proxyURL),
         accountAttempt: 1, httpAttempts: 1, wsSendAttempts: 0, phase: 'connect', networkCode: code,
-        headersReceived: false, outputStarted: false, outcome: 'TRANSPORT', elapsedMs: record.ms.total,
+        outputStarted: false, outcome: 'TRANSPORT',
       })
       expect(JSON.stringify([records, chunks])).not.toMatch(/private|Bearer|gateway\.invalid|hello/)
+    } finally { await adapter.dispose() }
+  })
+
+  it.each([true, false])('preserves a usage-bearing HTTP rejection with timing=%s', async enabled => {
+    const records: string[] = []
+    const gateway = await mockGateway({ status: 200, body: listing })
+    gateway.pushCompletions({ status: 429, body: JSON.stringify({ error: { message: 'rate limit' }, usage: { total_tokens: 123456 } }) })
+    const adapter = new OpencodeGoAdapter({
+      config: () => configOf(gateway.url), resolveApiKey: async () => 'test-key',
+      onTiming: enabled ? line => records.push(line) : undefined,
+    })
+    try {
+      expect((await drain(adapter.stream(request))).at(-1)).toMatchObject({ reason: { failure: { code: 'AMBIGUOUS_DELIVERY' } } })
+      expect(gateway.bodies).toHaveLength(1)
+      expect(records).toHaveLength(enabled ? 1 : 0)
+      if (enabled) expect(JSON.parse(records[0]!)).toMatchObject({ positiveUsage: true, httpStatus: 429 })
+      expect(records.join('')).not.toContain('123456')
     } finally { await adapter.dispose() }
   })
 
@@ -82,7 +115,7 @@ describe('inference diagnostics', () => {
       expect(chunks.at(-1)).toMatchObject({ reason: { failure: { code: 'TRANSPORT' } } })
       expect(gateway.bodies).toHaveLength(1)
       expect(JSON.parse(records[0]!)).toMatchObject({
-        httpAttempts: 1, phase: 'wait-headers', headersReceived: false, outputStarted: false,
+        httpAttempts: 1, phase: 'wait-headers', outputStarted: false,
         networkCode: expect.stringMatching(/^(UND_ERR_SOCKET|ECONNRESET)$/), outcome: 'TRANSPORT',
       })
     } finally { await adapter.dispose() }
@@ -103,8 +136,10 @@ describe('inference diagnostics', () => {
       const outcome = output ? 'STREAM_CLOSED' : 'TIMEOUT'
       await expect(drain(adapter.stream(request))).rejects.toMatchObject({ code: outcome })
       expect(gateway.bodies).toHaveLength(1)
-      expect(JSON.parse(records[0]!)).toMatchObject({
-        actualTransport: 'http', transportReason: 'configured', httpAttempts: 1, headersReceived: headers,
+      const record = JSON.parse(records[0]!)
+      expect(record.httpStatus).toBe(headers ? 200 : undefined)
+      expect(record).toMatchObject({
+        actualTransport: 'http', transportReason: 'configured', httpAttempts: 1,
         phase: headers ? 'stream' : 'wait-headers', responseLifecycle: false, outputStarted: output, outcome,
       })
       expect(records.join('')).not.toMatch(/private|hello/)

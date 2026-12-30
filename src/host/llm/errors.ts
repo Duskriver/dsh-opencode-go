@@ -3,6 +3,7 @@ import {
   CONTEXT_WINDOW_EXCEEDED_CODE, QUOTA_EXCEEDED_CODE, LlmError,
   isContextWindowExceededError, isQuotaExceededError,
 } from '@deepseek-ai/dsh-llm'
+import { networkDiagnostic } from '../network-errors.ts'
 import { redact } from '../redaction.ts'
 
 const MAX_BODY_BYTES = 16 * 1024
@@ -33,50 +34,22 @@ export interface GatewayDiagnostics extends ContextBudget {
   proxyURL?: string
 }
 
-// Only known runtime codes can enter timing logs. A connector's arbitrary code
-// or a gateway message can contain credentials or request data.
-const CONNECT_CODES = new Set([
-  'UND_ERR_CONNECT_TIMEOUT', 'ERR_TLS_HANDSHAKE_TIMEOUT', 'ECONNREFUSED', 'ENOTFOUND',
-  'EAI_AGAIN', 'ENETUNREACH', 'EHOSTUNREACH', 'ENETDOWN', 'ERR_TLS_CERT_ALTNAME_INVALID',
-  'CERT_HAS_EXPIRED', 'DEPTH_ZERO_SELF_SIGNED_CERT', 'UNABLE_TO_VERIFY_LEAF_SIGNATURE',
-  'SELF_SIGNED_CERT_IN_CHAIN', 'UNABLE_TO_GET_ISSUER_CERT_LOCALLY', 'UNABLE_TO_GET_ISSUER_CERT',
-  'CERT_NOT_YET_VALID', 'CERT_REVOKED', 'CERT_SIGNATURE_FAILURE', 'ERR_TLS_CERT_ALTNAME_FORMAT',
-  'UND_ERR_PRX_TLS', 'UND_ERR_PRX_CONN', 'UND_ERR_SOCKS5', 'UND_ERR_SOCKS5_VERSION',
-  'UND_ERR_SOCKS5_AUTH_REJECTED', 'UND_ERR_SOCKS5_AUTH_METHOD', 'UND_ERR_SOCKS5_AUTH_VERSION',
-  'UND_ERR_SOCKS5_AUTH_FAILED', 'UND_ERR_SOCKS5_REPLY_VERSION', 'UND_ERR_SOCKS5_ADDR_TYPE',
-])
-const NETWORK_CODES = new Set([
-  'ECONNRESET', 'ETIMEDOUT', 'EPIPE', 'UND_ERR_SOCKET',
-  'UND_ERR_HEADERS_TIMEOUT', 'UND_ERR_BODY_TIMEOUT', 'ERR_HTTP2_STREAM_ERROR',
-])
-
-export function isConnectFailure(code: string): boolean {
-  return CONNECT_CODES.has(code) || /^UND_ERR_SOCKS5_REPLY_\d{1,3}$/.test(code)
-    || code === 'PROXY_TUNNEL_REJECTED' || code === 'MULTIPLE_CONNECT_FAILURES'
-}
-
-// Inspect native errors first. The SDK can flatten a proxy failure to the
-// socket code inside it. An aggregate is conclusive only if every path failed
-// before sending. Bound both depth and total work for custom connectors.
-export function networkCodeOf(error: unknown): string | undefined {
-  let remaining = 32
-  function inspect(value: unknown, depth: number): string | undefined {
-    if (!value || typeof value !== 'object' || depth > 6 || --remaining < 0) return
-    if (value instanceof AggregateError) {
-      if (!value.errors.length || value.errors.length > remaining) return
-      return value.errors.every(item => isConnectFailure(inspect(item, depth + 1) ?? ''))
-        ? 'MULTIPLE_CONNECT_FAILURES' : 'MULTIPLE_NETWORK_FAILURES'
-    }
-    const code = 'code' in value && typeof value.code === 'string' ? value.code : ''
-    if (code === 'UND_ERR_ABORTED' && value instanceof Error
-      && /^Proxy response \(\d{3}\) !== 200 when HTTP Tunneling$/.test(value.message)) return 'PROXY_TUNNEL_REJECTED'
-    if (NETWORK_CODES.has(code) || isConnectFailure(code)) return code
-    if ('cause' in value) return inspect(value.cause, depth + 1)
-  }
-  if (!(error instanceof AIError)) return inspect(error, 0)
+// Prefer native errors: the SDK may flatten a proxy failure to a socket code.
+export function gatewayNetworkDiagnostic(error: unknown) {
+  if (!(error instanceof AIError)) return networkDiagnostic(error)
   if (error.reason._tag !== 'Network') return
   const { cause, code } = error.reason
-  return inspect(cause, 0) ?? (code && (NETWORK_CODES.has(code) || isConnectFailure(code)) ? code : undefined)
+  return networkDiagnostic(cause) ?? networkDiagnostic({ code })
+}
+
+function connectionHint(code: string, proxy: boolean): string {
+  if (code.includes('CERT') || code === 'UNABLE_TO_VERIFY_LEAF_SIGNATURE') return 'Check the TLS certificate, trust chain and system clock.'
+  if (code.startsWith('UND_ERR_SOCKS5')) return 'Check the SOCKS5 proxy address and authentication.'
+  if (code === 'PROXY_TUNNEL_REJECTED' || code.startsWith('UND_ERR_PRX')) return 'Check the proxy tunnel, authentication and TLS settings.'
+  if (code === 'ENOTFOUND' || code === 'EAI_AGAIN') return 'Check DNS and the configured gateway or proxy hostname.'
+  if (code === 'ECONNREFUSED') return proxy ? 'Check that the configured proxy is running on the selected port.' : 'Check the gateway address and port.'
+  return proxy ? 'Check the configured proxy and gateway reachability in OpenCode Go advanced settings.'
+    : 'Check gateway reachability. If a proxy is required, set its address in OpenCode Go advanced settings.'
 }
 
 function overloaded(message: string): boolean {
@@ -232,12 +205,13 @@ export function gatewayFailure(options: GatewayDiagnostics, error: unknown): Llm
 
   const { http, body } = error.reason
   if (!http && error.reason._tag === 'Network' && error.reason.transport === 'http' && error.reason.operation === 'request') {
-    const code = networkCodeOf(error)
-    if (code === 'UND_ERR_CONNECT_TIMEOUT' || code === 'ERR_TLS_HANDSHAKE_TIMEOUT') {
-      const hint = options.proxyURL?.trim()
-        ? 'Check the configured proxy and gateway reachability in OpenCode Go advanced settings.'
-        : 'Check gateway reachability. If a proxy is required, set its address in OpenCode Go advanced settings.'
-      message = `${options.provider}/${options.model}: ${code}: HTTP connection timed out before a response. ${hint}`
+    const network = gatewayNetworkDiagnostic(error)
+    if (network?.connect) {
+      const { code, timeoutMs } = network
+      const detail = code.includes('TIMEOUT') || code === 'ETIMEDOUT' ? 'Connection timed out' : 'Connection failed'
+      const duration = timeoutMs === undefined ? '' : ' (timeout: ' + timeoutMs + 'ms)'
+      const hint = connectionHint(code, Boolean(options.proxyURL?.trim()))
+      message = `${options.provider}/${options.model}: ${code}: ${detail}${duration}. ${hint}`
     }
   }
   const bytes = Buffer.from((body ?? '').slice(0, MAX_BODY_BYTES + 1))

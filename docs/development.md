@@ -91,11 +91,11 @@ OpenCode Go 网关支持基于会话粘性的 Prompt Cache 复用。插件会将
 | `api`、`configuredTransport`、`actualTransport` | 目录协议、配置偏好、最后实际使用的协议。准备阶段失败时为 `unsent`。原有 `transport` 保留完整路径，包括 `websocket→http`。 |
 | `transportReason` | `configured` 按配置选择，`model-protocol` 模型协议要求 HTTP，`no-stable-session` 无稳定会话或辅助请求，`custom-endpoint` 非官方端点，`ws-fallback` 本轮回退，`circuit-open` 命中短熔断。 |
 | `proxyConfigured` | 仅表示插件是否显式配置代理。留空沿用宿主网络设置，不能据此判断流量一定直连。插件不会主动读取 Windows 系统代理。 |
-| `phase`、`networkCode` | 最后观察到的阶段和可识别的 HTTP 网络错误码。阶段包括准备 `prepare`、连接 `connect`、WebSocket 写入前 `send`、等待帧 `wait-frame`、等待 HTTP 响应头 `wait-headers`、接收响应 `stream`。只记录已知网络错误码。 |
-| `headersReceived`、`httpStatus` | 最后一次 HTTP 请求是否收到响应头及其状态码。WebSocket 握手不计入。 |
-| `responseLifecycle`、`outputStarted`、`positiveUsage` | 是否观察到 Responses 的 created、queued 或 in_progress 事件，是否已进入输出阶段，是否收到正用量块。这些信号不能单独证明计费。 |
+| `phase`、`networkCode` | 最后观察到的阶段和可识别的 HTTP 网络错误码。阶段包括准备 `prepare`、连接 `connect`、WebSocket 写入前 `send`、等待帧 `wait-frame`、等待 HTTP 响应头 `wait-headers`、接收响应 `stream`。只记录已知网络错误码。多个地址同码时保留该码，仅当所有路径均明确建连失败时才标记为连接阶段。普通 `ETIMEDOUT` 需要 `syscall=connect` 才能判定为建连超时。 |
+| `httpStatus` | 最后一次 HTTP 请求的状态码，未收到响应头时省略。WebSocket 握手不计入。 |
+| `responseLifecycle`、`outputStarted`、`positiveUsage` | 是否观察到 Responses 的 created、queued 或 in_progress 事件，是否已进入输出阶段，是否观察到正用量块或错误响应中的正用量信号。这些信号不能单独证明计费。 |
 | `accountAttempt`、`httpAttempts`、`wsSendAttempts` | 单次适配器调用中的账号尝试序号（从 1 开始），以及该账号尝试内调用 fetch 和 WebSocket 写入的次数。握手不算写入，宿主重新调用适配器时重新计数。 |
-| `elapsedMs`、`outcome` | 本次账号尝试耗时（同 `ms.total`）及结果，不含宿主重试间隔。`ms` 中各时间点取阶段首次出现的偏移量，跨多次发送时不能据此计算最后一次发送的耗时。 |
+| `ms.total`、`outcome` | 本次账号尝试耗时（毫秒）及结果，不含宿主重试间隔。`ms` 中各时间点取阶段首次出现的偏移量，跨多次发送时不能据此计算最后一次发送的耗时。 |
 
 例如，`phase=connect` 且 `networkCode=UND_ERR_CONNECT_TIMEOUT` 表示连接建立超时，可先检查网关和代理连通性。`phase=wait-headers` 只表示 fetch 已开始且尚未收到响应头，无法判断 POST 是否送达。诊断开关不改变重试决策。
 

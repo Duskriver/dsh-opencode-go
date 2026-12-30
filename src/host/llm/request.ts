@@ -165,9 +165,10 @@ export class OpencodeGoRequestExecutor {
         temperature: options.temperature, stop: options.stop,
         fetch: (input, init) => {
           beforeSend()
-          timing?.httpSend(init?.body)
+          if (!timing) return fetch(input, init)
+          timing.httpSend(init?.body)
           return fetch(input, init).then(value => {
-            timing?.headers(value.status)
+            timing.headers(value.status)
             return value
           })
         },

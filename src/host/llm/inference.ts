@@ -12,7 +12,7 @@ import { model as compatibleResponses } from '@opencode/ai/providers/openai-comp
 import { LlmError } from '@deepseek-ai/dsh-llm'
 import { accountsOf, enabledAccounts, type OpencodeGoConfig } from '../../shared/contracts.ts'
 import type { ProxyTransport } from '../transport.ts'
-import { gatewayCode, networkCodeOf, type ContextBudget } from './errors.ts'
+import { gatewayCode, type ContextBudget } from './errors.ts'
 import type { TransportTiming } from './timing.ts'
 import { executionEvidence, LIFECYCLE_EVENTS } from './evidence.ts'
 import { isResponsesApi } from './transport-policy.ts'
@@ -89,7 +89,6 @@ interface CircuitBreaker {
 }
 
 export interface ConnectSocketOptions {
-  onHandshakeError?: (error: unknown) => void
   heartbeatMs?: number
   errorCloseGraceMs?: number
   isActive?: () => boolean
@@ -162,11 +161,10 @@ export function connectSocket(
           missedIdlePongs = 0
           if (!ended) controller.enqueue(typeof data === 'string' ? data : new Uint8Array(data))
         })
-        socket.addEventListener('error', event => {
+        socket.addEventListener('error', () => {
           if (ended) return
           socketFailed = true
           if (!opened) {
-            options.onHandshakeError?.(event.error)
             finish(undefined, true)
             return
           }
@@ -477,11 +475,11 @@ export function ambiguousDelivery(transport: 'WebSocket' | 'HTTP' = 'WebSocket',
   })
 }
 
-function httpExecutionReported(error: unknown): boolean {
-  if (!(error instanceof AIError) || !error.reason.body) return false
+function httpExecutionEvidence(error: unknown) {
+  if (!(error instanceof AIError) || !error.reason.body) return
   let data: unknown
-  try { data = JSON.parse(error.reason.body) } catch { return false } // Plain-text 413s are valid rejections.
-  return Boolean(executionEvidence(data))
+  try { data = JSON.parse(error.reason.body) } catch { return } // Plain-text 413s are valid rejections.
+  return executionEvidence(data)
 }
 
 // Only a classified rejection can shrink the next request. Both transports
@@ -637,7 +635,6 @@ export class Inference {
         request.timing?.mark('connect')
         const connecting = settings.connect ? settings.connect(poolKey, handshake)
           : connectSocket(handshake, transport, request.config.proxyURL, entry.lifetime.signal, {
-            onHandshakeError: error => { if (request.timing) request.timing.wsNetworkCode = networkCodeOf(error) },
             heartbeatMs: settings.heartbeatMs,
             errorCloseGraceMs: settings.errorCloseGraceMs,
             isActive: () => Boolean(entry.active),
@@ -658,11 +655,7 @@ export class Inference {
       },
       onReceive: ({ session: poolKey, frame }) => {
         const attempt = this.byPoolKey.get(poolKey)?.active
-        if (attempt) {
-          const { timing } = attempt.request
-          timing?.mark('frame')
-          if (timing) timing.wsFrames = (timing.wsFrames ?? 0) + 1
-        }
+        attempt?.request.timing?.mark('frame')
         return processReceivedFrame(attempt, frame)
       },
     })
@@ -809,7 +802,9 @@ export class Inference {
       } catch (error) {
         if (req.transport === 'http') {
           req.timing?.networkFailure(error)
-          if (httpExecutionReported(error)) throw ambiguousDelivery('HTTP')
+          const evidence = httpExecutionEvidence(error)
+          if (req.timing && evidence === 'usage') req.timing.positiveUsage = true
+          if (evidence) throw ambiguousDelivery('HTTP')
         }
         if (observed || req.delivery.wsPending || !req.projectImages || retries >= 4) throw error
         req.signal.throwIfAborted()

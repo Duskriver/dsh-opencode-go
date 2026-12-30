@@ -26,6 +26,8 @@ export function hasUsage(item: Record<string, unknown>): boolean {
 // The SDK may classify a rejection before emitting any stream events. Inspect
 // provider response envelopes only, never the request or prompt echoed by a proxy.
 export function executionEvidence(data: unknown): 'usage' | 'output' | undefined {
+  // Output still blocks replay, but a deeper envelope may also report usage.
+  let outputSeen = false
   const pending = [data]
   while (pending.length) {
     const item = pending.pop()
@@ -38,9 +40,10 @@ export function executionEvidence(data: unknown): 'usage' | 'output' | undefined
     for (const output of [item.output, item.output_text, item.choices, item.content, item.tool_calls,
       item.candidates, item.outputs, item.steps, item.step, item.delta, item.content_block]) {
       if (typeof output === 'string' || Array.isArray(output)) {
-        if (output.length) return 'output'
-      } else if (record(output) && Object.keys(output).length) return 'output'
+        if (output.length) outputSeen = true
+      } else if (record(output) && Object.keys(output).length) outputSeen = true
     }
     pending.push(item.error, item.errors, item.response, item.interaction, item.message)
   }
+  return outputSeen ? 'output' : undefined
 }

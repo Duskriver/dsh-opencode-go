@@ -1,6 +1,6 @@
 import type { OpencodeGoConfig } from '../../shared/contracts.ts'
 import type { DirectoryModel } from './directory.ts'
-import { isConnectFailure, networkCodeOf } from './errors.ts'
+import { gatewayNetworkDiagnostic } from './errors.ts'
 import type { TransportChoice } from './transport-policy.ts'
 
 const phases = {
@@ -26,7 +26,6 @@ export class TransportTiming {
   wsSentBytes = 0
   wsIncremental?: boolean
   wsCloseCode?: number
-  wsNetworkCode?: string
   wsFrames?: number
   wsLastEvent?: string
   wsFallback?: string
@@ -40,6 +39,7 @@ export class TransportTiming {
     this.marks[stage] ??= this.elapsed()
     this.phase = phases[stage]
     if (stage === 'wsSend') this.wsSendAttempts++
+    if (stage === 'frame') this.wsFrames = (this.wsFrames ?? 0) + 1
   }
 
   httpSend(body: RequestInit['body']) {
@@ -58,8 +58,9 @@ export class TransportTiming {
   }
 
   networkFailure(error: unknown) {
-    this.networkCode = networkCodeOf(error)
-    if (this.httpStatus === undefined && this.networkCode && isConnectFailure(this.networkCode)) this.phase = 'connect'
+    const network = gatewayNetworkDiagnostic(error)
+    this.networkCode = network?.code
+    if (this.httpStatus === undefined && network?.connect) this.phase = 'connect'
   }
 
   record(model: DirectoryModel, config: OpencodeGoConfig, choice: TransportChoice,
@@ -69,20 +70,19 @@ export class TransportTiming {
     const transport = ws && this.httpAttempts ? 'websocket→http' : actualTransport
     const transportReason = this.wsCircuitOpen ? 'circuit-open'
       : this.httpAttempts && choice.transport === 'websocket' ? 'ws-fallback' : choice.reason
-    const elapsedMs = this.elapsed()
     return JSON.stringify({
       model: model.id, api: model.api, configuredTransport: config.transport, actualTransport, transportReason,
       proxyConfigured: Boolean(config.proxyURL?.trim()), accountAttempt, httpAttempts: this.httpAttempts,
       wsSendAttempts: this.wsSendAttempts, phase: this.phase, networkCode: this.networkCode,
-      headersReceived: this.httpStatus !== undefined, httpStatus: this.httpStatus, outputStarted,
+      httpStatus: this.httpStatus, outputStarted,
       responseLifecycle: this.responseLifecycle, positiveUsage: this.positiveUsage,
       transport, reused: this.wsFrameBytes !== undefined && this.marks.connect === undefined,
       wsFrameBytes: this.wsFrameBytes, wsSentBytes: this.wsFrameBytes === undefined ? undefined : this.wsSentBytes,
       imageRecoveries: this.imageRecoveries,
-      wsIncremental: this.wsIncremental, wsCloseCode: this.wsCloseCode, wsNetworkCode: this.wsNetworkCode,
+      wsIncremental: this.wsIncremental, wsCloseCode: this.wsCloseCode,
       wsFrames: this.wsFrames, wsLastEvent: this.wsLastEvent,
       wsFallback: this.wsFallback, wsFullRetry: this.wsFullRetry, wsCircuitOpen: this.wsCircuitOpen,
-      httpBytes: this.httpBytes, ms: { ...this.marks, total: elapsedMs }, elapsedMs, outcome,
+      httpBytes: this.httpBytes, ms: { ...this.marks, total: this.elapsed() }, outcome,
     })
   }
 }

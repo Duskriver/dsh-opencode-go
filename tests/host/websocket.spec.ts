@@ -56,7 +56,7 @@ function reasoningEvents(n: number, encryptedContent: string | null | undefined)
   ]
 }
 
-type Action = 'http-413' | 'http-reason-cipher' | 'media-limit' | 'billed-media-limit' | 'media-output' | 'wrapped-usage' |
+type Action = 'http-413' | 'http-reason-cipher' | 'media-limit' | 'billed-media-limit' | 'media-output' | 'wrapped-usage' | 'output-and-usage' |
   'too-large' | 'late-1009' | 'close-1011' | 'reason-missing' | 'reason-null' | 'reason-encrypted' | 'reason-cipher' |
   'overload-hint' | 'overload' | 'nested-output' | 'normal' | 'handshake' | 'first_frame_timeout' | 'previous_response_not_found' | 'invalid_api_key' |
   'websocket_connection_limit_reached' | 'unsupported_transport' | 'unsupported_protocol' | 'unsupported_model' | 'websocket_not_supported' |
@@ -124,8 +124,9 @@ async function gateway(protocol = 'responses', settings: SocketSettings = {}, im
       const send = (data: unknown) => socket.send(JSON.stringify(data))
       const result = events(index, action === 'tool')
       if (action === 'normal' || action === 'tool') { result.forEach(send); return }
-      if (action === 'wrapped-usage') {
+      if (action === 'wrapped-usage' || action === 'output-and-usage') {
         send({ type: 'error', status: 400, error: { code: 'previous_response_not_found' },
+          ...(action === 'output-and-usage' && { output: [{ type: 'message' }] }),
           response: { error: { usageMetadata: { totalTokenCount: 1 } } } })
         return
       }
@@ -398,12 +399,13 @@ describe('Go WebSocket transport', () => {
     expect(g.history.map(row => JSON.stringify(row.body).split('data:image/').length - 1)).toEqual([3, 1, 1, 3, 3])
   })
 
-  it.each(['billed-media-limit', 'media-output', 'wrapped-usage'] as const)('never replays a WS rejection with %s', async action => {
+  it.each(['billed-media-limit', 'media-output', 'wrapped-usage', 'output-and-usage'] as const)('never replays a WS rejection with %s', async action => {
     const g = await gateway('responses', {}, imageAccess)
     g.actions.push(action)
     const messages = [createUserMessage({ content: pictures([3, 4, 5]), source: { kind: 'plugin', plugin: 'test' } })]
     expect((await g.run({ messages })).at(-1)).toMatchObject({ reason: { failure: { code: 'AMBIGUOUS_DELIVERY' } } })
     expect(g.history).toHaveLength(1)
+    expect(JSON.parse(g.timings[0]!).positiveUsage).toBe(action !== 'media-output')
   })
 
   it('limits the UTF-8 bytes of the final message, allowing small deltas until reconnect', async () => {

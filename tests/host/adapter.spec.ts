@@ -1079,7 +1079,7 @@ describe("requests and deadlines", () => {
       else expect(result).toMatchObject({ error: { code: 'TIMEOUT' } })
       expect(JSON.parse(timings[0]!)).toMatchObject({
         actualTransport: 'unsent', phase: 'prepare', outcome: kind === 'caller' ? 'aborted' : 'TIMEOUT',
-        httpAttempts: 0, wsSendAttempts: 0, headersReceived: false, outputStarted: false,
+        httpAttempts: 0, wsSendAttempts: 0, outputStarted: false,
       })
       expect(gateway.bodies).toHaveLength(0)
     } finally { late.resolve('late-key'); await outcome }
