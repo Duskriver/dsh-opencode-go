@@ -325,6 +325,22 @@ describe('current history roles and durable replay', () => {
     source: { provider: 'dsh-opencode-go', model: 'deepseek-v4.1-flash' },
   })
 
+  it('omits an empty assistant text block before a tool call (M-1294)', async () => {
+    const previous = createAssistantMessage({
+      content: [
+        { type: 'text', text: '' },
+        { type: 'tool-call', id: callId, name: 'lookup', arguments: '{"path":"a.txt"}' },
+      ],
+      source: { provider: 'dsh-opencode-go', model: 'deepseek-v4.1-flash' },
+    })
+    const result = await convert(requestOf({ messages: [previous] }))
+    expect(result.messages[0]).toMatchObject({
+      role: 'assistant',
+      content: [{ type: 'tool-call', id: callId, name: 'lookup', input: { path: 'a.txt' } }],
+    })
+    expect(result.messages[0]?.content).toHaveLength(1)
+  })
+
   it.each(['text', 'images'] as const)('keeps tool identity, errors and ordering through the %s path', async mode => {
     const context = await convert(requestOf({ system: 'explicit', messages: [createSystemMessage('leading'), assistant(),
       createToolResultMessage({ callId, content: [{ type: 'text', text: 'read failed' }], isError: true }), createSystemMessage('later')],
