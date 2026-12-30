@@ -190,7 +190,9 @@ describe('console page slot contract', () => {
       const injected = (main!.options.inject as () => Record<string, unknown>)()
       expect(typeof (injected.readers as { readAnalytics?: unknown }).readAnalytics).toBe('function')
       expect(typeof injected.openPage).toBe('function')
-      expect(host.liveRegistrationNames()).toEqual(expect.arrayContaining(['main', 'sidebar.panellist', 'settings.section']))
+      expect(host.liveRegistrationNames()).toEqual(expect.arrayContaining([
+        'main', 'sidebar.panellist', 'settings.section', 'plugins.bundle.settings',
+      ]))
     } finally { await host.dispose() }
   })
 
@@ -342,11 +344,13 @@ describe('console page slot contract', () => {
       expect(host.liveRegistrationNames()).toEqual(expect.arrayContaining([
         'settings.section',
         'settings.models.footer',
+        'plugins.bundle.settings',
       ]))
       ;(globalThis as Record<string, unknown>).__dshGoIsland = {}
       await vi.advanceTimersByTimeAsync(100)
       expect(host.registration('settings.section')?.disposed).toBe(true)
       expect(host.registration('settings.models.footer')?.disposed).toBe(true)
+      expect(host.registration('plugins.bundle.settings')?.disposed).toBe(true)
       expect(host.liveRegistrationNames()).toEqual([])
       host.setSidebarEntry(false)
       host.setSidebarEntry(true)

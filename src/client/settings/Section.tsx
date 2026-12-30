@@ -13,9 +13,7 @@ import { AccountsCard } from './Accounts.tsx'
 import { AdvancedSettings } from './Advanced.tsx'
 import { AppearanceSettings } from './Appearance.tsx'
 import { ModelsSettings } from './Models.tsx'
-
-const SETTINGS_TABS = ['overview', 'models', 'appearance', 'advanced'] as const
-type SettingsTab = typeof SETTINGS_TABS[number]
+import { SETTINGS_TABS, settingsTabId, type SettingsTab } from './tabs.ts'
 
 export type { OpencodeGoSectionState } from './controller.ts'
 
@@ -146,7 +144,7 @@ function Loaded(props: SectionProps) {
           : <h2 className={css.title}>{t('titleLabel')}</h2>}
       </div>
       <div className={`${segCss.track} ${css.pageTabs}`} role="tablist" aria-label={t('settingsTabsLabel')}>
-        {tabs.map((item, index) => <button key={item.id} type="button" role="tab" id={`opencode-go-tab-${item.id}`}
+        {tabs.map((item, index) => <button key={item.id} type="button" role="tab" id={settingsTabId(item.id)}
           aria-selected={tab === item.id} aria-controls={`opencode-go-panel-${item.id}`}
           data-marked={item.mark ? '' : undefined}
           data-mark-tone={item.mark}
@@ -159,7 +157,7 @@ function Loaded(props: SectionProps) {
               : event.key === 'End' ? SETTINGS_TABS[SETTINGS_TABS.length - 1]
               : SETTINGS_TABS[(index + (event.key === 'ArrowRight' ? 1 : SETTINGS_TABS.length - 1)) % SETTINGS_TABS.length]
             setTab(next)
-            document.getElementById(`opencode-go-tab-${next}`)?.focus()
+            document.getElementById(settingsTabId(next))?.focus()
           }}>
           {item.label}
           {item.mark ? <span className={css.tabMark} data-tone={item.mark}

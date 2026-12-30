@@ -22,6 +22,7 @@ import { isDshGoIslandContext, watchDshGoIsland } from './dsh-go-context.ts'
 import { installSettingsNavIcon } from './settings/NavIcon.tsx'
 import { openOpencodeGoSettings } from './settings/navigation.ts'
 import { installSettingsModelsEntry } from './settings/ModelsEntry.tsx'
+import { installBundleSettingsEntry } from './settings/BundleSettingsEntry.tsx'
 import { createSidebarQuotaPlacement } from './usage/sidebar-quota-placement.ts'
 import {
   OpencodeGoSectionController,
@@ -128,6 +129,18 @@ function mountWeb(ctx: Context, settings: ConfigForm<OpencodeGoSettings>, mounte
     installSettingsNavIcon(ctx),
     installSettingsModelsEntry(ctx, () => ({
       open: t('modelsEntryOpen'), hint: t('modelsEntryHint'), unavailable: t('modelsEntryUnavailable'),
+    }), () => t('nav'), hostScheme),
+    installBundleSettingsEntry(ctx, () => ({
+      title: t('bundleSettingsTitle'),
+      hint: t('bundleSettingsHint'),
+      accounts: t('bundleSettingsAccounts'),
+      accountsHint: t('bundleSettingsAccountsHint'),
+      appearance: t('bundleSettingsAppearance'),
+      appearanceHint: t('bundleSettingsAppearanceHint'),
+      advanced: t('bundleSettingsAdvanced'),
+      advancedHint: t('bundleSettingsAdvancedHint'),
+      opening: t('sidebarQuotaOpeningSettings'),
+      unavailable: t('settingsNavigationUnavailable'),
     }), () => t('nav'), hostScheme),
     ctx.slots.inject('settings.section', () => ctx.slots.register({
       name: 'settings.section', id: SETTINGS_SECTION_ID, order: 20, label: () => t('nav'),

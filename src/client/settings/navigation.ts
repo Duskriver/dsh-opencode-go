@@ -1,8 +1,12 @@
+import { settingsTabId, type SettingsTab } from './tabs.ts'
+
 export const SETTINGS_NAV_ROW_SELECTOR = '[role="dialog"] nav button'
 
 const SETTINGS_NAVIGATION_TIMEOUT_MS = 1500
 
 const SETTINGS_TRIGGER_SELECTORS = ['[data-slot="settings.trigger"]', '[data-slot="settings.launcher"]'] as const
+
+const ACCOUNTS_TOGGLE_SELECTOR = '[aria-controls="opencode-go-accounts"]'
 
 export function findSettingsNavRow(label: string, root: ParentNode = document): HTMLElement | undefined {
   const wanted = String(label ?? '').trim()
@@ -31,10 +35,55 @@ function findSettingsTrigger(root: ParentNode = document): HTMLButtonElement | u
   return undefined
 }
 
-function selectOverviewTab(root: ParentNode): void {
-  const tab = root.querySelector<HTMLElement>('#opencode-go-tab-overview')
-  if (tab === null || tab.getAttribute('aria-selected') === 'true') return
-  tab.click()
+function selectSettingsTab(root: ParentNode, tab: SettingsTab): HTMLElement | undefined {
+  const button = root.querySelector<HTMLElement>('#' + settingsTabId(tab))
+  if (button === null) return undefined
+  if (button.getAttribute('aria-selected') !== 'true') button.click()
+  return button
+}
+
+async function applySettingsTab(
+  root: ParentNode,
+  tab: SettingsTab,
+  timeoutMs: number,
+  signal?: AbortSignal,
+): Promise<boolean> {
+  let button = selectSettingsTab(root, tab)
+  if (button === undefined) {
+    button = await waitFor(
+      root,
+      () => root.querySelector<HTMLElement>('#' + settingsTabId(tab)) ?? undefined,
+      timeoutMs,
+      signal,
+    )
+  }
+  if (button === undefined || signal?.aborted) return false
+  if (button.getAttribute('aria-selected') !== 'true') {
+    button.click()
+    if (button.getAttribute('aria-selected') !== 'true') {
+      button = await waitFor(root, () => {
+        const current = root.querySelector<HTMLElement>('#' + settingsTabId(tab))
+        return current?.getAttribute('aria-selected') === 'true' ? current : undefined
+      }, timeoutMs, signal)
+      if (button === undefined || signal?.aborted) return false
+    }
+  }
+  button.focus({ preventScroll: true })
+  return true
+}
+
+function accountsToggle(root: ParentNode): HTMLElement | undefined {
+  return root.querySelector<HTMLElement>(ACCOUNTS_TOGGLE_SELECTOR) ?? undefined
+}
+
+async function revealAccounts(root: ParentNode, timeoutMs: number, signal?: AbortSignal): Promise<void> {
+  let toggle = accountsToggle(root)
+  if (toggle === undefined) {
+    toggle = await waitFor(root, () => accountsToggle(root), Math.min(timeoutMs, 800), signal)
+  }
+  if (toggle === undefined || signal?.aborted) return
+  if (toggle.getAttribute('aria-expanded') === 'false') toggle.click()
+  toggle.focus()
 }
 
 function waitFor(
@@ -105,6 +154,8 @@ async function openSettingsDialog(root: ParentNode, timeoutMs: number, signal?: 
 
 interface OpenOpencodeGoSettingsOptions {
   label: string
+  tab?: SettingsTab
+  expandAccounts?: boolean
   root?: ParentNode
   open?: () => void | Promise<void>
   timeoutMs?: number
@@ -115,10 +166,16 @@ export async function openOpencodeGoSettings(options: OpenOpencodeGoSettingsOpti
   if (options.signal?.aborted || (typeof document === 'undefined' && options.root === undefined)) return false
   const root = options.root ?? document
   const timeoutMs = options.timeoutMs ?? SETTINGS_NAVIGATION_TIMEOUT_MS
-  if (openSettingsSection(options.label, root)) {
-    selectOverviewTab(root)
-    return true
+  const tab = options.tab ?? 'overview'
+  const finish = async (): Promise<boolean> => {
+    const selected = await applySettingsTab(root, tab, timeoutMs, options.signal)
+    if (!selected || options.signal?.aborted) return false
+    if (options.expandAccounts === true && tab === 'overview') {
+      await revealAccounts(root, timeoutMs, options.signal)
+    }
+    return !options.signal?.aborted
   }
+  if (openSettingsSection(options.label, root)) return finish()
   try {
     if (options.open !== undefined) await options.open()
     else if (!await openSettingsDialog(root, timeoutMs, options.signal)) return false
@@ -128,8 +185,5 @@ export async function openOpencodeGoSettings(options: OpenOpencodeGoSettingsOpti
   const row = await waitFor(root, () => findSettingsNavRow(options.label, root), timeoutMs, options.signal)
   if (row === undefined || options.signal?.aborted) return false
   row.click()
-  selectOverviewTab(root)
-  await Promise.resolve()
-  selectOverviewTab(root)
-  return true
+  return finish()
 }
