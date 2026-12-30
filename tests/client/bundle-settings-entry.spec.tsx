@@ -1,5 +1,6 @@
-import { createElement, type ReactElement } from 'react'
-import { cleanup, fireEvent, render, waitFor } from '@testing-library/react'
+import { createSnapshotStore } from '@deepseek-ai/dsh-client-store'
+import { StrictMode, createElement, type ReactElement } from 'react'
+import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   BundleSettingsEntry,
@@ -8,6 +9,9 @@ import {
   type BundleSettingsSubject,
 } from '../../src/client/settings/BundleSettingsEntry.tsx'
 import { PLUGIN_BUNDLE_SETTINGS_SLOT } from '../../src/client/host-slots.ts'
+import { bindSnapshotSelector, sectionActions, sectionStateOf, translator } from '../support/client.ts'
+import { createSettingsNavigation } from '../../src/client/settings/navigation.ts'
+import { OpencodeGoSection } from '../../src/client/settings/Section.tsx'
 
 const LABEL = 'OpenCode Go'
 const COPY: BundleSettingsCopy = {
@@ -51,7 +55,7 @@ afterEach(() => {
 describe('bundle quick settings entry: host seat', () => {
   it('registers one entry on the bundle settings slot', () => {
     const host = harness()
-    installBundleSettingsEntry(host.ctx as never, () => COPY, () => LABEL)
+    installBundleSettingsEntry(host.ctx as never, () => COPY, vi.fn())
     expect(host.inject).toHaveBeenCalledWith(PLUGIN_BUNDLE_SETTINGS_SLOT, expect.any(Function))
     expect(host.registrations).toHaveLength(1)
     expect(host.registrations[0]!.options).toMatchObject({
@@ -63,13 +67,13 @@ describe('bundle quick settings entry: host seat', () => {
 
   it('stays dormant when the host never declares the slot', () => {
     const host = harness({ seat: false })
-    installBundleSettingsEntry(host.ctx as never, () => COPY, () => LABEL)
+    installBundleSettingsEntry(host.ctx as never, () => COPY, vi.fn())
     expect(host.registrations).toHaveLength(0)
   })
 
   it('releases the registration through the slot disposer', () => {
     const host = harness()
-    const stop = installBundleSettingsEntry(host.ctx as never, () => COPY, () => LABEL)
+    const stop = installBundleSettingsEntry(host.ctx as never, () => COPY, vi.fn())
     stop()
     expect(host.unregister).toHaveBeenCalledOnce()
   })
@@ -102,7 +106,7 @@ describe('bundle quick settings entry: navigation', () => {
     const openSettings = vi.fn(async () => true)
     const view = render(createElement(BundleSettingsEntry, { subject: BUNDLE, resolveCopy: () => COPY, openSettings }))
     for (const [label, tab] of [
-      [COPY.accounts, 'overview'],
+      [COPY.accounts, 'accounts'],
       [COPY.appearance, 'appearance'],
       [COPY.advanced, 'advanced'],
     ] as const) {
@@ -144,6 +148,23 @@ describe('bundle quick settings entry: navigation', () => {
     expect(signal?.aborted).toBe(true)
   })
 
+  it('cancels stale navigation when the host reuses the slot for another bundle', () => {
+    const resolveCopy = vi.fn(() => COPY)
+    const openSettings = vi.fn((_tab: string, signal: AbortSignal) =>
+      new Promise<boolean>(resolve => signal.addEventListener('abort', () => resolve(false))))
+    const entry = (name: string) => <BundleSettingsEntry subject={{ kind: 'bundle', pkg: { name } }}
+      resolveCopy={resolveCopy} openSettings={openSettings} />
+    const view = render(entry('dsh-opencode-go'))
+    fireEvent.click(view.getByText(COPY.advanced))
+    resolveCopy.mockClear()
+    view.rerender(entry('another-plugin'))
+    expect(openSettings.mock.calls[0]![1].aborted).toBe(true)
+    expect(resolveCopy).not.toHaveBeenCalled()
+    view.rerender(entry('dsh-opencode-go'))
+    expect(view.queryByRole('status')).toBeNull()
+    expect(view.getByText(COPY.advanced).closest('button')?.hasAttribute('aria-disabled')).toBe(false)
+  })
+
   it('reports a failed jump and enables the entries again', async () => {
     const openSettings = vi.fn(async () => false)
     const view = render(createElement(BundleSettingsEntry, { subject: BUNDLE, resolveCopy: () => COPY, openSettings }))
@@ -152,61 +173,50 @@ describe('bundle quick settings entry: navigation', () => {
     await waitFor(() => expect(view.getByRole('button', { name: new RegExp(COPY.appearance) }).hasAttribute('aria-disabled')).toBe(false))
   })
 
-  it('opens the real settings dialog on the requested tab', async () => {
-    const panel = document.createElement('div')
-    panel.setAttribute('role', 'dialog')
-    const nav = document.createElement('nav')
-    const row = document.createElement('button')
-    row.type = 'button'
-    row.textContent = LABEL
-    nav.appendChild(row)
-    panel.appendChild(nav)
-    const advanced = document.createElement('button')
-    advanced.type = 'button'
-    advanced.id = 'opencode-go-tab-advanced'
-    advanced.setAttribute('aria-selected', 'false')
-    advanced.addEventListener('click', () => { advanced.setAttribute('aria-selected', 'true') })
-    panel.appendChild(advanced)
-    document.body.appendChild(panel)
+  it('routes only to the native dialog, waits for React and reveals accounts under StrictMode', async () => {
     const host = harness()
-    installBundleSettingsEntry(host.ctx as never, () => COPY, () => LABEL)
-    const component = host.registrations[0]!.component as (props: { subject: BundleSettingsSubject }) => ReactElement
-    const view = render(createElement(component, { subject: BUNDLE }))
-    fireEvent.click(view.getByRole('button', { name: new RegExp(COPY.advanced) }))
-    await waitFor(() => expect(advanced.getAttribute('aria-selected')).toBe('true'))
-    expect(document.activeElement).toBe(advanced)
-    expect(view.queryByRole('status')).toBeNull()
-  })
-
-  it('opens and expands the accounts card for the account shortcut', async () => {
-    const panel = document.createElement('div')
-    panel.setAttribute('role', 'dialog')
-    const nav = document.createElement('nav')
-    const row = document.createElement('button')
-    row.type = 'button'
-    row.textContent = LABEL
-    nav.appendChild(row)
-    panel.appendChild(nav)
-    const overview = document.createElement('button')
-    overview.type = 'button'
-    overview.id = 'opencode-go-tab-overview'
-    overview.setAttribute('aria-selected', 'false')
-    overview.addEventListener('click', () => { overview.setAttribute('aria-selected', 'true') })
-    panel.appendChild(overview)
-    const accounts = document.createElement('button')
-    accounts.type = 'button'
-    accounts.setAttribute('aria-controls', 'opencode-go-accounts')
-    accounts.setAttribute('aria-expanded', 'false')
-    accounts.addEventListener('click', () => { accounts.setAttribute('aria-expanded', 'true') })
-    panel.appendChild(accounts)
-    document.body.appendChild(panel)
-    const host = harness()
-    installBundleSettingsEntry(host.ctx as never, () => COPY, () => LABEL)
-    const component = host.registrations[0]!.component as (props: { subject: BundleSettingsSubject }) => ReactElement
-    const view = render(createElement(component, { subject: BUNDLE }))
-    fireEvent.click(view.getByRole('button', { name: new RegExp(COPY.accounts) }))
-    await waitFor(() => expect(accounts.getAttribute('aria-expanded')).toBe('true'))
-    expect(document.activeElement).toBe(accounts)
-    expect(view.queryByRole('status')).toBeNull()
+    const open = vi.fn()
+    const ctx = { ...host.ctx, get: () => ({ open }) } as never
+    const navigation = createSettingsNavigation(ctx, () => LABEL)
+    installBundleSettingsEntry(ctx, () => COPY, navigation.open)
+    const Entry = host.registrations[0]!.component as (props: { subject: BundleSettingsSubject }) => ReactElement
+    const ready = sectionStateOf()
+    const store = createSnapshotStore(sectionStateOf({ status: 'loading' }))
+    const props = {
+      ...sectionActions(), t: translator(), attachNavigation: navigation.attach,
+      useOpencodeGo: bindSnapshotSelector(store),
+    }
+    const view = render(<StrictMode>
+      <Entry subject={BUNDLE} />
+      <aside><OpencodeGoSection {...props} /></aside>
+      <div role="dialog"><OpencodeGoSection {...props} /></div>
+    </StrictMode>)
+    const panel = view.getByRole('dialog')
+    const inline = view.container.querySelector('aside')!
+    const shortcut = (name: string) => view.getByRole('button', { name: new RegExp(name) })
+    const advanced = shortcut(COPY.advanced)
+    fireEvent.click(advanced)
+    await waitFor(() => expect(open).toHaveBeenCalledWith({ section: 'opencode-go' }))
+    expect(advanced.getAttribute('aria-busy')).toBe('true')
+    act(() => store.set(ready))
+    await waitFor(() => expect(advanced.hasAttribute('aria-busy')).toBe(false))
+    expect(document.activeElement).toBe(panel.querySelector('#opencode-go-tab-advanced'))
+    expect(inline.querySelector('#opencode-go-tab-overview')?.getAttribute('aria-selected')).toBe('true')
+    const appearance = panel.querySelector('#opencode-go-tab-appearance')!
+    const clicked = vi.fn()
+    appearance.addEventListener('click', clicked)
+    fireEvent.click(shortcut(COPY.appearance))
+    await waitFor(() => expect(document.activeElement).toBe(appearance))
+    expect(clicked).not.toHaveBeenCalled()
+    await act(async () => { expect(await navigation.open()).toBe(true) })
+    const toggle = () => panel.querySelector('[aria-controls="opencode-go-accounts"]')!
+    expect(toggle().getAttribute('aria-expanded')).toBe('false')
+    fireEvent.click(shortcut(COPY.accounts))
+    await waitFor(() => expect(toggle().getAttribute('aria-expanded')).toBe('true'))
+    expect(document.activeElement).toBe(toggle())
+    expect(inline.querySelector('[aria-controls="opencode-go-accounts"]')?.getAttribute('aria-expanded')).toBe('false')
+    fireEvent.click(toggle())
+    expect(toggle().getAttribute('aria-expanded')).toBe('false')
+    expect(open).toHaveBeenCalledTimes(4)
   })
 })

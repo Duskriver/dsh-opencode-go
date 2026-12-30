@@ -1,15 +1,13 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
 import type { Context as ClientContext } from '@deepseek-ai/cordis'
 import { PROFILE_ENTRY_ID } from '../../shared/contracts.ts'
+import { CLIENT_BUILD_INFO } from '../build-info.ts'
 import { GoRowIcon } from '../GoMark.tsx'
 import { PLUGIN_BUNDLE_SETTINGS_SLOT } from '../host-slots.ts'
 import { HostSchemeProvider, type HostScheme, useGoThemeTokens } from '../theme/host-scheme.ts'
 import { themeStyle } from '../theme/tokens.ts'
-import { openOpencodeGoSettings } from './navigation.ts'
-import type { SettingsTab } from './tabs.ts'
+import type { SettingsPanel } from './tabs.ts'
 import css from './BundleSettingsEntry.module.css'
-
-const BUNDLE_PACKAGE_NAME = 'dsh-opencode-go'
 
 export interface BundleSettingsSubject {
   readonly kind: 'bundle' | 'row' | 'item'
@@ -31,8 +29,9 @@ export interface BundleSettingsCopy {
 
 export interface BundleSettingsEntryProps {
   readonly subject?: BundleSettingsSubject
+  readonly hostScheme?: HostScheme
   readonly resolveCopy: () => BundleSettingsCopy
-  readonly openSettings: (tab: SettingsTab, signal: AbortSignal) => Promise<boolean>
+  readonly openSettings: (tab: SettingsPanel, signal: AbortSignal) => Promise<boolean>
 }
 
 /**
@@ -51,7 +50,7 @@ type BundleSettingsSlot = {
 export function installBundleSettingsEntry(
   ctx: ClientContext,
   resolveCopy: () => BundleSettingsCopy,
-  resolveSectionLabel: () => string,
+  openSettings: BundleSettingsEntryProps['openSettings'],
   hostScheme?: HostScheme,
 ): () => void {
   const slots = ctx.slots as unknown as BundleSettingsSlot
@@ -60,53 +59,42 @@ export function installBundleSettingsEntry(
     id: PROFILE_ENTRY_ID,
     order: 100,
   }, ({ subject }) => (
-    <HostSchemeProvider source={hostScheme}>
-      <BundleSettingsEntry
-        subject={subject}
-        resolveCopy={resolveCopy}
-        openSettings={(tab, signal) => openOpencodeGoSettings({
-          label: resolveSectionLabel(),
-          tab,
-          expandAccounts: tab === 'overview',
-          signal,
-        })}
-      />
-    </HostSchemeProvider>
+    <BundleSettingsEntry subject={subject} hostScheme={hostScheme} resolveCopy={resolveCopy} openSettings={openSettings} />
   )))
 }
 
-export function BundleSettingsEntry(props: BundleSettingsEntryProps): ReactNode {
+export function BundleSettingsEntry({ subject, hostScheme, ...props }: BundleSettingsEntryProps): ReactNode {
+  if (subject?.kind !== 'bundle' || subject.pkg?.name !== CLIENT_BUILD_INFO.packageName) return null
+  return <HostSchemeProvider source={hostScheme}><QuickSettings {...props} /></HostSchemeProvider>
+}
+
+function QuickSettings(props: Pick<BundleSettingsEntryProps, 'resolveCopy' | 'openSettings'>): ReactNode {
   const copy = props.resolveCopy()
   const tokens = useGoThemeTokens()
   const titleId = useId()
-  const mounted = useRef(true)
   const abortRef = useRef<AbortController | null>(null)
-  const [pending, setPending] = useState<SettingsTab | null>(null)
+  const [pending, setPending] = useState<SettingsPanel | null>(null)
   const [unavailable, setUnavailable] = useState(false)
   useEffect(() => () => {
-    mounted.current = false
     abortRef.current?.abort()
   }, [])
-  const subject = props.subject
-  if (subject?.kind !== 'bundle' || subject.pkg?.name !== BUNDLE_PACKAGE_NAME) return null
 
-  const open = async (tab: SettingsTab): Promise<void> => {
-    if (pending !== null) return
+  const open = async (tab: SettingsPanel): Promise<void> => {
+    if (abortRef.current) return
     setUnavailable(false)
     setPending(tab)
-    abortRef.current?.abort()
     const controller = new AbortController()
     abortRef.current = controller
     let opened = false
     try { opened = await props.openSettings(tab, controller.signal) } catch { opened = false }
-    if (abortRef.current === controller) abortRef.current = null
-    if (!mounted.current) return
+    if (controller.signal.aborted) return
+    abortRef.current = null
     setPending(null)
     if (!opened) setUnavailable(true)
   }
 
-  const entries: readonly { tab: SettingsTab; label: string; hint: string; icon: ReactNode }[] = [
-    { tab: 'overview', label: copy.accounts, hint: copy.accountsHint, icon: <AccountIcon /> },
+  const entries: readonly { tab: SettingsPanel; label: string; hint: string; icon: ReactNode }[] = [
+    { tab: 'accounts', label: copy.accounts, hint: copy.accountsHint, icon: <AccountIcon /> },
     { tab: 'appearance', label: copy.appearance, hint: copy.appearanceHint, icon: <AppearanceIcon /> },
     { tab: 'advanced', label: copy.advanced, hint: copy.advancedHint, icon: <AdvancedIcon /> },
   ]

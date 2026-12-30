@@ -20,7 +20,7 @@ import type { PageInjected, PageTab } from './pages/types.ts'
 import { PAGE_PANEL_ID, PAGE_SIDEBAR_ORDER, SETTINGS_SECTION_ID, SHELL_OVERLAY_SLOT } from './host-slots.ts'
 import { isDshGoIslandContext, watchDshGoIsland } from './dsh-go-context.ts'
 import { installSettingsNavIcon } from './settings/NavIcon.tsx'
-import { openOpencodeGoSettings } from './settings/navigation.ts'
+import { createSettingsNavigation } from './settings/navigation.ts'
 import { installSettingsModelsEntry } from './settings/ModelsEntry.tsx'
 import { installBundleSettingsEntry } from './settings/BundleSettingsEntry.tsx'
 import { createSidebarQuotaPlacement } from './usage/sidebar-quota-placement.ts'
@@ -89,6 +89,7 @@ function mountWeb(ctx: Context, settings: ConfigForm<OpencodeGoSettings>, mounte
     return true
   }
   const t = ctx.locale.bind(NS) as OpencodeGoSectionInjected['t']
+  const navigation = createSettingsNavigation(ctx, () => t('nav'))
   const getLocale = () => ctx.locale.getLocale().active
   const hostScheme = hostSchemeOf(ctx)
   const face = () => ({ ...controller.inject(), hostScheme, t, getLocale, probeConnection })
@@ -113,7 +114,7 @@ function mountWeb(ctx: Context, settings: ConfigForm<OpencodeGoSettings>, mounte
       return result.value
     },
     openConsole: () => openPage('overview'),
-    openSettings: () => openOpencodeGoSettings({ label: t('nav') }),
+    openSettings: () => navigation.open(),
   }
 
   const pageOpen = {
@@ -141,10 +142,10 @@ function mountWeb(ctx: Context, settings: ConfigForm<OpencodeGoSettings>, mounte
       advancedHint: t('bundleSettingsAdvancedHint'),
       opening: t('sidebarQuotaOpeningSettings'),
       unavailable: t('settingsNavigationUnavailable'),
-    }), () => t('nav'), hostScheme),
+    }), navigation.open, hostScheme),
     ctx.slots.inject('settings.section', () => ctx.slots.register({
       name: 'settings.section', id: SETTINGS_SECTION_ID, order: 20, label: () => t('nav'),
-      inject: () => ({ ...face(), ...(page.registered() ? { openPage } : {}), pageOpen }),
+      inject: () => ({ ...face(), attachNavigation: navigation.attach, ...(page.registered() ? { openPage } : {}), pageOpen }),
     }, OpencodeGoSection)),
     ctx.slots.inject('sidebar.footer.action', () => ctx.slots.register({
       name: 'sidebar.footer.action', id: 'opencode-go-sidebar-quota', order: 1000,
