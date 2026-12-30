@@ -1062,10 +1062,11 @@ describe("requests and deadlines", () => {
     const late = Promise.withResolvers<string>()
     const controller = new AbortController()
     let warmed = false
+    const timings: string[] = []
     const adapter = new OpencodeGoAdapter({ config: () => configOf(gateway.url, {
       requestPreparationTimeoutMs: warmed && kind === 'preparation' ? 30 : 1000,
       requestTimeoutMs: kind === 'whole' ? 30 : 1000,
-    }), resolveApiKey: () => { started.resolve(); return late.promise } })
+    }), onTiming: line => timings.push(line), resolveApiKey: () => { started.resolve(); return late.promise } })
     await adapter.resolveModel(PROVIDER_ID, 'deepseek-v4.1-flash')
     warmed = true
     const pending = drain(adapter.stream(requestOf({ signal: controller.signal })))
@@ -1076,6 +1077,10 @@ describe("requests and deadlines", () => {
       const result = await Promise.race([outcome, new Promise(resolve => setTimeout(() => resolve('stalled'), 2_000))])
       if (kind === 'caller') expect(result).toMatchObject({ value: [{ reason: { kind: 'aborted', failure: { code: 'ABORTED' } } }] })
       else expect(result).toMatchObject({ error: { code: 'TIMEOUT' } })
+      expect(JSON.parse(timings[0]!)).toMatchObject({
+        actualTransport: 'unsent', phase: 'prepare', outcome: kind === 'caller' ? 'aborted' : 'TIMEOUT',
+        httpAttempts: 0, wsSendAttempts: 0, outputStarted: false,
+      })
       expect(gateway.bodies).toHaveLength(0)
     } finally { late.resolve('late-key'); await outcome }
     await Promise.resolve()

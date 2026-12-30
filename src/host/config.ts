@@ -82,7 +82,7 @@ const fields = {
     z.const('websocket').description({ zh: 'WebSocket（优先）', en: 'WebSocket' } as never),
     z.const('http').description({ zh: 'HTTP', en: 'HTTP' } as never),
   ]).default(DEFAULT_TRANSPORT)
-    .description({ zh: '传输协议（优先 WebSocket，不支持或失败时自动回退 HTTP）', en: 'Transport (prefer WebSocket; fall back to HTTP on failure)' } as never),
+    .description({ zh: '传输协议（仅官方 Go 网关的 Responses 会话可用 WebSocket，其余使用 HTTP）', en: 'Transport (WebSocket is available only for Responses sessions on the official Go gateway)' } as never),
   sidebarEntry: z.boolean().default(false),
   usageDisplay: z.union(USAGE_DISPLAY_MODES.map(mode => z.const(mode))).default(DEFAULT_USAGE_DISPLAY),
   showSidebarQuota: z.boolean().default(DEFAULT_SHOW_SIDEBAR_QUOTA),
@@ -115,7 +115,7 @@ const fields = {
   baseURL: z.string().default(DEFAULT_BASE_URL)
     .description({ zh: 'Go 网关地址（官方网关自动匹配端点，自定义网关填前缀）', en: 'Go gateway URL (official endpoints auto-selected)' } as never),
   proxyURL: z.string().default('')
-    .description({ zh: '代理地址（支持 HTTP(S) / SOCKS5，留空直连）', en: 'Proxy address (HTTP(S) or SOCKS5; empty for direct)' } as never),
+    .description({ zh: 'HTTP(S) / SOCKS5 代理地址。留空沿用宿主网络设置，插件不自动读取 Windows 系统代理。', en: 'HTTP(S) or SOCKS5 proxy address. Blank uses host networking. The plugin does not read Windows proxy settings automatically.' } as never),
   refreshMinutes: numericSetting('refreshMinutes')
     .description({ zh: '目录缓存（分钟；模型目录本地缓存时长）', en: 'Catalog cache (minutes)' } as never),
   streamIdleTimeoutMs: numericSetting('streamIdleTimeoutMs')

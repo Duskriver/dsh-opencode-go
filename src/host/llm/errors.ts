@@ -3,6 +3,7 @@ import {
   CONTEXT_WINDOW_EXCEEDED_CODE, QUOTA_EXCEEDED_CODE, LlmError,
   isContextWindowExceededError, isQuotaExceededError,
 } from '@deepseek-ai/dsh-llm'
+import { networkDiagnostic } from '../network-errors.ts'
 import { redact } from '../redaction.ts'
 
 const MAX_BODY_BYTES = 16 * 1024
@@ -31,6 +32,24 @@ export interface GatewayDiagnostics extends ContextBudget {
   model: string
   apiKey: string
   proxyURL?: string
+}
+
+// Prefer native errors: the SDK may flatten a proxy failure to a socket code.
+export function gatewayNetworkDiagnostic(error: unknown) {
+  if (!(error instanceof AIError)) return networkDiagnostic(error)
+  if (error.reason._tag !== 'Network') return
+  const { cause, code } = error.reason
+  return networkDiagnostic(cause) ?? networkDiagnostic({ code })
+}
+
+function connectionHint(code: string, proxy: boolean): string {
+  if (code.includes('CERT') || code === 'UNABLE_TO_VERIFY_LEAF_SIGNATURE') return 'Check the TLS certificate, trust chain and system clock.'
+  if (code.startsWith('UND_ERR_SOCKS5')) return 'Check the SOCKS5 proxy address and authentication.'
+  if (code === 'PROXY_TUNNEL_REJECTED' || code.startsWith('UND_ERR_PRX')) return 'Check the proxy tunnel, authentication and TLS settings.'
+  if (code === 'ENOTFOUND' || code === 'EAI_AGAIN') return 'Check DNS and the configured gateway or proxy hostname.'
+  if (code === 'ECONNREFUSED') return proxy ? 'Check that the configured proxy is running on the selected port.' : 'Check the gateway address and port.'
+  return proxy ? 'Check the configured proxy and gateway reachability in OpenCode Go advanced settings.'
+    : 'Check gateway reachability. If a proxy is required, set its address in OpenCode Go advanced settings.'
 }
 
 function overloaded(message: string): boolean {
@@ -109,8 +128,8 @@ export function gatewayCode(
   if (reason?._tag === 'Network' && reason.transport === 'http' && reason.delivery !== 'rejected') {
     if (reason.delivery === 'ambiguous' || reason.delivery === 'accepted') return 'AMBIGUOUS_DELIVERY'
     if (!reason.isRetryable || certificateFailure(reason)) return 'NETWORK'
-    // A reset before headers and a dropped response use the same host policy.
-    // Once output starts the request executor maps TRANSPORT to STREAM_CLOSED.
+    // The request executor combines this transport diagnosis with the actual
+    // dispatch and output state before exposing a retry decision to the host.
     if (status < 400) return 'TRANSPORT'
   }
   // A proxy's 5xx page can quote an unrelated provider error. Only a
@@ -185,6 +204,16 @@ export function gatewayFailure(options: GatewayDiagnostics, error: unknown): Llm
   if (!(error instanceof AIError)) return { code: untypedCode(raw), message }
 
   const { http, body } = error.reason
+  if (!http && error.reason._tag === 'Network' && error.reason.transport === 'http' && error.reason.operation === 'request') {
+    const network = gatewayNetworkDiagnostic(error)
+    if (network?.connect) {
+      const { code, timeoutMs } = network
+      const detail = code.includes('TIMEOUT') || code === 'ETIMEDOUT' ? 'Connection timed out' : 'Connection failed'
+      const duration = timeoutMs === undefined ? '' : ' (timeout: ' + timeoutMs + 'ms)'
+      const hint = connectionHint(code, Boolean(options.proxyURL?.trim()))
+      message = `${options.provider}/${options.model}: ${code}: ${detail}${duration}. ${hint}`
+    }
+  }
   const bytes = Buffer.from((body ?? '').slice(0, MAX_BODY_BYTES + 1))
   const truncated = bytes.length > MAX_BODY_BYTES
   const text = bytes.subarray(0, MAX_BODY_BYTES).toString('utf8').replace(/\uFFFD$/, '')

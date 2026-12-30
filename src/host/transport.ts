@@ -1,3 +1,4 @@
+import { networkDiagnostic } from './network-errors.ts'
 import { redact } from './redaction.ts'
 import { Dispatcher1Wrapper, ProxyAgent, Socks5ProxyAgent, buildConnector, getGlobalDispatcher, type Dispatcher } from 'undici'
 import { assertProxyURL, DEFAULT_BASE_URL } from '../shared/contracts.ts'
@@ -114,9 +115,10 @@ function retryableTransportFailure(error: unknown): boolean {
 }
 
 export function transportFailure(error: unknown): string {
-  const { timeout, code } = transportCause(error)
+  const { timeout } = transportCause(error)
   if (timeout) return 'request timed out or was aborted'
-  return code && /^[A-Z][A-Z0-9_]+$/.test(code) ? 'network error (' + code + ')' : 'network request failed'
+  const code = networkDiagnostic(error)?.code
+  return code ? 'network error (' + code + ')' : 'network request failed'
 }
 
 export async function fetchJsonResponse(
