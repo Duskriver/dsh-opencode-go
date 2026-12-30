@@ -8,7 +8,7 @@
   display: flex;
   flex-direction: column;
   min-width: 0;
-  padding: 14px 15px;
+  padding: 14px 16px;
   border: 1px solid var(--go-border-elevated);
   border-radius: var(--go-radius-card);
   background: var(--go-surface-elevated);
@@ -32,7 +32,7 @@
 .kpiUnit { margin-left: 2px; font-style: normal; font-size: var(--go-fs-sm); font-weight: 500; color: var(--go-muted); }
 
 .kpiFoot {
-  margin-top: 5px;
+  margin-top: 4px;
   color: var(--go-muted-soft);
   font-size: var(--go-fs-2xs);
   line-height: 1.5;
@@ -58,7 +58,7 @@
   display: flex;
   flex-direction: column;
   min-width: 0;
-  padding: 16px 17px;
+  padding: 16px;
   border: 1px solid var(--go-border);
   border-radius: var(--go-radius-card);
   background: var(--go-surface);
@@ -138,9 +138,9 @@
 }
 .onboardActions { margin-top: 4px; }
 
-.quotas { display: flex; flex-direction: column; gap: 13px; margin-top: 14px; }
+.quotas { display: flex; flex-direction: column; gap: 12px; margin-top: 14px; }
 .quotaMeta { display: flex; align-items: baseline; gap: 10px; margin-bottom: 6px; font-size: var(--go-fs-xs); }
-.quotaName { font-weight: 550; color: var(--go-text); }
+.quotaName { font-weight: 500; color: var(--go-text); }
 .quotaReset {
   flex: 1;
   min-width: 0;
@@ -176,7 +176,7 @@
 .switchRow { display: flex; align-items: center; gap: 12px; }
 .serviceLabel { font-size: var(--go-fs-md); font-weight: 600; line-height: 1.5; color: var(--go-text); }
 .switchText { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
-.switchTitle { font-size: var(--go-fs-xs); font-weight: 550; line-height: 1.5; color: var(--go-text); }
+.switchTitle { font-size: var(--go-fs-xs); font-weight: 500; line-height: 1.5; color: var(--go-text); }
 .switchHint { color: var(--go-muted-soft); font-size: var(--go-fs-xs); line-height: 1.5; }
 
 .failed { margin: 8px 0 0; color: var(--go-danger); font-size: var(--go-fs-xs); line-height: 1.5; }
@@ -192,7 +192,7 @@
   align-items: baseline;
   justify-content: space-between;
   gap: 12px;
-  padding: 5px 0;
+  padding: 6px 0;
   font-size: var(--go-fs-xs);
 }
 .statLabel { flex: none; color: var(--go-muted); }

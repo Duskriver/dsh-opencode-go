@@ -1,6 +1,6 @@
 .root { position: relative; display: inline-flex; min-width: 0; font-family: var(--go-font); color: var(--go-text); }
-.trigger { box-sizing: border-box; display: inline-flex; align-items: center; gap: 5px; min-width: 0; max-width: 100%;
-  min-height: 24px; padding: 1px 7px; border: 0; border-radius: var(--go-radius-control);
+.trigger { box-sizing: border-box; display: inline-flex; align-items: center; gap: 6px; min-width: 0; max-width: 100%;
+  min-height: 24px; padding: 1px 6px; border: 0; border-radius: var(--go-radius-control);
   background: transparent; color: var(--go-muted); font: inherit; font-size: var(--go-fs-xs); line-height: 20px;
   white-space: nowrap; cursor: pointer; transition: background 120ms ease, color 120ms ease; }
 .trigger:hover, .trigger[aria-expanded='true'] { background: var(--go-hover); color: var(--go-text); }
@@ -15,7 +15,7 @@
 .cost { flex: none; color: var(--go-muted); font-family: var(--go-number-font); font-size: var(--go-fs-2xs);
   font-variant-numeric: tabular-nums; }
 .miniBar { flex: none; display: inline-flex; width: 48px; height: 6px; margin-left: 2px; overflow: hidden;
-  border-radius: 99px; background: var(--go-track); gap: 1px; }
+  border-radius: 999px; background: var(--go-track); gap: 1px; }
 .miniBar i { display: block; height: 100%; min-width: 2px; }
 .segMain { background: var(--go-model-0); }
 .segTeam { background: var(--go-model-2); }
@@ -25,7 +25,7 @@
   overflow: hidden; border: 1px solid var(--go-border-elevated); border-radius: var(--go-radius-popover);
   background: var(--go-surface); color: var(--go-text); box-shadow: var(--go-shadow);
   font-family: var(--go-font); font-size: var(--go-fs-xs); line-height: 1.45;
-  -webkit-font-smoothing: auto; -moz-osx-font-smoothing: auto; animation: panelIn 140ms ease-out both; }
+  -webkit-font-smoothing: auto; -moz-osx-font-smoothing: auto; animation: panelIn 120ms ease-out both; }
 @keyframes panelIn { from { opacity: 0; transform: translateY(4px) scale(.985); } }
 .panel:focus { outline: none; }
 .panelHead { flex: none; display: flex; align-items: center; justify-content: space-between; gap: 10px;
@@ -45,17 +45,9 @@
 .iconButton:focus-visible { outline: var(--go-focus-width) solid var(--go-accent); outline-offset: 1px; }
 .refreshIcon { width: 13px; height: 13px; }
 
-.tabs { flex: none; display: flex; gap: 2px; margin: 0 12px; padding: 3px; border: 1px solid var(--go-border);
-  border-radius: var(--go-radius-control); background: var(--go-segment-track); }
-.tabs button { flex: 1; min-height: 27px; padding: 0 8px; border: 1px solid transparent;
-  border-radius: calc(var(--go-radius-control) - 3px); background: transparent; color: var(--go-muted);
-  font: inherit; font-size: var(--go-fs-xs); cursor: pointer;
-  transition: background 120ms ease, color 120ms ease, border-color 120ms ease; }
-.tabs button:hover:not([aria-selected='true']) { color: var(--go-text); }
-.tabs button[aria-selected='true'] { color: var(--go-text); background: var(--go-segment-selected);
-  border-color: var(--go-border-elevated); font-weight: 600; }
+.tabs { flex: none; display: flex; margin: 0 12px; }
+.tabs button { flex: 1; min-height: 27px; padding: 0 8px; }
 .tabs button small { color: var(--go-muted); font-size: var(--go-fs-2xs); font-weight: 400; }
-.tabs button:focus-visible { outline: var(--go-focus-width) solid var(--go-accent); outline-offset: 1px; }
 
 .breadcrumb { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 3px; min-width: 0; margin: 0 0 8px;
   padding: 4px 6px; border: 1px solid var(--go-border-subtle); border-radius: var(--go-radius-small);
@@ -74,18 +66,18 @@
 .panelBody { flex: 1 1 auto; display: flex; flex-direction: column; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 10px 12px;
   scrollbar-width: thin; scrollbar-color: var(--go-border-strong) transparent; }
 .heroCard { flex: none; display: flex; align-items: flex-end; justify-content: space-between; gap: 10px; min-width: 0;
-  padding: 9px 11px; border: 1px solid var(--go-border-subtle); border-radius: var(--go-radius-control);
+  padding: 10px 12px; border: 1px solid var(--go-border-subtle); border-radius: var(--go-radius-control);
   background: var(--go-surface-sunken); }
 .heroLeft { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
-.heroLabel { display: inline-flex; align-items: center; gap: 5px; color: var(--go-muted); font-size: var(--go-fs-2xs); }
+.heroLabel { display: inline-flex; align-items: center; gap: 6px; color: var(--go-muted); font-size: var(--go-fs-2xs); }
 .heroLabel small { color: var(--go-muted); }
 .scopeDot { flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--go-accent); }
 .scopeToday { background: var(--go-success); }
-.heroValue { font-family: var(--go-number-font); font-size: var(--go-fs-xl); font-weight: 650; letter-spacing: -.04em;
+.heroValue { font-family: var(--go-number-font); font-size: var(--go-fs-xl); font-weight: 600; letter-spacing: -.04em;
   font-variant-numeric: tabular-nums; line-height: 1.1; color: var(--go-text); }
 .heroValue small { margin-left: 3px; color: var(--go-muted); font-size: var(--go-fs-2xs); font-weight: 400; letter-spacing: 0; }
 .heroRight { display: flex; flex-direction: column; align-items: flex-end; gap: 2px; min-width: 0; max-width: 54%; }
-.costPill { padding: 2px 7px; border: 1px solid var(--go-border); border-radius: var(--go-radius-small);
+.costPill { padding: 2px 8px; border: 1px solid var(--go-border); border-radius: var(--go-radius-small);
   background: var(--go-surface); color: var(--go-text); font-family: var(--go-number-font);
   font-size: var(--go-fs-sm); font-weight: 600; font-variant-numeric: tabular-nums; }
 .costPill[data-incomplete] { color: var(--go-warning-text); }
@@ -95,18 +87,18 @@
   color: var(--go-warning-text); font-size: var(--go-fs-2xs); font-family: var(--go-number-font);
   font-variant-numeric: tabular-nums; }
 
-.shareBlock { flex: none; display: flex; flex-direction: column; gap: 6px; margin-top: 8px; padding: 7px 9px;
+.shareBlock { flex: none; display: flex; flex-direction: column; gap: 6px; margin-top: 8px; padding: 8px 10px;
   border: 1px solid var(--go-border-subtle); border-radius: var(--go-radius-control); background: var(--go-surface-sunken); }
 .shareHead { display: flex; align-items: baseline; justify-content: space-between; gap: 6px;
   color: var(--go-muted); font-size: var(--go-fs-2xs); font-weight: 500; }
 .shareHead small { color: var(--go-muted-soft); font-weight: 400; }
-.shareBar { display: flex; width: 100%; height: 7px; overflow: hidden; border-radius: 99px;
+.shareBar { display: flex; width: 100%; height: 7px; overflow: hidden; border-radius: 999px;
   background: var(--go-track); gap: 2px; }
 .shareBar i { display: block; height: 100%; min-width: 3px; border-radius: 2px; }
 .shareLegend { display: flex; flex-direction: column; gap: 3px; }
 .shareRow { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-width: 0;
   font-size: var(--go-fs-2xs); }
-.shareKey { display: inline-flex; align-items: center; gap: 5px; min-width: 0; color: var(--go-muted); }
+.shareKey { display: inline-flex; align-items: center; gap: 6px; min-width: 0; color: var(--go-muted); }
 .shareKey span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .shareKey small { color: var(--go-muted-soft); }
 .shareDot { flex: none; width: 7px; height: 7px; border-radius: 50%; }
@@ -115,9 +107,9 @@
 .shareVal small { min-width: 48px; text-align: right; color: var(--go-muted); font-size: var(--go-fs-2xs); }
 
 .compactionRow { flex: none; display: flex; align-items: center; justify-content: space-between; gap: 8px;
-  margin-top: 8px; padding: 6px 9px; border: 1px solid var(--go-border-subtle); border-radius: var(--go-radius-control);
+  margin-top: 8px; padding: 6px 10px; border: 1px solid var(--go-border-subtle); border-radius: var(--go-radius-control);
   background: var(--go-surface-sunken); font-size: var(--go-fs-2xs); }
-.compactionLeft { display: inline-flex; align-items: center; gap: 5px; min-width: 0; color: var(--go-muted); }
+.compactionLeft { display: inline-flex; align-items: center; gap: 6px; min-width: 0; color: var(--go-muted); }
 .compactionLeft strong { color: var(--go-text); font-weight: 500; white-space: nowrap; }
 .compactionCount { padding: 0 4px; border-radius: var(--go-radius-small); background: var(--go-surface-2);
   color: var(--go-muted); font-family: var(--go-number-font); font-variant-numeric: tabular-nums; }
@@ -132,7 +124,7 @@
 .sectionHead small { color: var(--go-muted-soft); font-weight: 400; }
 .branchList { display: flex; flex-direction: column; gap: 3px; }
 .branchRow { box-sizing: border-box; display: flex; align-items: center; justify-content: space-between; gap: 8px;
-  width: 100%; min-width: 0; padding: 5px 8px; border: 1px solid var(--go-border-subtle);
+  width: 100%; min-width: 0; padding: 6px 8px; border: 1px solid var(--go-border-subtle);
   border-radius: var(--go-radius-small); background: var(--go-surface-sunken); color: var(--go-text);
   font: inherit; font-size: var(--go-fs-2xs); text-align: left; }
 button.branchRow { cursor: pointer; transition: background 120ms ease, border-color 120ms ease; }
@@ -164,7 +156,7 @@ button.branchRow:focus-visible { outline: var(--go-focus-width) solid var(--go-a
 .branchMore:focus-visible { outline: var(--go-focus-width) solid var(--go-accent); outline-offset: 1px; }
 .branchTruncated { margin: 2px 2px 0; color: var(--go-muted-soft); font-size: var(--go-fs-2xs); }
 
-.gapBox { flex: none; display: flex; flex-direction: column; gap: 3px; margin-top: 8px; padding: 6px 9px;
+.gapBox { flex: none; display: flex; flex-direction: column; gap: 3px; margin-top: 8px; padding: 6px 10px;
   border: 1px solid color-mix(in srgb, var(--go-warning) 45%, var(--go-border-subtle));
   border-radius: var(--go-radius-control); background: color-mix(in srgb, var(--go-warning) 8%, var(--go-surface-sunken));
   color: var(--go-warning-text); font-size: var(--go-fs-2xs); }
@@ -185,7 +177,7 @@ button.branchRow:focus-visible { outline: var(--go-focus-width) solid var(--go-a
   font-family: var(--go-number-font); font-size: var(--go-fs-sm); font-weight: 600; font-variant-numeric: tabular-nums; }
 
 .infoRows { flex: none; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 14px; margin-top: 8px;
-  padding: 4px 9px; border: 1px solid var(--go-border-subtle); border-radius: var(--go-radius-control);
+  padding: 4px 10px; border: 1px solid var(--go-border-subtle); border-radius: var(--go-radius-control);
   background: var(--go-surface-sunken); }
 .infoRows > span { display: flex; align-items: baseline; justify-content: space-between; gap: 6px; min-width: 0; min-height: 23px;
   padding: 2px 0; border-bottom: 1px solid var(--go-border-subtle); }
@@ -196,13 +188,15 @@ button.branchRow:focus-visible { outline: var(--go-focus-width) solid var(--go-a
 .infoRows strong { flex: none; color: var(--go-text); font-family: var(--go-number-font); font-size: var(--go-fs-2xs); font-weight: 500;
   font-variant-numeric: tabular-nums; white-space: nowrap; }
 
-.turnBlock { flex: 1 1 auto; display: flex; flex-direction: column; gap: 5px; min-height: 76px; margin-top: 9px; }
+.turnBlock { flex: 1 1 auto; display: flex; flex-direction: column; gap: 6px; min-height: 76px; margin-top: 8px; }
 .turnHead { flex: none; display: flex; align-items: baseline; justify-content: space-between; gap: 8px; color: var(--go-muted);
   font-size: var(--go-fs-2xs); }
 .turnReadout { color: var(--go-text); font-family: var(--go-number-font); font-size: var(--go-fs-2xs);
   font-weight: 500; font-variant-numeric: tabular-nums; }
-.spark, .todayBars { flex: 1 1 auto; display: flex; align-items: flex-end; gap: 3px; min-height: 40px; padding-top: 2px;
-  border-bottom: 1px solid var(--go-border-subtle); }
+/* Explicit height keeps percentage bar heights resolvable when the chart is
+   inside the task <details> block and no longer a flex-grown panel child. */
+.spark, .todayBars { flex: 1 1 auto; display: flex; align-items: flex-end; gap: 3px; height: 40px; min-height: 40px;
+  padding-top: 2px; border-bottom: 1px solid var(--go-border-subtle); }
 .barButton { flex: 1; display: flex; align-items: flex-end; justify-content: center; min-width: 0; height: 100%;
   padding: 0 0 2px; border: 0; border-radius: 3px; background: transparent; cursor: pointer; }
 .barButton:focus-visible { outline: var(--go-focus-width) solid var(--go-accent); outline-offset: -1px; }
@@ -211,7 +205,7 @@ button.branchRow:focus-visible { outline: var(--go-focus-width) solid var(--go-a
 .todayBars .barButton i { background: var(--go-model-1); }
 .barButton:not([data-latest]):not([data-active]) i { opacity: calc(var(--go-chart-bar-opacity, .88) * .82); }
 .barButton:hover i, .barButton[data-active] i { opacity: 1; }
-.zeroDot { display: block; width: 4px; height: 4px; border-radius: 99px; background: var(--go-border-strong); opacity: .6;
+.zeroDot { display: block; width: 4px; height: 4px; border-radius: 999px; background: var(--go-border-strong); opacity: .6;
   transition: transform 120ms ease, background 120ms ease, opacity 120ms ease; }
 .barButton:hover .zeroDot, .barButton[data-active] .zeroDot { background: var(--go-model-0); opacity: 1; transform: scale(1.25); }
 .todayBars .barButton:hover .zeroDot, .todayBars .barButton[data-active] .zeroDot { background: var(--go-model-1); }
@@ -234,10 +228,10 @@ button.branchRow:focus-visible { outline: var(--go-focus-width) solid var(--go-a
 @keyframes spin { to { transform: rotate(360deg); } }
 
 .panelFoot { flex: none; display: flex; align-items: center; justify-content: space-between; gap: 10px;
-  min-height: 34px; padding: 5px 12px 7px; border-top: 1px solid var(--go-border-subtle); background: var(--go-surface-sunken); }
+  min-height: 34px; padding: 6px 12px; border-top: 1px solid var(--go-border-subtle); background: var(--go-surface-sunken); }
 .panelFoot > small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--go-muted-soft);
   font-size: var(--go-fs-2xs); text-align: right; }
-.details { display: inline-flex; align-items: center; gap: 5px; min-width: 0; padding: 2px 0; border: 0;
+.details { display: inline-flex; align-items: center; gap: 6px; min-width: 0; padding: 2px 0; border: 0;
   background: transparent; color: var(--go-muted); font: inherit; font-size: var(--go-fs-2xs); cursor: pointer;
   transition: color 120ms ease; }
 .details span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

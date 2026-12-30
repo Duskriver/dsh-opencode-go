@@ -4,14 +4,14 @@
 .monthlyTrack { fill: none; stroke: var(--go-track); stroke-width: 1; }
 .monthlyTrack[data-ghost='true'] { stroke: color-mix(in srgb, var(--go-border) 42%, transparent); }
 .monthlyProgress { fill: none; stroke: var(--go-activity); stroke-width: 1.5; stroke-linecap: round;
-  transition: stroke-dasharray .25s ease, stroke .18s ease; }
+  transition: stroke-dasharray 240ms ease, stroke 120ms ease; }
 .monthlyProgress[data-level='high'] { stroke: var(--go-warning); }
 .monthlyProgress[data-level='limited'] { stroke: var(--go-danger); }
 .limitMark { margin-left: 2px; font-weight: 600; color: var(--go-danger); }
 
 .ring { display: block; flex: none; transform: rotate(-90deg); }
 .ringTrack { fill: none; stroke: var(--go-track); }
-.ringArc { fill: none; stroke: var(--go-activity); stroke-linecap: round; transition: stroke-dashoffset .25s ease, stroke .18s ease; }
+.ringArc { fill: none; stroke: var(--go-activity); stroke-linecap: round; transition: stroke-dashoffset 240ms ease, stroke 120ms ease; }
 .ringArc[data-level='high'] { stroke: var(--go-warning); }
 .ringArc[data-level='limited'] { stroke: var(--go-danger); }
 .ringsGroup { flex: none; display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
@@ -19,14 +19,14 @@
 
 .fillTrack { position: absolute; inset: 0; pointer-events: none; }
 .fillBar { display: block; height: 100%; --fill-tone: var(--go-activity);
-  background: color-mix(in srgb, var(--fill-tone) 18%, transparent); transition: width .25s ease, background-color .18s ease; }
-.fillBottomTrack { position: absolute; left: 8px; right: 8px; bottom: 4px; height: 2px; border-radius: 99px;
+  background: color-mix(in srgb, var(--fill-tone) 18%, transparent); transition: width 240ms ease, background-color 120ms ease; }
+.fillBottomTrack { position: absolute; left: 8px; right: 8px; bottom: 4px; height: 2px; border-radius: 999px;
   overflow: hidden; pointer-events: none; }
 .fillBottom { display: block; height: 100%; border-radius: inherit; --fill-tone: var(--go-activity);
-  background: var(--fill-tone); transition: width .25s ease, background-color .18s ease; }
+  background: var(--fill-tone); transition: width 240ms ease, background-color 120ms ease; }
 .fillBar[data-level='high'], .fillBottom[data-level='high'] { --fill-tone: var(--go-warning); }
 .fillBar[data-level='limited'], .fillBottom[data-level='limited'] { --fill-tone: var(--go-danger); }
-.fillContent { position: relative; z-index: 1; display: inline-flex; align-items: center; gap: 7px; min-width: 0; max-width: 100%; }
+.fillContent { position: relative; z-index: 1; display: inline-flex; align-items: center; gap: 6px; min-width: 0; max-width: 100%; }
 
 .barsGroup { flex: none; display: inline-flex; align-items: center; gap: 10px; min-width: 0; }
 .barItem { display: inline-flex; flex-direction: column; justify-content: center; gap: 3px; min-width: 48px; }

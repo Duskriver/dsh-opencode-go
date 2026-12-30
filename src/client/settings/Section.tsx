@@ -1,3 +1,4 @@
+import segCss from '../Segmented.module.css'
 import css from './Section.module.css'
 import { Button, Switch } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { Translate } from '../i18n/index.ts'
@@ -144,7 +145,7 @@ function Loaded(props: SectionProps) {
           </div>
           : <h2 className={css.title}>{t('titleLabel')}</h2>}
       </div>
-      <div className={css.pageTabs} role="tablist" aria-label={t('settingsTabsLabel')}>
+      <div className={`${segCss.track} ${css.pageTabs}`} role="tablist" aria-label={t('settingsTabsLabel')}>
         {tabs.map((item, index) => <button key={item.id} type="button" role="tab" id={`opencode-go-tab-${item.id}`}
           aria-selected={tab === item.id} aria-controls={`opencode-go-panel-${item.id}`}
           data-marked={item.mark ? '' : undefined}

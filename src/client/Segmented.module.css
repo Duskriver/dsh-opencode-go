@@ -1,0 +1,91 @@
+/* Shared segmented control primitives (standard, sliding track, and mini).
+   Zero-specificity :where() rules keep local layout overrides order-independent. */
+:where(.track, .sliding) {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border: 1px solid var(--go-border);
+  border-radius: var(--go-radius-control);
+  background: var(--go-segment-track);
+}
+
+:where(.track > button) {
+  border: 1px solid transparent;
+  border-radius: calc(var(--go-radius-control) - 2px);
+  background: transparent;
+  color: var(--go-muted);
+  font: inherit;
+  font-size: var(--go-fs-xs);
+  white-space: nowrap;
+  cursor: pointer;
+  transition: color 120ms ease, background-color 120ms ease, border-color 120ms ease;
+}
+
+:where(.track > button:hover:not(:disabled):not([aria-pressed='true']):not([aria-selected='true']):not([data-active='true'])) {
+  color: var(--go-text);
+}
+
+:where(.track > button:is([aria-pressed='true'], [aria-selected='true'], [data-active='true'])) {
+  background: var(--go-segment-selected);
+  border-color: var(--go-border-elevated);
+  color: var(--go-text);
+  font-weight: 600;
+}
+
+:where(.track > button:disabled) {
+  cursor: default;
+}
+
+:where(.track > button:focus-visible) {
+  outline: var(--go-focus-width) solid var(--go-accent);
+  outline-offset: 1px;
+}
+
+:where(.mini) {
+  display: inline-flex;
+  align-items: center;
+  gap: 1px;
+  padding: 2px;
+  border: 1px solid var(--go-border);
+  border-radius: var(--go-radius-small);
+  background: var(--go-segment-track);
+}
+
+:where(.mini > button) {
+  border: 1px solid transparent;
+  border-radius: calc(var(--go-radius-small) - 1px);
+  background: transparent;
+  color: var(--go-muted);
+  font: inherit;
+  font-size: var(--go-fs-2xs);
+  white-space: nowrap;
+  cursor: pointer;
+  transition: color 120ms ease, background-color 120ms ease, border-color 120ms ease;
+}
+
+:where(.mini > button:hover:not(:disabled):not([aria-pressed='true']):not([aria-selected='true']):not([data-active='true'])) {
+  color: var(--go-text);
+}
+
+:where(.mini > button:is([aria-pressed='true'], [aria-selected='true'], [data-active='true'])) {
+  background: var(--go-segment-selected);
+  border-color: var(--go-border-elevated);
+  color: var(--go-text);
+  font-weight: 600;
+}
+
+:where(.mini > button:disabled) {
+  cursor: default;
+}
+
+:where(.mini > button:focus-visible) {
+  outline: var(--go-focus-width) solid var(--go-accent);
+  outline-offset: 1px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :where(.track > button, .mini > button) {
+    transition: none;
+  }
+}

@@ -3,6 +3,7 @@ import { groups, type Group, type Layout, type ModuleId } from '../../../shared/
 import { SIDEBAR_QUOTA_STYLES, type SidebarQuotaStyle } from '../../../shared/contracts.ts'
 import type { OpencodeGoKey, Translate } from '../../i18n/index.ts'
 import { formatTranslated } from '../../usage/usage-shared.tsx'
+import segCss from '../../Segmented.module.css'
 import selectCss from '../../Select.module.css'
 import css from '../QuotaEditor.module.css'
 import { groupOf, type Page } from './state.ts'
@@ -92,7 +93,7 @@ export function QuotaEditorPanel({
         {selected === 'content' && layout.pages.length === 2 && (
           <div className={css.inlinePages} role="group" aria-label={t('editor_activePage')}>
             <span className={css.inlineLabel}>{t('editor_activePage')}</span>
-            <div className={css.miniSeg}>
+            <div className={`${segCss.mini} ${css.miniSeg}`}>
               {layout.pages.map(p => (
                 <button key={p} type="button" aria-pressed={page === p} onClick={() => onSelectTab(p)}>{label(p)}</button>
               ))}

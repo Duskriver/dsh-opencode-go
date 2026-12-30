@@ -5,6 +5,7 @@ import { GoRowIcon } from '../GoMark.tsx'
 import { themeStyle } from '../theme/tokens.ts'
 import { useGoThemeTokens } from '../theme/host-scheme.ts'
 import type { en } from '../i18n/index.ts'
+import segCss from '../Segmented.module.css'
 import css from './AnalyticsDialog.module.css'
 import { type AnalyticsDashboardDataProps, useAnalyticsData, errorText } from './analytics-data.ts'
 import { AnalyticsIcon } from './AnalyticsIcons.tsx'
@@ -113,7 +114,7 @@ export function AnalyticsDashboard(props: AnalyticsDashboardProps) {
         </div>
 
         <div className={css.toolbarRight}>
-          <div className={css.rangeGroup} role="group" aria-label={t('analyticsRange')}>
+          <div className={`${segCss.track} ${css.rangeGroup}`} role="group" aria-label={t('analyticsRange')}>
             {ANALYTICS_RANGES.map(value => (
               <button
                 type="button"

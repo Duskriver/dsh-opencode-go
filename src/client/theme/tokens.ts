@@ -1,5 +1,16 @@
 import type { CSSProperties } from 'react'
 
+/**
+ * UI style conventions across `src/client/**\/*.module.css` (enforced by tests/client/style-norms.spec.ts):
+ * - Color: semantic `--go-*` tokens and `color-mix()` only (no raw hex).
+ * - Radius: `--go-radius-*` tokens; `999px` for pills; nested segmented items use
+ *   `calc(var(--go-radius-control) - 2px)` (standard) or `calc(var(--go-radius-small) - 1px)` (mini).
+ * - Typography: `--go-font` / `--go-display-font` / `--go-number-font`, `--go-fs-*` scale,
+ *   and weights `400 / 500 / 600 / 700` (plus `--go-display-weight`).
+ * - Spacing: even px steps (`0 / 2 / 4 / 6 / 8 / 10 / 12 / 14 / 16 / 18 / 20 / 24px`, 1/3px hairline).
+ * - Motion: `120ms` for interactive feedback, `240ms` for smooth panel/progress transitions (`80ms` reduced).
+ * - Segmented controls: compose `src/client/Segmented.module.css` (`.track`, `.sliding`, `.mini`).
+ */
 export interface GoThemeTokens {
   readonly bg: string
   readonly surface: string

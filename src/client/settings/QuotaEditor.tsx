@@ -3,6 +3,7 @@ import { parseModules, resolveQuotaLayout, type Group, type Layout, type ModuleI
 import type { SidebarQuotaStyle } from '../../shared/contracts.ts'
 import type { OpencodeGoKey, Translate } from '../i18n/index.ts'
 import { formatTranslated } from '../usage/usage-shared.tsx'
+import segCss from '../Segmented.module.css'
 import css from './QuotaEditor.module.css'
 import { QuotaCardPreview, QuotaEditorCanvas } from './quota-editor/Canvas.tsx'
 import { QuotaEditorPanel } from './quota-editor/Panel.tsx'
@@ -183,7 +184,7 @@ function EditorModalBody({
           : <span className={css.barStatus}>{t('editor_sample')}</span>}
       </div>
       <div className={css.barCenter}>
-        <div className={css.segTrack} role="group" aria-label={t('editor_modeLabel')}>
+        <div className={`${segCss.track} ${css.segTrack}`} role="group" aria-label={t('editor_modeLabel')}>
           <button type="button" className={css.segBtn} aria-pressed={!preview} onClick={() => setPreview(false)}>{t('editor_edit')}</button>
           <button type="button" className={css.segBtn} aria-pressed={preview} onClick={() => setPreview(true)}>{t('editor_preview')}</button>
         </div>

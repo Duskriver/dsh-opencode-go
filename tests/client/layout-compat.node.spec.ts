@@ -30,6 +30,13 @@ describe('DSH layout compatibility in built CSS modules', () => {
     expect(css).toContain(`@container ${classes['go-composer-root']} (width<=699px){.${classes.root}{display:none}}`)
   })
 
+  it('gives the per-turn chart a definite height so bars survive the task details wrapper', () => {
+    const { css, classes } = compileUsageModule('ComposerUsage.module.css')
+    const rule = css.match(new RegExp(`\\.${classes.spark},[^{]*\\{([^}]*)\\}`))
+    expect(rule, '.spark rule must exist').not.toBeNull()
+    expect(rule![1], '.spark needs an explicit height for percentage bars').toMatch(/(?:^|;)height:40px(?:;|$)/)
+  })
+
   it('keeps the account button accessible in narrow composer rows and only hides its full reading', () => {
     const { css, classes } = compileUsageModule('UsagePill.module.css')
     expect(css).toContain(`.${classes.account}{`)

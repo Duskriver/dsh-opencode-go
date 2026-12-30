@@ -186,7 +186,7 @@
   align-items: center;
   gap: 6px;
   height: 38px;
-  padding: 0 11px;
+  padding: 0 12px;
   border: 0;
   border-radius: var(--go-radius-small) var(--go-radius-small) 0 0;
   background: none;
@@ -225,7 +225,7 @@
 
 .statusNote { margin: 24px 0 0; color: var(--go-muted); font-size: var(--go-fs-xs); line-height: 1.6; }
 
-.body { min-height: 260px; animation: pageIn 160ms ease; }
+.body { min-height: 260px; animation: pageIn 120ms ease; }
 
 @keyframes pageIn {
   from { opacity: 0; transform: translateY(2px); }
@@ -273,7 +273,7 @@
   gap: 12px;
   flex-wrap: wrap;
   margin-top: 18px;
-  padding: 11px 14px;
+  padding: 10px 14px;
   border: 1px solid var(--go-border-elevated);
   border-radius: var(--go-radius-control);
   background: var(--go-surface-elevated);

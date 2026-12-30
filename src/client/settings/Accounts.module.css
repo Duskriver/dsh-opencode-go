@@ -34,7 +34,7 @@
 .accountBarFill {
   display: block;
   height: 100%;
-  border-radius: 0 99px 99px 0;
+  border-radius: 0 999px 999px 0;
   background: var(--go-activity);
 }
 .accountBar[data-level='high'] .accountBarFill { background: var(--go-warning); }
@@ -58,13 +58,13 @@
   justify-content: space-between;
   gap: 8px 12px;
   flex-wrap: wrap;
-  padding: 7px 10px;
+  padding: 8px 10px;
   border: 1px solid var(--go-border-subtle);
   border-radius: var(--go-radius-control);
   background: var(--go-surface-sunken);
 }
 .accountManageMeta { display: inline-flex; align-items: center; flex-wrap: wrap; gap: 6px; font-size: var(--go-fs-xs); line-height: 1.4; color: var(--go-muted-soft); }
-.accountManageState { display: inline-flex; align-items: center; gap: 5px; color: var(--go-muted); }
+.accountManageState { display: inline-flex; align-items: center; gap: 6px; color: var(--go-muted); }
 .accountActions { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; margin-left: auto; }
 .accountActions .accountRemoveBtn,
 .accountEditorActions .accountRemoveBtn {
@@ -82,7 +82,7 @@
   flex-direction: column;
   gap: 6px;
   min-width: 0;
-  padding: 9px 10px;
+  padding: 10px;
   border: 1px solid var(--go-border-elevated);
   border-radius: var(--go-radius-control);
   background: var(--go-surface-3);
@@ -90,10 +90,10 @@
 .accountBentoTop { display: flex; align-items: baseline; justify-content: space-between; gap: 6px; min-width: 0; }
 .accountBentoLabel { font-size: var(--go-fs-2xs); line-height: 1.4; color: var(--go-muted); white-space: nowrap; }
 .accountBentoPct { font-family: var(--go-number-font); font-size: var(--go-fs-lg); font-weight: 600; font-variant-numeric: tabular-nums; line-height: 1.15; color: var(--go-text); }
-.accountUsage progress { display: block; width: 100%; height: 5px; appearance: none; border: 0; border-radius: 99px; overflow: hidden; background: var(--go-track); --go-progress: var(--go-activity); accent-color: var(--go-progress); margin: 0; }
+.accountUsage progress { display: block; width: 100%; height: 5px; appearance: none; border: 0; border-radius: 999px; overflow: hidden; background: var(--go-track); --go-progress: var(--go-activity); accent-color: var(--go-progress); margin: 0; }
 .accountUsage progress::-webkit-progress-bar { background: transparent; }
-.accountUsage progress::-webkit-progress-value { background: var(--go-progress); border-radius: 99px; }
-.accountUsage progress::-moz-progress-bar { background: var(--go-progress); border-radius: 99px; }
+.accountUsage progress::-webkit-progress-value { background: var(--go-progress); border-radius: 999px; }
+.accountUsage progress::-moz-progress-bar { background: var(--go-progress); border-radius: 999px; }
 .accountUsage progress[data-level='high'] { --go-progress: var(--go-warning); }
 .accountUsage progress[data-level='limited'] { --go-progress: var(--go-danger); }
 .accountBentoReset { font-size: var(--go-fs-2xs); line-height: 1.4; color: var(--go-muted); font-variant-numeric: tabular-nums; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -104,7 +104,7 @@
 .accountEditorHead { display: flex; align-items: baseline; gap: 6px; min-width: 0; }
 .accountEditorTitle { flex: none; font-size: var(--go-fs-xs); font-weight: 600; line-height: 1.5; color: var(--go-text); }
 .accountEditorFor { min-width: 0; font-size: var(--go-fs-xs); line-height: 1.5; color: var(--go-muted); overflow-wrap: anywhere; }
-.accountField { display: flex; flex-direction: column; gap: 5px; font-size: var(--go-fs-xs); line-height: 1.5; color: var(--go-muted); }
+.accountField { display: flex; flex-direction: column; gap: 6px; font-size: var(--go-fs-xs); line-height: 1.5; color: var(--go-muted); }
 .keyToggle { position: absolute; right: 4px; display: inline-grid; place-items: center; width: 28px; height: 28px; padding: 0; border: 0; border-radius: var(--go-radius-small); background: none; color: var(--go-muted); cursor: pointer; }
 .keyToggle:hover:not(:disabled) { color: var(--go-text); background: var(--go-hover); }
 .keyToggle:focus-visible { outline: var(--go-focus-width) solid var(--go-accent); outline-offset: 1px; }
@@ -163,7 +163,7 @@
   width: 14px;
   height: 14px;
   color: var(--go-muted);
-  transition: transform 150ms ease;
+  transition: transform 120ms ease;
 }
 
 .chevron {
@@ -191,11 +191,11 @@
 }
 
 .poolHead { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; gap: 12px; padding: 12px 14px; cursor: pointer; }
-.poolMeters { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; padding: 0 14px 15px; color: var(--go-muted); font-size: var(--go-fs-xs); }
+.poolMeters { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; padding: 0 14px 16px; color: var(--go-muted); font-size: var(--go-fs-xs); }
 .poolMeters strong { color: var(--go-text); font-variant-numeric: tabular-nums; }
 .accountBentoTop strong[data-level='high'] { color: var(--go-warning-text); }
 .accountBentoTop strong[data-level='limited'] { color: var(--go-danger); }
-.poolMeters .accountBar { height: 5px; border-radius: 5px; margin-top: 6px; }
+.poolMeters .accountBar { height: 5px; border-radius: 999px; margin-top: 6px; }
 @container (max-width: 390px) {
   .poolMeters { grid-template-columns: 1fr; gap: 8px; }
 }
@@ -204,7 +204,7 @@
   --state-color: var(--go-muted);
   display: inline-flex;
   align-items: center;
-  gap: 5px;
+  gap: 6px;
   max-width: 100%;
   box-sizing: border-box;
   padding-block: 2px;
@@ -226,30 +226,12 @@
 .modeSelector {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  padding: 3px;
-  gap: 3px;
-  border: 1px solid var(--go-border-subtle);
-  border-radius: var(--go-radius-control);
-  background: var(--go-segment-track);
 }
 .modeSelector button {
-  padding: 7px 6px;
-  border: 1px solid transparent;
-  border-radius: var(--go-radius-small);
-  background: transparent;
-  color: var(--go-muted);
-  font: inherit;
+  padding: 6px;
   font-size: var(--go-fs-sm);
-  cursor: pointer;
 }
-.modeSelector button:hover:not(:disabled) { color: var(--go-text); }
-.modeSelector button[aria-pressed='true'] {
-  background: var(--go-segment-selected);
-  color: var(--go-text);
-  border-color: var(--go-border-subtle);
-  font-weight: 600;
-}
-.modeSelector button:disabled { cursor: default; opacity: .65; }
+.modeSelector button:disabled { opacity: .65; }
 .accountRow[data-active='true'] { border-color: var(--go-accent); }
 .pick { display: grid; place-items: center; width: 32px; height: 30px; cursor: pointer; }
 .pick input { margin: 0; width: 16px; height: 16px; cursor: inherit; accent-color: var(--go-accent); }

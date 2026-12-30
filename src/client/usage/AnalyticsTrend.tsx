@@ -13,6 +13,7 @@ import type { en, Translate } from '../i18n/index.ts'
 import { formatTranslated } from './usage-shared.tsx'
 import { AnalyticsIcon } from './AnalyticsIcons.tsx'
 import { TOKEN_PARTS, TOKEN_PART_LABELS, type AnalyticsMetric, type TokenPart } from './analytics-data.ts'
+import segCss from '../Segmented.module.css'
 import css from './AnalyticsDialog.module.css'
 
 function dayAxisText(day: string, dense: boolean, locale?: string): string {
@@ -201,7 +202,7 @@ export function AnalyticsTrend({
           <h2>{t('analyticsByDay')}</h2>
           {peakMeta ? <span className={css.sectionMeta}>{peakMeta}</span> : null}
         </div>
-        <div className={css.segmented} role="group" aria-label={t('analyticsByDay')}>
+        <div className={`${segCss.track} ${css.segmented}`} role="group" aria-label={t('analyticsByDay')}>
           <button type="button" aria-pressed={mode === 'tokens'} onClick={() => { setMode('tokens') }}>
             {t('analyticsTokensMode')}
           </button>
