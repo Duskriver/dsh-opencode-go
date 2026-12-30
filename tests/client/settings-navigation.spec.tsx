@@ -117,17 +117,14 @@ describe('settings navigation', () => {
     detach()
   })
 
-  it('times out without an account acknowledgement and never replays a cancelled jump', async () => {
+  it('times out when no dialog mounts and never replays a cancelled jump', async () => {
     vi.useFakeTimers()
     const open = vi.fn()
     const nav = createSettingsNavigation({ get: () => ({ open }) } as never, () => LABEL)
-    const receive = vi.fn()
-    const detach = nav.attach(receive)
     const pending = nav.open('accounts')
     await vi.advanceTimersByTimeAsync(1600)
     await expect(pending).resolves.toBe(false)
-    expect(receive).toHaveBeenLastCalledWith(null)
-    detach()
+    expect(vi.getTimerCount()).toBe(0)
     const controller = new AbortController()
     const jump = nav.open('advanced', controller.signal)
     await vi.advanceTimersByTimeAsync(0)

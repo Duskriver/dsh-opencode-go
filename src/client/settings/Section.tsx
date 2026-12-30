@@ -102,23 +102,28 @@ function Loaded(props: SectionProps) {
   const locale = props.getLocale?.()
   const tokens = useGoThemeTokens()
   const [tab, setTab] = useState<SettingsTab>('overview')
+  const pageRef = useRef<HTMLDivElement>(null)
   const pageBodyRef = useRef<HTMLDivElement | null>(null)
   const selectedTab = useRef<HTMLButtonElement>(null)
   const [request, setRequest] = useState<SettingsRequest | null>(null)
   useLayoutEffect(() => {
     // DSH may also render this section inline on the plugin detail page.
-    if (!pageBodyRef.current?.closest('[role="dialog"]')) return
+    if (!pageRef.current?.closest('[role="dialog"]')) return
     return props.attachNavigation?.(next => {
       if (next === 'overview') return setTab('overview')
-      if (next) setTab(next.target === 'accounts' ? 'overview' : next.target)
       setRequest(next)
     })
-  }, [props.attachNavigation, state.status])
+  }, [props.attachNavigation])
   useLayoutEffect(() => {
-    if (!request || request.target !== tab) return
+    if (!request || state.status === 'loading') return
+    if (state.status === 'unavailable') return request.finish(false)
+    const target = request.target === 'accounts' ? 'overview' : request.target
+    if (target !== tab) return setTab(target)
+    // AccountsCard acknowledges the request after expanding.
+    if (request.target === 'accounts') return
     selectedTab.current?.focus({ preventScroll: true })
     request.finish(!!selectedTab.current)
-  }, [request, tab])
+  }, [request, state.status, tab])
   const staticOpenPage = useCallback(() => Boolean(props.openPage), [props.openPage])
   const pageAvailable = useSyncExternalStore(
     props.pageOpen?.subscribe ?? noopSubscribe,
@@ -135,10 +140,10 @@ function Loaded(props: SectionProps) {
   }, [tab])
   useLoadModels(state, props.loadModels)
   if (state.status === 'loading') {
-    return <div className={css.page} style={themeStyle(tokens)}><p className={css.intro} role="status">{t('settingsLoading')}</p></div>
+    return <div ref={pageRef} className={css.page} style={themeStyle(tokens)}><p className={css.intro} role="status">{t('settingsLoading')}</p></div>
   }
   if (state.status === 'unavailable') {
-    return <div className={css.page} style={themeStyle(tokens)}><p className={css.intro}>{t('unavailable')}</p></div>
+    return <div ref={pageRef} className={css.page} style={themeStyle(tokens)}><p className={css.intro}>{t('unavailable')}</p></div>
   }
   const disabled = !state.writable
   const enabledSummary = state.enabled ? t('enabledHint') : t('enabledOff')
@@ -152,7 +157,7 @@ function Loaded(props: SectionProps) {
     { id: 'advanced', label: t('settingsTabAdvanced'), mark: advancedMarked ? 'override' : undefined },
   ]
   return (
-    <div className={css.page} style={themeStyle(tokens)}>
+    <div ref={pageRef} className={css.page} style={themeStyle(tokens)}>
       <div ref={pageBodyRef} className={css.pageBody}>
       <div className={css.pageTop}>
         {handleOpenPage

@@ -143,11 +143,19 @@ export type SettingsReceiver = (request: SettingsRequest | 'overview' | null) =>
 export function createSettingsNavigation(ctx: Context, label: () => string) {
   let receive: SettingsReceiver | undefined
   let pending: SettingsRequest | undefined
+  let mountTimer: ReturnType<typeof setTimeout> | undefined
 
   function attach(listener: SettingsReceiver) {
     receive = listener
+    clearTimeout(mountTimer)
     if (pending) listener(pending)
-    return () => { if (receive === listener) receive = undefined }
+    return () => {
+      if (receive !== listener) return
+      receive = undefined
+      // StrictMode reattaches synchronously. Only cancel a real dialog exit.
+      const request = pending
+      if (request) queueMicrotask(() => { if (!receive) request.finish(false) })
+    }
   }
 
   async function open(target?: SettingsPanel, signal?: AbortSignal): Promise<boolean> {
@@ -163,10 +171,9 @@ export function createSettingsNavigation(ctx: Context, label: () => string) {
     }
     return new Promise<boolean>(resolve => {
       const abort = () => finish(false)
-      const timer = setTimeout(abort, SETTINGS_NAVIGATION_TIMEOUT_MS)
       function finish(opened: boolean) {
         if (pending?.finish !== finish) return
-        clearTimeout(timer)
+        clearTimeout(mountTimer)
         signal?.removeEventListener('abort', abort)
         pending = undefined
         receive?.(null)
@@ -174,7 +181,9 @@ export function createSettingsNavigation(ctx: Context, label: () => string) {
       }
       signal?.addEventListener('abort', abort, { once: true })
       pending = { target, finish }
-      receive?.(pending)
+      // Bound the wait for the dialog, not the host's config load.
+      if (receive) receive(pending)
+      else mountTimer = setTimeout(abort, SETTINGS_NAVIGATION_TIMEOUT_MS)
     })
   }
 

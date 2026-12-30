@@ -49,6 +49,7 @@ function harness(options: { seat?: boolean } = {}) {
 
 afterEach(() => {
   cleanup()
+  vi.useRealTimers()
   document.body.innerHTML = ''
 })
 
@@ -171,6 +172,55 @@ describe('bundle quick settings entry: navigation', () => {
     fireEvent.click(view.getByRole('button', { name: new RegExp(COPY.appearance) }))
     await waitFor(() => expect(view.getByRole('status').textContent).toBe(COPY.unavailable))
     await waitFor(() => expect(view.getByRole('button', { name: new RegExp(COPY.appearance) }).hasAttribute('aria-disabled')).toBe(false))
+  })
+
+  function loadingDialog() {
+    const navigation = createSettingsNavigation({ get: () => ({ open: vi.fn() }) } as never, () => LABEL)
+    const store = createSnapshotStore(sectionStateOf({ status: 'loading' }))
+    const props = {
+      ...sectionActions(), t: translator(), attachNavigation: navigation.attach,
+      useOpencodeGo: bindSnapshotSelector(store),
+    }
+    const mount = () => render(<StrictMode><div role="dialog"><OpencodeGoSection {...props} /></div></StrictMode>)
+    return { navigation, store, mount }
+  }
+
+  it.each([
+    ['appearance', 500], ['advanced', 3000], ['accounts', 10000],
+  ] as const)('keeps %s pending while config loads for %i ms', async (target, delay) => {
+    vi.useFakeTimers()
+    const { navigation, store, mount } = loadingDialog()
+    const done = vi.fn()
+    const jump = navigation.open(target).then(done)
+    await vi.advanceTimersByTimeAsync(250)
+    const view = mount()
+    await act(() => vi.advanceTimersByTimeAsync(delay))
+    expect(done).not.toHaveBeenCalled()
+    act(() => store.set(sectionStateOf()))
+    await jump
+    expect(done).toHaveBeenCalledWith(true)
+    const selector = target === 'accounts' ? '[aria-controls="opencode-go-accounts"]' : '#opencode-go-tab-' + target
+    const button = view.container.querySelector(selector)
+    expect(button?.getAttribute(target === 'accounts' ? 'aria-expanded' : 'aria-selected')).toBe('true')
+    expect(document.activeElement).toBe(button)
+  })
+
+  it.each(['unavailable', 'closed', 'aborted'])('retires a loading jump when %s without replaying it', async reason => {
+    vi.useFakeTimers()
+    const { navigation, store, mount } = loadingDialog()
+    const view = mount()
+    const controller = new AbortController()
+    const done = vi.fn()
+    await act(async () => {
+      void navigation.open('advanced', controller.signal).then(done)
+      if (reason === 'unavailable') store.set(sectionStateOf({ status: 'unavailable' }))
+      if (reason === 'closed') view.unmount()
+      if (reason === 'aborted') controller.abort()
+    })
+    expect(done).toHaveBeenCalledWith(false)
+    act(() => store.set(sectionStateOf()))
+    const current = reason === 'closed' ? mount() : view
+    expect(current.container.querySelector('#opencode-go-tab-overview')?.getAttribute('aria-selected')).toBe('true')
   })
 
   it('routes only to the native dialog, waits for React and reveals accounts under StrictMode', async () => {
