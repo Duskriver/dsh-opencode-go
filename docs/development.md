@@ -6,7 +6,7 @@
 
 开发依赖锁定 DSH `0.3.0-rc.4` 和 Cordis `4.2.1`。CI 分别在 DSH `0.3.0-rc.1`、`0.3.0-rc.2`、`0.3.0-rc.4`、`0.4.0-alpha.1`、`0.4.0-alpha.2`、`0.4.0-rc.2` 和 `0.4.1-alpha.1` 上安装并验证打包产物。插件要求 Node.js `^24.22.3 || >=26.13.1`。
 
-DSH 兼容范围按次版本维护。当前支持 0.3.x（从 0.3.0-rc.1 起）和 0.4.x（从 0.4.0-alpha.1 起）。npm 默认仅匹配显式声明了相同主、次、补丁版本的预发布版。新增预发布版本时需检查 DSH 和 Cordis 相关 peer 范围，再补充 CI 验证。升级到 0.5 系列前应先验证接口，再同步调整 `engines.dsh`、DSH 的 `peerDependencies` 和客户端版本说明。
+DSH 兼容范围按次版本维护。当前支持 0.3.x（从 0.3.0-rc.1 起）和 0.4.x（从 0.4.0-alpha.1 起）。宿主检查 `engines.dsh` 时包含预发布版，npm 的 peer 范围则需要显式覆盖相同主、次、补丁版本的预发布版。例如 `~0.4.1-alpha.1` 覆盖后续 0.4.1 预发布版，不覆盖 0.4.2 的预发布版。CI 从每个宿主的依赖声明读取 Cordis、Loader 和 Schemastery 的版本范围。新增预发布版本时需检查 DSH 和 Cordis 相关 peer 范围，再补充 CI 验证。升级到 0.5 系列前应先验证接口，再同步调整 `engines.dsh`、DSH 的 `peerDependencies` 和客户端版本说明。
 
 类型检查、声明生成和源码检查均使用 TypeScript 7。`rolldown-plugin-dts` 通过 `tsgo` 生成声明，Rolldown 分别打包宿主和客户端的两个入口。`npm run check:types` 检查这两个入口的公开类型，`npm run check:hygiene` 通过 `typescript/sync` 和 `typescript/ast` 检查源码。
 

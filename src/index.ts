@@ -53,7 +53,7 @@ export function apply(ctx: Context, raw?: OpencodeGoConfig | LiveConfig): void {
   validateGoConfig(current())
 
   const resolveApiKey = (cfg: OpencodeGoConfig) => resolveGoApiKey(ctx, cfg)
-  // Cordis 4.3.1 renamed plugin() to use(). Keep the 4.2/4.3.0 registration path.
+  // Prefer use() where available. Older Cordis versions only expose plugin().
   // Check membership first: older injected contexts throw on unknown property reads.
   const use = ('use' in ctx ? ctx.use as Context['plugin'] : ctx.plugin).bind(ctx)
   registerGoRemotes(ctx)
