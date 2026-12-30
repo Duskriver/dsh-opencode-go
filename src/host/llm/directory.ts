@@ -1,9 +1,10 @@
 import {
+  isConsoleGatewayURL,
+  isOfficialGatewayURL,
   normalizeInputModalities,
   validReleaseDate,
   type GoModel,
   type GoModelPrice,
-  DEFAULT_BASE_URL,
 } from '../../shared/contracts.ts'
 import { assertBaseURL } from '../config.ts'
 import { isFreePrice, parseGoMonthlyUsage, readModelCost } from '../../shared/pricing.ts'
@@ -51,7 +52,7 @@ function positiveInteger(value: unknown, field: string): number {
 
 export function modelBaseURL(api: Api, baseURL: string, declared?: unknown): string {
   const base = assertBaseURL(baseURL)
-  if (base !== DEFAULT_BASE_URL) return base
+  if (!isOfficialGatewayURL(base)) return base
   if (typeof declared === 'string') return assertBaseURL(declared)
   const path = api === 'messages' ? 'anthropic/v1'
     : api === 'generate-content' || api === 'interactions' ? 'google/v1beta' : 'openai/v1'
@@ -75,7 +76,7 @@ function readEndpoint(data: Record<string, unknown>, baseURL: string) {
     ? [...new Set(reasoning.effort.filter((id): id is string => typeof id === 'string' && id.trim().length > 0))]
     : []
   // The official Flash route supports disabled thinking even when the listing omits its toggle.
-  const flash = baseURL === DEFAULT_BASE_URL && data.id === 'deepseek-v4.1-flash'
+  const flash = isOfficialGatewayURL(baseURL) && data.id === 'deepseek-v4.1-flash'
   const chatToggle = api === 'chat-completions' && reasoning.toggle === true && !efforts.includes('none')
   const messagesToggle = api === 'messages' && reasoning.toggle === true
   const disableThinking = reasoning.supported === true && (messagesToggle || chatToggle || api === 'chat-completions' && flash)
@@ -127,9 +128,12 @@ function readImageMediaTypes(rawInput: unknown): readonly string[] | undefined {
 export function readModelDirectory(body: unknown, baseURL: string): ModelDirectory {
   const models = new Map<string, DirectoryModel>(), details = new Map<string, ModelDetails>(), errors = new Map<string, string>()
   const { rows, warning } = listingRows(body)
+  const consoleBalance = isConsoleGatewayURL(baseURL)
   for (const data of rows) {
     if (data.type !== 'chat') continue
     const id = data.id as string, pricing = readModelCost(data.cost)
+    // OpenCode blocks free-tier Console chat models for external harnesses (HTTP 403).
+    if (consoleBalance && pricing?.free) continue
     if (details.has(id)) continue
     const rawInput = record(data.modalities).input
     const input = normalizeInputModalities(rawInput)

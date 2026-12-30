@@ -36,7 +36,7 @@ declare module '@deepseek-ai/cordis' {
   }
 }
 
-export { DEFAULT_BASE_URL, DISPLAY_NAME, PROVIDER_ID, assertProxyURL } from './shared/contracts.ts'
+export { CONSOLE_BASE_URL, DEFAULT_BASE_URL, DISPLAY_NAME, PROVIDER_ID, assertProxyURL } from './shared/contracts.ts'
 export { Config, PlainConfig, assertBaseURL } from './host/config.ts'
 
 export type { OpencodeGoConfig } from './host/config.ts'
@@ -78,6 +78,7 @@ export function apply(ctx: Context, raw?: OpencodeGoConfig | LiveConfig): void {
     },
     accountRefs: () => accountsOf(current()).map(account => account.apiKeyEnv),
   }
+  let usageService: GoUsageService | undefined
   use(GoUsageService, {
     ...accountServiceOptions,
     activeRef: () => previewRefOf(current()),
@@ -87,6 +88,7 @@ export function apply(ctx: Context, raw?: OpencodeGoConfig | LiveConfig): void {
       }
     },
     lastSwitch: () => accountManager.lastSwitch(),
+    onInstance: service => { usageService = service },
   })
   installDshGoConsole(ctx, { current, accountManager })
   installDshGoUsage(ctx, { current, accountManager })
@@ -109,6 +111,7 @@ export function apply(ctx: Context, raw?: OpencodeGoConfig | LiveConfig): void {
     config: current,
     resolveApiKey,
     accountRouter: createGoAccountRouter(accountManager),
+    preflightAllowance: (ref, signal) => usageService?.preflightAccount(ref, signal) ?? Promise.resolve({ status: 'unavailable' }),
     catalog: config => catalogs.forConfig(config),
     imageAccess: {
       resolveAttachments: () => ctx.get('attachments'),

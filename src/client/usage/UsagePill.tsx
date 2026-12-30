@@ -6,7 +6,7 @@ import { createPortal } from 'react-dom'
 import type { SnapshotStore } from '@deepseek-ai/dsh-client-store'
 import type { ModelDirectoryState } from '@deepseek-ai/dsh-client-ui-model-selection/client'
 import {
-  accountModeOf, visibleAccounts, enabledAccounts,
+  accountModeOf, visibleAccounts, enabledAccounts, isConsoleGatewayURL,
   previewRefOf,
   DEFAULT_USAGE_DISPLAY,
   PROVIDER_ID,
@@ -60,12 +60,14 @@ export function UsagePill({
     && (mode === 'always' || mode === 'auto' && provider === PROVIDER_ID)
 
   const cfg = config.value ?? {}
+  const balanceGateway = isConsoleGatewayURL(cfg.baseURL)
   const single = accountModeOf(cfg) === 'single'
   const accounts = single ? visibleAccounts(cfg) : enabledAccounts(cfg)
   const defaultRef = previewRefOf(config.value ?? {})
   const callingRef = !single && sessionAccount && accounts.some(account => account.apiKeyEnv === sessionAccount.ref)
     ? sessionAccount.ref : defaultRef
   const explicitRef = (single || sessionId !== undefined) && accounts.length ? callingRef : undefined
+  const activeAllowBalance = accounts.find(account => account.apiKeyEnv === callingRef)?.allowBalance === true
   const openAnalytics = useCallback((next: boolean): void => {
     if (next && openUsagePage?.(callingRef) === true) return
     setAnalyticsOpen(next)
@@ -80,6 +82,8 @@ export function UsagePill({
       getLocale={props.getLocale}
       accounts={accounts}
       single={single}
+      balanceGateway={balanceGateway}
+      activeAllowBalance={activeAllowBalance}
       callingRef={callingRef}
       selectAccount={props.selectAccount}
       enableSmartRouting={props.enableSmartRouting}
@@ -100,12 +104,14 @@ export function UsagePill({
 
 function ComposerUsagePill({
   usageStore, usageRef, readAnalytics, t, getLocale, accounts, callingRef,
-  single, sessionNotice, selectAccount, enableSmartRouting, onAnalyticsOpenChange, pillStyle, panelStyle, pillBorder, pillBorderMode,
+  single, balanceGateway, activeAllowBalance, sessionNotice, selectAccount, enableSmartRouting, onAnalyticsOpenChange, pillStyle, panelStyle, pillBorder, pillBorderMode,
 }: Pick<QuotaSurfaceSharedProps, 'usageStore' | 'readAnalytics' | 't' | 'getLocale' | 'selectAccount'> & {
   usageRef?: string
   accounts: readonly GoAccount[]
   callingRef: string
   single: boolean
+  balanceGateway: boolean
+  activeAllowBalance: boolean
   enableSmartRouting?: () => Promise<boolean>
   sessionNotice?: GoAccountSwitch
   onAnalyticsOpenChange: (open: boolean) => void
@@ -115,6 +121,8 @@ function ComposerUsagePill({
   pillBorderMode: UsagePillMonthlyBorderMode
 }) {
   const { current, usage, failure, stale, refreshing, refresh } = useQuotaPolling(usageStore, usageRef, true)
+  const balanceOnly = balanceGateway || failure?.reason === 'balance-only'
+  const effectiveFailure = balanceOnly ? undefined : failure
   const [open, setOpen] = useState(false)
   const [switching, setSwitching] = useState(false)
   const [switchFailed, setSwitchFailed] = useState(false)
@@ -142,7 +150,7 @@ function ComposerUsagePill({
   const accountName = accounts.find(account => account.apiKeyEnv === callingRef)?.name || t(single && !callingRef ? 'singleChoose' : 'accountDefault')
   const canPick = accounts.length > 1 || (single && !callingRef && accounts.length > 0)
   const accountsView = view === 'accounts' && canPick
-  const statusTone = failure ? 'limited' : !usage ? 'unknown' : worstTone(usage.rolling, usage.weekly, usage.monthly)
+  const statusTone = effectiveFailure ? 'limited' : balanceOnly ? 'normal' : !usage ? 'unknown' : worstTone(usage.rolling, usage.weekly, usage.monthly)
 
   useEffect(() => { setSwitchFailed(false) }, [callingRef])
 
@@ -333,10 +341,10 @@ function ComposerUsagePill({
     if (ref === callingRef) { setView('usage'); return }
     if (selectAccount) applySwitch(selectAccount(ref))
   }
-  const exhausted = single && usage && !stale && !failure && [usage.rolling, usage.weekly, usage.monthly]
+  const exhausted = !balanceOnly && single && usage && !stale && !effectiveFailure && [usage.rolling, usage.weekly, usage.monthly]
     .some(row => (row.status === 'rate-limited' || row.percent >= 100) && Date.parse(row.resetsAt) > Date.now())
 
-  const staleUpdated = stale && !failure && current
+  const staleUpdated = !balanceOnly && stale && !effectiveFailure && current
     ? ` · ${t('usageLastUpdated')} ${formatDateTime(current.updatedAt, getLocale?.(), { hour: '2-digit', minute: '2-digit' })}`
     : ''
   const monthlyUsed = usage ? usedPercent(usage.monthly) : 0
@@ -345,14 +353,14 @@ function ComposerUsagePill({
     && (pillBorderMode === 'always' || monthlyUsed > 50))
   const monthlyStrokeDrawn = Boolean(monthlyBorderActive && (pillBorder || monthlyUsed > 0))
   const showMonthlyLabel = monthlyAlert || (monthlyBorderActive && monthlyUsed > 0)
-  const label = usage
-    ? `${t('usageRollingShort')} ${usage.rolling.percent}% · ${t('usageWeekShort')} ${usage.weekly.percent}%${showMonthlyLabel ? ` · ${t('usageMonthShort')} ${Math.round(monthlyUsed)}%` : ''}${failure || stale ? ` · ${t('usageStaleShort')}` : ''}${staleUpdated}${notice ? ` · ${t('usageFallbackShort')}` : ''}${accounts.length > 0 ? ` · ${accountName}` : ''}`
-    : `${failure ? t('usageUnavailable') : '…'}${notice ? ` · ${t('usageFallbackShort')}` : ''}${accounts.length > 0 ? ` · ${accountName}` : ''}`
+  const label = !balanceOnly && usage
+    ? `${t('usageRollingShort')} ${usage.rolling.percent}% · ${t('usageWeekShort')} ${usage.weekly.percent}%${showMonthlyLabel ? ` · ${t('usageMonthShort')} ${Math.round(monthlyUsed)}%` : ''}${effectiveFailure || stale ? ` · ${t('usageStaleShort')}` : ''}${staleUpdated}${notice ? ` · ${t('usageFallbackShort')}` : ''}${accounts.length > 0 ? ` · ${accountName}` : ''}`
+    : `${balanceOnly ? t('usageBalanceShort') : effectiveFailure ? t('usageUnavailable') : '…'}${notice ? ` · ${t('usageFallbackShort')}` : ''}${accounts.length > 0 ? ` · ${accountName}` : ''}`
 
   const showPillAccount = accounts.length > 1
   const unavailableSegments = <>
-    <span className={css.pillStatus} data-warning={failure || stale || notice ? '' : undefined} data-level={failure ? 'limited' : stale || notice ? undefined : 'unknown'} aria-hidden="true" />
-    {!callingRef ? t('singleChoose') : failure ? t('usageUnavailable') : '…'}
+    <span className={css.pillStatus} data-warning={effectiveFailure || (!balanceOnly && stale) || notice ? '' : undefined} data-level={effectiveFailure ? 'limited' : balanceOnly ? undefined : stale || notice ? undefined : 'unknown'} aria-hidden="true" />
+    {!callingRef ? t('singleChoose') : balanceOnly ? t('usageBalanceShort') : effectiveFailure ? t('usageUnavailable') : '…'}
     {notice ? <span className={css.fallback}> · {t('usageFallbackShort')}</span> : null}
     {showPillAccount && callingRef ? <><span className={css.accountSep}> · </span><span className={css.account}>{accountName}</span></> : null}
   </>
@@ -397,7 +405,7 @@ function ComposerUsagePill({
         </div>
         {switchFailed && !accountsView ? <p className={css.warning} role="alert">{t('accountSwitchFailed')}</p> : null}
         {single && !callingRef ? <p className={css.warning} role="status">{t('singleMissing')}</p> : null}
-        {exhausted ? <p className={css.warning} role="status">{t('singleExhausted')}</p> : null}
+        {exhausted ? <p className={css.warning} role="status">{t(activeAllowBalance ? 'singleExhaustedBalance' : 'singleExhausted')}</p> : null}
         {single && (exhausted || !callingRef) && (switchable || enableSmartRouting) ? <div className={css.modeActions}>
           {switchable ? <button type="button" disabled={switching} onClick={() => setView('accounts')}>{t('accountSwitchTitle')}</button> : null}
           {enableSmartRouting ? <button type="button" disabled={switching} onClick={() => applySwitch(enableSmartRouting())}>{t('enableSmartRouting')}</button> : null}
@@ -408,26 +416,28 @@ function ComposerUsagePill({
           {accounts.find(account => account.apiKeyEnv === notice.toRef)?.name || t('accountDefault')}
           {' · '}{panelClock(notice.at, getLocale?.())}
         </p> : null}
-        {failure ? <div className={css.warning} role="alert">
+        {effectiveFailure ? <div className={css.warning} role="alert">
           <strong>{t('usageRefreshFailed')}</strong>
-          <p>{failure.message ?? t('usageUnavailable')}</p>
+          <p>{effectiveFailure.message ?? t('usageUnavailable')}</p>
+          {effectiveFailure.reason === 'no-go-subscription' ? <p>{t('usageNoGoSubscriptionHint')}</p> : null}
           {usage ? <p>{t('usageStaleHint')}</p> : null}
         </div> : null}
-        {failure ? <button type="button" className={css.retry} disabled={refreshing}
+        {effectiveFailure ? <button type="button" className={css.retry} disabled={refreshing}
           onClick={refresh}>{t(refreshing ? 'usageRefreshing' : 'usageRetry')}</button> : null}
-        {usage ? <UsageDetails usage={usage} t={t} getLocale={getLocale} panelStyle={panelStyle} />
-          : failure || !callingRef ? null : <p className={css.hint}>{t('usageLoading')}</p>}
-        {readAnalytics || current ? <div className={css.actions}>
+        {balanceOnly ? <p className={css.hint}>{t('usageBalanceOnlyHint')}</p>
+          : usage ? <UsageDetails usage={usage} t={t} getLocale={getLocale} panelStyle={panelStyle} />
+          : effectiveFailure || !callingRef ? null : <p className={css.hint}>{t('usageLoading')}</p>}
+        {readAnalytics || (!balanceOnly && current) ? <div className={css.actions}>
           {readAnalytics ? <button type="button" className={css.hist} aria-haspopup="dialog"
             onClick={() => { setOpen(false); onAnalyticsOpenChange(true) }}>
             <ChartIcon />
             <span>{t('analyticsOpen')}</span>
           </button> : null}
-          {current
+          {!balanceOnly && current
             ? <span className={css.updated} title={`${t('usageLastUpdated')} ${panelDateTime(current.updatedAt, getLocale?.())}`}><span className={css.srOnly}>{t('usageLastUpdated')} </span>{panelClock(current.updatedAt, getLocale?.())}</span>
             : <span className={css.updated} />}
-          {current && !failure && panelStyle === 'precision' ? <span className={css.actionsSep} aria-hidden="true" /> : null}
-          {current && !failure ? <button type="button" className={css.refresh} disabled={refreshing}
+          {!balanceOnly && current && !effectiveFailure && panelStyle === 'precision' ? <span className={css.actionsSep} aria-hidden="true" /> : null}
+          {!balanceOnly && current && !effectiveFailure ? <button type="button" className={css.refresh} disabled={refreshing}
             onClick={refresh}>
             <RefreshIcon />
             <span>{t(refreshing ? 'usageRefreshing' : 'usageRefresh')}</span>
@@ -445,25 +455,25 @@ function ComposerUsagePill({
       data-monthly-border={monthlyBorderActive ? '' : undefined}
       data-monthly-stroke={monthlyStrokeDrawn ? '' : undefined}
       aria-expanded={open} aria-controls={panelId} aria-haspopup="dialog"
-      data-fallback={notice ? '' : undefined} data-stale={failure || stale ? '' : undefined}
+      data-fallback={notice ? '' : undefined} data-stale={effectiveFailure || (!balanceOnly && stale) ? '' : undefined}
       aria-label={`${t('usageTitle')}: ${label}`} title={label}
       onClick={() => {
         if (open) { setOpen(false); focusTrigger() } else { setView('usage'); setOpen(true) }
       }}>
       <span className={css.compactIcon} aria-hidden="true"
-        data-level={failure ? 'limited' : worstTone(usage?.rolling, usage?.weekly, usage?.monthly)}>
+        data-level={effectiveFailure ? 'limited' : balanceOnly ? 'normal' : worstTone(usage?.rolling, usage?.weekly, usage?.monthly)}>
         <GoRowIcon size={16} />
       </span>
       <span className={css.fullReading}>
-        {usage ? <UsageTriggerContent style={pillStyle} rolling={usage.rolling} weekly={usage.weekly} monthly={usage.monthly}
+        {!balanceOnly && usage ? <UsageTriggerContent style={pillStyle} rolling={usage.rolling} weekly={usage.weekly} monthly={usage.monthly}
           rollingShort={t('usageRollingShort')} weekShort={t('usageWeekShort')}
           accountName={showPillAccount ? accountName : undefined}
-          stale={Boolean(failure || stale)} staleLabel={t('usageStaleShort')}
+          stale={Boolean(effectiveFailure || stale)} staleLabel={t('usageStaleShort')}
           fallback={Boolean(notice)} fallbackLabel={t('usageFallbackShort')} />
           : unavailableSegments}
       </span>
     </button>
-    <MonthlyBorder monthly={usage?.monthly} active={monthlyBorderActive} track={pillBorder}
+    <MonthlyBorder monthly={balanceOnly ? undefined : usage?.monthly} active={!balanceOnly && monthlyBorderActive} track={pillBorder}
       measureKey={`${pillStyle}:${String(pillBorder)}`} />
     {panel}
     {accountPopover}

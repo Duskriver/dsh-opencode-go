@@ -10,9 +10,10 @@ export interface GoAccountsActions {
   setAccountMode: (mode: AccountMode) => Promise<boolean>
   selectSingleAccount: (ref: string) => Promise<boolean>
   setAccountEnabled: (ref: string, value: boolean) => Promise<boolean>
+  setAccountAllowBalance: (ref: string, value: boolean) => Promise<boolean>
   refreshPool: () => void
   loadAccounts: () => void
-  addAccount: (name: string, key: string) => Promise<boolean>
+  addAccount: (name: string, key: string, allowBalance?: boolean) => Promise<boolean>
   resetAddition: () => void
   renameAccount: (ref: string, name: string) => Promise<boolean>
   removeAccount: (ref: string) => Promise<boolean>
@@ -32,8 +33,9 @@ export function createAccountActions(
     setAccountMode: mode => run({ kind: 'set-account-mode', mode }),
     selectSingleAccount: ref => run({ kind: 'select-single-account', ref }),
     setAccountEnabled: (ref, value) => run({ kind: 'set-account-enabled', ref, value }),
+    setAccountAllowBalance: (ref, value) => run({ kind: 'set-account-allow-balance', ref, value }),
     resetAddition: () => { addition = undefined },
-    addAccount: async (name, key) => {
+    addAccount: async (name, key, allowBalance = false) => {
       const label = name.trim()
       if (!label || label.length > 80 || !key.trim()) {
         onInvalid?.()
@@ -41,7 +43,7 @@ export function createAccountActions(
       }
       if (addition?.name !== label) addition = { name: label, id: operationId() }
       const request = addition
-      const accepted = await run({ kind: 'add', id: request.id, name, key })
+      const accepted = await run({ kind: 'add', id: request.id, name, key, ...(allowBalance ? { allowBalance: true } : {}) })
       if (accepted && request === addition) addition = undefined
       return accepted
     },

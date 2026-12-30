@@ -1,8 +1,10 @@
 import {
   type OpencodeGoConfig,
+  accountAllowsBalance,
   accountModeOf,
   DEFAULT_REQUEST_PREPARATION_TIMEOUT_MS,
   DEFAULT_REQUEST_TIMEOUT_MS,
+  isConsoleGatewayURL,
   isModelEnabled,
   modelDefaultEffortOf,
   assertProxyURL,
@@ -42,9 +44,10 @@ import { createGoAccountRouter, GoAccountManager, type GoSessionRoute, type GoAc
 import {
   accountCandidates, accountFallback, accountSettlement, finalAccountFailure, gatewayKeyRejectionTtlMs, GoAttemptSkipped,
   hasGoOutput, hasPositiveUsage, preferCooldown, preferFailure, sameAccountEndpoint,
-  type AccountTrace, type AttemptFailure, type UsageChunk,
+  type AccountCooldownSkip, type AccountTrace, type AttemptFailure, type UsageChunk,
 } from './failover.ts'
-import { accountGateway, credentialFingerprint, GoAccountHealth, type GoCooldown } from '../accounts/health.ts'
+import { accountGateway, credentialFingerprint, GoAccountHealth } from '../accounts/health.ts'
+import type { AllowancePreflightResult } from '../usage.ts'
 
 function assertGoProvider(provider: string): void {
   if (provider !== PROVIDER_ID) throw new LlmError('This provider cannot use the OpenCode Go route', 'NO_ADAPTER')
@@ -67,6 +70,7 @@ interface OpencodeGoAdapterOptions extends OpencodeGoRequestExecutorOptions {
   onCatalogRefresh?: () => void
   onBadgeStale?: () => void
   accountRouter?: GoAccountRouter
+  preflightAllowance?: (ref: string, signal?: AbortSignal) => Promise<AllowancePreflightResult>
 }
 
 interface OpencodeGoModelSnapshot {
@@ -322,13 +326,15 @@ export class OpencodeGoAdapter extends LlmAdapter {
       && !routeConfig.accounts.some(account => account.id === routeConfig.singleAccountId)) {
       throw new LlmError('Select an account in OpenCode Go settings before sending a message', 'MISSING_CREDENTIAL')
     }
-    // Free models and single-account calls never need to defer a key for paid usage.
-    const preferAllowance = accountModeOf(routeConfig) !== 'single' && !isFreePrice(snapshot.model.price)
+    // Free models and Console pay-as-you-go bypass Go plan allowance gating.
+    const checkAllowance = !isFreePrice(snapshot.model.price) && !isConsoleGatewayURL(gateway)
+    // Single-account mode never defers keys to a second pass.
+    const preferAllowance = accountModeOf(routeConfig) !== 'single' && checkAllowance
     const pool = this.accountHealth.candidates(routeConfig, gateway, preferAllowance)
     const { preferred, roster, ordered } = accountCandidates(routeConfig, session, pool)
     let accountAttempt = 0
     const attemptedKeys = new Set<string>()
-    let bestCooldown: GoCooldown | undefined
+    let bestCooldown: AccountCooldownSkip | undefined
     let trace: AccountTrace | undefined
     let failure: AttemptFailure | undefined
 
@@ -353,18 +359,26 @@ export class OpencodeGoAdapter extends LlmAdapter {
       const cooldown = this.accountHealth.cooldown(ref, gateway, now, fingerprint)
       if (cooldown) throw new GoAttemptSkipped({ cooldown })
       if (!replay && fingerprint && attemptedKeys.has(fingerprint)) throw new GoAttemptSkipped('duplicate')
-      // A full Go allowance can still be accepted by the gateway using Console balance.
-      if (!replay && preferAllowance && !usingDeferred && this.accountHealth.load.exhausted(ref, now)) {
-        throw new GoAttemptSkipped('deferred')
+      if (!replay && checkAllowance) {
+        if (!accountAllowsBalance(live)) {
+          const until = this.accountHealth.load.exhaustedUntil(ref, now)
+          if (until !== undefined) {
+            throw new GoAttemptSkipped({ cooldown: { until, reason: 'quota', balanceBlocked: true } })
+          }
+        } else if (preferAllowance && !usingDeferred && this.accountHealth.load.exhausted(ref, now)) {
+          // A full Go allowance can still be accepted by the gateway using Console balance.
+          throw new GoAttemptSkipped('deferred')
+        }
       }
     }
 
+    const balanceAllowed = new Set(routeConfig.accounts.filter(accountAllowsBalance).map(account => account.apiKeyEnv))
     while (remaining.size || deferred.size) {
       usingDeferred = !remaining.size
       const active = usingDeferred ? deferred : remaining
       const ref = preferred && active.has(preferred)
         ? preferred
-        : this.accountHealth.order([...active], gateway, Date.now(), preferAllowance)[0]!
+        : this.accountHealth.order([...active], gateway, Date.now(), preferAllowance, balanceAllowed)[0]!
       active.delete(ref)
       // A deferred binding gets its own attempt. Its actual rejection decides whether to rebind.
       if (usingDeferred && ref === preferred) trace = undefined
@@ -400,6 +414,45 @@ export class OpencodeGoAdapter extends LlmAdapter {
       let release: (() => void) | undefined
       try {
         check(ref)
+        const liveAccount = this.options.config().accounts.find(account => account.apiKeyEnv === ref)
+        if (
+          checkAllowance
+          && this.options.preflightAllowance
+          && !accountAllowsBalance(liveAccount)
+          && !this.accountHealth.load.hasFreshQuota(ref, Date.now())
+        ) {
+          const preflightVersion = this.accountHealth.version(ref)
+          const preflight = await this.options.preflightAllowance(ref, options.signal)
+          options.signal?.throwIfAborted()
+          if (preflight.status === 'ok') {
+            const current = this.options.config()
+            if (this.accountHealth.isCurrent(ref, preflightVersion)
+              && sameAccountEndpoint(current, snapshot.config, ref, roster.get(ref))
+              && (this.accountHealth.credentialState(ref) === 'unknown' || this.accountHealth.hasKey(ref, preflight.key))) {
+              if (this.accountHealth.credentialState(ref) === 'unknown') {
+                this.accountHealth.noteAttemptKey(ref, preflightVersion, credentialFingerprint(preflight.key))
+              }
+              this.accountHealth.load.update(ref, preflight.usage)
+            }
+          } else if (preflight.status === 'no-go-subscription') {
+            const now = Date.now()
+            const noSubError = new LlmError(
+              'This account has no active OpenCode Go subscription. Switch Gateway mode to “Console balance” in settings if you only want to use Console balance.',
+              'QUOTA',
+            )
+            const current = this.options.config()
+            const preflightFingerprint = preflight.key ? credentialFingerprint(preflight.key) : undefined
+            if (sameAccountEndpoint(current, snapshot.config, ref, roster.get(ref))) {
+              this.accountHealth.remember(
+                ref, preflightVersion, gateway, gatewayKeyRejectionTtlMs(noSubError.failure)!, 'quota', preflightFingerprint, now,
+              )
+            }
+            trace ??= { fromRef: ref, reason: 'quota' }
+            failure = preferFailure(failure, { error: noSubError }, now)
+            continue
+          }
+          check(ref)
+        }
         release = this.accountHealth.load.reserve(ref, settle ? routeSessionId : undefined)
         version = this.accountHealth.version(ref)
         const candidateVersion = version

@@ -1,6 +1,9 @@
 import { clampPercent, historyMoney, historyNumber, resetInterval, windowTone, worstTone } from '../../shared/formatters.ts'
 import type { Context } from '@deepseek-ai/cordis'
-import { accountsOf, visibleAccounts, PROFILE_ENTRY_ID, USAGE_WINDOWS, type GoUsage, type OpencodeGoConfig } from '../../shared/contracts.ts'
+import {
+  accountsOf, isConsoleGatewayURL, visibleAccounts, PROFILE_ENTRY_ID, USAGE_WINDOWS,
+  type GoUsage, type OpencodeGoConfig,
+} from '../../shared/contracts.ts'
 
 export type Locale = 'zh' | 'en'
 export type Scope = { sessionId?: string }
@@ -38,6 +41,7 @@ export interface AccountRow {
   label: string
   active: boolean
   enabled: boolean
+  allowBalance: boolean
   state: 'configured' | 'unavailable' | 'unknown'
 }
 
@@ -62,6 +66,7 @@ interface ConsoleSettingsData {
   enabled: boolean
   transport: 'websocket' | 'http'
   showComposerQuota: boolean
+  gatewayPreset: 'go' | 'console' | 'custom'
 }
 
 export interface ConsoleData {
@@ -94,6 +99,7 @@ export interface ConsoleData {
   accountRows: AccountRow[]
   focusedAccount: AccountDetails
   focusedEnabled: boolean
+  focusedAllowBalance: boolean
   autoEnableNewModels: boolean
   modelFilter: ModelFilter
   modelFilterOptions: SelectOption[]
@@ -103,6 +109,7 @@ export interface ConsoleData {
   modelsNote: string
   settings?: ConsoleSettingsData
   transportOptions?: SelectOption[]
+  gatewayPresetOptions?: SelectOption[]
   settingsNotice?: string
   settingsNoticeStyle?: NoticeStyle
   proxyCredentialHint?: string
@@ -323,10 +330,11 @@ export function watchPanelInputs(
 export const COPY = {
   zh: {
     modeLabel: '账号模式', single: '单账号', smart: '智能路由', singleUse: '所有会话使用',
-    singleHint: '所有会话和子智能体只用此账号。套餐用完后，可按 Console 的「使用余额」设置继续扣费。',
+    singleHint: '所有会话和子智能体只用此账号。套餐用完后默认暂停付费请求，开启「允许使用余额」后可按 Console 设置继续扣费。',
     singleMissing: '请求已暂停，请选择账号', singleInactive: '未选用',
     accountsTab: '账号池', poolToggle: '启用此账号', poolDisabled: '已停用',
-    routeHint: '优先使用剩余套餐额度。套餐都用完后，可按 Console 的「使用余额」设置继续扣费。',
+    allowBalanceToggle: '允许使用余额',
+    routeHint: '优先使用剩余套餐额度。套餐都用完后，仅已开启「允许使用余额」（且 Console 开启 Use balance）的账号继续扣费。',
     loadHint: (count: number, sessions: number) => `${count} 个请求进行中 · ${sessions} 个活跃会话`,
     loadCompact: (count: number, sessions: number) => `${count} 请求中 · ${sessions} 会话`,
     poolSummary: (ready: number, total: number) => `${ready}/${total} 个账号可用`,
@@ -359,6 +367,9 @@ export const COPY = {
     refreshQuota: '刷新额度',
     fiveHourShort: '5h', weekShort: '周', monthShort: '月',
     stripLoading: '读取额度…', stripNoKey: '未配置 Key', stripUnavailable: '额度不可用',
+    stripBalanceMode: '余额模式',
+    balanceOnlyNotice: 'Console 按量付费模式，直接消耗余额，无 Go 套餐额度窗口',
+    noGoSubscriptionNotice: '无有效 Go 订阅；如需仅用余额，可在设置切换为 Console 余额模式',
     justNow: '刚刚更新', minutesAgo: (n: number) => `${n} 分钟前更新`,
     resetMinutes: (n: number) => `${n} 分钟后重置`,
     resetHours: (n: number) => `${n} 小时后重置`,
@@ -391,7 +402,12 @@ export const COPY = {
     settingsTransportHttp: 'HTTP',
     settingsStrip: '输入框上方显示额度条',
     settingsNetworkTitle: '网关与代理',
-    settingsBaseUrl: 'Go 网关地址',
+    settingsGatewayPreset: '网关模式',
+    settingsGatewayGo: 'Go 订阅',
+    settingsGatewayConsole: 'Console 余额',
+    settingsGatewayCustom: '自定义',
+    settingsGatewayCustomHint: '请在下方「网关地址」输入自定义网关并保存',
+    settingsBaseUrl: '网关地址',
     settingsProxyUrl: '代理地址（可选）',
     settingsProxyPlaceholder: '留空沿用宿主网络设置，支持 HTTP(S) / SOCKS5',
     settingsSaveNetwork: '保存网络设置',
@@ -460,10 +476,11 @@ export const COPY = {
   },
   en: {
     modeLabel: 'Account mode', single: 'Single account', smart: 'Smart routing', singleUse: 'Use for all sessions',
-    singleHint: 'All sessions and agents use this account. Enable “Use balance” in Console to pay for usage beyond the plan limit.',
+    singleHint: 'All sessions and agents use this account. Paid requests pause after limits unless “Allow balance” is enabled here and “Use balance” is on in Console.',
     singleMissing: 'Requests paused. Choose an account.', singleInactive: 'Not selected',
     accountsTab: 'Account pool', poolToggle: 'Enable this account', poolDisabled: 'Disabled',
-    routeHint: 'Accounts with plan allowance left go first. When all reach their limits, Console’s “Use balance” setting applies.',
+    allowBalanceToggle: 'Allow balance',
+    routeHint: 'Accounts with plan allowance left go first. After limits, only accounts with “Allow balance” enabled (and Console “Use balance”) pay per request.',
     loadHint: (count: number, sessions: number) => `${count} in flight · ${sessions} active sessions`,
     loadCompact: (count: number, sessions: number) => `${count} active · ${sessions} sess`,
     poolSummary: (ready: number, total: number) => `${ready}/${total} accounts available`,
@@ -496,6 +513,9 @@ export const COPY = {
     refreshQuota: 'Refresh quota',
     fiveHourShort: '5h', weekShort: 'W', monthShort: 'M',
     stripLoading: 'Reading quota…', stripNoKey: 'No API key', stripUnavailable: 'Quota unavailable',
+    stripBalanceMode: 'Balance',
+    balanceOnlyNotice: 'Console pay-as-you-go mode; bills from Console balance with no Go quota windows',
+    noGoSubscriptionNotice: 'No active Go subscription; switch Gateway mode in Settings to Console balance',
     justNow: 'updated just now', minutesAgo: (n: number) => `updated ${n} min ago`,
     resetMinutes: (n: number) => `resets in ${n} min`,
     resetHours: (n: number) => `resets in ${n} h`,
@@ -528,6 +548,11 @@ export const COPY = {
     settingsTransportHttp: 'HTTP',
     settingsStrip: 'Show composer quota strip',
     settingsNetworkTitle: 'Gateway & proxy',
+    settingsGatewayPreset: 'Gateway mode',
+    settingsGatewayGo: 'Go plan',
+    settingsGatewayConsole: 'Console balance',
+    settingsGatewayCustom: 'Custom',
+    settingsGatewayCustomHint: 'Enter a custom gateway URL below and save',
     settingsBaseUrl: 'Gateway URL',
     settingsProxyUrl: 'Proxy URL (optional)',
     settingsProxyPlaceholder: 'HTTP(S) or SOCKS5. Blank uses host networking.',
@@ -643,7 +668,7 @@ function truncateText(value: string, max: number): string {
   return points.slice(0, max - 1).join('') + '…'
 }
 
-export type QuotaFailure = 'missing' | 'unavailable'
+export type QuotaFailure = 'missing' | 'unavailable' | 'balance-only' | 'no-go-subscription'
 
 export function stripPayload(
   cfg: OpencodeGoConfig, ref: string, cached: PanelEntry<GoUsage, QuotaFailure> | undefined, locale: Locale,
@@ -655,12 +680,17 @@ export function stripPayload(
   if (accounts.length === 0) return { text: t.stripNoKey, tone: 'warn' }
   if (accounts.every(row => row.enabled === false)) return { text: t.poolDisabled, tone: 'warn' }
   const account = accounts.find(entry => entry.apiKeyEnv === ref)?.name?.trim() || t.defaultAccount
+  if (isConsoleGatewayURL(cfg.baseURL) || cached?.error === 'balance-only') {
+    return { text: stripStatus(account, t.stripBalanceMode) }
+  }
   if (cached?.value) {
     const tone = cached.error ? 'warn' : quotaTone(cached.value)
     return { text: stripText(cached.value, locale, account), ...(tone ? { tone } : {}) }
   }
   if (cached?.error === 'missing') return { text: stripStatus(account, t.stripNoKey), tone: 'warn' }
-  if (cached?.error === 'unavailable') return { text: stripStatus(account, t.stripUnavailable), tone: 'warn' }
+  if (cached?.error === 'unavailable' || cached?.error === 'no-go-subscription') {
+    return { text: stripStatus(account, t.stripUnavailable), tone: 'warn' }
+  }
   return { text: stripStatus(account, t.stripLoading) }
 }
 

@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import manifest from '../../package.json'
 import { DEFAULT_CONFIG } from '../../src/host/config.ts'
 import { installDshGoConsole } from '../../src/host/dsh-go/console.ts'
-import type { GoModelCatalog, GoUsage, OpencodeGoConfig } from '../../src/shared/contracts.ts'
+import { CONSOLE_BASE_URL, DEFAULT_BASE_URL, type GoModelCatalog, type GoUsage, type OpencodeGoConfig } from '../../src/shared/contracts.ts'
 
 const REF_A = 'DSH_OPENCODE_GO_ACCOUNT_' + 'A'.repeat(32)
 const REF_B = 'DSH_OPENCODE_GO_ACCOUNT_' + 'B'.repeat(32)
@@ -1191,6 +1191,7 @@ describe('DSH Go native console', () => {
       enabled: true,
       transport: 'websocket',
       showComposerQuota: true,
+      gatewayPreset: 'go',
     })
 
     const t1 = await consolePanel.actions['settings-enabled']({}, { value: { value: false }, locale: 'zh-CN' })
@@ -1392,6 +1393,54 @@ describe('DSH Go native console', () => {
       note: expect.stringMatching(/\S/),
       removeHint: expect.stringMatching(/\S/),
     })
+    close()
+  })
+
+  it('toggles per-account allowBalance, switches gateway presets including Custom guidance, and renders balance-only and no-go-subscription notices', async () => {
+    const { consolePanel, strip, current, execute, mutate, readAccount } = await fixture()
+    const { emit, close } = await consoleData(consolePanel)
+
+    expect(emit.mock.lastCall?.[0].focusedAllowBalance).toBe(false)
+    const allowResult = await consolePanel.actions['set-account-allow-balance']({}, { value: { value: true }, locale: 'zh-CN' })
+    expect(allowResult).toMatchObject({ patch: expect.any(Object) })
+    expect(execute).toHaveBeenCalledWith({ kind: 'set-account-allow-balance', ref: REF_A, value: true })
+
+    execute.mockResolvedValueOnce('rejected')
+    const rejected = await consolePanel.actions['set-account-allow-balance']({}, { value: { value: true }, locale: 'zh-CN' })
+    expect(rejected).toMatchObject({ patch: { focusedAllowBalance: false } })
+
+    const switchConsole = await consolePanel.actions['settings-gateway-preset']({}, { value: { value: 'console' }, locale: 'zh-CN' })
+    expect(switchConsole).toMatchObject({ toast: '设置已保存' })
+    expect(mutate).toHaveBeenLastCalledWith('opencode-go', [{ op: 'set', path: ['baseURL'], value: CONSOLE_BASE_URL }], 7)
+
+    const switchCustom = await consolePanel.actions['settings-gateway-preset']({}, { value: { value: 'custom' }, locale: 'zh-CN' })
+    expect(switchCustom).toMatchObject({
+      patch: {
+        settings: { gatewayPreset: 'custom' },
+        settingsNotice: expect.stringContaining('网关地址'),
+      },
+    })
+
+    const switchGo = await consolePanel.actions['settings-gateway-preset']({}, { value: { value: 'go' }, locale: 'zh-CN' })
+    expect(switchGo).toMatchObject({ toast: '设置已保存' })
+    expect(mutate).toHaveBeenLastCalledWith('opencode-go', [{ op: 'set', path: ['baseURL'], value: DEFAULT_BASE_URL }], 7)
+
+    // No active Go subscription renders guidance in the quota notice.
+    readAccount.mockRejectedValueOnce(new RemoteError('opencode-go/usage-unavailable', 'HTTP 403', {
+      retryable: false, retainPrevious: false, reason: 'no-go-subscription', source: 'source-2',
+    }))
+    consolePanel.actions['refresh-quota']({}, { locale: 'zh-CN' })
+    await vi.waitFor(() => expect(emit.mock.lastCall?.[0].quotaNotice).toContain('Console 余额模式'))
+
+    // Console pay-as-you-go gateway renders calm balance strip and quota notice.
+    current.baseURL = CONSOLE_BASE_URL
+    readAccount.mockRejectedValue(new RemoteError('opencode-go/usage-unavailable', 'Balance only', {
+      retryable: false, retainPrevious: false, reason: 'balance-only', source: 'source-3',
+    }))
+    const stripEmit = vi.fn()
+    const closeStrip = strip({}, stripEmit, { locale: 'zh-CN' })
+    expect(stripEmit.mock.lastCall?.[0]).toEqual({ text: 'work 余额模式' })
+    closeStrip()
     close()
   })
 })

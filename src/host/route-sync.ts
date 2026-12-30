@@ -74,7 +74,7 @@ function isOfficialEndpoint(raw: string | undefined): boolean {
   if (!raw) return false
   try {
     const url = new URL(raw)
-    return url.hostname === 'opencode.ai' && url.pathname.includes('/go/')
+    return url.hostname === 'opencode.ai' && (url.pathname.includes('/go/') || url.pathname.startsWith('/inference/'))
   } catch { return false }
 }
 

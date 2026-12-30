@@ -132,6 +132,7 @@ export class GoAccountCommands {
           name: command.name.trim(),
           enabled: true,
           apiKeyEnv: ref,
+          ...(command.allowBalance ? { allowBalance: true } : {}),
         }
         const next = [...retained, added]
         const result = await write({
@@ -160,6 +161,18 @@ export class GoAccountCommands {
       return write({
         accounts: accountsOf(value).map(entry => entry.id === account.id ? { ...entry, enabled: command.value } : entry),
       })
+    }
+    if (command.kind === 'set-account-allow-balance') {
+      const result = await write({
+        accounts: accountsOf(value).map(entry => {
+          if (entry.id !== account.id) return entry
+          if (command.value) return { ...entry, allowBalance: true }
+          const { allowBalance: _off, ...rest } = entry
+          return rest
+        }),
+      })
+      if (result === 'applied' && command.value) this.health.clearQuotaCooldown(command.ref)
+      return result
     }
     if (command.kind === 'replace-key') {
       const parsed = normalizeApiKey(command.key)

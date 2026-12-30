@@ -111,9 +111,10 @@ const fields = {
     id: z.string().required(), name: z.string().required(),
     apiKeyEnv: z.string().role('credential-ref').pattern(ACCOUNT_REF_PATTERN).required(),
     enabled: z.boolean(),
+    allowBalance: z.boolean(),
   })).max(MAX_ACCOUNTS).default([]),
   baseURL: z.string().default(DEFAULT_BASE_URL)
-    .description({ zh: 'Go 网关地址（官方网关自动匹配端点，自定义网关填前缀）', en: 'Go gateway URL (official endpoints auto-selected)' } as never),
+    .description({ zh: '网关地址（支持 OpenCode Go 订阅与 Console 按量付费官方网关，自定义网关填前缀）', en: 'Gateway URL (official OpenCode Go and Console pay-as-you-go endpoints auto-selected)' } as never),
   proxyURL: z.string().default('')
     .description({ zh: 'HTTP(S) / SOCKS5 代理地址。留空沿用宿主网络设置，插件不自动读取 Windows 系统代理。', en: 'HTTP(S) or SOCKS5 proxy address. Blank uses host networking. The plugin does not read Windows proxy settings automatically.' } as never),
   refreshMinutes: numericSetting('refreshMinutes')

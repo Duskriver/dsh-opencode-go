@@ -119,8 +119,11 @@ describe('account pool settings', () => {
     expect(raw.accounts[0]).toHaveProperty('participateInSubagentPool', false)
     expect(raw).toHaveProperty('protocolOverrides', { 'deepseek-v4.1-flash': null })
     expect(PlainConfig({ accounts: [account] }).accounts).toEqual([account])
+    expect(PlainConfig({ accounts: [{ ...account, allowBalance: true }] }).accounts).toEqual([{ ...account, allowBalance: true }])
     expect(() => PlainConfig({ accounts: [{ ...account, enabled: 'yes' as never }] })).toThrow()
     expect(() => assertAccounts([{ ...account, enabled: null as never }])).toThrow()
+    expect(() => PlainConfig({ accounts: [{ ...account, allowBalance: 'yes' as never }] })).toThrow()
+    expect(() => assertAccounts([{ ...account, allowBalance: null as never }])).toThrow()
   })
 })
 
@@ -129,6 +132,10 @@ describe('gateway base URL validation', () => {
     expect(assertBaseURL('https://gateway.example/v1/')).toBe('https://gateway.example/v1')
     expect(assertBaseURL('http://127.0.0.1:8080')).toBe('http://127.0.0.1:8080')
     expect(assertBaseURL('https://opencode.ai/zen/go/v1')).toBe('https://opencode.ai/inference/go/v1')
+    expect(assertBaseURL('https://opencode.ai/inference/go/')).toBe('https://opencode.ai/inference/go/v1')
+    expect(assertBaseURL('https://opencode.ai/zen/v1')).toBe('https://opencode.ai/inference/v1')
+    expect(assertBaseURL('https://opencode.ai/inference')).toBe('https://opencode.ai/inference/v1')
+    expect(assertBaseURL('https://opencode.ai/inference/v1/')).toBe('https://opencode.ai/inference/v1')
   })
 
   it.each(['baseURL'] as const)('rejects embedded credentials in %s without echoing them', field => {

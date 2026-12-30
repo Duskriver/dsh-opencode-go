@@ -47,6 +47,7 @@ export function hasSectionProps(props: OpencodeGoSectionProps): props is Section
     && typeof props.setModelContextWindow === 'function'
     && typeof props.loadAccounts === 'function' && typeof props.addAccount === 'function' && typeof props.renameAccount === 'function'
     && typeof props.removeAccount === 'function' && typeof props.setAccountEnabled === 'function'
+    && typeof props.setAccountAllowBalance === 'function'
     && typeof props.replaceAccountKey === 'function' && typeof props.refreshPool === 'function'
 }
 
@@ -70,7 +71,7 @@ export function SettingsContent({ tab, state, actions, locale, surface }: {
   switch (tab) {
     case 'accounts':
       return <AccountsCard state={state.accounts} actions={actions} writable={state.writable} t={t} locale={locale}
-        surface={surface} />
+        onSwitchConsoleBalance={actions.switchToConsoleBalance} surface={surface} />
     case 'models':
       return <ModelsSettings state={state} t={t} locale={locale} disabled={disabled} surface={surface}
         setAutoEnableNewModels={actions.setAutoEnableNewModels}

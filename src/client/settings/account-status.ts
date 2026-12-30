@@ -3,7 +3,10 @@ import type { Context } from '@deepseek-ai/cordis'
 import type { RemoteResult } from '@deepseek-ai/dsh-typert-protocol'
 import type { ConfigForm } from '@deepseek-ai/dsh-client-ui-settings/client'
 import {
-  accountModeOf, enabledAccounts, visibleAccounts, type AccountMode, isValidAccountApiKey, ownsAccountCredential, previewRefOf, type AccountCommand, type GoAccount, type GoUsage, type OpencodeGoSettings, type AccountPoolStatus,
+  accountModeOf, enabledAccounts, isConsoleGatewayURL, visibleAccounts,
+  type AccountMode, isValidAccountApiKey, ownsAccountCredential, previewRefOf,
+  type AccountCommand, type GoAccount, type GoUsage, type OpencodeGoSettings,
+  type AccountPoolStatus, type UsageUnavailableReason,
 } from '../../shared/contracts.ts'
 import type { SharedUsageStore } from '../usage/usage-store.ts'
 import { createAccountActions, type ExecuteAccountCommand } from './account-actions.ts'
@@ -24,12 +27,14 @@ export interface GoAccountView extends GoAccount {
   loading?: boolean
   failed?: boolean
   problem?: string
+  usageReason?: UsageUnavailableReason
 }
 
 export interface GoAccountsState {
   entries: readonly GoAccountView[]
   mode: AccountMode
   activeRef: string
+  balanceGateway?: boolean
   pool?: AccountPoolStatus
   busy: boolean
   blocked: boolean
@@ -80,20 +85,25 @@ export class SectionAccounts {
 
   state(): GoAccountsState {
     const config = this.scope.getSnapshot().value ?? {}
+    const balanceGateway = isConsoleGatewayURL(config.baseURL)
     return {
       entries: visibleAccounts(config).map(account => {
         const meta = this.accountRows.get(account.apiKeyEnv)
         if (!meta?.configured || account.enabled === false) return { ...account, ...meta }
         const { reading, failure, stale, refreshing } = this.services.usage.getSnapshot(account.apiKeyEnv)
-        const failed = Boolean(failure || stale)
+        const usageReason = failure?.reason ?? (balanceGateway ? 'balance-only' : undefined)
+        const balanceOnly = usageReason === 'balance-only'
+        const failed = !balanceOnly && Boolean(failure || stale)
         return {
-          ...account, ...meta, ...reading, loading: refreshing, failed,
+          ...account, ...meta, ...reading, loading: !balanceOnly && refreshing, failed,
+          ...(usageReason ? { usageReason } : {}),
           ...(failed && reading ? { stale: true } : {}),
-          ...(failure?.message ? { problem: failure.message } : {}),
+          ...(failed && failure?.message ? { problem: failure.message } : {}),
         }
       }),
       mode: accountModeOf(config),
       activeRef: previewRefOf(config),
+      ...(balanceGateway ? { balanceGateway: true } : {}),
       ...(this.poolStatus ? { pool: this.poolStatus } : {}),
       busy: this.accountBusy, blocked: this.blocked(), refreshing: this.accountRefreshing, failure: this.accountFailure,
     }
@@ -251,6 +261,7 @@ export class SectionAccounts {
       if (!accepted) this.accountFailure = ownsRemovedKey ? 'remove' : 'write'
       // A pushed credential event may already have refreshed the row.
       if (accepted && this.replacing) this.refreshCredential(this.replacing)
+      if (accepted && command.kind === 'set-account-allow-balance') this.refreshPool()
       return accepted
     } catch {
       this.accountFailure = ownsRemovedKey ? 'remove' : 'write'

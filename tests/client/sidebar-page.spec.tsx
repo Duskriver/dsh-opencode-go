@@ -332,7 +332,7 @@ describe('console page shell', () => {
       'useOpencodeGo', 't', 'edit', 'resetField', 'save', 'discard',
       'loadModels', 'setEnabled', 'setSidebarEntry', 'setAutoEnableNewModels', 'setModelEnabled',
       'setModelDefaultEffort', 'setModelContextWindow', 'loadAccounts', 'addAccount',
-      'renameAccount', 'removeAccount', 'setAccountEnabled', 'refreshPool',
+      'renameAccount', 'removeAccount', 'setAccountEnabled', 'setAccountAllowBalance', 'refreshPool',
       'replaceAccountKey',
     ]
     const shell = pageShellOf()

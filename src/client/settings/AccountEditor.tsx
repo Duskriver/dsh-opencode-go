@@ -1,7 +1,7 @@
 import shared from './Section.module.css'
 import css from './Accounts.module.css'
 import { useState } from 'react'
-import { Button } from '@deepseek-ai/dsh-client-ui-primitives/client'
+import { Button, Switch } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import { USAGE_WINDOWS } from '../../shared/contracts.ts'
 import { formatDateTime } from '../format.ts'
 import type { Translate } from '../i18n/index.ts'
@@ -31,9 +31,10 @@ export function AccountEditor({ editor, cancel, actions, t, state, disabled }: E
   const [name, setName] = useState(label)
   const [key, setKey] = useState('')
   const [showKey, setShowKey] = useState(false)
+  const [allowBalance, setAllowBalance] = useState(false)
   const submit = async () => {
     const accepted = editor.kind === 'add'
-      ? await actions.addAccount(name, key)
+      ? (allowBalance ? await actions.addAccount(name, key, true) : await actions.addAccount(name, key))
       : editor.kind === 'rename' ? await actions.renameAccount(editor.ref, name)
         : editor.kind === 'key' ? await actions.replaceAccountKey(editor.ref, key)
           : await actions.removeAccount(editor.ref)
@@ -78,6 +79,18 @@ export function AccountEditor({ editor, cancel, actions, t, state, disabled }: E
         </button>
       </span>
     </label><p className={shared.hint}>{t('accountKeyHint')}</p></> : null}
+    {editor.kind === 'add' ? <div className={css.accountBalanceRow} data-account-balance="">
+      <div className={css.accountBalanceCopy}>
+        <span className={css.accountBalanceTitle}>{t('accountAllowBalanceLabel')}</span>
+        <span className={shared.hint}>{t(state.balanceGateway ? 'accountAllowBalanceConsoleHint' : 'accountAllowBalanceHint')}</span>
+      </div>
+      <Switch
+        checked={allowBalance}
+        label={t('accountAllowBalanceLabel')}
+        disabled={state.busy}
+        onChange={next => { setAllowBalance(next) }}
+      />
+    </div> : null}
     <div className={css.accountEditorActions}>
       {editor.kind === 'remove'
         ? <Button className={css.accountRemoveBtn} variant="outline" size="sm" type="submit"
@@ -89,11 +102,12 @@ export function AccountEditor({ editor, cancel, actions, t, state, disabled }: E
   </form>
 }
 
-export function AccountDetails({ account, label, panelId, start, t, state, disabled, locale }: EditProps & {
+export function AccountDetails({ account, label, panelId, start, actions, t, state, disabled, locale }: EditProps & {
   account: GoAccountView
   label: string
   panelId: string
   start: (next: Editor, trigger: HTMLButtonElement) => void
+  actions: GoAccountsActions
   locale?: string
 }) {
   return <div id={panelId} className={css.accountDetail} data-account-detail="">
@@ -115,7 +129,21 @@ export function AccountDetails({ account, label, panelId, start, t, state, disab
           onClick={event => { start({ kind: 'remove', id: account.id, ref: account.apiKeyEnv, name: label }, event.currentTarget) }}>{t('accountRemove')}</Button>
       </div>
     </div>
-    {account.enabled === false ? null : account.usage ? <div className={css.accountUsage} data-account-quotas="">
+    <div className={css.accountBalanceRow} data-account-balance="">
+      <div className={css.accountBalanceCopy}>
+        <span className={css.accountBalanceTitle}>{t('accountAllowBalanceLabel')}</span>
+        <span className={shared.hint}>{t(state.balanceGateway ? 'accountAllowBalanceConsoleHint' : 'accountAllowBalanceHint')}</span>
+      </div>
+      <Switch
+        checked={account.allowBalance === true}
+        label={t('accountAllowBalanceToggle', { name: label })}
+        disabled={disabled}
+        onChange={next => { void actions.setAccountAllowBalance(account.apiKeyEnv, next) }}
+      />
+    </div>
+    {account.enabled === false ? null : account.usageReason === 'balance-only'
+      ? <p className={shared.hint}>{t('usageBalanceOnlyHint')}</p>
+      : account.usage ? <div className={css.accountUsage} data-account-quotas="">
       {USAGE_WINDOWS.map(window => {
         const level = quotaLevel(account.usage![window])
         return <div key={window} className={css.accountBentoTile}>

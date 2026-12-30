@@ -8,10 +8,13 @@ import type { NumericSetting } from '../../shared/setting-limits.ts'
 import type { TextField, OpencodeGoSectionState } from './controller.ts'
 import { STAGED_TEXT_FIELDS, type StagedTextField, NUMERIC_FIELD_LIMITS } from './controller.ts'
 import {
+  CONSOLE_BASE_URL,
   DEFAULT_BASE_URL,
   DEFAULT_TRANSPORT,
   DEFAULT_RETRY_MODE,
   DEFAULT_RETRY_STREAM_CLOSED,
+  isConsoleGatewayURL,
+  isGoGatewayURL,
   type ConnectionProbeInput,
   type ProbeEndpointResult,
   RETRY_MODES,
@@ -133,6 +136,7 @@ export function AdvancedSettings({ state, t, locale, disabled, saving, invalidLa
   const [probing, setProbing] = useState(false)
   const [probeResult, setProbeResult] = useState<ProbeEndpointResult | null>(null)
   const [probeError, setProbeError] = useState<string | null>(null)
+  const [customPreset, setCustomPreset] = useState(false)
   const probeEpoch = useRef(0)
   useEffect(() => {
     setProbing(false)
@@ -143,6 +147,9 @@ export function AdvancedSettings({ state, t, locale, disabled, saving, invalidLa
   const advancedOverridden = STAGED_TEXT_FIELDS.some(field => state[field].overridden)
   const canReset = STAGED_TEXT_FIELDS.some(field => state[field].overridden || state[field].invalid)
   const connectionInvalid = state.baseURL.invalid || state.proxyURL.invalid
+  const gatewayPreset = customPreset ? 'custom'
+    : isGoGatewayURL(state.baseURL.text) ? 'go'
+      : isConsoleGatewayURL(state.baseURL.text) ? 'console' : 'custom'
   const runProbe = async (): Promise<void> => {
     if (!probeConnection || probing || connectionInvalid) return
     const epoch = ++probeEpoch.current
@@ -196,14 +203,43 @@ export function AdvancedSettings({ state, t, locale, disabled, saving, invalidLa
       <div className={shared.rows}>
         <div className={shared.groupHead}>{t('groupConnection')}</div>
         <ValueField
+          id="opencode-go-gateway-preset"
+          label={t('gatewayPresetLabel')}
+          hint={t('gatewayPresetHint')}
+          field={{ text: gatewayPreset, overridden: false, invalid: false }}
+          options={[
+            { value: 'go', label: t('gatewayPresetGo') },
+            { value: 'console', label: t('gatewayPresetConsole') },
+            { value: 'custom', label: t('gatewayPresetCustom') },
+          ]}
+          invalidLabel={invalidLabel}
+          disabled={disabled}
+          onEdit={(value) => {
+            if (value === 'go') {
+              setCustomPreset(false)
+              edit('baseURL', DEFAULT_BASE_URL)
+            } else if (value === 'console') {
+              setCustomPreset(false)
+              edit('baseURL', CONSOLE_BASE_URL)
+            } else {
+              setCustomPreset(true)
+              document.getElementById('opencode-go-base-url')?.focus()
+            }
+          }}
+        />
+        <ValueField
           id="opencode-go-base-url"
           label={t('baseURLLabel')}
           hint={t('baseURLHint')}
           field={state.baseURL}
           invalidLabel={invalidLabel}
           {...metaFor('baseURL', t('baseURLLabel'))}
+          onReset={state.baseURL.overridden || state.baseURL.invalid ? () => { setCustomPreset(false); resetField('baseURL') } : undefined}
           disabled={disabled}
-          onEdit={(text) => { edit('baseURL', text) }}
+          onEdit={(text) => {
+            if (isGoGatewayURL(text) || isConsoleGatewayURL(text)) setCustomPreset(false)
+            edit('baseURL', text)
+          }}
         />
         <ValueField
           id="opencode-go-transport"
@@ -237,7 +273,7 @@ export function AdvancedSettings({ state, t, locale, disabled, saving, invalidLa
           </div>
           {probeError ? <p className={shared.failedNote} role="alert">{t('probeFailed', { error: probeError })}</p> : null}
           {probeResult ? <div className={css.probeResults} role="status">
-            <ProbeRow label={t('probeGoLabel')} result={probeResult} t={t} />
+            <ProbeRow label={t(gatewayPreset === 'console' ? 'probeConsoleLabel' : gatewayPreset === 'go' ? 'probeGoLabel' : 'probeCustomLabel')} result={probeResult} t={t} />
           </div> : null}
         </div> : null}
         <div className={shared.groupHead}>{t('groupCacheTimeouts')}</div>
@@ -276,6 +312,7 @@ export function AdvancedSettings({ state, t, locale, disabled, saving, invalidLa
         <button type="button" className={shared.reset}
           disabled={disabled || saving || !canReset}
           onClick={() => {
+            setCustomPreset(false)
             const resetAlwaysRetry = state.retryMode.text === 'always' && (state.retryMode.overridden || state.retryMode.invalid)
             for (const field of STAGED_TEXT_FIELDS) {
               if (state[field].overridden || state[field].invalid

@@ -148,7 +148,7 @@ describe("route lifecycle", () => {
     it('exposes only the DSH plugin contract and configuration helpers', () => {
       expect(Object.keys(OpencodeGo).sort()).toEqual([
         'Config', 'PlainConfig', 'NS', 'name', 'inject', 'apply', 'PROVIDER_ID', 'DISPLAY_NAME',
-        'DEFAULT_BASE_URL', 'assertBaseURL', 'assertProxyURL',
+        'DEFAULT_BASE_URL', 'CONSOLE_BASE_URL', 'assertBaseURL', 'assertProxyURL',
       ].sort())
     })
 

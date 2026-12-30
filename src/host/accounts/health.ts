@@ -1,7 +1,10 @@
 import { AccountLoadTracker } from './load.ts'
 import { createHash } from 'node:crypto'
 import { assertBaseURL } from '../config.ts'
-import { accountModeOf, accountsOf, enabledAccounts, type AccountSettings, type GoAccountSwitch, type AccountPoolStatus } from '../../shared/contracts.ts'
+import {
+  accountAllowsBalance, accountModeOf, accountsOf, enabledAccounts, isConsoleGatewayURL,
+  type AccountSettings, type GoAccountSwitch, type AccountPoolStatus,
+} from '../../shared/contracts.ts'
 
 type CredentialState = { state: 'configured'; fingerprint?: string } | { state: 'unavailable' | 'unknown' }
 export type GoCooldown = { until: number; reason: GoAccountSwitch['reason'] }
@@ -223,20 +226,58 @@ export class GoAccountHealth {
 
   // Unknown credentials are verified by the request executor, after known working keys.
   candidates(settings: AccountSettings, gateway: string, preferAllowance = true): string[] {
-    const refs = accountsOf(settings).map(account => account.apiKeyEnv).filter(ref => this.canRoute(settings, ref))
-    return this.order(refs, gateway, Date.now(), preferAllowance)
+    const accounts = accountsOf(settings)
+    const refs = accounts.map(account => account.apiKeyEnv).filter(ref => this.canRoute(settings, ref))
+    const balanceAllowed = new Set(accounts.filter(accountAllowsBalance).map(account => account.apiKeyEnv))
+    return this.order(refs, gateway, Date.now(), preferAllowance, balanceAllowed)
   }
 
-  order(refs: readonly string[], gateway: string, now = Date.now(), preferAllowance = true): string[] {
-    // Go allowance readings are scheduling hints. Only the gateway can reject balance use.
+  order(
+    refs: readonly string[], gateway: string, now = Date.now(), preferAllowance = true,
+    balanceAllowed?: ReadonlySet<string>,
+  ): string[] {
+    // Go allowance readings are scheduling hints for balance-enabled keys and local blocks when balance is off.
+    const consoleBalance = isConsoleGatewayURL(gateway)
     const tiers: [string[], string[], string[], string[]] = [[], [], [], []]
     for (const ref of refs) {
-      const tier = this.cooldown(ref, gateway, now) ? 3
-        : preferAllowance && this.load.exhausted(ref, now) ? 2
+      const exhausted = preferAllowance && !consoleBalance && this.load.exhausted(ref, now)
+      const blockedByAllowance = exhausted && balanceAllowed !== undefined && !balanceAllowed.has(ref)
+      const tier = this.cooldown(ref, gateway, now) || blockedByAllowance ? 3
+        : exhausted ? 2
           : this.credentialState(ref) === 'unknown' ? 1 : 0
       tiers[tier]!.push(ref)
     }
     return tiers.flatMap(group => group.length ? this.load.order(group, now) : [])
+  }
+
+  poolCooldown(
+    settings: AccountSettings, ref: string, gateway: string, now = Date.now(),
+    fingerprint = this.fingerprint(ref), includeUsageExhaustion = true,
+  ): GoCooldown | undefined {
+    const current = this.cooldown(ref, gateway, now, fingerprint)
+    if (!includeUsageExhaustion || isConsoleGatewayURL(gateway)) return current
+    const account = accountsOf(settings).find(row => row.apiKeyEnv === ref)
+    if (accountAllowsBalance(account)) return current
+    const until = this.load.exhaustedUntil(ref, now)
+    return until === undefined ? current : mergeCooldown(current, { until, reason: 'quota' })
+  }
+
+  clearQuotaCooldown(ref: string): void {
+    for (const fp of this.fingerprints(ref)) {
+      const gateways = this.rejections.get(fp)
+      if (!gateways) continue
+      for (const [url, cooldown] of gateways) {
+        if (cooldown.reason === 'quota') gateways.delete(url)
+      }
+      if (gateways.size === 0) this.rejections.delete(fp)
+    }
+    const unbound = this.unboundRejections.get(ref)
+    if (unbound) {
+      for (const [url, cooldown] of unbound) {
+        if (cooldown.reason === 'quota') unbound.delete(url)
+      }
+      if (unbound.size === 0) this.unboundRejections.delete(ref)
+    }
   }
 
   cooldown(ref: string, gateway: string, now = Date.now(), fingerprint = this.fingerprint(ref)): GoCooldown | undefined {

@@ -42,12 +42,23 @@ export function parseGoUsage(value: unknown): GoUsage {
   return result
 }
 
+export type UsageUnavailableReason = 'balance-only' | 'no-go-subscription'
+
+export function isGoSubscriptionUnavailable(status: number, text: string | undefined): boolean {
+  if (status !== 403 || !text) return false
+  return /\bentitlement[ _-]?error\b/i.test(text)
+    || /\bgo\s+subscription\b.*\b(?:ended|expired|required|inactive|canceled|cancelled)\b/i.test(text)
+    || /\b(?:no\s+active|requires?\s+(?:an?\s+active\s+)?)\s*(?:opencode\s+)?go\s+subscription\b/i.test(text)
+    || /\bsubscription\s+(?:has\s+ended|required|inactive)\b/i.test(text)
+}
+
 declare module '@deepseek-ai/dsh-typert-protocol' {
   interface RemoteErrorDetailsMap {
     'opencode-go/usage-unavailable': {
       readonly retryable: boolean
       readonly retainPrevious: boolean
       readonly missingCredential?: true
+      readonly reason?: UsageUnavailableReason
       readonly source?: string
       readonly lastSwitch?: GoAccountSwitch
     }

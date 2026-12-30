@@ -1530,4 +1530,60 @@ describe("account pool cards and quota rows", () => {
     expect(onCloseModal).toHaveBeenCalledTimes(1)
   })
 
+  it('defaults allowBalance to off with Switch controls, supports toggling per account, and offers one-click Console balance switch on no-go-subscription', async () => {
+    const accounts = [{ id: 'a', name: 'Primary', apiKeyEnv: 'ACCOUNT_A', enabled: true }]
+    const host = createConfigForm<OpencodeGoSettings>()
+    host.publish({ status: 'ready', writable: true, value: { ...defaultClientSettings, accounts }, base: {}, user: {} })
+    const execute = vi.fn(async () => 'applied' as const)
+    const readUsage = vi.fn(async () => {
+      throw Object.assign(new Error('OpenCode Go usage unavailable (HTTP 403). Upstream: Your OpenCode Go subscription has ended.'), {
+        code: 'opencode-go/usage-unavailable',
+        details: { retryable: false, retainPrevious: false, reason: 'no-go-subscription', source: 'src-a' },
+      })
+    })
+    const controller = sectionController(host.form, {
+      describeCredentials: async () => ({ ok: true, value: { ACCOUNT_A: { configured: true, writable: true } } }),
+      readPool: async () => ({ ok: true, value: { accounts: [{ ref: 'ACCOUNT_A', state: 'configured' }], eligibleRefs: ['ACCOUNT_A'], configuredCount: 1, ready: true } }),
+      execute,
+      readUsage,
+    })
+    controllers.push(controller)
+    const face = controller.inject()
+    render(<OpencodeGoSection {...face} t={t} useOpencodeGo={bindSnapshotSelector(face.hooks.opencodeGo)} />)
+    await act(async () => { await Promise.resolve() })
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: new RegExp(en.poolTitle) })) })
+    await waitFor(() => expect(screen.getByText(en.usageNoGoSubscriptionHint)).toBeTruthy())
+    expect(screen.getByRole('button', { name: en.switchToConsoleBalance })).toBeTruthy()
+
+    // Expand Primary account and toggle allowBalance switch.
+    fireEvent.click(screen.getByRole('button', { name: t('accountsDetails', { name: 'Primary' }) }))
+    const allowSwitch = screen.getByRole<HTMLButtonElement>('switch', { name: t('accountAllowBalanceToggle', { name: 'Primary' }) })
+    expect(allowSwitch.getAttribute('aria-checked')).toBe('false')
+    await act(async () => { fireEvent.click(allowSwitch) })
+    expect(execute).toHaveBeenCalledWith({ kind: 'set-account-allow-balance', ref: 'ACCOUNT_A', value: true })
+
+    // Add account form defaults allowBalance Switch to off and forwards allowBalance: true when toggled on.
+    fireEvent.click(screen.getByRole('button', { name: en.accountAdd }))
+    const addSwitch = screen.getByRole<HTMLButtonElement>('switch', { name: en.accountAllowBalanceLabel })
+    expect(addSwitch.getAttribute('aria-checked')).toBe('false')
+    fireEvent.change(screen.getByLabelText(en.accountName), { target: { value: 'Balance Acct' } })
+    fireEvent.change(screen.getByLabelText(en.keyLabel), { target: { value: 'oc_sk_balance' } })
+    fireEvent.click(addSwitch)
+    expect(addSwitch.getAttribute('aria-checked')).toBe('true')
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: en.accountConfirm })) })
+    expect(execute).toHaveBeenLastCalledWith(expect.objectContaining({
+      kind: 'add', name: 'Balance Acct', key: 'oc_sk_balance', allowBalance: true,
+    }))
+
+    // Clicking the one-click Console balance switch writes CONSOLE_BASE_URL and clears the error alert.
+    readUsage.mockRejectedValue(Object.assign(new Error('Balance only'), {
+      code: 'opencode-go/usage-unavailable',
+      details: { retryable: false, retainPrevious: false, reason: 'balance-only', source: 'src-console' },
+    }))
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: en.switchToConsoleBalance })) })
+    expect(host.set).toHaveBeenCalledWith('baseURL', 'https://opencode.ai/inference/v1')
+    await waitFor(() => expect(screen.queryByRole('alert')).toBeNull())
+    expect(screen.getByText(en.usageBalanceOnlyHint)).toBeTruthy()
+  })
+
 })

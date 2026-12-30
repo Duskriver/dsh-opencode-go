@@ -16,7 +16,9 @@ export function accountCandidates(
   return { preferred, roster, ordered }
 }
 
-type AccountSkip = { cooldown: GoCooldown } | 'missing' | 'duplicate' | 'deferred'
+export type AccountCooldownSkip = GoCooldown & { balanceBlocked?: true }
+
+type AccountSkip = { cooldown: AccountCooldownSkip } | 'missing' | 'duplicate' | 'deferred'
 export class GoAttemptSkipped extends Error {
   constructor(readonly reason: AccountSkip) { super('OpenCode Go account became unavailable during preparation') }
 }
@@ -73,10 +75,13 @@ export function gatewayKeyRejectionTtlMs(failure: { code: string; providerRetryA
   return REJECTED_KEY_TTL_MS
 }
 
-function cooldownFailure(cooldown: GoCooldown, now: number): LlmError {
+function cooldownFailure(cooldown: AccountCooldownSkip, now: number): LlmError {
   const code = cooldown.reason === 'rate-limit' ? 'RATE_LIMIT' : cooldown.reason === 'quota' ? 'QUOTA' : 'INVALID_CREDENTIAL'
   const message = cooldown.reason === 'rate-limit' ? 'OpenCode Go account was rate limited and is cooling down'
-    : cooldown.reason === 'quota' ? 'OpenCode Go account quota is exhausted and cooling down'
+    : cooldown.reason === 'quota'
+      ? (cooldown.balanceBlocked
+        ? 'OpenCode Go plan quota is exhausted and “Allow balance” is off for this account. Enable “Allow balance” in account settings (and “Use balance” in OpenCode Console) to pay from your balance, or wait for the quota window to reset.'
+        : 'OpenCode Go account quota is exhausted and cooling down')
       : 'OpenCode Go credential was rejected and is cooling down'
   return new LlmError(message, code, cooldown.reason === 'rate-limit'
     ? { providerRetryAfterMs: Math.max(1, cooldown.until - now) } : undefined)
@@ -124,14 +129,16 @@ export function preferFailure(current: AttemptFailure | undefined, next: Attempt
   return retryUntil === undefined ? next : { ...next, retryUntil }
 }
 
-export function preferCooldown(current: GoCooldown | undefined, next: GoCooldown | undefined): GoCooldown | undefined {
+export function preferCooldown(
+  current: AccountCooldownSkip | undefined, next: AccountCooldownSkip | undefined,
+): AccountCooldownSkip | undefined {
   if (!current || !next) return current ?? next
   const rank = cooldownRank(next) - cooldownRank(current)
   return rank > 0 || (rank === 0 && next.until < current.until) ? next : current
 }
 
 export function finalAccountFailure(
-  attempt: AttemptFailure | undefined, cooldown: GoCooldown | undefined, now: number,
+  attempt: AttemptFailure | undefined, cooldown: AccountCooldownSkip | undefined, now: number,
 ): AttemptFailure {
   if (cooldown && (!attempt || shouldReplace(
     failureRank(failureOf(attempt)?.code), attempt.retryUntil, cooldownRank(cooldown), cooldown.until,

@@ -9,14 +9,14 @@ export function poolSummary(state: GoAccountsState, t: Translate) {
     return {
       enabled: !!selected, available, availability: t('modeSingle'),
       activity: selected?.name ?? t('singleChoose'),
-      status: t(selected || !state.entries.length ? 'singleHint' : 'singleMissing'),
+      status: t(selected || !state.entries.length ? (state.balanceGateway ? 'singleBalanceHint' : 'singleHint') : 'singleMissing'),
     }
   }
   const enabled = state.entries.some(entry => entry.enabled !== false)
   return {
     available, enabled,
     availability: available === undefined ? t('accountsStatusUnknown') : t('poolAvailability', { ready: available, total: state.entries.length }),
-    status: !enabled && state.entries.length ? t('poolPaused') : t('poolHint'),
+    status: !enabled && state.entries.length ? t('poolPaused') : t(state.balanceGateway ? 'poolBalanceHint' : 'poolHint'),
     activity: pool?.loads ? t('poolLoad', {
       requests: pool.loads.reduce((sum, load) => sum + load.inFlight, 0),
       sessions: pool.loads.reduce((sum, load) => sum + load.sessions, 0),

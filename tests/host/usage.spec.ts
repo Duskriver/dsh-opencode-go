@@ -5,7 +5,7 @@ import { Context } from '@deepseek-ai/cordis'
 import { RemoteError, type PeerScope } from '@deepseek-ai/dsh-typert-protocol'
 import { AccountIdentityRegistry, InvalidAccountProxy } from '../../src/host/account-access.ts'
 import { GoUsageService } from '../../src/host/usage.ts'
-import { parseGoUsage, PROFILE_ENTRY_ID } from '../../src/shared/contracts.ts'
+import { CONSOLE_BASE_URL, parseGoUsage, PROFILE_ENTRY_ID } from '../../src/shared/contracts.ts'
 import { fetchJsonResponse, readUsageError } from '../../src/host/transport.ts'
 import { mountRemotes, invokeRemote } from '../support/host.ts'
 
@@ -393,6 +393,131 @@ describe("official quota RPC", () => {
       expect(serialized).not.toMatch(/private-usage-key|unrelated-private-token|credential|authorization/)
     }
     expect(requests).toBe(2)
+  })
+
+  it('reports balance-only without network requests on the Console pay-as-you-go gateway and flags missing Go subscriptions on HTTP 403', async () => {
+    const fetcher = vi.spyOn(globalThis, 'fetch')
+    try {
+      const ctx = new Context()
+      cleanups.push(() => ctx.fiber.dispose())
+      await mountRemotes(ctx)
+      let key: string | undefined = 'console-balance-key'
+      await ctx.plugin(GoUsageService, {
+        baseURL: () => CONSOLE_BASE_URL,
+        activeRef: () => 'ACCOUNT_A',
+        accountRefs: () => ['ACCOUNT_A'],
+        resolveApiKey: async () => key,
+      })
+
+      await expect(invokeRemote(ctx, { namespace: 'opencodeGoUsage', method: 'read', args: {} })).rejects.toMatchObject({
+        code: 'opencode-go/usage-unavailable',
+        details: { retryable: false, retainPrevious: false, reason: 'balance-only', source: expect.any(String) },
+      })
+      await expect(invokeRemote(ctx, { namespace: 'opencodeGoUsage', method: 'readAccount', args: { ref: 'ACCOUNT_A' } })).rejects.toMatchObject({
+        code: 'opencode-go/usage-unavailable',
+        details: { retryable: false, retainPrevious: false, reason: 'balance-only', source: expect.any(String) },
+      })
+      expect(fetcher).not.toHaveBeenCalled()
+
+      key = undefined
+      await expect(invokeRemote(ctx, { namespace: 'opencodeGoUsage', method: 'read', args: {} })).rejects.toMatchObject({
+        code: 'opencode-go/usage-unavailable',
+        details: { retryable: false, retainPrevious: false },
+      })
+      expect(fetcher).not.toHaveBeenCalled()
+    } finally {
+      fetcher.mockRestore()
+    }
+
+    const server = createServer((_req, res) => {
+      res.writeHead(403, { 'content-type': 'application/json' })
+      res.end(JSON.stringify({
+        error: {
+          type: 'EntitlementError',
+          message: 'Your OpenCode Go subscription has ended. Get it back at https://opencode.ai/console/org_123/go.',
+        },
+      }))
+    })
+    await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
+    cleanups.push(() => new Promise<void>(resolve => server.close(() => resolve())))
+    const address = server.address()
+    if (!address || typeof address === 'string') throw new Error('missing address')
+    const goCtx = new Context()
+    cleanups.push(() => goCtx.fiber.dispose())
+    await mountRemotes(goCtx)
+    let captured: GoUsageService | undefined
+    await goCtx.plugin(GoUsageService, {
+      baseURL: () => `http://127.0.0.1:${address.port}/v1`,
+      activeRef: () => 'ACCOUNT_A',
+      accountRefs: () => ['ACCOUNT_A'],
+      resolveApiKey: async () => 'ended-go-key',
+      onInstance: service => { captured = service },
+    })
+    await expect(invokeRemote(goCtx, { namespace: 'opencodeGoUsage', method: 'readAccount', args: { ref: 'ACCOUNT_A' } })).rejects.toMatchObject({
+      code: 'opencode-go/usage-unavailable',
+      details: { retryable: false, retainPrevious: false, reason: 'no-go-subscription', source: expect.any(String) },
+    })
+    expect(await captured!.preflightAccount('ACCOUNT_A')).toEqual({ status: 'no-go-subscription', key: 'ended-go-key' })
+  })
+
+  it('preflightAccount deduplicates in-flight reads, handles timeouts fail-open, and respects caller aborts', async () => {
+    let calls = 0
+    let respondSlow = false
+    let releaseSlow: (() => void) | undefined
+    const server = createServer((_req, res) => {
+      calls++
+      if (respondSlow) {
+        releaseSlow = () => {
+          releaseSlow = undefined
+          res.writeHead(200, { 'content-type': 'application/json' })
+          res.end(JSON.stringify({ usage }))
+        }
+        return
+      }
+      res.writeHead(200, { 'content-type': 'application/json' })
+      res.end(JSON.stringify({ usage }))
+    })
+    await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
+    cleanups.push(() => new Promise<void>(resolve => {
+      releaseSlow?.()
+      server.close(() => resolve())
+    }))
+    const address = server.address()
+    if (!address || typeof address === 'string') throw new Error('missing address')
+    const ctx = new Context()
+    cleanups.push(() => ctx.fiber.dispose())
+    await mountRemotes(ctx)
+    let captured: GoUsageService | undefined
+    const onUsage = vi.fn()
+    await ctx.plugin(GoUsageService, {
+      baseURL: () => `http://127.0.0.1:${address.port}/v1`,
+      activeRef: () => 'ACCOUNT_A',
+      accountRefs: () => ['ACCOUNT_A'],
+      resolveApiKey: async () => 'preflight-key',
+      onUsage,
+      onInstance: service => { captured = service },
+    })
+
+    const [first, second] = await Promise.all([
+      captured!.preflightAccount('ACCOUNT_A'),
+      captured!.preflightAccount('ACCOUNT_A'),
+    ])
+    expect(first).toEqual({ status: 'ok', usage: expect.objectContaining({ weekly: window }), key: 'preflight-key' })
+    expect(second).toEqual(first)
+    expect(calls).toBe(1)
+    expect(onUsage).toHaveBeenCalledTimes(1)
+
+    // Short timeout fails open as unavailable while allowing the background fetch to finish and warm the cache.
+    respondSlow = true
+    const timedOut = await captured!.preflightAccount('ACCOUNT_A', undefined, 30)
+    expect(timedOut).toEqual({ status: 'unavailable' })
+    releaseSlow?.()
+    await vi.waitFor(() => expect(onUsage).toHaveBeenCalledTimes(2))
+
+    // Caller abort rethrows instead of silently failing open.
+    const abort = new AbortController()
+    abort.abort(new Error('caller aborted'))
+    await expect(captured!.preflightAccount('ACCOUNT_A', abort.signal, 500)).rejects.toThrow('caller aborted')
   })
 
   it('keeps HTTP 403 and its guidance when the upstream provides no usable reason', async () => {

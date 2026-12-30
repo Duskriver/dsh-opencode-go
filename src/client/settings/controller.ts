@@ -4,7 +4,7 @@ import type { SettingsPathOpView } from '@deepseek-ai/dsh-api-remotes/client'
 import { createSnapshotStore, type SnapshotStore } from '@deepseek-ai/dsh-client-store'
 import type { ConfigForm, ConfigFormSnapshot } from '@deepseek-ai/dsh-client-ui-settings/client'
 import {
-  autoEnableModelOps, SETTINGS_NAMESPACE, type OpencodeGoConfig,
+  autoEnableModelOps, CONSOLE_BASE_URL, SETTINGS_NAMESPACE, type OpencodeGoConfig,
   type OpencodeGoSettings,
 } from '../../shared/contracts.ts'
 import {
@@ -87,6 +87,7 @@ export interface OpencodeGoSectionFace extends FormActions, GoAccountsActions {
   setModelEnabled(id: string | readonly string[], next: boolean): Promise<boolean>
   setModelDefaultEffort(id: string, effort: string | undefined): Promise<boolean>
   setModelContextWindow(id: string, value: number | null): Promise<boolean>
+  switchToConsoleBalance?: () => Promise<boolean>
 }
 
 export class OpencodeGoSectionController {
@@ -413,8 +414,16 @@ export class OpencodeGoSectionController {
     finally { this.modelBudgetSaving = false; this.maybeDrainImmediateQueue(); this.publish() }
   }
 
+  async switchToConsoleBalance(): Promise<boolean> {
+    return this.writePickerSetting('gateway', async () => {
+      const accepted = await this.scope.set('baseURL', CONSOLE_BASE_URL)
+      if (accepted) this.drafts.delete('baseURL')
+      return accepted
+    })
+  }
+
   private async writePickerSetting(
-    field: 'enabled' | 'sidebarEntry' | 'modelVisibility' | 'modelDefaultEffort', write: () => Promise<boolean>,
+    field: 'enabled' | 'sidebarEntry' | 'modelVisibility' | 'modelDefaultEffort' | 'gateway', write: () => Promise<boolean>,
   ): Promise<boolean> {
     const { writable } = this.scope.getSnapshot()
     if (this.disposed || this.blocked() || this.accounts.busy || !writable) return false
@@ -422,20 +431,20 @@ export class OpencodeGoSectionController {
     if (field === 'enabled') this.enabledFailed = false
     else if (field === 'sidebarEntry') this.sidebarEntryFailed = false
     else if (field === 'modelDefaultEffort') this.effortFailed = false
-    else this.pickerFailed = false
+    else if (field === 'modelVisibility') this.pickerFailed = false
     this.publish()
     try {
       const accepted = await write()
       if (field === 'enabled') this.enabledFailed = !accepted
       else if (field === 'sidebarEntry') this.sidebarEntryFailed = !accepted
       else if (field === 'modelDefaultEffort') this.effortFailed = !accepted
-      else this.pickerFailed = !accepted
+      else if (field === 'modelVisibility') this.pickerFailed = !accepted
       return accepted
     } catch {
       if (field === 'enabled') this.enabledFailed = true
       else if (field === 'sidebarEntry') this.sidebarEntryFailed = true
       else if (field === 'modelDefaultEffort') this.effortFailed = true
-      else this.pickerFailed = true
+      else if (field === 'modelVisibility') this.pickerFailed = true
       return false
     } finally { this.pickerSaving = false; this.maybeDrainImmediateQueue(); this.publish() }
   }
@@ -450,6 +459,7 @@ export class OpencodeGoSectionController {
       setModelEnabled: (id, next) => this.setModelEnabled(id, next),
       setModelDefaultEffort: (id, effort) => this.setModelDefaultEffort(id, effort),
       setModelContextWindow: (id, value) => this.setModelContextWindow(id, value),
+      switchToConsoleBalance: () => this.switchToConsoleBalance(),
       edit: (field, text) => this.edit(field, text),
       editMany: (entries, onSaved) => this.editMany(entries, onSaved),
       resetField: field => this.resetField(field), save: () => { void this.save() },

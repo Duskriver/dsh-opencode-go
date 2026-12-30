@@ -1,10 +1,14 @@
 import { notifySubscribers } from '@deepseek-ai/dsh-client-store'
-import { previewRefOf, parseAccountSwitch, type GoAccountSwitch, type GoUsage, type OpencodeGoSettings } from '../../shared/contracts.ts'
+import {
+  previewRefOf, parseAccountSwitch,
+  type GoAccountSwitch, type GoUsage, type OpencodeGoSettings, type UsageUnavailableReason,
+} from '../../shared/contracts.ts'
 import { endpointKeyOf } from '../models/model-catalog-store.ts'
 
 export interface UsageFailure {
   message?: string
   retainPrevious: boolean
+  reason?: UsageUnavailableReason
   source?: string
   lastSwitch?: GoAccountSwitch
 }
@@ -16,9 +20,12 @@ function usageFailure(error: unknown): UsageFailure {
     let lastSwitch: GoAccountSwitch | undefined
     try { if (details.lastSwitch) lastSwitch = parseAccountSwitch(details.lastSwitch) } catch {}
     const message = 'message' in error && typeof error.message === 'string' ? error.message : undefined
+    const reason: UsageUnavailableReason | undefined = details.reason === 'balance-only' || details.reason === 'no-go-subscription'
+      ? details.reason : undefined
     return {
       ...(message ? { message: message.length > 512 ? message.slice(0, 512) + '…' : message } : {}),
       retainPrevious: details.retryable === true && details.retainPrevious === true,
+      ...(reason ? { reason } : {}),
       ...(typeof details.source === 'string' ? { source: details.source } : {}),
       ...(lastSwitch ? { lastSwitch } : {}),
     }

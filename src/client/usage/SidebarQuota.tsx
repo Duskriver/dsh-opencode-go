@@ -2,7 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExter
 import type { RefObject } from 'react'
 import type { SnapshotStore } from '@deepseek-ai/dsh-client-store'
 import {
-  accountModeOf, visibleAccounts, enabledAccounts, type AccountPoolStatus,
+  accountModeOf, visibleAccounts, enabledAccounts, isConsoleGatewayURL, type AccountPoolStatus,
   previewRefOf,
   DEFAULT_SHOW_SIDEBAR_QUOTA,
   resolveSidebarQuotaStyle,
@@ -117,6 +117,7 @@ function SidebarQuotaBoard({
   const renderable = visible && shouldRender
 
   const cfg = config.value ?? {}
+  const balanceGateway = isConsoleGatewayURL(cfg.baseURL)
   const single = accountModeOf(cfg) === 'single'
   const defaultRef = previewRefOf(cfg)
   const accounts = single && defaultRef ? visibleAccounts(cfg) : enabledAccounts(cfg)
@@ -221,6 +222,7 @@ function SidebarQuotaBoard({
       t={props.t}
       getLocale={props.getLocale}
       readPool={single ? undefined : props.readPool}
+      balanceGateway={balanceGateway}
       accounts={displayAccounts}
       activeRef={activeRef}
       callingRef={callingRef}

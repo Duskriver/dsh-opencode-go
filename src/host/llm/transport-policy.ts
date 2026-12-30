@@ -1,4 +1,4 @@
-import { DEFAULT_BASE_URL, type OpencodeGoConfig } from '../../shared/contracts.ts'
+import { isOfficialGatewayURL, type OpencodeGoConfig } from '../../shared/contracts.ts'
 import { assertBaseURL } from '../config.ts'
 import { modelBaseURL, type Api, type DirectoryModel } from './directory.ts'
 
@@ -18,7 +18,8 @@ export function selectTransport(
   if (config.transport !== 'websocket') return { transport: 'http', reason: 'configured' }
   if (!isResponsesApi(model.api)) return { transport: 'http', reason: 'model-protocol' }
   if (!stableSession) return { transport: 'http', reason: 'no-stable-session' }
-  if (assertBaseURL(config.baseURL) !== DEFAULT_BASE_URL || model.baseURL !== modelBaseURL(model.api, DEFAULT_BASE_URL)) {
+  const base = assertBaseURL(config.baseURL)
+  if (!isOfficialGatewayURL(base) || model.baseURL !== modelBaseURL(model.api, base)) {
     return { transport: 'http', reason: 'custom-endpoint' }
   }
   return { transport: 'websocket', reason: 'configured' }

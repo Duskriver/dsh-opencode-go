@@ -15,10 +15,10 @@ export type ConsoleAction =
   | 'model-search' | 'model-filter' | 'models-auto-enable'
   | 'models-prev' | 'models-next' | 'models-toggle' | 'models-all-on'
   | 'models-all-off' | 'rename-account'
-  | 'set-account-enabled' | 'set-account-mode' | 'select-single-account'
+  | 'set-account-enabled' | 'set-account-allow-balance' | 'set-account-mode' | 'select-single-account'
   | 'replace-key' | 'add-account' | 'remove-account'
   | 'settings-enabled' | 'settings-transport' | 'settings-strip'
-  | 'settings-network' | 'open-plugin-settings'
+  | 'settings-gateway-preset' | 'settings-network' | 'open-plugin-settings'
 
 export function accountData(
   accounts: readonly GoAccount[], active: string, focusedId: string | undefined, pool: AccountPoolStatus, t: Copy, single = false,
@@ -29,6 +29,7 @@ export function accountData(
     label: cleanAccountName(account.name) || t.defaultAccount,
     active: account.apiKeyEnv === active,
     enabled: account.enabled !== false,
+    allowBalance: account.allowBalance === true,
     state: health.get(account.apiKeyEnv)?.state ?? 'unknown',
   }))
   const activeRow = rows.find(row => row.active)
@@ -351,6 +352,7 @@ const accountDetail = (t: Copy, session: boolean, single: boolean): Node[] => {
     single
       ? { type: 'actions', items: [{ label: t.singleUse, action: 'select-single-account', icon: 'account' }] }
       : { type: 'toggle', label: t.poolToggle, bind: 'data.focusedEnabled', onChange: 'set-account-enabled' },
+    { type: 'toggle', label: t.allowBalanceToggle, bind: 'data.focusedAllowBalance', onChange: 'set-account-allow-balance' },
     { type: 'text', text: { $: 'data.focusedAccount.note' }, tone: 'muted', style: { size: 'caption' } },
     ...session && !single ? [{
       type: 'actions',
@@ -469,6 +471,13 @@ const settingsTab = (t: Copy): Node => ({
       { type: 'toggle', label: t.settingsStrip, bind: 'data.settings.showComposerQuota', onChange: 'settings-strip' },
     ]),
     card([
+      {
+        type: 'segmented',
+        label: t.settingsGatewayPreset,
+        bind: 'data.settings.gatewayPreset',
+        options: { $: 'data.gatewayPresetOptions' },
+        onChange: 'settings-gateway-preset',
+      },
       {
         type: 'form',
         label: t.settingsNetworkTitle,

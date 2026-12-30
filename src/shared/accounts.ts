@@ -5,6 +5,11 @@ export type GoAccount = {
   name: string
   apiKeyEnv: string
   enabled?: boolean
+  allowBalance?: boolean
+}
+
+export function accountAllowsBalance(account: Pick<GoAccount, 'allowBalance'> | undefined): boolean {
+  return account?.allowBalance === true
 }
 
 export const MAX_ACCOUNTS = 20
@@ -85,6 +90,7 @@ export function assertAccounts(accounts: readonly GoAccount[]): void {
       || typeof account.name !== 'string' || !account.name.trim() || account.name.length > 80
       || typeof account.apiKeyEnv !== 'string' || !ACCOUNT_REF_PATTERN.test(account.apiKeyEnv)
       || (account.enabled !== undefined && typeof account.enabled !== 'boolean')
+      || (account.allowBalance !== undefined && typeof account.allowBalance !== 'boolean')
       || ids.has(account.id) || refs.has(account.apiKeyEnv)) throw new Error('Invalid or duplicate OpenCode Go account')
     ids.add(account.id)
     refs.add(account.apiKeyEnv)
@@ -116,8 +122,9 @@ export const parseRef = (value: unknown): string => {
 export type AccountCommand =
   | { kind: 'set-account-mode'; mode: AccountMode }
   | { kind: 'select-single-account'; ref: string }
-  | { kind: 'add'; id: string; name: string; key: string }
+  | { kind: 'add'; id: string; name: string; key: string; allowBalance?: boolean }
   | { kind: 'set-account-enabled'; ref: string; value: boolean }
+  | { kind: 'set-account-allow-balance'; ref: string; value: boolean }
   | { kind: 'remove'; ref: string }
   | { kind: 'rename'; ref: string; name: string }
   | { kind: 'replace-key'; ref: string; key: string }
@@ -129,10 +136,15 @@ export function parseAccountCommand(value: unknown): AccountCommand {
     'set-account-mode': ['kind', 'mode'], 'select-single-account': ['kind', 'ref'],
     add: ['kind', 'id', 'name', 'key'], remove: ['kind', 'ref'],
     'set-account-enabled': ['kind', 'ref', 'value'],
+    'set-account-allow-balance': ['kind', 'ref', 'value'],
     rename: ['kind', 'ref', 'name'], 'replace-key': ['kind', 'ref', 'key'],
   }
-  if (typeof row.kind !== 'string' || !Object.hasOwn(fields, row.kind)
-    || Object.keys(row).some(key => !fields[row.kind as string]!.includes(key))
+  const optional: Record<string, string[]> = {
+    add: ['allowBalance'],
+  }
+  if (typeof row.kind !== 'string' || !Object.hasOwn(fields, row.kind)) throw new Error('Invalid account command')
+  const allowed = [...fields[row.kind]!, ...(optional[row.kind] ?? [])]
+  if (Object.keys(row).some(key => !allowed.includes(key))
     || fields[row.kind]!.some(key => !Object.hasOwn(row, key))) throw new Error('Invalid account command')
   if ('mode' in row && row.mode !== 'single' && row.mode !== 'smart') throw new Error('Invalid account mode')
   if ('ref' in row && (typeof row.ref !== 'string' || !ACCOUNT_REF_PATTERN.test(row.ref))) throw new Error('Invalid account reference')
@@ -143,6 +155,9 @@ export function parseAccountCommand(value: unknown): AccountCommand {
   }
   if (row.kind === 'add' && (typeof row.id !== 'string' || !/^[a-f0-9]{32}$/.test(row.id))) throw new Error('Invalid account operation ID')
   if (fields[row.kind]!.includes('value') && typeof row.value !== 'boolean') throw new Error('Invalid account enabled flag')
+  if (Object.hasOwn(row, 'allowBalance') && typeof row.allowBalance !== 'boolean') {
+    throw new Error('Invalid account allowBalance flag')
+  }
   return { ...row } as AccountCommand
 }
 

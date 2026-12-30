@@ -9,6 +9,10 @@ import type { GoModelsService } from '../llm/catalog.ts'
 import { assertBaseURL, type OpencodeGoConfig } from '../config.ts'
 import { diagnosticURL } from '../redaction.ts'
 import {
+  CONSOLE_BASE_URL,
+  DEFAULT_BASE_URL,
+  isConsoleGatewayURL,
+  isGoGatewayURL,
   previewRefOf,
   accountModeOf, visibleAccounts,
   assertProxyURL,
@@ -152,7 +156,11 @@ export function installDshGoConsole(ctx: Context, options: PanelOptions): void {
       failure(error, previous) {
         const failure = remoteErrorOf(error)
         const details = failure?.code === 'opencode-go/usage-unavailable' ? failure.details : undefined
-        return failedReading(previous, details?.missingCredential ? 'missing' : 'unavailable', details)
+        const kind: QuotaFailure = details?.missingCredential ? 'missing'
+          : details?.reason === 'balance-only' ? 'balance-only'
+            : details?.reason === 'no-go-subscription' ? 'no-go-subscription'
+              : 'unavailable'
+        return failedReading(previous, kind, details)
       },
     })
     const catalog = panelCache<GoModelCatalog, boolean>(ready, {
@@ -250,11 +258,15 @@ export function installDshGoConsole(ctx: Context, options: PanelOptions): void {
       if (state.previewId && !enabledRows.some(row => row.id === state.previewId)) state.previewId = undefined
       const previewId = previewAccount?.id ?? ''
       const preview = quotas.get(accounts.find(account => account.id === previewId)?.apiKeyEnv ?? ref)
-      const failure = preview?.error
-      const error = failure === 'missing' ? t.missingCredential : failure === 'unavailable' ? t.unavailable : undefined
+      const balanceGateway = isConsoleGatewayURL(cfg.baseURL)
+      const failure = preview?.error ?? (balanceGateway ? 'balance-only' : undefined)
+      const error = failure === 'missing' ? t.missingCredential
+        : failure === 'balance-only' ? t.balanceOnlyNotice
+          : failure === 'no-go-subscription' ? t.noGoSubscriptionNotice
+            : failure === 'unavailable' ? t.unavailable : undefined
       const currentNow = now()
-      const quota = quotaProgress(preview?.value, locale, currentNow, error)
-      const poolAverage = poolAveragePercents(eligibleRefs, poolRef => {
+      const quota = quotaProgress(balanceGateway ? undefined : preview?.value, locale, currentNow, error)
+      const poolAverage = balanceGateway ? undefined : poolAveragePercents(eligibleRefs, poolRef => {
         const entry = quotas.get(poolRef)
         if (!entry?.value || entry.error || !entry.at) return undefined
         if (currentNow - entry.at >= QUOTA_POOL_STALE_MS) return undefined
@@ -279,18 +291,26 @@ export function installDshGoConsole(ctx: Context, options: PanelOptions): void {
         : ''
       const quotaNotice = [fallbackNotice, error || state.quotaNotice || updatedText(preview?.at ?? 0, locale, currentNow)]
         .filter(Boolean).join(' · ')
-      const quotaNoticeColor = failure ? 'amber' : state.quotaNotice ? 'green' : fallbackNotice ? 'amber' : 'gray'
+      const quotaNoticeColor = failure === 'balance-only' ? 'gray' : failure ? 'amber' : state.quotaNotice ? 'green' : fallbackNotice ? 'amber' : 'gray'
       const scopeLabel = single ? t.single : session?.ref ? t.scopeSession : t.accountsTab
       const scopeHint = single ? ref ? t.singleHint : t.singleMissing : t.routeHint
+      const gatewayPreset: 'go' | 'console' | 'custom' = isGoGatewayURL(cfg.baseURL) ? 'go'
+        : balanceGateway ? 'console' : 'custom'
       const settingsFields = consoleOpen ? {
         settings: {
           enabled: cfg.enabled !== false,
           transport: (cfg.transport === 'http' ? 'http' : 'websocket') as 'websocket' | 'http',
           showComposerQuota: cfg.showComposerQuota !== false,
+          gatewayPreset,
         },
         transportOptions: [
           { label: t.settingsTransportWs, value: 'websocket' },
           { label: t.settingsTransportHttp, value: 'http' },
+        ],
+        gatewayPresetOptions: [
+          { label: t.settingsGatewayGo, value: 'go' },
+          { label: t.settingsGatewayConsole, value: 'console' },
+          { label: t.settingsGatewayCustom, value: 'custom' },
         ],
         ...(state.settingsNotice ?? settingsNotice('', 'gray')),
         proxyCredentialHint: hasProxyCredentials(cfg.proxyURL) ? t.settingsProxyRedacted : '',
@@ -327,6 +347,7 @@ export function installDshGoConsole(ctx: Context, options: PanelOptions): void {
         accountRows: rows,
         focusedAccount: details,
         focusedEnabled: focused?.enabled === true,
+        focusedAllowBalance: focused?.allowBalance === true,
         ...modelData(state, locale, cfg, catalog.get('catalog'), currentNow),
         ...settingsFields,
         form: {
@@ -510,6 +531,7 @@ export function installDshGoConsole(ctx: Context, options: PanelOptions): void {
             focusedAccountId: account.id,
             focusedAccountTitle: label,
             focusedEnabled: account.enabled !== false,
+            focusedAllowBalance: account.allowBalance === true,
             ...accountNotice(accountModeOf(config()) === 'single' ? COPY[locale].singleHint : COPY[locale].routeHint, 'gray'),
             form: { rename: label, key: '' },
           },
@@ -550,6 +572,16 @@ export function installDshGoConsole(ctx: Context, options: PanelOptions): void {
         if (status === 'applied') return publishAccountNotice(scope, t.routeHint, 'green')
         notify()
         return { patch: { focusedEnabled: account.enabled !== false }, toast: t.poolChangeFailed }
+      },
+      'set-account-allow-balance': async (scope, event) => {
+        const t = COPY[language(event.locale)]
+        const account = accountForId(stateFor(scope).accountId ?? '')
+        const value = eventBoolean(event)
+        if (!account || value === undefined) return publishAccountNotice(scope, t.poolChangeFailed, 'red', false)
+        const status = await options.accountManager.execute({ kind: 'set-account-allow-balance', ref: account.apiKeyEnv, value })
+        if (status === 'applied') return publishAccountNotice(scope, accountModeOf(config()) === 'single' ? t.singleHint : t.routeHint, 'green')
+        notify()
+        return { patch: { focusedAllowBalance: account.allowBalance === true }, toast: t.poolChangeFailed }
       },
       'model-search': (scope, event) => {
         const state = stateFor(scope)
@@ -703,6 +735,26 @@ export function installDshGoConsole(ctx: Context, options: PanelOptions): void {
           settings: { showComposerQuota: config().showComposerQuota !== false },
         })
       },
+      'settings-gateway-preset': (scope, event) => {
+        const t = COPY[language(event.locale)]
+        const value = eventString(event, 'value')
+        if (value === 'custom') {
+          const notice = settingsNotice(t.settingsGatewayCustomHint, 'gray')
+          stateFor(scope).settingsNotice = notice
+          return { patch: { settings: { gatewayPreset: 'custom' }, ...notice } }
+        }
+        if (value !== 'go' && value !== 'console') return undefined
+        const nextBaseURL = value === 'console' ? CONSOLE_BASE_URL : DEFAULT_BASE_URL
+        const persisted = config().baseURL
+        const persistedPreset = isGoGatewayURL(persisted) ? 'go' : isConsoleGatewayURL(persisted) ? 'console' : 'custom'
+        return mutateSettings(
+          scope,
+          event,
+          [{ op: 'set', path: ['baseURL'], value: nextBaseURL }],
+          { settings: { gatewayPreset: persistedPreset }, form: { settings: { baseURL: persisted } } },
+          { settings: { gatewayPreset: value }, form: { settings: { baseURL: nextBaseURL } } },
+        )
+      },
       'settings-network': async (scope, event) => {
         const t = COPY[language(event.locale)]
         const rawBase = formValue(event, 'settings.baseURL')
@@ -737,12 +789,18 @@ export function installDshGoConsole(ctx: Context, options: PanelOptions): void {
           ],
           () => {
             const persisted = config()
+            const persistedPreset = isGoGatewayURL(persisted.baseURL) ? 'go'
+              : isConsoleGatewayURL(persisted.baseURL) ? 'console' : 'custom'
             return {
+              settings: { gatewayPreset: persistedPreset },
               proxyCredentialHint: hasProxyCredentials(persisted.proxyURL) ? t.settingsProxyRedacted : '',
               form: { settings: { baseURL: persisted.baseURL, proxyURL: displayProxyURL(persisted.proxyURL) } },
             }
           },
           {
+            settings: {
+              gatewayPreset: isGoGatewayURL(baseURL) ? 'go' : isConsoleGatewayURL(baseURL) ? 'console' : 'custom',
+            },
             proxyCredentialHint: hasProxyCredentials(proxyURL) ? t.settingsProxyRedacted : '',
             form: { settings: { baseURL, proxyURL: displayProxyURL(proxyURL) } },
           },

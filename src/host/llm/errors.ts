@@ -3,6 +3,7 @@ import {
   CONTEXT_WINDOW_EXCEEDED_CODE, QUOTA_EXCEEDED_CODE, LlmError,
   isContextWindowExceededError, isQuotaExceededError,
 } from '@deepseek-ai/dsh-llm'
+import { isGoSubscriptionUnavailable } from '../../shared/contracts.ts'
 import { networkDiagnostic } from '../network-errors.ts'
 import { redact } from '../redaction.ts'
 
@@ -110,13 +111,16 @@ export function gatewayCode(
     'creditserror', 'monthlylimiterror', 'userlimiterror', 'gousagelimiterror',
     'budgetlimiterror', 'freeusagelimiterror', 'freelimitgoactiveerror',
     'billingerror', 'creditlimitexceeded', 'usagenotincluded',
-    'insufficientquota', 'quotaexceeded',
+    'insufficientquota', 'quotaexceeded', 'entitlementerror',
   ].includes(type))) return 'QUOTA'
-  if (types.some(type => ['autherror', 'authenticationerror', 'invalidapikey', 'invalidkey'].includes(type))) return 'INVALID_CREDENTIAL'
-  if (types.some(type => ['regionerror', 'datapolicyerror', 'permissionerror', 'permissiondenied'].includes(type))) return 'PERMISSION_DENIED'
   const message = typeof error?.message === 'string' ? error.message
     : typeof body === 'string' && body.length > 0 ? body
     : typeof reason?.message === 'string' ? reason.message : ''
+  if (types.some(type => ['autherror', 'authenticationerror', 'invalidapikey', 'invalidkey'].includes(type))) return 'INVALID_CREDENTIAL'
+  if (types.some(type => ['regionerror', 'datapolicyerror'].includes(type))) return 'PERMISSION_DENIED'
+  if (types.some(type => ['permissionerror', 'permissiondenied'].includes(type))) {
+    return isGoSubscriptionUnavailable(status, message) ? QUOTA_EXCEEDED_CODE : 'PERMISSION_DENIED'
+  }
   // A saturated inference service is shared by accounts. A plain 429 still means rate limiting.
   if ((status === 429 || status === 0) && (types.some(type => [
     'overloaded', 'overloadederror', 'serveroverloaded', 'modeloverloaded', 'serviceoverloaded',
@@ -163,7 +167,7 @@ export function gatewayCode(
   if (status === 404) return 'UNKNOWN_MODEL'
   if (status === 429) return isQuotaExceededError(message) ? QUOTA_EXCEEDED_CODE : 'RATE_LIMIT'
   if (reason?._tag === 'Authentication' || [401, 402, 403].includes(status)) {
-    if (isQuotaExceededError(message)) return QUOTA_EXCEEDED_CODE
+    if (isQuotaExceededError(message) || isGoSubscriptionUnavailable(status, message)) return QUOTA_EXCEEDED_CODE
     if (/(?:invalid|incorrect|expired)[ _-]?(?:api[ _-]?)?key|invalid credential/i.test(message)) return 'INVALID_CREDENTIAL'
     return status === 402 || status === 403 ? 'PERMISSION_DENIED' : 'AUTH'
   }

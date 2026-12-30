@@ -1,16 +1,25 @@
 import type { Context } from '@deepseek-ai/cordis'
 import { attributionHeaders } from '@deepseek-ai/dsh-llm'
 import { TypertRemoteService, RemoteError } from '@deepseek-ai/dsh-typert-protocol'
-import { parseGoUsage, type GoAccountSwitch, type GoUsage } from '../shared/contracts.ts'
+import {
+  isConsoleGatewayURL, isGoSubscriptionUnavailable, parseGoUsage,
+  type GoAccountSwitch, type GoUsage,
+} from '../shared/contracts.ts'
 import {
   AccountIdentityRegistry, accountNetwork, accountTransport, InvalidAccountProxy, sameNetwork, temporaryStatus,
   type AccountConnection, type AccountIdentity, type AccountNetwork,
 } from './account-access.ts'
 import { diagnosticURL } from './redaction.ts'
 import { requireHostOwner } from './rpc-auth.ts'
-import { fetchJsonResponse, transportFailure, type ProxyTransport, readUsageError } from './transport.ts'
+import { fetchJsonResponse, transportFailure, type ProxyTransport, readUsageError, waitWithSignal } from './transport.ts'
 
 const USAGE_MAX_BYTES = 1024 * 1024
+const PREFLIGHT_TIMEOUT_MS = 2_000
+
+export type AllowancePreflightResult =
+  | { status: 'ok'; usage: GoUsage; key: string }
+  | { status: 'no-go-subscription'; key?: string }
+  | { status: 'unavailable' }
 
 interface UsageOptions extends AccountConnection {
   resolveApiKey: (ref?: string) => Promise<string | undefined>
@@ -18,10 +27,11 @@ interface UsageOptions extends AccountConnection {
   accountRefs?: () => readonly string[]
   onUsage?: (ref: string, key: string, baseURL: string, usage: GoUsage) => void
   lastSwitch?: () => GoAccountSwitch | undefined
+  onInstance?: (service: GoUsageService | undefined) => void
 }
 
 export class GoUsageService extends TypertRemoteService {
-  private readonly pending = new Map<string, Promise<GoUsage>>()
+  private readonly pending = new Map<string, { promise: Promise<GoUsage>; notifiedRefs: Set<string> }>()
   private readonly identities: AccountIdentityRegistry
   private readonly transport: ProxyTransport
 
@@ -48,8 +58,12 @@ export class GoUsageService extends TypertRemoteService {
       },
       forgetDefaultOnCredentialUpdate: () => !options.activeRef,
       onForget: identity => { this.pending.delete(identity.source) },
-      onDispose: () => { this.pending.clear() },
+      onDispose: () => {
+        this.pending.clear()
+        options.onInstance?.(undefined)
+      },
     })
+    options.onInstance?.(this)
   }
 
   private cancelled(source?: string): RemoteError {
@@ -98,29 +112,76 @@ export class GoUsageService extends TypertRemoteService {
     return this.readRef(ref)
   }
 
+  private fetchShared(ref: string | undefined, identity: AccountIdentity): Promise<GoUsage> {
+    const { source } = identity
+    const existing = this.pending.get(source)
+    if (existing) {
+      if (ref) {
+        void existing.promise.then(usage => {
+          if (existing.notifiedRefs.has(ref)) return
+          if (this.identities.disposed || identity.controller.signal.aborted || !this.identities.isCurrent(identity)) return
+          existing.notifiedRefs.add(ref)
+          this.options.onUsage?.(ref, identity.key, identity.baseURL, usage)
+        }, () => {})
+      }
+      return existing.promise
+    }
+    const notifiedRefs = new Set<string>()
+    const promise = this.fetchUsage(identity).then(usage => {
+      if (ref && !notifiedRefs.has(ref) && !this.identities.disposed && !identity.controller.signal.aborted && this.identities.isCurrent(identity)) {
+        notifiedRefs.add(ref)
+        this.options.onUsage?.(ref, identity.key, identity.baseURL, usage)
+      }
+      return usage
+    })
+    const entry = { promise, notifiedRefs }
+    this.pending.set(source, entry)
+    const cleanup = () => {
+      if (this.pending.get(source) === entry) this.pending.delete(source)
+    }
+    void promise.then(cleanup, cleanup)
+    return promise
+  }
+
   private async readRef(ref?: string): Promise<GoUsage> {
     const identity = await this.identities.resolve(ref)
-    const { source } = identity
-    const shared = this.pending.get(source)
-    if (shared) {
-      const usage = await shared
-      if (this.identities.disposed || identity.controller.signal.aborted) throw this.cancelled(source)
-      return usage
-    }
-    const pending = this.fetchUsage(identity)
-    void pending.catch(() => {})
-    this.pending.set(source, pending)
+    const usage = await this.fetchShared(ref, identity)
+    if (this.identities.disposed || identity.controller.signal.aborted) throw this.cancelled(identity.source)
+    return usage
+  }
+
+  async preflightAccount(
+    ref: string, signal?: AbortSignal, timeoutMs = PREFLIGHT_TIMEOUT_MS,
+  ): Promise<AllowancePreflightResult> {
+    if (!this.options.accountRefs?.().includes(ref)) return { status: 'unavailable' }
+    const timeout = AbortSignal.timeout(timeoutMs)
+    const combined = signal ? AbortSignal.any([signal, timeout]) : timeout
+    let resolvedKey: string | undefined
     try {
-      const usage = await pending
-      if (this.identities.disposed || identity.controller.signal.aborted) throw this.cancelled(source)
-      if (ref && this.identities.isCurrent(identity)) this.options.onUsage?.(ref, identity.key, identity.baseURL, usage)
-      return usage
-    } finally {
-      if (this.pending.get(source) === pending) this.pending.delete(source)
+      const identity = await waitWithSignal(() => this.identities.resolve(ref), combined)
+      resolvedKey = identity.key
+      const usage = await waitWithSignal(() => this.fetchShared(ref, identity), combined)
+      if (this.identities.disposed || identity.controller.signal.aborted) return { status: 'unavailable' }
+      return { status: 'ok', usage, key: identity.key }
+    } catch (error) {
+      if (signal?.aborted) throw error
+      if (error instanceof RemoteError && error.code === 'opencode-go/usage-unavailable') {
+        const details = (error as RemoteError<'opencode-go/usage-unavailable'>).details
+        if (details?.reason === 'no-go-subscription') {
+          return { status: 'no-go-subscription', ...(resolvedKey ? { key: resolvedKey } : {}) }
+        }
+      }
+      return { status: 'unavailable' }
     }
   }
 
   private async fetchUsage({ baseURL, key, source, proxyURL, controller }: AccountIdentity): Promise<GoUsage> {
+    if (isConsoleGatewayURL(baseURL)) {
+      throw new RemoteError('opencode-go/usage-unavailable',
+        'OpenCode Console pay-as-you-go mode bills directly from Console balance; Go plan quota windows do not apply.', {
+        retryable: false, retainPrevious: false, reason: 'balance-only', source,
+      })
+    }
     const endpoint = diagnosticURL(`${baseURL}/usage`)
     const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(10_000)])
     let result: Awaited<ReturnType<typeof fetchJsonResponse>>
@@ -151,10 +212,14 @@ export class GoUsageService extends TypertRemoteService {
     const { response, body } = result
     if (!response.ok) {
       const temporary = temporaryStatus(response.status)
+      const reasonText = typeof body === 'string' && body ? body : undefined
+      const noGoSubscription = isGoSubscriptionUnavailable(response.status, reasonText)
       const hint = response.status === 403 ? '. Check your API key and Go subscription permissions.' : ''
-      const reason = typeof body === 'string' && body ? ` Upstream: ${body}` : ''
+      const reason = reasonText ? ` Upstream: ${reasonText}` : ''
       throw new RemoteError('opencode-go/usage-unavailable', `OpenCode Go usage unavailable (HTTP ${response.status})${hint}${reason}`, {
-        retryable: temporary, retainPrevious: temporary, source,
+        retryable: temporary, retainPrevious: temporary,
+        ...(noGoSubscription ? { reason: 'no-go-subscription' as const } : {}),
+        source,
       })
     }
     try {

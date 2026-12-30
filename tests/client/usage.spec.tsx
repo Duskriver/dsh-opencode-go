@@ -2449,6 +2449,48 @@ describe("conversation usage", () => {
     })
     showDetails()
     expect(within(openPanel()).getByText(/Use balance/).textContent).toBe(en.singleExhausted)
+
+    await act(async () => {
+      host.publish({ value: {
+        ...host.form.getSnapshot().value,
+        accounts: [{ id: 'primary', name: en.accountDefault, apiKeyEnv: 'OPENCODE_API_KEY', allowBalance: true }],
+      } })
+    })
+    expect(within(openPanel()).getByText(/Use balance/).textContent).toBe(en.singleExhaustedBalance)
+  })
+
+  it('shows calm balance mode in UsagePill and SidebarQuota on Console pay-as-you-go gateway and guides users on missing Go subscriptions', async () => {
+    const balanceError = Object.assign(new Error('Console pay-as-you-go mode'), {
+      code: 'opencode-go/usage-unavailable',
+      details: { retryable: false, retainPrevious: false, reason: 'balance-only', source: 'src-balance' },
+    })
+    const host = usageSettings({ baseURL: 'https://opencode.ai/inference/v1', usageDisplay: 'always' })
+    const store = testUsageStore(vi.fn().mockRejectedValue(balanceError))
+    await act(async () => {
+      render(<>
+        <UsagePill settings={host.form} directory={directory('dsh-opencode-go')} usageStore={store} readAnalytics={vi.fn()} t={t} />
+        <SidebarQuota wide settings={host.form} usageStore={store} readAnalytics={vi.fn()} t={t} />
+      </>)
+    })
+    expect(trigger().textContent).toContain(en.usageBalanceShort)
+    expect(trigger().hasAttribute('data-stale')).toBe(false)
+    showDetails()
+    expect(within(openPanel()).queryByRole('alert')).toBeNull()
+    expect(within(openPanel()).getByText(en.usageBalanceOnlyHint)).toBeTruthy()
+    expect(within(sidebarQuota()).getByText(en.usageBalanceOnlyHint)).toBeTruthy()
+
+    cleanup()
+    const subError = Object.assign(new Error('OpenCode Go usage unavailable (HTTP 403). Upstream: Your OpenCode Go subscription has ended.'), {
+      code: 'opencode-go/usage-unavailable',
+      details: { retryable: false, retainPrevious: false, reason: 'no-go-subscription', source: 'src-go' },
+    })
+    const goHost = usageSettings({ usageDisplay: 'always' })
+    const goStore = testUsageStore(vi.fn().mockRejectedValue(subError))
+    await act(async () => {
+      render(<UsagePill settings={goHost.form} directory={directory('dsh-opencode-go')} usageStore={goStore} t={t} />)
+    })
+    showDetails()
+    expect(within(openPanel()).getByText(en.usageNoGoSubscriptionHint)).toBeTruthy()
   })
 
   it.each(['precision', 'tonal', 'segmented'] as const)('renders quota popover style %s and matching floating account switcher', async usagePanelStyle => {

@@ -248,6 +248,8 @@ export function sectionActions() {
     addAccount: vi.fn(async () => true),
     resetAddition: vi.fn(),
     setAccountEnabled: vi.fn(async () => true),
+    setAccountAllowBalance: vi.fn(async () => true),
+    switchToConsoleBalance: vi.fn(async () => true),
     refreshPool: vi.fn(),
     renameAccount: vi.fn(async () => true),
     removeAccount: vi.fn(async () => true),

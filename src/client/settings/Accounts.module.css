@@ -42,6 +42,8 @@
 .accountToggle { flex: none; display: grid; place-items: center; width: 22px; height: 22px; padding: 0; border: 0; border-radius: var(--go-radius-small); background: none; color: var(--go-muted); cursor: pointer; }
 .accountToggle:hover { background: var(--go-hover); color: var(--go-text); }
 .accountProblems { display: flex; align-items: baseline; gap: 8px; padding: 0 12px 10px 76px; }
+.accountProblemCopy { display: flex; flex-direction: column; gap: 4px; flex: 1 1 auto; min-width: 0; }
+.accountProblemActions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-top: 2px; }
 .accountRetry { flex: none; border: none; background: none; padding: 0; font: inherit; font-size: var(--go-fs-xs); line-height: 1.5; color: var(--go-accent); cursor: pointer; }
 .accountRetry:disabled { color: var(--go-muted); cursor: default; }
 .accountDetail {
@@ -65,6 +67,18 @@
 }
 .accountManageMeta { display: inline-flex; align-items: center; flex-wrap: wrap; gap: 6px; font-size: var(--go-fs-xs); line-height: 1.4; color: var(--go-muted-soft); }
 .accountManageState { display: inline-flex; align-items: center; gap: 6px; color: var(--go-muted); }
+.accountBalanceRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  padding: 8px 10px;
+  border: 1px solid var(--go-border-subtle);
+  border-radius: var(--go-radius-control);
+  background: var(--go-surface-sunken);
+}
+.accountBalanceCopy { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.accountBalanceTitle { font-size: var(--go-fs-xs); font-weight: 500; line-height: 1.4; color: var(--go-text); }
 .accountActions { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; margin-left: auto; }
 .accountActions .accountRemoveBtn,
 .accountEditorActions .accountRemoveBtn {

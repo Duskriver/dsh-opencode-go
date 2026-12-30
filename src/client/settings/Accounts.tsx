@@ -22,13 +22,16 @@ function stampText(at: number, locale?: string): string {
   return date.toDateString() === new Date().toDateString() ? time : `${formatDateTime(date, locale, { year: 'numeric', month: 'numeric', day: 'numeric' })} ${time}`
 }
 
-export function AccountsCard({ state, actions, writable, t, locale, defaultOpen = false, surface = 'settings' }: {
+export function AccountsCard({
+  state, actions, writable, t, locale, defaultOpen = false, onSwitchConsoleBalance, surface = 'settings',
+}: {
   state: GoAccountsState
   actions: GoAccountsActions
   writable: boolean
   t: Translate
   locale?: string
   defaultOpen?: boolean
+  onSwitchConsoleBalance?: () => Promise<boolean>
   surface?: 'settings' | 'page'
 }) {
   const collapsible = surface !== 'page'
@@ -144,12 +147,23 @@ export function AccountsCard({ state, actions, writable, t, locale, defaultOpen 
                 <PoolAccountHeader group={group} state={state} index={index} panelId={panelId}
                   actions={actions} t={t} disabled={disabled} expanded={expanded} toggle={() => toggleDetails(account.apiKeyEnv)} />
                 {account.failed ? <div className={css.accountProblems} role="alert">
-                  <p className={shared.failedNote}>{account.problem ?? t(account.stale ? 'usageStaleHint' : 'usageRefreshFailed')}</p>
+                  <div className={css.accountProblemCopy}>
+                    <p className={shared.failedNote}>{account.problem ?? t(account.stale ? 'usageStaleHint' : 'usageRefreshFailed')}</p>
+                    {account.usageReason === 'no-go-subscription' ? <>
+                      <p className={shared.hint}>{t('usageNoGoSubscriptionHint')}</p>
+                      {onSwitchConsoleBalance && !state.balanceGateway ? <div className={css.accountProblemActions}>
+                        <Button variant="outline" size="sm" disabled={disabled}
+                          onClick={() => { void onSwitchConsoleBalance() }}>
+                          {t('switchToConsoleBalance')}
+                        </Button>
+                      </div> : null}
+                    </> : null}
+                  </div>
                   <button type="button" className={css.accountRetry} disabled={state.refreshing}
                     onClick={actions.loadAccounts}>{t('usageRetry')}</button>
                 </div> : null}
                 {expanded ? <AccountDetails account={account} label={label}
-                  panelId={panelId} start={start} state={state} t={t} disabled={disabled} locale={locale} /> : null}
+                  panelId={panelId} start={start} actions={actions} state={state} t={t} disabled={disabled} locale={locale} /> : null}
                 {editor?.ref === account.apiKeyEnv && editor.id === account.id ? editorForm : null}
               </div>
             </div>

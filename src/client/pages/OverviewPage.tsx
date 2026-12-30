@@ -79,13 +79,21 @@ export function OverviewPage({ state, actions, locale, go }: PageViewProps): Rea
   }, [accounts.length, actions.refreshPool])
   const active = accounts.find(entry => entry.apiKeyEnv === accountRef)
   const currentName = active === undefined ? '' : (active.name || t('accountDefault'))
+  const balanceOnly = state.accounts.balanceGateway === true
+    || quota?.failure?.reason === 'balance-only'
+    || active?.usageReason === 'balance-only'
+  const noGoSubscription = !balanceOnly && (
+    quota?.failure?.reason === 'no-go-subscription' || active?.usageReason === 'no-go-subscription'
+  )
   const reading = usageStore ? quota?.reading : active
-  const usage = active?.enabled === false ? undefined : reading?.usage
-  const usageUpdatedAt = reading?.updatedAt ?? 0
+  const usage = balanceOnly || active?.enabled === false ? undefined : reading?.usage
+  const usageUpdatedAt = balanceOnly ? 0 : reading?.updatedAt ?? 0
   const refreshQuota = () => actions.loadAccounts()
   const usageNote = active?.enabled === false ? t('poolOff')
-    : !usageStore || quota?.failure || active?.failed || state.accounts.failure === 'read' ? t('usageUnavailable')
-      : t('usageLoading')
+    : balanceOnly ? t('usageBalanceOnlyHint')
+      : noGoSubscription ? t('usageNoGoSubscriptionHint')
+        : !usageStore || quota?.failure || active?.failed || state.accounts.failure === 'read' ? t('usageUnavailable')
+          : t('usageLoading')
   const today = report?.totals
   const cacheRate = today === undefined ? 0 : cacheHitRateOf(today)
   const showReportNote = report === null && active !== undefined && canRead && state.enabled

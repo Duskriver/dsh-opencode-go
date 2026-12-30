@@ -35,6 +35,21 @@ export class AccountLoadTracker {
     return windows.length ? Math.max(...windows.map(row => row.status === 'rate-limited' ? 100 : row.percent)) : undefined
   }
 
+  hasFreshQuota(ref: string, now = Date.now()): boolean {
+    const snapshot = this.quotas.get(ref)
+    return snapshot !== undefined && now - snapshot.at < QUOTA_FRESH_MS
+  }
+
+  exhaustedUntil(ref: string, now = Date.now()): number | undefined {
+    const snapshot = this.quotas.get(ref)
+    if (!snapshot || this.pressure(ref, now) !== 100) return undefined
+    const resets = USAGE_WINDOWS.map(key => snapshot.usage[key])
+      .filter(row => Date.parse(row.resetsAt) > now && (row.status === 'rate-limited' || row.percent >= 100))
+      .map(row => Date.parse(row.resetsAt))
+    if (!resets.length) return undefined
+    return Math.min(Math.max(...resets), snapshot.at + QUOTA_FRESH_MS)
+  }
+
   exhausted(ref: string, now = Date.now()): boolean {
     return this.pressure(ref, now) === 100
   }

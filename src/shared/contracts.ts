@@ -15,6 +15,32 @@ export const DISPLAY_NAME = 'DSH OpenCode Go'
 
 export const DEFAULT_BASE_URL = 'https://opencode.ai/inference/go/v1'
 
+export const CONSOLE_BASE_URL = 'https://opencode.ai/inference/v1'
+
+export function normalizeOfficialGatewayBaseURL(raw: string | undefined): string {
+  const trimmed = raw?.trim().replace(/\/+$/, '') ?? ''
+  if (!trimmed || trimmed === 'https://opencode.ai/zen/go/v1' || trimmed === 'https://opencode.ai/inference/go') {
+    return DEFAULT_BASE_URL
+  }
+  if (trimmed === 'https://opencode.ai/zen/v1' || trimmed === 'https://opencode.ai/inference') {
+    return CONSOLE_BASE_URL
+  }
+  return trimmed
+}
+
+export function isGoGatewayURL(raw: string | undefined): boolean {
+  return normalizeOfficialGatewayBaseURL(raw) === DEFAULT_BASE_URL
+}
+
+export function isConsoleGatewayURL(raw: string | undefined): boolean {
+  return normalizeOfficialGatewayBaseURL(raw) === CONSOLE_BASE_URL
+}
+
+export function isOfficialGatewayURL(raw: string | undefined): boolean {
+  const normalized = normalizeOfficialGatewayBaseURL(raw)
+  return normalized === DEFAULT_BASE_URL || normalized === CONSOLE_BASE_URL
+}
+
 export const DEFAULT_TRANSPORT = 'websocket'
 
 export const DEFAULT_REFRESH_MINUTES = 60
