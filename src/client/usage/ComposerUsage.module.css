@@ -193,8 +193,10 @@ button.branchRow:focus-visible { outline: var(--go-focus-width) solid var(--go-a
   font-size: var(--go-fs-2xs); }
 .turnReadout { color: var(--go-text); font-family: var(--go-number-font); font-size: var(--go-fs-2xs);
   font-weight: 500; font-variant-numeric: tabular-nums; }
-.spark, .todayBars { flex: 1 1 auto; display: flex; align-items: flex-end; gap: 3px; min-height: 40px; padding-top: 2px;
-  border-bottom: 1px solid var(--go-border-subtle); }
+/* Explicit height keeps percentage bar heights resolvable when the chart is
+   inside the task <details> block and no longer a flex-grown panel child. */
+.spark, .todayBars { flex: 1 1 auto; display: flex; align-items: flex-end; gap: 3px; height: 40px; min-height: 40px;
+  padding-top: 2px; border-bottom: 1px solid var(--go-border-subtle); }
 .barButton { flex: 1; display: flex; align-items: flex-end; justify-content: center; min-width: 0; height: 100%;
   padding: 0 0 2px; border: 0; border-radius: 3px; background: transparent; cursor: pointer; }
 .barButton:focus-visible { outline: var(--go-focus-width) solid var(--go-accent); outline-offset: -1px; }
