@@ -3,6 +3,7 @@ import { parseAccountCommand, parseRef, parseSessionAccount, parseSessionId, par
 import { parseAnalyticsQuery, parseAnalyticsReport } from './analytics.ts'
 import { parseConnectionProbeInput, parseGoModelCatalog, parseProbeEndpointResult } from './models.ts'
 import { parseSessionUsageId, parseSessionUsageReport } from './session-usage.ts'
+import { parseRouteRule, parseRoutes } from './routes.ts'
 import { parseGoUsage } from './usage.ts'
 
 // Typert validates arguments with schema.parse and unary results with decode.
@@ -56,6 +57,19 @@ const accountsRemote: TypertRemoteContribution = {
     id: 'dsh-opencode-go#opencodeGoAccounts/readPool',
     service: 'opencodeGoAccounts', namespace: 'opencodeGoAccounts', method: 'readPool', invocation: { kind: 'direct' },
     parameters: [], result: accountPoolCodec,
+  }, {
+    id: 'dsh-opencode-go#opencodeGoAccounts/readRoutes',
+    service: 'opencodeGoAccounts', namespace: 'opencodeGoAccounts', method: 'readRoutes', invocation: { kind: 'direct' },
+    parameters: [], result: strictCodec('RouteSnapshot', parseRoutes),
+  }, {
+    id: 'dsh-opencode-go#opencodeGoAccounts/setRouteRule',
+    service: 'opencodeGoAccounts', namespace: 'opencodeGoAccounts', method: 'setRouteRule', invocation: { kind: 'direct' },
+    parameters: [sessionParameter, { name: 'rule', wire: 'rule', source: 'json', codec: strictCodec('RouteRule', parseRouteRule) }],
+    result: resultCodec,
+  }, {
+    id: 'dsh-opencode-go#opencodeGoAccounts/resetSession',
+    service: 'opencodeGoAccounts', namespace: 'opencodeGoAccounts', method: 'resetSession', invocation: { kind: 'direct' },
+    parameters: [sessionParameter], result: resultCodec,
   }, {
     id: 'dsh-opencode-go#opencodeGoAccounts/followSession',
     service: 'opencodeGoAccounts', namespace: 'opencodeGoAccounts', method: 'followSession', mode: 'stream',

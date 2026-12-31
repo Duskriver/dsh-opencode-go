@@ -16,6 +16,7 @@ import {
 import { AboutPage } from './AboutPage.tsx'
 import { hasSectionProps, SettingsContent, useLoadModels, type SectionProps, type SettingsPanel } from '../settings/Section.tsx'
 import { OverviewPage } from './OverviewPage.tsx'
+import { RoutesPage } from './RoutesPage.tsx'
 import { UsagePage } from './UsagePage.tsx'
 
 export function GoPage(props: PageShellProps): ReactNode {
@@ -108,6 +109,7 @@ function Loaded({ seats }: { seats: PageShellProps & SectionProps }): ReactNode 
 function PageBody({ tab, view }: { tab: PageTab; view: PageViewProps }): ReactNode {
   switch (tab) {
     case 'overview': return <OverviewPage {...view} />
+    case 'routes': return <RoutesPage {...view} />
     case 'usage': return <UsagePage {...view} />
     case 'about': return <AboutPage {...view} />
     default: return <SettingsPage tab={tab} {...view} />

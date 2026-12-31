@@ -101,6 +101,48 @@ describe("route lifecycle", () => {
     expect(await pool()).toMatchObject({ coolingRefs: ['KEY_A'] })
   })
 
+  it('exposes parent and subagent routes to the owner without leaking prompts or credentials', async () => {
+    const ctx = context()
+    await ctx.plugin(LlmRuntime)
+    await mountRemotes(ctx, false)
+    await mountSessions(ctx)
+    const gateway = await mockGateway({ status: 200, body: listingBody([requestOf().model]) })
+    const accounts = ['A', 'B'].map(id => ({ id, name: id, apiKeyEnv: 'KEY_' + id }))
+    for (const account of accounts) vi.stubEnv(account.apiKeyEnv, 'fixture-' + account.id)
+    apply(ctx, configOf(gateway.url, { accounts, apiKeyEnv: 'KEY_A', accountMode: 'smart' }))
+    await waitForRoute(ctx)
+    const parent = await createSession(ctx, SessionId('route-root'))
+    const child = await createSession(ctx, SessionId('route-child'), {
+      meta: { origin: 'subagent', parentSession: parent.id },
+    })
+    parent.append('session/title' as never, { title: 'My task', source: 'user', messageSeqs: [] } as never)
+    for (const sessionId of [parent.id, child.id]) {
+      gateway.pushCompletions({ events: textEvents })
+      await Array.fromAsync(ctx.llm.stream(requestOf({ sessionId })))
+    }
+    const routes = await invokeRemote(ctx, { namespace: 'opencodeGoAccounts', method: 'readRoutes', args: {} })
+    expect(routes).toMatchObject({ sessions: [
+      { id: parent.id, title: 'My task', active: [], last: { model: requestOf().model } },
+      { id: child.id, parent: parent.id, active: [], last: { model: requestOf().model } },
+    ] })
+    expect(JSON.stringify(routes)).not.toMatch(/fixture-|hello/)
+
+    const nested = await createSession(ctx, SessionId('route-nested'), {
+      meta: { origin: 'subagent', parentSession: child.id },
+    })
+    for (const id of ['A', 'B']) {
+      await expect(invokeRemote(ctx, {
+        namespace: 'opencodeGoAccounts', method: 'setRouteRule',
+        args: { sessionId: parent.id, rule: { mode: 'lock', children: true, ref: 'KEY_' + id } },
+      })).resolves.toBe('applied')
+      for (const sessionId of [child.id, nested.id]) {
+        gateway.pushCompletions({ events: textEvents })
+        await Array.fromAsync(ctx.llm.stream(requestOf({ sessionId })))
+        expect(gateway.headers.at(-1)?.authorization).toBe('Bearer fixture-' + id)
+      }
+    }
+  })
+
   it('prefers Cordis use when both registration APIs exist', async () => {
     const ctx = context()
     await ctx.plugin(LlmRuntime)

@@ -37,6 +37,7 @@ export function rowStatus(state: GoAccountsState, index: number, t: Translate) {
   if (original) return { tone: 'warning', text: t('poolDuplicate', { name: original.name }) }
   if (health?.state === 'unavailable' || row.configured === false) return { tone: 'error', text: t('keyMissing') }
   if (cooldown) {
+    if (cooldown.scope) return { tone: 'warning', text: t(cooldown.scope === 'free' ? 'poolFreeQuota' : 'poolPaidQuota'), load: activity }
     const key = cooldown.reason === 'rate-limit' ? 'poolCooling' : cooldown.reason === 'quota' ? 'poolQuota' : 'poolCredential'
     const seconds = Math.max(0, Math.ceil((cooldown.until - Date.now()) / 1000))
     return { tone: cooldown.reason === 'credential' ? 'error' : 'warning', text: t(key, { seconds }), load: activity }

@@ -165,7 +165,7 @@ export function parseWriteResult(value: unknown): SettingsWriteResult {
 interface AccountLoad {
   inFlight: number
   sessions: number
-  cooldown?: { until: number; reason: GoAccountSwitch['reason'] }
+  cooldown?: { until: number; reason: GoAccountSwitch['reason']; scope?: 'free' | 'paid' }
 }
 
 export interface AccountPoolStatus {
@@ -201,8 +201,9 @@ export function parseAccountPoolStatus(value: unknown): AccountPoolStatus {
       const { inFlight, sessions, cooldown } = row ?? {}
       if (![inFlight, sessions].every(n => Number.isSafeInteger(n) && n >= 0)
         || cooldown !== undefined && (!Number.isSafeInteger(cooldown?.until) || cooldown.until < 0
+          || cooldown.scope !== undefined && (cooldown.reason !== 'quota' || !['free', 'paid'].includes(cooldown.scope))
           || !['quota', 'credential', 'rate-limit'].includes(cooldown.reason))) throw new Error('Invalid account load')
-      return { inFlight, sessions, ...(cooldown && { cooldown: { until: cooldown.until, reason: cooldown.reason } }) }
+      return { inFlight, sessions, ...(cooldown && { cooldown: { until: cooldown.until, reason: cooldown.reason, ...(cooldown.scope && { scope: cooldown.scope }) } }) }
     }) }),
     ...(cooling === undefined ? {} : { coolingRefs: cooling }),
   }
@@ -212,6 +213,9 @@ declare module '@deepseek-ai/dsh-typert-protocol' {
   interface TypertRemoteNamespaceMap {
     opencodeGoAccounts: {
       execute(command: AccountCommand): Promise<RemoteResult<SettingsWriteResult>>
+      readRoutes(): Promise<RemoteResult<import('./routes.ts').RouteSnapshot>>
+      setRouteRule(sessionId: string, rule: import('./routes.ts').RouteRule): Promise<RemoteResult<SettingsWriteResult>>
+      resetSession(sessionId: string): Promise<RemoteResult<SettingsWriteResult>>
       readPool(): Promise<RemoteResult<AccountPoolStatus>>
       followSession(sessionId: string, signal?: AbortSignal): RemoteStreamHandle<GoSessionAccount, never>
       selectSession(sessionId: string, ref: string): Promise<RemoteResult<GoSessionAccount>>
