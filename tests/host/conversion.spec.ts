@@ -341,6 +341,27 @@ describe('current history roles and durable replay', () => {
     expect(result.messages[0]?.content).toHaveLength(1)
   })
 
+  it('keeps an empty signature-bearing text block on generate-content (M-1294)', async () => {
+    const { model, provider } = requestOf()
+    const content = [
+      { type: 'text' as const, text: '' },
+      { type: 'tool-call' as const, id: callId, name: 'lookup', arguments: '{"path":"a.txt"}' },
+    ]
+    const blocks = [
+      { type: 'text', native: { google: { thoughtSignature: 'sig-empty' } } },
+      { type: 'tool-call' },
+    ]
+    const previous = createAssistantMessage({
+      content,
+      source: { model, provider, replayState: { response: { kind: 'opencode-ai', version: 1, api: 'generate-content', model, provider, contentKey: contentKey(content) }, blocks } },
+    })
+    const result = await toContext(requestOf({ messages: [previous] }), 'generate-content')
+    expect(result.messages[0]?.content).toMatchObject([
+      { type: 'text', text: '', native: { google: { thoughtSignature: 'sig-empty' } } },
+      { type: 'tool-call', id: callId, name: 'lookup', input: { path: 'a.txt' } },
+    ])
+  })
+
   it.each(['text', 'images'] as const)('keeps tool identity, errors and ordering through the %s path', async mode => {
     const context = await convert(requestOf({ system: 'explicit', messages: [createSystemMessage('leading'), assistant(),
       createToolResultMessage({ callId, content: [{ type: 'text', text: 'read failed' }], isError: true }), createSystemMessage('later')],
