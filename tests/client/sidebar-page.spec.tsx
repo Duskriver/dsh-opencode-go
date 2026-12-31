@@ -117,7 +117,7 @@ describe('console page shell', () => {
     return { shell, view }
   }
 
-  it('renders the brand header and the seven tabs with Overview selected', () => {
+  it('renders the brand header and the page tabs with Overview selected', () => {
     renderShell()
     expect(screen.getByRole('heading', { level: 1, name: en.pageTitle })).toBeTruthy()
     expect(screen.getByTitle(en.pageStatusOn)).toBeTruthy()
@@ -133,8 +133,9 @@ describe('console page shell', () => {
       'false',
       'false',
       'false',
+      'false',
     ])
-    expect(tabs.map(tab => tab.tabIndex)).toEqual([0, -1, -1, -1, -1, -1, -1])
+    expect(tabs.map(tab => tab.tabIndex)).toEqual([0, -1, -1, -1, -1, -1, -1, -1])
     const panel = screen.getByRole('tabpanel')
     expect(panel.id).toBe(tabs[0].getAttribute('aria-controls'))
     expect(panel.getAttribute('aria-labelledby')).toBe(tabs[0].id)

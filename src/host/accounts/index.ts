@@ -3,6 +3,7 @@ import { TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
 import { requireHostOwner } from '../rpc-auth.ts'
 import type { GenerateOptions } from '@deepseek-ai/dsh-llm'
 import type { AccountCommand, GoSessionAccount, OpencodeGoConfig } from '../../shared/contracts.ts'
+import type { RouteAttempt, RouteRule } from '../../shared/routes.ts'
 import type { GoAccountHealth } from './health.ts'
 import { GoAccountManager, sessionStream, type GoAccountSettlement, type GoSessionRoute } from './sessions.ts'
 
@@ -12,8 +13,9 @@ export type { AccountSettingsWriter } from './commands.ts'
 export interface GoAccountRouter {
   readonly health: GoAccountHealth
   capture(): number
-  session(sessionId: string, config: OpencodeGoConfig, options: GenerateOptions): GoSessionRoute
-  isSessionCurrent(sessionId: string, revision: number): boolean
+  session(sessionId: string, config: OpencodeGoConfig, options: GenerateOptions, free: boolean): GoSessionRoute
+  track?(id: string, ref: string, model: string, reason?: RouteAttempt['reason']): () => void
+  isSessionCurrent(sessionId: string, revision: number, route?: GoSessionRoute): boolean
   settle(event: GoAccountSettlement): void
 }
 
@@ -21,12 +23,13 @@ export function createGoAccountRouter(manager: GoAccountManager): GoAccountRoute
   return {
     health: manager.health,
     capture: () => manager.capture(),
-    session: (id, config, options) => {
-      if (!options.purpose) return manager.bindPoolSession(id, config)
+    session: (id, config, options, free) => {
+      if (!options.purpose) return manager.bindPoolSession(id, config, free)
       // Auxiliary requests reuse an existing or persisted binding without creating a new one.
       return manager.auxiliarySession(id, config)
     },
-    isSessionCurrent: (id, revision) => manager.isSessionCurrent(id, revision),
+    track: (id, ref, model, reason) => manager.activity.begin(id, { ref, model: model.slice(0, 512), reason: reason ?? manager.routeSource(id) }),
+    isSessionCurrent: (id, revision, route) => manager.isSessionCurrent(id, revision, route),
     settle: event => manager.settle(event),
   }
 }
@@ -46,6 +49,21 @@ export class GoAccountsService extends TypertRemoteService {
   readPool() {
     this.requireOwner()
     return this.options.manager.readPool()
+  }
+
+  readRoutes() {
+    this.requireOwner()
+    return this.options.manager.readRoutes()
+  }
+
+  setRouteRule(sessionId: string, rule: RouteRule) {
+    this.requireOwner()
+    return this.options.manager.setRouteRule(sessionId, rule)
+  }
+
+  resetSession(sessionId: string) {
+    this.requireOwner()
+    return this.options.manager.resetSession(sessionId)
   }
 
   followSession(sessionId: string, signal: AbortSignal): AsyncIterable<GoSessionAccount> {

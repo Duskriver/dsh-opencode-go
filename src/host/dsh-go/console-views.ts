@@ -67,11 +67,11 @@ export function accountData(
     const duplicate = health.get(account.apiKeyEnv)?.duplicateOf !== undefined
     const load = pool.loads?.[index]
     const cooldown = load?.cooldown
-    const cooldownLabel = cooldown
-      ? cooldown.reason === 'quota' ? t.accountPoolQuota
-        : cooldown.reason === 'credential' ? t.accountPoolCredential
-          : t.accountPoolLimited
-      : undefined
+    const cooldownLabel = !cooldown ? undefined
+      : cooldown.scope === 'paid' ? t.accountPoolPaidQuota
+        : cooldown.scope === 'free' ? t.accountPoolFreeQuota
+          : cooldown.reason === 'quota' ? t.accountPoolQuota
+            : cooldown.reason === 'credential' ? t.accountPoolCredential : t.accountPoolLimited
     const stateLabel = row.state === 'configured' ? t.accountConfigured
       : row.state === 'unavailable' ? t.accountMissing : t.accountUnknown
     const stateTone: 'good' | 'bad' | 'muted' = row.state === 'configured' ? 'good'

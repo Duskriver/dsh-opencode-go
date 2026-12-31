@@ -3,12 +3,13 @@ import type {
   AnalyticsQuery,
   AnalyticsReport,
 } from '../../shared/contracts.ts'
+import type { RouteRule, RouteSnapshot } from '../../shared/routes.ts'
 import type { SharedUsageStore } from '../usage/usage-store.ts'
 import type { OpencodeGoSectionState } from '../settings/controller.ts'
 import type { en } from '../i18n/index.ts'
 import type { OpencodeGoSectionInjected } from '../settings/Section.tsx'
 
-export const PAGE_TABS = ['overview', 'usage', 'accounts', 'models', 'appearance', 'advanced', 'about'] as const
+export const PAGE_TABS = ['overview', 'usage', 'accounts', 'routes', 'models', 'appearance', 'advanced', 'about'] as const
 
 export type PageTab = typeof PAGE_TABS[number]
 
@@ -16,6 +17,7 @@ export const TAB_COPY: Readonly<Record<PageTab, keyof typeof en>> = {
   overview: 'tabOverview',
   usage: 'tabUsage',
   accounts: 'tabAccounts',
+  routes: 'tabRoutes',
   models: 'tabModels',
   appearance: 'tabAppearance',
   advanced: 'tabAdvanced',
@@ -23,6 +25,11 @@ export const TAB_COPY: Readonly<Record<PageTab, keyof typeof en>> = {
 }
 
 export interface PageReaders {
+  routing?: {
+    read: () => Promise<RouteSnapshot>
+    setRule: (id: string, rule: RouteRule) => Promise<boolean>
+    select: (id: string, ref?: string) => Promise<boolean>
+  }
   analyticsReady?: import('@deepseek-ai/dsh-client-store').SnapshotStore<boolean>
   usageStore?: SharedUsageStore
   readAnalytics?: (query: AnalyticsQuery, signal?: AbortSignal) => Promise<AnalyticsReport>

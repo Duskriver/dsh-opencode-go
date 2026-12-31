@@ -1,7 +1,7 @@
 import type { GoUsage } from '../../shared/contracts.ts'
 import { USAGE_WINDOWS } from '../../shared/contracts.ts'
 
-const ACTIVE_MS = 5 * 60_000
+export const ACTIVE_MS = 5 * 60_000
 const QUOTA_FRESH_MS = 2 * 60_000
 
 // Counts describe work in this host process. Idle sticky bindings don't consume capacity.
@@ -48,14 +48,30 @@ export class AccountLoadTracker {
     return refs.map(ref => ({ inFlight: this.inFlight(ref), sessions: counts.get(ref) ?? 0 }))
   }
 
-  order(refs: readonly string[], now = Date.now()): string[] {
+  private monthlyUsed(ref: string, now: number): number | undefined {
+    const snapshot = this.quotas.get(ref)
+    if (!snapshot || now - snapshot.at >= QUOTA_FRESH_MS) return undefined
+    const month = snapshot.usage.monthly
+    return Date.parse(month.resetsAt) > now ? month.percent : undefined
+  }
+
+  order(refs: readonly string[], now = Date.now(), free = false, paidBlocked?: ReadonlySet<string>): string[] {
     const start = this.previous ? refs.indexOf(this.previous) + 1 : 0
     const rotated = [...refs.slice(start), ...refs.slice(0, start)]
     const loads = this.snapshot(rotated, now)
-    const ranked = rotated.map((ref, i) => ({ ref, ...loads[i]!, pressure: this.pressure(ref, now) }))
+    const ranked = rotated.map((ref, i) => {
+      const pressure = this.pressure(ref, now)
+      return {
+        ref, ...loads[i]!, pressure, monthly: free ? this.monthlyUsed(ref, now) : undefined,
+        exhausted: pressure === 100 || paidBlocked?.has(ref) === true,
+      }
+    })
     // A partial set of quota readings (e.g. just the sidebar) must not bias selection.
     const compareQuota = ranked.every(row => row.pressure !== undefined)
+    const compareMonth = ranked.every(row => row.monthly !== undefined)
+    // Keep live and recent load ahead of quota preferences, including on free requests.
     return ranked.sort((a, b) => a.inFlight - b.inFlight || a.sessions - b.sessions
-      || (compareQuota ? a.pressure! - b.pressure! : 0)).map(row => row.ref)
+      || (free ? Number(b.exhausted) - Number(a.exhausted) || (compareMonth ? b.monthly! - a.monthly! : 0)
+        : compareQuota ? a.pressure! - b.pressure! : 0)).map(row => row.ref)
   }
 }

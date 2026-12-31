@@ -70,7 +70,23 @@ export function createGoRemotes(ctx: Context, mounted: Promise<unknown>, setting
     })
     return analytics
   }
+  const sessions = createSessionRemote(ctx, mounted)
   const readers = {
+    routing: {
+      read: async () => {
+        await ready()
+        return unwrap(await ctx.remote.opencodeGoAccounts.readRoutes())
+      },
+      setRule: async (id, rule) => {
+        await ready()
+        return unwrap(await ctx.remote.opencodeGoAccounts.setRouteRule(id, rule)) === 'applied'
+      },
+      select: async (id, ref) => {
+        await ready()
+        if (ref !== undefined) return sessions.select(id, ref)
+        return unwrap(await ctx.remote.opencodeGoAccounts.resetSession(id)) === 'applied'
+      },
+    },
     analyticsReady, usageStore: usage,
     readAnalytics: async (query: AnalyticsQuery, signal?: AbortSignal) => {
       await ready()
@@ -83,7 +99,7 @@ export function createGoRemotes(ctx: Context, mounted: Promise<unknown>, setting
   return {
     readers, usage, catalog: createSharedModelCatalog(readModels, () => endpointKeyOf(settings())),
     probeConnection,
-    describeCredentials, readPool, execute, sessions: createSessionRemote(ctx, mounted),
+    describeCredentials, readPool, execute, sessions,
   }
 }
 

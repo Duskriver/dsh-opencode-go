@@ -6,7 +6,7 @@ import { resolveImageAttachmentAccess } from '@deepseek-ai/dsh-llm'
 import { registerGoRemotes } from './host/remotes.ts'
 import { SessionAffinity } from './host/accounts/affinity.ts'
 import { OpencodeGoAdapter } from './host/llm/adapter.ts'
-import type {} from '@deepseek-ai/dsh-session'
+import type { Session } from '@deepseek-ai/dsh-session'
 import { GoSessionUsageService, type SessionModelPrice } from './host/session-usage.ts'
 import { catalogGoModel, GoModelsService, GoCatalogManager } from './host/llm/catalog.ts'
 import {
@@ -60,6 +60,15 @@ export function apply(ctx: Context, raw?: OpencodeGoConfig | LiveConfig): void {
   const affinity = new SessionAffinity()
   ctx.effect(() => () => affinity.flush())
   const accountManager = new GoAccountManager(current, ctx.logger, new GoAccountHealth(), id => adapter.drainSession(id), affinity)
+  const registerSession = (session: Session) => {
+    const header = session.header
+    accountManager.registerSession(session.id, header?.origin === 'subagent' ? header.parentSession : undefined)
+  }
+  ctx.on('session/created', registerSession)
+  // Hot reload can attach after a session and its agents were already created.
+  ctx.inject(['sessions'], ready => {
+    for (const session of ready.sessions.list?.() ?? []) registerSession(session)
+  })
   ctx.on('api-session/removed', sessionId => { accountManager.removeSession(String(sessionId)); adapter.closeSession(String(sessionId)) })
   use(GoAccountsService, { manager: accountManager })
   ctx.inject(['settings', 'credentials'], ready => {
@@ -126,8 +135,16 @@ export function apply(ctx: Context, raw?: OpencodeGoConfig | LiveConfig): void {
     onBadgeStale: () => refreshPickers(),
   })
   ctx.on('session/event', (session, event) => {
+    const type = String(event.type)
+    if (type === 'session/title' || type === 'subagent/catalog') {
+      const data = event.data as { title?: unknown; childId?: unknown; name?: unknown; label?: unknown; mode?: string }
+      if (type === 'session/title') accountManager.activity.describe(session.id, undefined, data?.title)
+      else if (typeof data?.childId === 'string' && data.mode !== 'external') {
+        accountManager.activity.describe(data.childId, session.id, data.label || data.name)
+      }
+    }
     // Compaction events are supplied by an optional DSH plugin.
-    if (String(event.type) === 'compaction/end') {
+    if (type === 'compaction/end') {
       adapter.clearImageLimits(session.id)
     }
   })

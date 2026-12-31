@@ -135,3 +135,13 @@ describe('post-commit session snapshots', () => {
     expect(subscribed).not.toHaveBeenCalled()
   })
 })
+
+it.each(['readRoutes', 'resetSession', 'setRouteRule'])('requires owner access for %s', async method => {
+  const { ctx, peer } = await fixture()
+  vi.spyOn(ctx.remoteAccess, 'decide').mockReturnValue({ kind: 'allow' })
+  await expect(ctx.typertGateway.invoke({
+    namespace: 'opencodeGoAccounts', method, args: method === 'setRouteRule'
+      ? { sessionId, rule: { mode: 'lock', ref: 'A', children: true } } : method === 'resetSession' ? { sessionId } : {},
+    peer: { ...peer, principal: { kind: 'guest' } as never },
+  })).rejects.toThrow(/owner/)
+})

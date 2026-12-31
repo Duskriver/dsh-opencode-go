@@ -78,6 +78,7 @@ interface OpencodeGoModelSnapshot {
 }
 
 interface OpencodeGoDispatchSnapshot extends OpencodeGoModelSnapshot {
+  free: boolean
   generation: number
   sessionId: string
   routeSessionId?: string
@@ -296,8 +297,9 @@ export class OpencodeGoAdapter extends LlmAdapter {
       assertGoNetwork(config, routeConfig)
       // No await between choosing a new binding and reserving its first attempt.
       const generation = this.poolRouter.capture()
-      const sessionAccount = routeSessionId ? this.poolRouter.session(routeSessionId, routeConfig, options) : undefined
-      const call = { ...snapshot, generation, sessionId, routeSessionId, sessionAccount }
+      const free = isFreePrice(snapshot.model.price)
+      const sessionAccount = routeSessionId ? this.poolRouter.session(routeSessionId, routeConfig, options, free) : undefined
+      const call = { ...snapshot, free, generation, sessionId, routeSessionId, sessionAccount }
       const request = { ...options, signal: whole.signal }
       yield* this.streamGoAccounts(request, call, routeConfig, seq)
     } catch (error) {
@@ -325,8 +327,14 @@ export class OpencodeGoAdapter extends LlmAdapter {
       throw new LlmError('Select an account in OpenCode Go settings before sending a message', 'MISSING_CREDENTIAL')
     }
     // Free models and single-account calls never need to defer a key for paid usage.
-    const preferAllowance = mode === 'smart' && !isFreePrice(snapshot.model.price)
-    const pool = this.accountHealth.candidates(routeConfig, gateway, preferAllowance)
+    const { free } = snapshot
+    const scope = free ? 'free' : 'paid'
+    const preferAllowance = mode === 'smart' && !free
+    // Restrict the candidate set before retries, including auxiliary requests.
+    // A removed account must fail closed even if a replacement reuses its ref.
+    const locked = session?.control === 'lock'
+    if (locked && !session.ref) throw new LlmError('Locked OpenCode Go account is missing', 'MISSING_CREDENTIAL')
+    const pool = locked ? [] : this.accountHealth.candidates(routeConfig, gateway, free)
     const { preferred, roster, ordered } = accountCandidates(routeConfig, session, pool)
     let accountAttempt = 0
     const attemptedKeys = new Set<string>()
@@ -344,18 +352,19 @@ export class OpencodeGoAdapter extends LlmAdapter {
       if (accountModeOf(current) !== mode || (mode === 'single' && current.singleAccountId !== routeConfig.singleAccountId)) {
         throw new LlmError('OpenCode Go routing changed; prepare the model call again', 'INVALID_PREPARED_CALL')
       }
-      if (session && session.revision > 0 && routeSessionId && !this.poolRouter.isSessionCurrent(routeSessionId, session.revision)) {
+      if (mode === 'smart' && session && routeSessionId && !this.poolRouter.isSessionCurrent(routeSessionId, session.revision, session)) {
         throw new LlmError('OpenCode Go session account changed; prepare the model call again', 'INVALID_PREPARED_CALL')
       }
       const live = current.accounts.find(account => account.apiKeyEnv === ref)
       if (!live || roster.get(ref) !== live.id || !this.accountHealth.canRoute(current, ref)
         || version !== undefined && !this.accountHealth.isCurrent(ref, version)) throw new GoAttemptSkipped('missing')
       const now = Date.now()
-      const cooldown = this.accountHealth.cooldown(ref, gateway, now, fingerprint)
+      const cooldown = this.accountHealth.cooldown(ref, gateway, now, fingerprint, scope)
       if (cooldown) throw new GoAttemptSkipped({ cooldown })
       if (!replay && fingerprint && attemptedKeys.has(fingerprint)) throw new GoAttemptSkipped('duplicate')
       // A full Go allowance can still be accepted by the gateway using Console balance.
       if (!replay && preferAllowance && !usingDeferred && this.accountHealth.load.exhausted(ref, now)) {
+        if (locked) throw new LlmError('Locked OpenCode Go account has no plan allowance left', 'QUOTA')
         throw new GoAttemptSkipped('deferred')
       }
     }
@@ -365,7 +374,7 @@ export class OpencodeGoAdapter extends LlmAdapter {
       const active = usingDeferred ? deferred : remaining
       const ref = preferred && active.has(preferred)
         ? preferred
-        : this.accountHealth.order([...active], gateway, Date.now(), preferAllowance)[0]!
+        : this.accountHealth.order([...active], gateway, Date.now(), free)[0]!
       active.delete(ref)
       // A deferred binding gets its own attempt. Its actual rejection decides whether to rebind.
       if (usingDeferred && ref === preferred) trace = undefined
@@ -386,7 +395,7 @@ export class OpencodeGoAdapter extends LlmAdapter {
         const ttl = gatewayKeyRejectionTtlMs(failure)
         const current = this.options.config()
         if (version !== undefined && ttl !== undefined && sameAccountEndpoint(current, snapshot.config, ref, roster.get(ref))) {
-          this.accountHealth.remember(ref, version, gateway, ttl, reason, fingerprint, now)
+          this.accountHealth.remember(ref, version, gateway, ttl, reason, fingerprint, now, scope)
         }
         trace ??= { fromRef: ref, reason }
         return true
@@ -398,6 +407,7 @@ export class OpencodeGoAdapter extends LlmAdapter {
           snapshot, { seq, config: routeConfig, ref, credentialVersion: version }, ref !== preferred ? trace : undefined, Date.now(),
         )))
       }
+      let finishRoute: (() => void) | undefined
       let release: (() => void) | undefined
       try {
         check(ref)
@@ -417,6 +427,9 @@ export class OpencodeGoAdapter extends LlmAdapter {
           },
           beforeSend: () => {
             check(ref, candidateVersion, fingerprint, sent)
+            if (!sent && mode === 'smart' && settle && routeSessionId && routeSessionId.length <= 512) {
+              finishRoute = this.poolRouter.track?.(routeSessionId, ref, snapshot.model.id, trace?.reason)
+            }
             sent = true
             if (fingerprint !== undefined) attemptedKeys.add(fingerprint)
           },
@@ -473,7 +486,7 @@ export class OpencodeGoAdapter extends LlmAdapter {
           throw error
         }
         failure = preferFailure(failure, { error }, now)
-      } finally { release?.() }
+      } finally { finishRoute?.(); release?.() }
     }
     options.signal?.throwIfAborted()
     const result = finalAccountFailure(failure, bestCooldown, Date.now())

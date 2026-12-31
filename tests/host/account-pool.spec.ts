@@ -278,3 +278,31 @@ describe('unified account pool', () => {
     } finally { await rm(dir, { recursive: true, force: true }) }
   })
 })
+
+it('persists a family lock independently from evictable affinity without storing raw IDs', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'dsh-rule-'))
+  const file = join(dir, 'sessions.json')
+  try {
+    const { value, externalEdit } = accountHarness({ accounts })
+    const start = () => {
+      const cache = new SessionAffinity(file)
+      const manager = new GoAccountManager(value, { warn: vi.fn() }, undefined, undefined, cache)
+      manager.activity.describe('private-child', 'private-parent')
+      return { manager, cache }
+    }
+    const original = start()
+    expect(original.manager.setRouteRule('private-parent', { mode: 'lock', ref: 'KEY_B', children: true })).toBe('applied')
+    await original.cache.flush()
+    expect(await readFile(file, 'utf8')).not.toMatch(/private-parent|private-child|KEY_B/)
+    const restarted = start()
+    expect(restarted.manager.bindPoolSession('private-child')).toMatchObject({ control: 'lock', ref: 'KEY_B' })
+    externalEdit({ accounts: accounts.slice(0, 1) })
+    restarted.manager.capture()
+    await restarted.cache.flush()
+    const missing = start()
+    expect(missing.manager.bindPoolSession('private-child')).toMatchObject({ control: 'lock', ref: undefined })
+    expect(missing.manager.setRouteRule('private-parent', { mode: 'auto', children: false })).toBe('applied')
+    await missing.cache.flush()
+    expect(start().manager.bindPoolSession('private-child').ref).toBe('KEY_A')
+  } finally { await rm(dir, { recursive: true, force: true }) }
+})

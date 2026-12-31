@@ -5,6 +5,10 @@ import { accountModeOf, accountsOf, enabledAccounts, type AccountSettings, type 
 
 type CredentialState = { state: 'configured'; fingerprint?: string } | { state: 'unavailable' | 'unknown' }
 export type GoCooldown = { until: number; reason: GoAccountSwitch['reason'] }
+// Gateway URLs cannot contain a literal NUL. Use independent buckets so a
+// quota rejection never overwrites a simultaneous shared credential/rate limit.
+type QuotaScope = 'free' | 'paid'
+const quotaBucket = (gateway: string, scope: QuotaScope) => gateway + '\0' + scope
 const UNKNOWN: CredentialState = { state: 'unknown' }
 const MAX_TRACKED_REFS = 64
 
@@ -222,25 +226,48 @@ export class GoAccountHealth {
   }
 
   // Unknown credentials are verified by the request executor, after known working keys.
-  candidates(settings: AccountSettings, gateway: string, preferAllowance = true): string[] {
+  candidates(settings: AccountSettings, gateway: string, free = false): string[] {
     const refs = accountsOf(settings).map(account => account.apiKeyEnv).filter(ref => this.canRoute(settings, ref))
-    return this.order(refs, gateway, Date.now(), preferAllowance)
+    return this.order(refs, gateway, Date.now(), free)
   }
 
-  order(refs: readonly string[], gateway: string, now = Date.now(), preferAllowance = true): string[] {
+  order(refs: readonly string[], gateway: string, now = Date.now(), free = false): string[] {
     // Go allowance readings are scheduling hints. Only the gateway can reject balance use.
     const tiers: [string[], string[], string[], string[]] = [[], [], [], []]
+    const paidBlocked = new Set<string>()
     for (const ref of refs) {
-      const tier = this.cooldown(ref, gateway, now) ? 3
-        : preferAllowance && this.load.exhausted(ref, now) ? 2
+      if (free && this.cooldown(ref, gateway, now, undefined, 'paid')?.reason === 'quota') paidBlocked.add(ref)
+      const tier = this.cooldown(ref, gateway, now, undefined, free ? 'free' : 'paid') ? 3
+        : !free && this.load.exhausted(ref, now) ? 2
           : this.credentialState(ref) === 'unknown' ? 1 : 0
       tiers[tier]!.push(ref)
     }
-    return tiers.flatMap(group => group.length ? this.load.order(group, now) : [])
+    return tiers.flatMap(group => group.length ? this.load.order(group, now, free, paidBlocked) : [])
   }
 
-  cooldown(ref: string, gateway: string, now = Date.now(), fingerprint = this.fingerprint(ref)): GoCooldown | undefined {
-    const key = fingerprint
+  poolCooldown(ref: string, gateway: string, now: number): (GoCooldown & { scope?: QuotaScope }) | undefined {
+    const key = this.fingerprint(ref)
+    const shared = this.activeCooldown(ref, gateway, now, key)
+    if (shared) return shared
+    const paid = this.activeCooldown(ref, quotaBucket(gateway, 'paid'), now, key)
+    const free = this.activeCooldown(ref, quotaBucket(gateway, 'free'), now, key)
+    if (paid && free) return { reason: 'quota', until: Math.min(paid.until, free.until) }
+    if (paid) return { ...paid, scope: 'paid' }
+    if (free) return { ...free, scope: 'free' }
+  }
+
+  cooldown(ref: string, gateway: string, now = Date.now(), fingerprint = this.fingerprint(ref), scope?: QuotaScope): GoCooldown | undefined {
+    const buckets = scope ? [gateway, quotaBucket(gateway, scope)]
+      : [gateway, quotaBucket(gateway, 'paid'), quotaBucket(gateway, 'free')]
+    let current: GoCooldown | undefined
+    for (const bucket of buckets) {
+      const next = this.activeCooldown(ref, bucket, now, fingerprint)
+      if (next) current = mergeCooldown(current, next)
+    }
+    return current
+  }
+
+  private activeCooldown(ref: string, gateway: string, now: number, key?: string): GoCooldown | undefined {
     const bound = key === undefined ? undefined : this.rejections.get(key)?.get(gateway)
     const pending = this.unboundRejections.get(ref)?.get(gateway)
     const active = (value: GoCooldown | undefined): GoCooldown | undefined =>
@@ -252,9 +279,10 @@ export class GoAccountHealth {
 
   remember(
     ref: string, version: number, gateway: string, ttlMs: number, reason: GoCooldown['reason'],
-    fingerprint = this.fingerprint(ref), now = Date.now(),
+    fingerprint = this.fingerprint(ref), now = Date.now(), scope?: QuotaScope,
   ): void {
     if (this.versions.get(ref) !== version) return
+    if (reason === 'quota' && scope) gateway = quotaBucket(gateway, scope)
     this.pruneExpired(now)
     const next = { until: now + ttlMs, reason }
     if (fingerprint === undefined) {

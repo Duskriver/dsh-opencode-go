@@ -203,3 +203,154 @@ describe('Console balance fallback (#212)', () => {
     } finally { await adapter.dispose() }
   })
 })
+
+describe('free and paid scheduling (#251)', () => {
+  it('assigns new free sessions to exhausted plans first, then the least monthly allowance, after balancing load', async () => {
+    const { gateway, host, adapter } = await setup()
+    try {
+      const window = (percent: number) => ({ ...exhausted().monthly, percent, status: 'ok' as const })
+      for (const [index, used] of [20, 90, 10, 50].entries()) {
+        host.health.load.update(accounts[index]!.id, {
+          rolling: window(index === 0 ? 99 : 10), weekly: window(index === 3 ? 100 : 0), monthly: window(used),
+        })
+      }
+      for (const id of ['child1', 'child2', 'child3', 'child4']) {
+        gateway.pushCompletions({ events: textEvents })
+        await drain(adapter.stream(requestOf({ model: FREE_MODEL, sessionId: id as never })))
+      }
+      expect(gateway.headers.flatMap(h => h.authorization ?? [])).toEqual(
+        ['D', 'B', 'A', 'C'].map(id => 'Bearer ACCOUNT_' + id))
+    } finally { await adapter.dispose() }
+  })
+
+  it.each(['single', 'smart'] as const)('does not block free requests after a paid gateway rejection in %s mode', async mode => {
+    const { gateway, host, adapter } = await setup()
+    try {
+      host.externalEdit({ accountMode: mode, singleAccountId: 'ACCOUNT_A', accounts: accounts.slice(0, 2) })
+      gateway.pushCompletions({ status: 403, body: JSON.stringify({ error: { type: 'BudgetLimitError' } }) })
+      gateway.pushCompletions({ events: textEvents })
+      gateway.pushCompletions({ events: textEvents })
+      await drain(adapter.stream(request(PAID_MODEL)))
+      expect(host.manager.readPool().loads[0]?.cooldown).toMatchObject({ reason: 'quota', scope: 'paid' })
+      if (mode === 'smart') host.manager.selectSession(sessionId, 'ACCOUNT_A')
+      expect((await drain(adapter.stream(request()))).at(-1)).toMatchObject({ reason: { kind: 'stop' } })
+      expect(gateway.headers.at(-1)?.authorization).toBe('Bearer ACCOUNT_A')
+      if (mode === 'single') await expect(drain(adapter.stream(request(PAID_MODEL)))).rejects.toMatchObject({ code: 'QUOTA' })
+      else {
+        gateway.pushCompletions({ events: textEvents })
+        await drain(adapter.stream(request(PAID_MODEL)))
+        expect(gateway.headers.at(-1)?.authorization).toBe('Bearer ACCOUNT_B')
+      }
+    } finally { await adapter.dispose() }
+  })
+
+  it('honors independent free limits and shared throttling even with a longer paid rejection', async () => {
+    const { gateway, host, adapter } = await setup()
+    try {
+      host.externalEdit({ accountMode: 'single', singleAccountId: 'ACCOUNT_A' })
+      gateway.pushCompletions({ status: 403, body: JSON.stringify({ error: { type: 'FreeUsageLimitError' } }) })
+      await drain(adapter.stream(request()))
+      await expect(drain(adapter.stream(request()))).rejects.toMatchObject({ code: 'QUOTA' })
+      gateway.pushCompletions({ events: textEvents })
+      await drain(adapter.stream(request(PAID_MODEL)))
+      const ref = 'ACCOUNT_B'
+      const version = host.health.version(ref)
+      host.health.remember(ref, version, gateway.url, 1000, 'quota', undefined, 100, 'paid')
+      host.health.remember(ref, version, gateway.url, 100, 'rate-limit', undefined, 100)
+      expect(host.health.cooldown(ref, gateway.url, 150, undefined, 'free')?.reason).toBe('rate-limit')
+      expect(host.health.cooldown(ref, gateway.url, 300, undefined, 'free')).toBeUndefined()
+      expect(host.health.cooldown(ref, gateway.url, 300, undefined, 'paid')?.reason).toBe('quota')
+    } finally { await adapter.dispose() }
+  })
+})
+
+describe('explicit account locks and parent routing (#251)', () => {
+  const lock = { mode: 'lock', ref: 'ACCOUNT_A', children: true } as const
+  const child = (id: string, model = FREE_MODEL) => requestOf({ sessionId: id as never, model })
+  const automatic = { mode: 'auto', children: false } as const
+
+  it('applies a synchronized lock to existing and future descendants, including auxiliary calls, until explicitly removed', async () => {
+    const { gateway, host: { manager, health }, adapter } = await setup()
+    try {
+      manager.activity.describe('child', sessionId)
+      manager.selectSession('child', 'ACCOUNT_B')
+      expect(manager.setRouteRule(sessionId, lock)).toBe('applied')
+      manager.activity.describe('nested', 'child')
+      health.load.update('ACCOUNT_A', exhausted())
+      for (const req of [request(), child('child'), child('nested'), { ...child('nested'), purpose: 'session-title' } as never]) {
+        gateway.pushCompletions({ events: textEvents })
+        await drain(adapter.stream(req))
+      }
+      expect(gateway.headers.flatMap(h => h.authorization ?? [])).toEqual(Array(4).fill('Bearer ACCOUNT_A'))
+      expect(manager.readRoutes().sessions.find(s => s.id === 'nested')).toMatchObject({
+        preferred: 'ACCOUNT_A', control: { inheritedFrom: sessionId, mode: 'lock' }, last: { reason: 'lock' },
+      })
+      await expect(drain(adapter.stream(child('child', PAID_MODEL)))).rejects.toMatchObject({ code: 'QUOTA' })
+      expect(gateway.headers.filter(h => h.authorization)).toHaveLength(4)
+      expect(() => manager.selectSession('nested', 'ACCOUNT_B')).toThrow()
+      expect(manager.resetSession('child')).toBe('rejected')
+      expect(manager.setRouteRule('child', automatic)).toBe('rejected')
+      expect(manager.setRouteRule(sessionId, { ...lock, ref: 'ACCOUNT_C' })).toBe('applied')
+      expect(manager.sessionAccount('nested').ref).toBe('ACCOUNT_C')
+      expect(manager.setRouteRule(sessionId, automatic)).toBe('applied')
+      expect(manager.sessionAccount('child').ref).toBe('ACCOUNT_B')
+      expect(manager.bindPoolSession('nested').control).toBeUndefined()
+    } finally { await adapter.dispose() }
+  })
+
+  it.each([[429, 'RateLimitError'], [403, 'BudgetLimitError'], [401, 'AuthError']] as const)(
+    'never borrows another account after a locked %s rejection', async (status, type) => {
+      const { gateway, host: { manager }, adapter } = await setup()
+      try {
+        manager.setRouteRule(sessionId, lock)
+        gateway.pushCompletions({ status, body: JSON.stringify({ error: { type } }) })
+        gateway.pushCompletions({ events: textEvents })
+        expect((await drain(adapter.stream(request(PAID_MODEL)))).at(-1)).toMatchObject({ reason: { kind: 'error' } })
+        expect(gateway.headers.flatMap(h => h.authorization ?? [])).toEqual(['Bearer ACCOUNT_A'])
+        await drain(adapter.stream(child('independent', PAID_MODEL)))
+        expect(gateway.headers.at(-1)?.authorization).toBe('Bearer ACCOUNT_B')
+      } finally { await adapter.dispose() }
+    })
+
+  it('fails closed when the locked identity is disabled, removed or replaced under the same ref', async () => {
+    const { gateway, host: { manager, externalEdit }, adapter } = await setup()
+    try {
+      manager.setRouteRule(sessionId, lock)
+      for (const roster of [[{ ...accounts[0]!, enabled: false }, ...accounts.slice(1)], accounts.slice(1),
+        [{ ...accounts[0]!, id: 'replacement' }, ...accounts.slice(1)]]) {
+        externalEdit({ accounts: roster })
+        await expect(drain(adapter.stream(request()))).rejects.toMatchObject({ code: 'MISSING_CREDENTIAL' })
+        expect(manager.readRoutes().sessions[0]?.control).toMatchObject({ mode: 'lock', unavailable: true })
+      }
+      expect(gateway.headers.filter(h => h.authorization)).toHaveLength(0)
+      expect(manager.setRouteRule(sessionId, automatic)).toBe('applied')
+      gateway.pushCompletions({ events: textEvents })
+      await drain(adapter.stream(request()))
+    } finally { await adapter.dispose() }
+  })
+
+  it('keeps a soft follower on its parent across free requests, paid fallback, and manual parent switches', async () => {
+    const { gateway, host: { manager, health }, adapter } = await setup()
+    try {
+      manager.selectSession(sessionId, 'ACCOUNT_A')
+      manager.activity.describe('child', sessionId)
+      manager.activity.describe('other', sessionId)
+      manager.selectSession('other', 'ACCOUNT_C')
+      expect(manager.setRouteRule('child', { mode: 'follow', children: false })).toBe('applied')
+      health.load.update('ACCOUNT_A', exhausted())
+      for (const model of [FREE_MODEL, PAID_MODEL, FREE_MODEL]) {
+        gateway.pushCompletions({ events: textEvents })
+        await drain(adapter.stream(child('child', model)))
+      }
+      expect(gateway.headers.flatMap(h => h.authorization ?? [])).toEqual(['Bearer ACCOUNT_A', 'Bearer ACCOUNT_B', 'Bearer ACCOUNT_A'])
+      manager.selectSession(sessionId, 'ACCOUNT_D')
+      expect(manager.sessionAccount('child').ref).toBe('ACCOUNT_D')
+      expect(manager.sessionAccount('other').ref).toBe('ACCOUNT_C')
+      manager.setRouteRule(sessionId, { ...automatic, children: true })
+      expect(manager.sessionAccount('other').ref).toBe('ACCOUNT_D')
+      manager.setRouteRule(sessionId, { ...lock, children: false })
+      expect(manager.sessionAccount('other').ref).toBe('ACCOUNT_C')
+      expect(manager.bindPoolSession('child')).toMatchObject({ control: 'follow', ref: 'ACCOUNT_A' })
+    } finally { await adapter.dispose() }
+  })
+})

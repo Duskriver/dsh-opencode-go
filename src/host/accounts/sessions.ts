@@ -1,8 +1,11 @@
 import { RemoteError } from '@deepseek-ai/dsh-typert-protocol'
 import {
-  accountModeOf, enabledAccounts, previewRefOf, type AccountCommand, type GoAccount, type GoAccountSwitch, type GoSessionAccount,
+  accountModeOf, enabledAccounts, previewRefOf, supportsSmartRouting, type AccountCommand, type GoAccount, type GoAccountSwitch, type GoSessionAccount,
   type OpencodeGoConfig, type SettingsWriteResult,
 } from '../../shared/contracts.ts'
+import type { RouteRule, RouteSnapshot, RouteSource } from '../../shared/routes.ts'
+import { SessionRules } from './rules.ts'
+import { RouteActivity } from './activity.ts'
 import type { SessionAffinity } from './affinity.ts'
 import { GoAccountCommands, type AccountCredentials, type AccountSettingsWriter } from './commands.ts'
 import { accountGateway, GoAccountHealth } from './health.ts'
@@ -19,6 +22,7 @@ export interface GoAccountSettlement {
 }
 
 export interface GoSessionRoute {
+  control?: 'lock' | 'follow'
   ref?: string
   revision: number
 }
@@ -28,6 +32,7 @@ interface SessionSelection extends GoSessionRoute {
   notice?: GoAccountSwitch
   seq: number
   accountId: string
+  source: RouteSource
 }
 
 function accountIdentity(config: OpencodeGoConfig): string {
@@ -35,6 +40,8 @@ function accountIdentity(config: OpencodeGoConfig): string {
 }
 
 export class GoAccountManager {
+  private readonly rules: SessionRules
+  readonly activity: RouteActivity
   private readonly commands: GoAccountCommands
   private generation = 0
   private signature = ''
@@ -55,6 +62,8 @@ export class GoAccountManager {
     private readonly onSessionSwitch?: (sessionId: string) => void,
     private readonly affinity?: SessionAffinity,
   ) {
+    this.rules = new SessionRules(affinity)
+    this.activity = new RouteActivity((id, parent) => this.rules.link(id, parent))
     this.commands = new GoAccountCommands(logger, health, () => this.settingsChanged())
   }
 
@@ -102,9 +111,13 @@ export class GoAccountManager {
       this.lastGateway = gateway
       this.lastEnabled = new Map(enabled!.map(account => [account.apiKeyEnv, { id: account.id, apiKeyEnv: account.apiKeyEnv }]))
     }
+    // Many agents can share the same key. Check it once per roster, not once per agent.
+    const allowed = new Map<string, boolean>()
     const evicted: string[] = []
     for (const [id, selection] of this.sessions) {
-      if (refs!.get(selection.ref) !== selection.accountId || (!single && !this.health.canRoute(config, selection.ref))) {
+      const ref = selection.ref
+      if (!allowed.has(ref)) allowed.set(ref, single || this.health.canRoute(config, ref))
+      if (refs!.get(ref) !== selection.accountId || !allowed.get(ref)) {
         this.evictSession(id)
         evicted.push(id)
         continue
@@ -126,16 +139,99 @@ export class GoAccountManager {
     const pool = this.health.pool(config)
     const gateway = accountGateway(config)
     const refs = pool.accounts.map(row => row.ref)
-    const loads = this.health.load.snapshot(refs).map((load, index) => ({
-      ...load, cooldown: this.health.cooldown(refs[index]!, gateway),
+    const now = Date.now()
+    const splitQuota = supportsSmartRouting(config)
+    const loads = this.health.load.snapshot(refs, now).map((load, index) => ({
+      ...load, cooldown: splitQuota
+        ? this.health.poolCooldown(refs[index]!, gateway, now)
+        : this.health.cooldown(refs[index]!, gateway, now),
     }))
-    const coolingRefs = refs.filter((ref, i) => loads[i]!.cooldown && pool.eligibleRefs.includes(ref))
+    const coolingRefs = refs.filter((ref, i) => {
+      const cooldown = loads[i]!.cooldown
+      return cooldown && !('scope' in cooldown) && pool.eligibleRefs.includes(ref)
+    })
     return { ...pool, loads, coolingRefs }
   }
 
-  bindPoolSession(sessionId: string, config = this.config()): GoSessionRoute {
+  registerSession(id: string, parent?: string) {
+    this.rules.restore(id)
+    if (parent) this.rules.link(id, parent)
+  }
+
+  readRoutes(): RouteSnapshot {
+    this.capture()
+    const pool = this.readPool()
+    if (accountModeOf(this.config()) === 'single') return { pool, sessions: [], changes: [] }
+    const config = this.config()
+    const snapshot = this.activity.snapshot(this.rules.ids())
+    for (const row of snapshot.sessions) {
+      const rule = this.rule(row.id, config)
+      row.parent = this.rules.parent(row.id)
+      row.preferred = rule?.mode === 'lock' ? rule.ref : rule?.ref ?? this.sessions.get(row.id)?.ref
+      if (rule) {
+        const { ref, ...control } = rule
+        if (rule.mode === 'lock' && (!ref || !this.health.canRoute(config, ref))) control.unavailable = true
+        row.control = control
+      }
+    }
+    return { pool, ...snapshot }
+  }
+
+  private rule(id: string, config = this.config()) {
+    return this.rules.resolve(id, config, key => this.sessions.get(key)?.ref
+      ?? this.affinity?.restore(key, accountGateway(config), config.accounts))
+  }
+
+  private controlled(id: string, config: OpencodeGoConfig): GoSessionRoute | undefined {
+    const rule = this.rule(id, config)
+    if (rule?.mode === 'lock') return { control: 'lock', ref: rule.ref, revision: 0 }
+    if (rule?.mode === 'follow' && rule.ref) return { control: 'follow', ref: rule.ref, revision: 0 }
+  }
+
+  private publishFamily(id: string, config: OpencodeGoConfig) {
+    this.publishSession(id, config)
+    for (const child of this.watchers.keys()) {
+      if (child !== id && this.rules.descendsFrom(child, id)) this.publishSession(child, config)
+    }
+  }
+
+  setRouteRule(id: string, rule: RouteRule): SettingsWriteResult {
+    this.capture()
+    const config = this.config()
+    if (accountModeOf(config) !== 'smart' || this.rule(id, config)?.inheritedFrom
+      || rule.mode === 'lock' && (!rule.ref || !this.health.canRoute(config, rule.ref))) return 'rejected'
+    const previous = this.sessionState(id, config).ref
+    if (!this.rules.set(id, rule, config)) return 'rejected'
+    this.onSessionSwitch?.(id)
+    if (rule.mode === 'lock' && rule.ref) {
+      const account = config.accounts.find(row => row.apiKeyEnv === rule.ref)!
+      this.sessions.set(id, { ref: rule.ref, accountId: account.id, revision: ++this.sessionRevision, seq: -1, source: 'manual' })
+      this.affinity?.save(id, accountGateway(config), account)
+      if (previous) this.activity.record({ id, fromRef: previous, toRef: rule.ref, reason: 'manual', at: Date.now() })
+    }
+    this.publishFamily(id, config)
+    return 'applied'
+  }
+
+  routeSource(id: string): RouteSource {
+    return this.controlled(id, this.config())?.control ?? this.sessions.get(id)?.source ?? 'balanced'
+  }
+
+  resetSession(id: string): SettingsWriteResult {
+    this.capture()
+    const config = this.config()
+    if (accountModeOf(config) === 'single' || this.controlled(id, config)) return 'rejected'
+    this.onSessionSwitch?.(id)
+    this.evictSession(id)
+    this.publishFamily(id, config)
+    return 'applied'
+  }
+
+  bindPoolSession(sessionId: string, config = this.config(), free = false): GoSessionRoute {
     this.capture()
     if (accountModeOf(config) === 'single') return { ref: enabledAccounts(config)[0]?.apiKeyEnv, revision: 0 }
+    const controlled = this.controlled(sessionId, config)
+    if (controlled) return controlled
     const bound = this.sessions.get(sessionId)
     let evicted = false
     if (bound) {
@@ -144,7 +240,7 @@ export class GoAccountManager {
       evicted = true
     }
     const gateway = accountGateway(config)
-    const candidates = this.health.candidates(config, gateway)
+    const candidates = this.health.candidates(config, gateway, free)
     const saved = this.affinity?.restore(sessionId, gateway, config.accounts)
     const ref = saved && candidates.includes(saved) ? saved : candidates[0]
     if (!ref) {
@@ -153,14 +249,17 @@ export class GoAccountManager {
     }
     const route = { ref, revision: ++this.sessionRevision }
     const accountId = config.accounts.find(a => a.apiKeyEnv === ref)!.id
-    this.sessions.set(sessionId, { ...route, accountId, seq: -1 })
-    this.publishSession(sessionId, config)
+    const source = saved === ref ? 'restored' : free ? 'free' : 'balanced'
+    this.sessions.set(sessionId, { ...route, accountId, seq: -1, source })
+    this.publishFamily(sessionId, config)
     return route
   }
 
   auxiliarySession(sessionId: string, config = this.config()): GoSessionRoute {
     this.capture()
     if (accountModeOf(config) === 'single') return { ref: enabledAccounts(config)[0]?.apiKeyEnv, revision: 0 }
+    const controlled = this.controlled(sessionId, config)
+    if (controlled) return controlled
     const bound = this.sessions.get(sessionId)
     if (bound && this.usableBinding(config, bound)) return { ref: bound.ref, revision: bound.revision }
     const saved = this.affinity?.restore(sessionId, accountGateway(config), config.accounts)
@@ -172,8 +271,11 @@ export class GoAccountManager {
     return accountModeOf(this.config()) !== 'single' && this.sessions.has(sessionId)
   }
 
-  isSessionCurrent(sessionId: string, revision: number): boolean {
+  isSessionCurrent(sessionId: string, revision: number, route?: GoSessionRoute): boolean {
     this.capture()
+    const controlled = this.controlled(sessionId, this.config())
+    if (controlled || route?.control) return !!controlled && controlled.control === route?.control && controlled.ref === route?.ref
+    if (route && revision === 0) return true
     return (this.sessions.get(sessionId)?.revision ?? 0) === revision
   }
 
@@ -207,6 +309,8 @@ export class GoAccountManager {
       const ref = previewRefOf(config)
       return { ref, revision: 0, ...(!ref && { paused: true as const }) }
     }
+    const controlled = this.controlled(sessionId, config)
+    if (controlled) return controlled.ref ? { ref: controlled.ref, revision: 0 } : { ref: '', paused: true, revision: 0 }
     const entry = this.sessions.get(sessionId)
     const selected = entry && this.usableBinding(config, entry) ? entry : undefined
     const saved = !selected && this.affinity?.restore(sessionId, accountGateway(config), config.accounts)
@@ -225,22 +329,26 @@ export class GoAccountManager {
   selectSession(sessionId: string, ref: string): GoSessionAccount {
     const config = this.config()
     const account = config.accounts.find(account => account.apiKeyEnv === ref)
-    if (accountModeOf(config) === 'single' || !account || !this.health.canRoute(config, ref)) {
+    if (accountModeOf(config) === 'single' || this.controlled(sessionId, config) || !account || !this.health.canRoute(config, ref)) {
       throw new RemoteError('gateway/bad-request', 'Unknown OpenCode Go account', {})
     }
     this.capture()
     this.health.load.removeSession(sessionId)
     this.onSessionSwitch?.(sessionId)
     this.affinity?.save(sessionId, accountGateway(config), account)
-    this.sessions.set(sessionId, { ref, accountId: account.id, revision: ++this.sessionRevision, seq: -1 })
-    this.publishSession(sessionId, config)
+    const fromRef = this.sessions.get(sessionId)?.ref
+    if (fromRef) this.activity.record({ id: sessionId, fromRef, toRef: ref, reason: 'manual', at: Date.now() })
+    this.sessions.set(sessionId, { ref, accountId: account.id, revision: ++this.sessionRevision, seq: -1, source: 'manual' })
+    this.publishFamily(sessionId, config)
     return { ref }
   }
 
   removeSession(sessionId: string): void {
-    this.health.load.removeSession(sessionId)
-    this.affinity?.forget(sessionId)
-    if (this.sessions.delete(sessionId)) this.publishSession(sessionId, this.config())
+    const affected = [...this.watchers.keys()].filter(id => id === sessionId || this.rules.descendsFrom(id, sessionId))
+    this.rules.remove(sessionId)
+    this.activity.remove(sessionId)
+    this.evictSession(sessionId)
+    for (const id of affected) this.publishSession(id, this.config())
   }
 
   settle(event: GoAccountSettlement): void {
@@ -255,20 +363,27 @@ export class GoAccountManager {
       this.notice = event.notice
       return
     }
+    if (this.controlled(event.sessionId, config)) {
+      if (event.sessionRevision === 0 && event.notice) this.activity.record({ id: event.sessionId, ...event.notice })
+      return
+    }
     const session = this.sessions.get(event.sessionId)
     if (!session || event.sessionRevision !== session.revision || event.seq < session.seq) return
     // A short rate limit borrows capacity without moving the cache binding.
     const ref = event.notice && event.notice.reason !== 'rate-limit' ? event.ref : session.ref
     const account = config.accounts.find(entry => entry.apiKeyEnv === ref)
     if (!account) return
+    if (event.notice) this.activity.record({ id: event.sessionId, ...event.notice })
     this.sessions.set(event.sessionId, {
+      source: ref === session.ref && session.source === 'manual' ? 'manual' : 'restored',
       ref, accountId: account.id,
       revision: ref !== session.ref ? ++this.sessionRevision : session.revision,
       seq: event.seq,
       notice: event.notice,
     })
     this.affinity?.save(event.sessionId, accountGateway(config), account)
-    if (session.ref !== ref || session.notice !== event.notice) this.publishSession(event.sessionId, config)
+    if (session.ref !== ref) this.publishFamily(event.sessionId, config)
+    else if (session.notice !== event.notice) this.publishSession(event.sessionId, config)
   }
 }
 

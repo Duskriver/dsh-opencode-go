@@ -18,6 +18,7 @@ import { createGoAccountRouter, GoAccountManager } from '../../src/host/accounts
 import { accountFallback, gatewayKeyRejectionTtlMs, isGatewayKeyRejection } from '../../src/host/llm/failover.ts'
 import { accountGateway, credentialFingerprint, GoAccountHealth } from '../../src/host/accounts/health.ts'
 import { apply } from '../../src/index.ts'
+import { modelsDocument, pricedGoEntry } from '../support/data.ts'
 import { mockGateway, listingBody, textEvents, closeMockGateways } from '../support/gateway.ts'
 
 describe("seamless account fallback", () => {
@@ -880,8 +881,9 @@ describe("seamless account fallback", () => {
 
   })
 
-  it('preserves health tiers and per-tier quota balancing during failover retries', async () => {
-    const gateway = await mockGateway({ status: 200, body: listingBody([request().model]) })
+  it.each([true, false])('preserves health tiers and per-tier quota balancing during failover retries (paid=%s)', async paid => {
+    const body = paid ? modelsDocument({ [request().model]: pricedGoEntry() }) : listingBody([request().model])
+    const gateway = await mockGateway({ status: 200, body })
     const three = [
       ...accounts,
       { id: 'c', name: 'Third', apiKeyEnv: 'ACCOUNT_C' },
@@ -915,7 +917,7 @@ describe("seamless account fallback", () => {
       releaseB()
 
       // Case 2: configured ACCOUNT_B (95% quota) vs configured ACCOUNT_D (5% quota) alongside unknown ACCOUNT_C.
-      // After ACCOUNT_A fails, failover must pick 5% ACCOUNT_D over 95% ACCOUNT_B and unknown ACCOUNT_C.
+      // Paid prefers 5% used, free prefers 95% used. Both prefer configured accounts over unknown C.
       activeConfig = configOf(gateway.url, { accounts: four, apiKeyEnv: 'ACCOUNT_A' })
       health.publish('ACCOUNT_D', health.version('ACCOUNT_D'), { key: 'k-d' })
       const now = Date.now()
@@ -932,7 +934,7 @@ describe("seamless account fallback", () => {
         gateway.pushCompletions({ events: textEvents })
         expect((await drain(adapter.stream(request()))).at(-1)).toMatchObject({ reason: { kind: 'stop' } })
         expect(gateway.headers.filter(h => h.authorization).slice(2).map(h => h.authorization))
-          .toEqual(['Bearer ACCOUNT_A', 'Bearer ACCOUNT_D'])
+          .toEqual(['Bearer ACCOUNT_A', paid ? 'Bearer ACCOUNT_D' : 'Bearer ACCOUNT_B'])
       } finally { clock.mockRestore() }
     } finally {
       releaseB()
