@@ -1,7 +1,9 @@
+import { Context } from '@deepseek-ai/cordis'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
+  createSettingsNavigation,
   findSettingsNavRow,
-  openOpencodeGoSettings,
+  openLegacySettings,
   openSettingsSection,
 } from '../../src/client/settings/navigation.ts'
 
@@ -19,31 +21,20 @@ function triggerButton(onClick: () => void): HTMLButtonElement {
   return button
 }
 
-function dialog(labels: readonly string[], options: { overviewSelected?: boolean } = {}): {
-  nav: HTMLElement
-  rows: Map<string, HTMLButtonElement>
-  overview: HTMLButtonElement
-} {
+function dialog(labels: readonly string[]) {
   const panel = document.createElement('div')
   panel.setAttribute('role', 'dialog')
   const nav = document.createElement('nav')
   const rows = new Map<string, HTMLButtonElement>()
   for (const label of labels) {
     const button = document.createElement('button')
-    button.type = 'button'
     button.textContent = label
     nav.appendChild(button)
     rows.set(label, button)
   }
   panel.appendChild(nav)
-  const overview = document.createElement('button')
-  overview.type = 'button'
-  overview.id = 'opencode-go-tab-overview'
-  overview.setAttribute('aria-selected', options.overviewSelected === false ? 'false' : 'true')
-  overview.addEventListener('click', () => { overview.setAttribute('aria-selected', 'true') })
-  panel.appendChild(overview)
   document.body.appendChild(panel)
-  return { nav, rows, overview }
+  return { nav, rows }
 }
 
 afterEach(() => {
@@ -52,6 +43,62 @@ afterEach(() => {
 })
 
 describe('settings navigation', () => {
+  it('cancels a delayed legacy jump before a newer overview request clicks the row', async () => {
+    triggerButton(() => {})
+    const nav = createSettingsNavigation(new Context(), () => LABEL)
+    const first = nav.open('advanced')
+    await Promise.resolve()
+    const pressed = vi.fn()
+    dialog([LABEL]).rows.get(LABEL)!.addEventListener('click', pressed)
+    const receive = vi.fn()
+    nav.attach(receive)
+    expect(await nav.open()).toBe(true)
+    expect(pressed).toHaveBeenCalledOnce()
+    expect(receive.mock.calls).toEqual([['overview']])
+    expect(await first).toBe(false)
+  })
+
+  it('routes new jumps to the previous dialog after the top dialog closes', async () => {
+    const nav = createSettingsNavigation({ get: () => ({ open() {} }) } as never, () => LABEL)
+    const first = vi.fn()
+    nav.attach(first)
+    const close = nav.attach(vi.fn())
+    const jump = nav.open('accounts')
+    close()
+    expect(await jump).toBe(false)
+    expect(first).not.toHaveBeenCalled()
+    expect(await nav.open()).toBe(true)
+    expect(first).toHaveBeenCalledWith('overview')
+  })
+
+  it('does not dismiss the new launcher menu when cancelling an older jump', async () => {
+    const trigger = triggerButton(() => {
+      trigger.setAttribute('aria-expanded', String(trigger.getAttribute('aria-expanded') !== 'true'))
+    })
+    trigger.setAttribute('aria-haspopup', 'menu')
+    const nav = createSettingsNavigation(new Context(), () => LABEL)
+    const first = nav.open('accounts', new AbortController().signal)
+    const latest = nav.open()
+    expect(await first).toBe(false)
+    expect(trigger.getAttribute('aria-expanded')).toBe('true')
+    const popup = document.createElement('div')
+    popup.setAttribute('role', 'menu')
+    popup.innerHTML = '<button role="menuitem"><svg data-icon="dsw-icon-settings-outline-regular"></svg></button>'
+    popup.firstElementChild!.addEventListener('click', () => dialog([LABEL]))
+    document.body.append(popup)
+    expect(await latest).toBe(true)
+  })
+
+  it('cancels a pending shortcut when the models footer opens the section', async () => {
+    const nav = createSettingsNavigation({ get: () => ({ open() {} }) } as never, () => LABEL)
+    const jump = nav.open('appearance')
+    expect(nav.openFromDialog()).toBe(true)
+    expect(await jump).toBe(false)
+    const receive = vi.fn()
+    nav.attach(receive)
+    expect(receive).not.toHaveBeenCalled()
+  })
+
   it('follows the account launcher through its portalled Settings menu without selecting another menu', async () => {
     const launcher = document.createElement('div')
     launcher.dataset.slot = 'settings.launcher'
@@ -75,60 +122,85 @@ describe('settings navigation', () => {
         dialog(['General', LABEL]).rows.get(LABEL)!.addEventListener('click', selected)
       }))
     }
-    await expect(openOpencodeGoSettings({ label: LABEL, timeoutMs: 500 })).resolves.toBe(true)
+    await expect(openLegacySettings({ label: LABEL, timeoutMs: 500 })).resolves.toBe(true)
     expect(selected).toHaveBeenCalledOnce()
     expect(unrelated).not.toHaveBeenCalled()
   })
 
-  it('opens the OpenCode Go overview from a closed settings dialog', async () => {
+  it('accepts a delayed legacy row without waiting for settings data', async () => {
     const pressed = vi.fn()
-    const trigger = triggerButton(() => {
-      setTimeout(() => {
-        const panel = document.createElement('div')
-        panel.setAttribute('role', 'dialog')
-        const nav = document.createElement('nav')
-        for (const label of ['General', LABEL]) {
-          const button = document.createElement('button')
-          button.textContent = label
-          if (label === LABEL) button.addEventListener('click', pressed)
-          nav.appendChild(button)
-        }
-        panel.appendChild(nav)
-        const overview = document.createElement('button')
-        overview.id = 'opencode-go-tab-overview'
-        overview.setAttribute('aria-selected', 'false')
-        overview.addEventListener('click', () => { overview.setAttribute('aria-selected', 'true') })
-        panel.appendChild(overview)
-        document.body.appendChild(panel)
-      }, 5)
+    triggerButton(() => {
+      setTimeout(() => dialog([LABEL]).rows.get(LABEL)!.addEventListener('click', pressed), 5)
     })
-    await expect(openOpencodeGoSettings({ label: LABEL, timeoutMs: 500 })).resolves.toBe(true)
-    expect(trigger).toBeTruthy()
+    await expect(openLegacySettings({ label: LABEL, timeoutMs: 500 })).resolves.toBe(true)
     expect(pressed).toHaveBeenCalledOnce()
-    expect(document.getElementById('opencode-go-tab-overview')?.getAttribute('aria-selected')).toBe('true')
   })
 
-  it('presses the row directly when the dialog is already open', async () => {
-    const view = dialog([LABEL], { overviewSelected: false })
+  it('prefers the native service by ID and falls back when it disappears or throws', async () => {
     const pressed = vi.fn()
-    view.rows.get(LABEL)!.addEventListener('click', pressed)
-    await expect(openOpencodeGoSettings({ label: LABEL })).resolves.toBe(true)
-    expect(pressed).toHaveBeenCalledOnce()
-    expect(view.overview.getAttribute('aria-selected')).toBe('true')
+    dialog([LABEL]).rows.get(LABEL)!.addEventListener('click', pressed)
+    const open = vi.fn()
+    const ctx = new Context()
+    const label = vi.fn(() => LABEL)
+    const nav = createSettingsNavigation(ctx, label)
+    const stop = ctx.reflect.provide('settingsNavigation', { open })
+    await expect(nav.open()).resolves.toBe(true)
+    expect(label).not.toHaveBeenCalled()
+    expect(open).toHaveBeenCalledWith({ section: 'opencode-go' })
+    expect(pressed).not.toHaveBeenCalled()
+    stop()
+    await expect(nav.open()).resolves.toBe(true)
+    const dispose = ctx.reflect.provide('settingsNavigation', { open: () => { throw new Error('unloaded') } })
+    await expect(nav.open()).resolves.toBe(true)
+    expect(pressed).toHaveBeenCalledTimes(2)
+    dispose()
   })
 
-  it('returns an already-mounted plugin section to overview and matches the localized label exactly', async () => {
+  it('delivers a legacy jump to a late section and retires a superseded target', async () => {
+    const nav = createSettingsNavigation(new Context(), () => LABEL)
+    const pressed = vi.fn()
+    dialog([LABEL]).rows.get(LABEL)!.addEventListener('click', pressed)
+    const first = nav.open('advanced')
+    const second = nav.open('appearance')
+    await expect(first).resolves.toBe(false)
+    const receive = vi.fn()
+    const detach = nav.attach(receive)
+    const request = receive.mock.calls[0]![0]
+    expect(request.target).toBe('appearance')
+    request.finish(true)
+    await expect(second).resolves.toBe(true)
+    expect(pressed).toHaveBeenCalledTimes(2)
+    detach()
+  })
+
+  it('times out when no dialog mounts and never replays a cancelled jump', async () => {
+    vi.useFakeTimers()
+    const open = vi.fn()
+    const nav = createSettingsNavigation({ get: () => ({ open }) } as never, () => LABEL)
+    const pending = nav.open('accounts')
+    await vi.advanceTimersByTimeAsync(1600)
+    await expect(pending).resolves.toBe(false)
+    expect(vi.getTimerCount()).toBe(0)
+    const controller = new AbortController()
+    const jump = nav.open('advanced', controller.signal)
+    await vi.advanceTimersByTimeAsync(0)
+    controller.abort()
+    await expect(jump).resolves.toBe(false)
+    const late = vi.fn()
+    nav.attach(late)
+    expect(late).not.toHaveBeenCalled()
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it('matches the localized label exactly', () => {
     const localized = 'OpenCode Go（中文）'
-    const view = dialog(['General', localized, 'OpenCode Models'], { overviewSelected: false })
+    const view = dialog(['General', localized, 'OpenCode Models'])
     const pressed = vi.fn()
     view.rows.get(localized)!.addEventListener('click', pressed)
     expect(openSettingsSection(localized)).toBe(true)
     expect(pressed).toHaveBeenCalledOnce()
     expect(findSettingsNavRow('OpenCode Go')).toBeUndefined()
     expect(findSettingsNavRow('')).toBeUndefined()
-    expect(view.overview.getAttribute('aria-selected')).toBe('false')
-    view.overview.click()
-    expect(view.overview.getAttribute('aria-selected')).toBe('true')
   })
 
   it('reports a missing navigation row without leaving a pending wait', async () => {
@@ -137,7 +209,7 @@ describe('settings navigation', () => {
     const trigger = triggerButton(() => {
       setTimeout(() => { view.nav.appendChild(view.rows.get('General')!) }, 0)
     })
-    const pending = openOpencodeGoSettings({ label: LABEL, timeoutMs: 100 })
+    const pending = openLegacySettings({ label: LABEL, timeoutMs: 100 })
     await vi.advanceTimersByTimeAsync(150)
     await expect(pending).resolves.toBe(false)
     expect(trigger).toBeTruthy()
@@ -147,13 +219,13 @@ describe('settings navigation', () => {
     vi.useFakeTimers()
     triggerButton(() => {})
     const controller = new AbortController()
-    const pending = openOpencodeGoSettings({ label: LABEL, timeoutMs: 10_000, signal: controller.signal })
+    const pending = openLegacySettings({ label: LABEL, timeoutMs: 10_000, signal: controller.signal })
     await vi.advanceTimersByTimeAsync(10)
     controller.abort()
     await expect(pending).resolves.toBe(false)
   })
 
-  it('does nothing when no Settings trigger or host callback exists', async () => {
-    await expect(openOpencodeGoSettings({ label: LABEL, timeoutMs: 20 })).resolves.toBe(false)
+  it('does nothing when no Settings trigger exists', async () => {
+    await expect(openLegacySettings({ label: LABEL, timeoutMs: 20 })).resolves.toBe(false)
   })
 })

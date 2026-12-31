@@ -80,7 +80,7 @@ afterEach(() => {
 describe('settings models entry: host seat', () => {
   it('registers one footer entry anchored below the provider rows and add controls', () => {
     const host = harness({ seat: true })
-    installSettingsModelsEntry(host.ctx as never, () => COPY, () => LABEL)
+    installSettingsModelsEntry(host.ctx as never, () => COPY, () => openSettingsSection(LABEL))
     expect(host.inject).toHaveBeenCalledWith(SETTINGS_MODELS_FOOTER_SLOT, expect.any(Function))
     expect(host.registrations).toHaveLength(1)
     expect(host.registrations[0]!.options).toMatchObject({
@@ -95,7 +95,7 @@ describe('settings models entry: host seat', () => {
     const pressed = vi.fn()
     rows[1]!.addEventListener('click', pressed)
     const host = harness({ seat: true })
-    installSettingsModelsEntry(host.ctx as never, () => COPY, () => LABEL)
+    installSettingsModelsEntry(host.ctx as never, () => COPY, () => openSettingsSection(LABEL))
     const component = host.registrations[0]!.component as () => ReactElement
     const view = render(createElement(component))
     expect(view.getByText(DISPLAY_NAME)).toBeTruthy()
@@ -109,7 +109,7 @@ describe('settings models entry: host seat', () => {
 
   it('tells the user when the settings navigation row is not there', () => {
     const host = harness({ seat: true })
-    installSettingsModelsEntry(host.ctx as never, () => COPY, () => LABEL)
+    installSettingsModelsEntry(host.ctx as never, () => COPY, () => openSettingsSection(LABEL))
     const component = host.registrations[0]!.component as () => ReactElement
     const view = render(createElement(component))
     fireEvent.click(view.getByRole('button', { name: /配置 OpenCode 模型/ }))
@@ -118,7 +118,7 @@ describe('settings models entry: host seat', () => {
 
   it('leaves host controls and styles alone and releases the slot', () => {
     const host = harness({ seat: true })
-    const stop = installSettingsModelsEntry(host.ctx as never, () => COPY, () => LABEL)
+    const stop = installSettingsModelsEntry(host.ctx as never, () => COPY, () => openSettingsSection(LABEL))
     const { card } = renderInCard(host.registrations[0]!.component as () => ReactElement)
     expect(card.getAttributeNames()).toEqual([])
     expect(getComputedStyle(card.querySelector('button')!).display).not.toBe('none')
@@ -131,7 +131,7 @@ describe('settings models entry: host seat', () => {
 describe('settings models entry: slot lifetime', () => {
   it('stays dormant when the host never declares the footer seat', () => {
     const host = harness({ seat: false })
-    installSettingsModelsEntry(host.ctx as never, () => COPY, () => LABEL)
+    installSettingsModelsEntry(host.ctx as never, () => COPY, () => openSettingsSection(LABEL))
     expect(host.registrations).toHaveLength(0)
     expect(document.querySelectorAll(CARD_STYLE_SELECTOR)).toHaveLength(0)
   })

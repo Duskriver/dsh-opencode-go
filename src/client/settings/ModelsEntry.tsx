@@ -5,7 +5,6 @@ import { GoRowIcon } from '../GoMark.tsx'
 import { SETTINGS_MODELS_FOOTER_SLOT } from '../host-slots.ts'
 import { HostSchemeProvider, type HostScheme, useGoThemeTokens } from '../theme/host-scheme.ts'
 import { themeStyle } from '../theme/tokens.ts'
-import { openSettingsSection } from './navigation.ts'
 import css from './ModelsEntry.module.css'
 
 export interface SettingsModelsEntryCopy {
@@ -17,7 +16,7 @@ export interface SettingsModelsEntryCopy {
 export function installSettingsModelsEntry(
   ctx: ClientContext,
   resolveCopy: () => SettingsModelsEntryCopy,
-  resolveSectionLabel: () => string,
+  open: () => boolean,
   hostScheme?: HostScheme,
 ): () => void {
   return ctx.slots.inject(SETTINGS_MODELS_FOOTER_SLOT, () => ctx.slots.register({
@@ -25,13 +24,13 @@ export function installSettingsModelsEntry(
     id: PROFILE_ENTRY_ID,
     order: 100,
   }, () => <HostSchemeProvider source={hostScheme}>
-    <SettingsModelsEntry resolveCopy={resolveCopy} resolveSectionLabel={resolveSectionLabel} />
+    <SettingsModelsEntry resolveCopy={resolveCopy} open={open} />
   </HostSchemeProvider>))
 }
 
 function SettingsModelsEntry(props: {
   readonly resolveCopy: () => SettingsModelsEntryCopy
-  readonly resolveSectionLabel: () => string
+  readonly open: () => boolean
 }): ReactNode {
   const copy = props.resolveCopy()
   const tokens = useGoThemeTokens()
@@ -44,7 +43,7 @@ function SettingsModelsEntry(props: {
     <button
       type="button"
       className={css.entry}
-      onClick={() => { setUnavailable(!openSettingsSection(props.resolveSectionLabel())) }}
+      onClick={() => { setUnavailable(!props.open()) }}
     >
       <span className={css.text}>
         <span className={css.label}>{copy.open}</span>

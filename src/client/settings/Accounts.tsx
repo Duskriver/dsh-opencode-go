@@ -7,7 +7,7 @@ import {
 } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { Translate } from '../i18n/index.ts'
 import { formatDateTime } from '../format.ts'
-import { useEffect, useId, useRef, useState } from 'react'
+import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import type { GoAccountsActions, GoAccountsState } from './controller.ts'
 import {
   MAX_ACCOUNTS,
@@ -22,21 +22,30 @@ function stampText(at: number, locale?: string): string {
   return date.toDateString() === new Date().toDateString() ? time : `${formatDateTime(date, locale, { year: 'numeric', month: 'numeric', day: 'numeric' })} ${time}`
 }
 
-export function AccountsCard({ state, actions, writable, t, locale, defaultOpen = false, surface = 'settings' }: {
+export function AccountsCard({ state, actions, writable, t, locale, defaultOpen = false, surface = 'settings', onRevealed }: {
   state: GoAccountsState
   actions: GoAccountsActions
   writable: boolean
   t: Translate
   locale?: string
   defaultOpen?: boolean
+  onRevealed?: () => void
   surface?: 'settings' | 'page'
 }) {
   const collapsible = surface !== 'page'
   const [open, setOpen] = useState(defaultOpen || !collapsible)
+  const toggleRef = useRef<HTMLButtonElement>(null)
+  useLayoutEffect(() => {
+    if (!onRevealed || !toggleRef.current) return
+    if (!open) return setOpen(true)
+    toggleRef.current.focus()
+    onRevealed()
+  }, [onRevealed, open])
   const [expandedRefs, setExpandedRefs] = useState<ReadonlySet<string>>(() => new Set())
   const [editor, setEditor] = useState<Editor | null>(null)
   const disabled = state.busy || state.blocked || !writable
   const group = useId()
+  const bodyId = `opencode-go-accounts-${group}`
   const total = state.entries.length
   const toggleDetails = (ref: string): void => {
     setExpandedRefs(previous => {
@@ -101,7 +110,7 @@ export function AccountsCard({ state, actions, writable, t, locale, defaultOpen 
   </>
   return <section className={cardClass}>
     <div className={shared.cardHead + ' ' + shared.accountsHead}>
-      {collapsible ? <button type="button" className={shared.cardTrigger} aria-expanded={open} aria-controls="opencode-go-accounts"
+      {collapsible ? <button ref={toggleRef} type="button" className={shared.cardTrigger} aria-expanded={open} aria-controls={bodyId}
         onClick={() => { setOpen(!open) }}>
         {headerContent}
       </button> : <div className={css.cardTriggerStatic}>
@@ -116,7 +125,7 @@ export function AccountsCard({ state, actions, writable, t, locale, defaultOpen 
         {open && !editor ? add : null}
       </span>
     </div>
-    {open ? <div id="opencode-go-accounts" className={shared.cardBody}>
+    {open ? <div id={bodyId} className={shared.cardBody}>
       {state.balanceOnly ? null : <div className={`${segCss.track} ${css.modeSelector}`} role="group" aria-label={t('accountMode')}>
         {(['single', 'smart'] as const).map(mode => (
           <button type="button" key={mode} aria-pressed={(state.mode ?? 'smart') === mode} disabled={disabled}

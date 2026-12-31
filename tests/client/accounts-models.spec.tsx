@@ -41,11 +41,11 @@ describe("model availability and picker visibility", () => {
   }
 
   async function openModels(): Promise<void> {
-    await act(async () => { fireEvent.click(document.getElementById('opencode-go-tab-models') as HTMLElement) })
+    await act(async () => { fireEvent.click(document.querySelector<HTMLElement>('[id^="opencode-go-tab-models-"]') as HTMLElement) })
   }
 
   async function openAdvanced(): Promise<void> {
-    await act(async () => { fireEvent.click(document.getElementById('opencode-go-tab-advanced') as HTMLElement) })
+    await act(async () => { fireEvent.click(document.querySelector<HTMLElement>('[id^="opencode-go-tab-advanced-"]') as HTMLElement) })
   }
 
   async function mountOpen(options: Parameters<typeof mount>[0] = {}) {
@@ -475,9 +475,9 @@ describe("model availability and picker visibility", () => {
       await act(async () => { fireEvent.click(toggle('Alpha')) })
       expect(toggle('Alpha').disabled).toBe(true)
       expect(toggle('Old').disabled).toBe(true)
-      await act(async () => { fireEvent.click(document.getElementById('opencode-go-tab-overview') as HTMLElement) })
+      await act(async () => { fireEvent.click(document.querySelector<HTMLElement>('[id^="opencode-go-tab-overview-"]') as HTMLElement) })
       expect(screen.getByRole<HTMLButtonElement>('switch', { name: en.enabledLabel }).disabled).toBe(true)
-      await act(async () => { fireEvent.click(document.getElementById('opencode-go-tab-appearance') as HTMLElement) })
+      await act(async () => { fireEvent.click(document.querySelector<HTMLElement>('[id^="opencode-go-tab-appearance-"]') as HTMLElement) })
       expect(screen.getByRole<HTMLButtonElement>('switch', { name: en.sidebarEntryLabel }).disabled).toBe(true)
       await act(async () => { finish(false) })
       await openModels()
@@ -1516,7 +1516,7 @@ describe("account pool cards and quota rows", () => {
 
     render(<SettingsModalWrapper />)
     await act(async () => { await Promise.resolve() })
-    await act(async () => { fireEvent.click(document.getElementById('opencode-go-tab-models') as HTMLElement) })
+    await act(async () => { fireEvent.click(document.querySelector<HTMLElement>('[id^="opencode-go-tab-models-"]') as HTMLElement) })
 
     // 1. Filter & Sort popover Escape closes only the popover and restores focus to its trigger.
     openFilterSortMenu()

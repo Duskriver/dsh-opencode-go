@@ -1,16 +1,16 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { useSyncExternalStore } from 'react'
+import { type ComponentType, useSyncExternalStore } from 'react'
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { apply, inject as clientInject, PAGE_PANEL_ID, PAGE_SIDEBAR_ORDER } from '../../src/client/index.ts'
 import { pageTabStore, setPageTab } from '../../src/client/pages/nav.ts'
 import { GoPage } from '../../src/client/pages/Page.tsx'
 import { GoRowIcon } from '../../src/client/GoMark.tsx'
 import { OpencodeGoSection, type OpencodeGoSectionProps } from '../../src/client/settings/Section.tsx'
-import { testHostTheme, createAnalyticsReport, createConfigForm, defaultClientSettings } from '../support/client.ts'
+import { bindSnapshotSelector, testHostTheme, createAnalyticsReport, createConfigForm, defaultClientSettings } from '../support/client.ts'
 import { createSnapshotStore } from '@deepseek-ai/dsh-client-store'
 import type { ModelDirectoryState } from '@deepseek-ai/dsh-client-ui-model-selection/client'
 import type { AnalyticsQuery } from '../../src/shared/contracts.ts'
-import type { OpencodeGoSettings } from '../../src/client/settings/controller.ts'
+import type { OpencodeGoSectionController, OpencodeGoSettings } from '../../src/client/settings/controller.ts'
 import type { UsagePillProps } from '../../src/client/usage/UsagePill.tsx'
 import { en } from '../../src/client/i18n/index.ts'
 
@@ -167,6 +167,37 @@ describe('console page slot contract', () => {
     } finally { await host.dispose() }
   })
 
+  it('shares native section navigation across the registered shortcuts without opening a panel', async () => {
+    const host = harness({ sidebarEntry: false })
+    const open = vi.fn()
+    host.ctx.get = (key: string) => key === 'settingsNavigation' ? { open } : undefined
+    try {
+      apply(host.ctx as never)
+      const Bundle = host.registration('plugins.bundle.settings')!.component as ComponentType<{
+        subject: { kind: 'bundle'; pkg: { name: string } }
+      }>
+      const Models = host.registration('settings.models.footer')!.component as ComponentType
+      const sidebar = host.registration('sidebar.footer.action')!
+      const { openSettings } = (sidebar.options.inject as () => { openSettings: () => Promise<boolean> })()
+      const section = host.registration('settings.section')!
+      const face = (section.options.inject as () => ReturnType<OpencodeGoSectionController['inject']> & OpencodeGoSectionProps)()
+      await act(async () => {
+        render(<>
+          <Bundle subject={{ kind: 'bundle', pkg: { name: 'dsh-opencode-go' } }} />
+          <Models />
+          <div role="dialog"><OpencodeGoSection {...face} useOpencodeGo={bindSnapshotSelector(face.hooks.opencodeGo)} /></div>
+        </>)
+      })
+      await act(async () => { fireEvent.click(screen.getByText(en.bundleSettingsAdvancedHint)) })
+      expect(document.querySelector<HTMLElement>('[id^="opencode-go-tab-advanced-"]')?.getAttribute('aria-selected')).toBe('true')
+      await act(async () => { expect(await openSettings()).toBe(true) })
+      expect(document.querySelector<HTMLElement>('[id^="opencode-go-tab-overview-"]')?.getAttribute('aria-selected')).toBe('true')
+      fireEvent.click(screen.getByText(en.modelsEntryOpen))
+      expect(open.mock.calls).toEqual(Array(3).fill([{ section: 'opencode-go' }]))
+      expect(host.selectPanel).not.toHaveBeenCalled()
+    } finally { await host.dispose() }
+  })
+
   it('keeps the top-level client inject list unchanged', () => {
     expect(clientInject).toEqual(['slots', 'locale', 'remote', 'remote.credentials', 'theme'])
   })
@@ -190,7 +221,9 @@ describe('console page slot contract', () => {
       const injected = (main!.options.inject as () => Record<string, unknown>)()
       expect(typeof (injected.readers as { readAnalytics?: unknown }).readAnalytics).toBe('function')
       expect(typeof injected.openPage).toBe('function')
-      expect(host.liveRegistrationNames()).toEqual(expect.arrayContaining(['main', 'sidebar.panellist', 'settings.section']))
+      expect(host.liveRegistrationNames()).toEqual(expect.arrayContaining([
+        'main', 'sidebar.panellist', 'settings.section', 'plugins.bundle.settings',
+      ]))
     } finally { await host.dispose() }
   })
 
@@ -342,11 +375,13 @@ describe('console page slot contract', () => {
       expect(host.liveRegistrationNames()).toEqual(expect.arrayContaining([
         'settings.section',
         'settings.models.footer',
+        'plugins.bundle.settings',
       ]))
       ;(globalThis as Record<string, unknown>).__dshGoIsland = {}
       await vi.advanceTimersByTimeAsync(100)
       expect(host.registration('settings.section')?.disposed).toBe(true)
       expect(host.registration('settings.models.footer')?.disposed).toBe(true)
+      expect(host.registration('plugins.bundle.settings')?.disposed).toBe(true)
       expect(host.liveRegistrationNames()).toEqual([])
       host.setSidebarEntry(false)
       host.setSidebarEntry(true)

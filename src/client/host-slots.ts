@@ -12,4 +12,6 @@ export const SHELL_OVERLAY_SLOT = 'shell.overlay'
 
 export const SETTINGS_MODELS_FOOTER_SLOT = 'settings.models.footer'
 
+export const PLUGIN_BUNDLE_SETTINGS_SLOT = 'plugins.bundle.settings'
+
 export const PAGE_SIDEBAR_ORDER = 2

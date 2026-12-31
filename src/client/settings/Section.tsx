@@ -4,7 +4,7 @@ import { Button, Switch } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { Translate } from '../i18n/index.ts'
 import { type HostScheme, HostSchemeProvider, useGoThemeTokens } from '../theme/host-scheme.ts'
 import { themeStyle } from '../theme/tokens.ts'
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
 import type { OpencodeGoSectionFace, OpencodeGoSectionState } from './controller.ts'
 import { STAGED_TEXT_FIELDS } from './controller.ts'
 import { type ConnectionProbeInput, type ProbeEndpointResult } from '../../shared/contracts.ts'
@@ -13,9 +13,8 @@ import { AccountsCard } from './Accounts.tsx'
 import { AdvancedSettings } from './Advanced.tsx'
 import { AppearanceSettings } from './Appearance.tsx'
 import { ModelsSettings } from './Models.tsx'
-
-const SETTINGS_TABS = ['overview', 'models', 'appearance', 'advanced'] as const
-type SettingsTab = typeof SETTINGS_TABS[number]
+import type { SettingsReceiver, SettingsRequest } from './navigation.ts'
+import { SETTINGS_TABS, type SettingsPanel, type SettingsTab } from './tabs.ts'
 
 export type { OpencodeGoSectionState } from './controller.ts'
 
@@ -31,6 +30,7 @@ export interface OpencodeGoSectionInjected extends OpencodeGoSectionFace {
   getLocale?: () => string
   openPage?: () => void
   pageOpen?: PageOpenHandle
+  attachNavigation?: (receive: SettingsReceiver) => () => void
   probeConnection?: (input: ConnectionProbeInput) => Promise<ProbeEndpointResult>
 }
 
@@ -56,21 +56,22 @@ export function useLoadModels(state: OpencodeGoSectionState, loadModels?: () => 
   }, [state.status, state.models.status, loadModels])
 }
 
-export type SettingsPanel = 'accounts' | Exclude<SettingsTab, 'overview'>
+export type { SettingsPanel } from './tabs.ts'
 
-export function SettingsContent({ tab, state, actions, locale, surface }: {
+export function SettingsContent({ tab, state, actions, locale, surface, onAccountsRevealed }: {
   tab: SettingsPanel
   state: OpencodeGoSectionState
   actions: Omit<OpencodeGoSectionInjected, 'hooks'>
   locale?: string
   surface: 'settings' | 'page'
+  onAccountsRevealed?: () => void
 }) {
   const { t, edit, resetField } = actions
   const disabled = !state.writable
   switch (tab) {
     case 'accounts':
       return <AccountsCard state={state.accounts} actions={actions} writable={state.writable} t={t} locale={locale}
-        surface={surface} />
+        surface={surface} onRevealed={onAccountsRevealed} />
     case 'models':
       return <ModelsSettings state={state} t={t} locale={locale} disabled={disabled} surface={surface}
         setAutoEnableNewModels={actions.setAutoEnableNewModels}
@@ -95,13 +96,42 @@ export function OpencodeGoSection(props: OpencodeGoSectionProps) {
 
 const noopSubscribe = () => () => {}
 
+function useDialogNavigation(status: OpencodeGoSectionState['status'], attachNavigation: SectionProps['attachNavigation']) {
+  const [tab, setTab] = useState<SettingsTab>('overview')
+  const pageRef = useRef<HTMLDivElement>(null)
+  const selectedTab = useRef<HTMLButtonElement>(null)
+  const [request, setRequest] = useState<SettingsRequest | null>(null)
+  useLayoutEffect(() => {
+    // DSH may also render this section inline on the plugin detail page.
+    if (!pageRef.current?.closest('[role="dialog"]')) return
+    return attachNavigation?.(next => {
+      if (next === 'overview') return setTab('overview')
+      setRequest(next)
+    })
+  }, [attachNavigation])
+  useLayoutEffect(() => {
+    if (!request || status === 'loading') return
+    if (status === 'unavailable') return request.finish(false)
+    const target = request.target === 'accounts' ? 'overview' : request.target
+    if (target !== tab) return setTab(target)
+    // AccountsCard acknowledges the request after expanding.
+    if (request.target === 'accounts') return
+    selectedTab.current?.focus({ preventScroll: true })
+    request.finish(!!selectedTab.current)
+  }, [request, status, tab])
+  return { pageRef, selectedTab, tab, setTab, request }
+}
+
 function Loaded(props: SectionProps) {
   const { t, useOpencodeGo } = props
   const state = useOpencodeGo(snapshot => snapshot)
   const locale = props.getLocale?.()
   const tokens = useGoThemeTokens()
-  const [tab, setTab] = useState<SettingsTab>('overview')
-  const pageBodyRef = useRef<HTMLDivElement | null>(null)
+  const { pageRef, selectedTab, tab, setTab, request } = useDialogNavigation(state.status, props.attachNavigation)
+  const pageBodyRef = useRef<HTMLDivElement>(null)
+  const instance = useId()
+  const tabId = (id: SettingsTab) => `opencode-go-tab-${id}-${instance}`
+  const panelId = (id: SettingsTab) => `opencode-go-panel-${id}-${instance}`
   const staticOpenPage = useCallback(() => Boolean(props.openPage), [props.openPage])
   const pageAvailable = useSyncExternalStore(
     props.pageOpen?.subscribe ?? noopSubscribe,
@@ -118,10 +148,10 @@ function Loaded(props: SectionProps) {
   }, [tab])
   useLoadModels(state, props.loadModels)
   if (state.status === 'loading') {
-    return <div className={css.page} style={themeStyle(tokens)}><p className={css.intro} role="status">{t('settingsLoading')}</p></div>
+    return <div ref={pageRef} className={css.page} style={themeStyle(tokens)}><p className={css.intro} role="status">{t('settingsLoading')}</p></div>
   }
   if (state.status === 'unavailable') {
-    return <div className={css.page} style={themeStyle(tokens)}><p className={css.intro}>{t('unavailable')}</p></div>
+    return <div ref={pageRef} className={css.page} style={themeStyle(tokens)}><p className={css.intro}>{t('unavailable')}</p></div>
   }
   const disabled = !state.writable
   const enabledSummary = state.enabled ? t('enabledHint') : t('enabledOff')
@@ -135,7 +165,7 @@ function Loaded(props: SectionProps) {
     { id: 'advanced', label: t('settingsTabAdvanced'), mark: advancedMarked ? 'override' : undefined },
   ]
   return (
-    <div className={css.page} style={themeStyle(tokens)}>
+    <div ref={pageRef} className={css.page} style={themeStyle(tokens)}>
       <div ref={pageBodyRef} className={css.pageBody}>
       <div className={css.pageTop}>
         {handleOpenPage
@@ -146,8 +176,8 @@ function Loaded(props: SectionProps) {
           : <h2 className={css.title}>{t('titleLabel')}</h2>}
       </div>
       <div className={`${segCss.track} ${css.pageTabs}`} role="tablist" aria-label={t('settingsTabsLabel')}>
-        {tabs.map((item, index) => <button key={item.id} type="button" role="tab" id={`opencode-go-tab-${item.id}`}
-          aria-selected={tab === item.id} aria-controls={`opencode-go-panel-${item.id}`}
+        {tabs.map((item, index) => <button key={item.id} type="button" role="tab" id={tabId(item.id)}
+          ref={tab === item.id ? selectedTab : undefined} aria-selected={tab === item.id} aria-controls={panelId(item.id)}
           data-marked={item.mark ? '' : undefined}
           data-mark-tone={item.mark}
           tabIndex={tab === item.id ? 0 : -1} className={css.pageTab}
@@ -159,14 +189,14 @@ function Loaded(props: SectionProps) {
               : event.key === 'End' ? SETTINGS_TABS[SETTINGS_TABS.length - 1]
               : SETTINGS_TABS[(index + (event.key === 'ArrowRight' ? 1 : SETTINGS_TABS.length - 1)) % SETTINGS_TABS.length]
             setTab(next)
-            document.getElementById(`opencode-go-tab-${next}`)?.focus()
+            event.currentTarget.ownerDocument.getElementById(tabId(next))?.focus()
           }}>
           {item.label}
           {item.mark ? <span className={css.tabMark} data-tone={item.mark}
             title={t(item.mark === 'issue' ? 'tabIssue' : state.dirty ? 'tabUnsaved' : 'overridden')} aria-hidden="true" /> : null}
         </button>)}
       </div>
-      {tab === 'overview' ? <div className={css.tabPanel} role="tabpanel" id="opencode-go-panel-overview" aria-labelledby="opencode-go-tab-overview">
+      {tab === 'overview' ? <div className={css.tabPanel} role="tabpanel" id={panelId(tab)} aria-labelledby={tabId(tab)}>
       <div className={css.overviewRows}>
       <section className={css.card}>
         <div className={css.overviewToggle}>
@@ -183,9 +213,10 @@ function Loaded(props: SectionProps) {
         </div>
         {state.enabledFailed ? <p className={css.failedNote} role="alert">{t('enabledFailed')}</p> : null}
       </section>
-      <SettingsContent tab="accounts" state={state} actions={props} locale={locale} surface="settings" />
+      <SettingsContent tab="accounts" state={state} actions={props} locale={locale} surface="settings"
+        onAccountsRevealed={request?.target === 'accounts' ? () => request.finish(true) : undefined} />
       </div>
-      </div> : <div className={css.tabPanel} role="tabpanel" id={`opencode-go-panel-${tab}`} aria-labelledby={`opencode-go-tab-${tab}`}>
+      </div> : <div className={css.tabPanel} role="tabpanel" id={panelId(tab)} aria-labelledby={tabId(tab)}>
         <SettingsContent tab={tab} state={state} actions={props} locale={locale} surface="settings" />
       </div>}
       {disabled ? <p className={css.hint}>{t('readOnly')}</p> : null}
