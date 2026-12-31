@@ -586,7 +586,7 @@ export const zh: typeof en = {
   usageBalanceShort: '余额模式',
   usageBalanceHint: '所有会话都从选中账号的 Console 余额按量扣费，不会自动换号。',
   goForbiddenHint: '若没有有效的 Go 订阅，可在「高级 → 网关模式」选择「Console 余额」并保存。所有会话将使用同一个账号按量付费。',
-  baseURLHint: '官方网关自动匹配协议端点；自定义网关使用填写的请求前缀。',
+  baseURLHint: '自定义网关沿用单账号或智能路由设置。请求会携带账号的 API Key，请只填写可信地址。',
   proxyURLLabel: '代理地址',
   proxyURLHint: '对话、模型目录与额度查询支持 HTTP(S) / SOCKS5 代理。留空沿用宿主网络设置，插件不会自动读取 Windows 系统代理。如需代理，请填写地址，测试连接后保存。',
   proxyURLInvalid: '请输入 http://、https:// 或 socks5:// 代理地址，不包含路径、查询参数或片段。',

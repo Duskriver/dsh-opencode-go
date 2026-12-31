@@ -13,12 +13,11 @@ export function migrateGatewayBaseURL(raw: string): string {
 }
 
 export function gatewayKind(raw = DEFAULT_BASE_URL): 'go' | 'console' | 'custom' {
+  if (raw === DEFAULT_BASE_URL) return 'go'
+  if (raw === CONSOLE_BASE_URL) return 'console'
   // Settings drafts may be incomplete. Host validation still runs before any request.
   let url: string
   try { url = new URL(raw).href.replace(/\/+$/, '') } catch { return 'custom' }
-  switch (migrateGatewayBaseURL(url)) {
-    case DEFAULT_BASE_URL: return 'go'
-    case CONSOLE_BASE_URL: return 'console'
-    default: return 'custom'
-  }
+  const base = migrateGatewayBaseURL(url)
+  return base === DEFAULT_BASE_URL ? 'go' : base === CONSOLE_BASE_URL ? 'console' : 'custom'
 }

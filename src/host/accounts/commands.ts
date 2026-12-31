@@ -118,6 +118,8 @@ export class GoAccountCommands {
       const conflicts = (rows: readonly GoAccount[]) => rows.length >= MAX_ACCOUNTS
         || rows.some(account => account.id === command.id || account.apiKeyEnv === ref)
       if (conflicts(accounts)) return 'rejected'
+      // A key added in Console must be explicitly enabled before the pool can use it.
+      const enroll = supportsSmartRouting(value)
       const target = await credentials.describe(credentialRef(ref))
       if (target.configured || !target.writable || conflicts(accountsOf(this.read(connection).value))) return 'rejected'
       await credentials.set(credentialRef(ref), parsed.value)
@@ -131,7 +133,7 @@ export class GoAccountCommands {
         const added: GoAccount = {
           id: command.id,
           name: command.name.trim(),
-          enabled: true,
+          enabled: enroll && supportsSmartRouting(value),
           apiKeyEnv: ref,
         }
         const next = [...retained, added]

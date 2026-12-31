@@ -584,7 +584,7 @@ export const en = {
   usageBalanceShort: 'Balance',
   usageBalanceHint: 'All sessions use the selected account’s Console balance. Accounts never switch automatically.',
   goForbiddenHint: 'If you have no active Go plan, choose Console balance under Advanced → Gateway mode and save. All sessions will bill the same account.',
-  baseURLHint: 'Official gateway selects protocol endpoints automatically; custom gateways use this prefix.',
+  baseURLHint: 'Custom gateways use your single-account or smart routing settings. Only enter a trusted URL because requests include your API keys.',
   proxyURLLabel: 'Proxy address',
   proxyURLHint: 'Use an HTTP(S) or SOCKS5 proxy for chats, catalog and quota queries. Blank uses the host network settings. The plugin does not read Windows proxy settings automatically. If needed, enter the address, test the connection and save.',
   proxyURLInvalid: 'Enter an http://, https:// or socks5:// proxy address without a path, query or fragment.',

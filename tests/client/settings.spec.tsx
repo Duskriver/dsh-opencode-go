@@ -1153,9 +1153,8 @@ describe("settings page and catalog capacities", () => {
       expect(within(presets).getByRole('radio', { name: en.gatewayPresetGo }).getAttribute('aria-checked')).toBe('true')
       fireEvent.click(within(presets).getByRole('radio', { name: en.gatewayPresetConsole }))
       expect(reading.edit).toHaveBeenCalledWith('baseURL', 'https://opencode.ai/inference/v1')
-      // Clicking Custom keeps Custom selected and focuses the gateway URL input instead of snapping back.
       fireEvent.click(within(presets).getByRole('radio', { name: en.gatewayPresetCustom }))
-      expect(within(presets).getByRole('radio', { name: en.gatewayPresetCustom }).getAttribute('aria-checked')).toBe('true')
+      expect(reading.edit).toHaveBeenLastCalledWith('baseURL', 'https://')
       expect(document.activeElement).toBe(screen.getByLabelText(en.baseURLLabel))
       fireEvent.click(within(presets).getByRole('radio', { name: en.gatewayPresetGo }))
       expect(reading.edit).toHaveBeenLastCalledWith('baseURL', DEFAULT_BASE_URL)
@@ -1839,6 +1838,30 @@ describe("advanced settings reset", () => {
       await act(async () => pending.resolve({ ok: true, latencyMs: 10, modelCount: 2 }))
       expect(screen.queryByText(t('probeOk', { latency: 10, count: 2 }))).toBeNull()
       expect(screen.getByRole<HTMLButtonElement>('button', { name: en.probeConnection }).disabled).toBe(false)
+    } finally { controller.dispose() }
+  })
+
+  it('cannot save a previous Console address under a Custom label', async () => {
+    const host = createConfigForm<OpencodeGoSettings>({ baseURL: 'https://opencode.ai/inference/v1' })
+    const controller = sectionController(host.form)
+    try {
+      const injected = controller.inject()
+      render(<OpencodeGoSection {...injected} useOpencodeGo={bindSnapshotSelector(injected.hooks.opencodeGo)} t={translator()} />)
+      await act(async () => {})
+      fireEvent.click(screen.getByRole('tab', { name: en.settingsTabAdvanced }))
+      const preset = (name: string) => screen.getByRole('radio', { name })
+      const url = screen.getByLabelText(en.baseURLLabel)
+      expect(preset(en.gatewayPresetConsole).getAttribute('aria-checked')).toBe('true')
+      fireEvent.click(preset(en.gatewayPresetCustom))
+      expect(preset(en.gatewayPresetCustom).getAttribute('aria-checked')).toBe('true')
+      expect(url.getAttribute('aria-invalid')).toBe('true')
+      await controller.save()
+      expect(host.mutate).not.toHaveBeenCalled()
+      fireEvent.change(url, { target: { value: 'https://gateway.example/v1' } })
+      fireEvent.click(preset(en.gatewayPresetCustom))
+      expect(url).toHaveProperty('value', 'https://gateway.example/v1')
+      fireEvent.change(url, { target: { value: '' } })
+      expect(preset(en.gatewayPresetGo).getAttribute('aria-checked')).toBe('true')
     } finally { controller.dispose() }
   })
 

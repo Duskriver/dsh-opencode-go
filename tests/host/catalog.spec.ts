@@ -135,7 +135,7 @@ describe('gateway directory parsing', () => {
         api: protocolEntry('messages', { base_url: 'https://opencode.ai/inference/anthropic/v1' }),
         cost: { text: { input: { price: 2 }, output: { price: 10 } } },
       }),
-      'paid-gpt': modelEntry({
+      'paid-gpt': pricedGoEntry({
         api: protocolEntry('responses', { base_url: 'https://opencode.ai/inference/openai/v1' }),
         cost: { text: { input: { price: 1 }, output: { price: 4 } } },
       }),
@@ -147,9 +147,11 @@ describe('gateway directory parsing', () => {
     const consoleDir = readModelDirectory(doc, CONSOLE_BASE_URL)
     expect([...consoleDir.models.keys()].sort()).toEqual(['paid-claude', 'paid-gpt'])
     expect(consoleDir.details.has('console-free')).toBe(false)
+    expect(consoleDir.details.get('paid-gpt')).not.toHaveProperty('goMonthlyUsage')
 
     const goDir = readModelDirectory(doc, DEFAULT_BASE_URL)
     expect(goDir.models.has('console-free')).toBe(true)
+    expect(goDir.details.get('paid-gpt')?.goMonthlyUsage).toBe(15)
 
     const gpt = consoleDir.models.get('paid-gpt')!
     expect(selectTransport(configOf(CONSOLE_BASE_URL), gpt, true))

@@ -66,6 +66,62 @@ describe('account modes', () => {
     expect(value()).toMatchObject({ accountMode: 'smart', singleAccountId: '' })
   })
 
+  it('does not enroll a new Console key in a saved pool, including legacy smart profiles', async () => {
+    const { manager, value, externalEdit } = accountHarness({ accounts })
+    externalEdit({ baseURL: CONSOLE_BASE_URL })
+    const id = 'd'.repeat(32)
+    expect(await manager.execute({ kind: 'add', name: 'Console', key: 'console-key', id })).toBe('applied')
+    const ref = value().accounts.find(row => row.id === id)!.apiKeyEnv
+    expect(await manager.execute({ kind: 'select-single-account', ref })).toBe('applied')
+    expect(previewRefOf(value())).toBe(ref)
+    for (const baseURL of [DEFAULT_BASE_URL, 'https://gateway.example/v1']) {
+      externalEdit({ baseURL })
+      expect(enabledAccounts(value())).toEqual([accounts[0], accounts[2]])
+    }
+    expect(await manager.execute({ kind: 'set-account-enabled', ref, value: true })).toBe('applied')
+    expect(enabledAccounts(value()).at(-1)?.id).toBe(id)
+  })
+
+  it('does not enroll a Console key if the gateway changes while credentials are being saved', async () => {
+    const host = accountHarness({ accounts, baseURL: CONSOLE_BASE_URL })
+    host.credentials.set.mockImplementationOnce(async (ref, key) => {
+      host.secrets.set(ref, key)
+      host.externalEdit({ baseURL: DEFAULT_BASE_URL })
+    })
+    expect(await host.manager.execute({ kind: 'add', name: 'Console', key: 'new-key', id: 'd'.repeat(32) })).toBe('applied')
+    expect(enabledAccounts(host.value())).toEqual([accounts[0], accounts[2]])
+  })
+
+  it('preserves the Go session load and rotation across repeated Console calls', async () => {
+    const host = accountHarness({ accounts, accountMode: 'smart', singleAccountId: 'A' })
+    const { manager, health, externalEdit, value } = host
+    manager.selectSession('existing', 'KEY_C')
+    health.load.reserve('KEY_C', 'existing')()
+    const before = manager.readPool().loads
+    const order = () => health.candidates(value(), DEFAULT_BASE_URL)
+    const expected = order()
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async input => {
+      if (String(input).endsWith('/models')) return Response.json(modelsDocument({ paid: pricedGoEntry() }))
+      return new Response(textEvents.map(event => 'data: ' + event + '\n\n').join(''), {
+        headers: { 'content-type': 'text/event-stream' },
+      })
+    })
+    const adapter = new OpencodeGoAdapter({
+      config: value, accountRouter: createGoAccountRouter(manager), resolveApiKey: async cfg => cfg.apiKeyEnv,
+    })
+    try {
+      for (const id of ['existing', 'new']) {
+        externalEdit({ baseURL: CONSOLE_BASE_URL })
+        const chunks = await drain(adapter.stream({ ...chat(id), model: 'paid' }))
+        expect(chunks.at(-1)).toMatchObject({ reason: { kind: 'stop' } })
+        externalEdit({ baseURL: DEFAULT_BASE_URL })
+        expect(manager.sessionAccount('existing').ref).toBe('KEY_C')
+        expect(manager.readPool().loads).toEqual(before)
+        expect(order()).toEqual(expected)
+      }
+    } finally { await adapter.dispose() }
+  })
+
   it('never charges a second Console key after a credit rejection with a saved smart pool', async () => {
     const host = accountHarness({ accounts, accountMode: 'smart', singleAccountId: 'B', baseURL: CONSOLE_BASE_URL })
     const sent: (string | null)[] = []

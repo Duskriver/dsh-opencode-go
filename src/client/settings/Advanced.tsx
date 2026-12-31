@@ -135,8 +135,6 @@ export function AdvancedSettings({ state, t, locale, disabled, saving, invalidLa
   const [probing, setProbing] = useState(false)
   const [probeResult, setProbeResult] = useState<ProbeEndpointResult | null>(null)
   const [probeError, setProbeError] = useState<string | null>(null)
-  const [customPreset, setCustomPreset] = useState(false)
-  useEffect(() => { setCustomPreset(false) }, [state.baseURL.text])
   const probeEpoch = useRef(0)
   useEffect(() => {
     setProbing(false)
@@ -147,8 +145,8 @@ export function AdvancedSettings({ state, t, locale, disabled, saving, invalidLa
   const advancedOverridden = STAGED_TEXT_FIELDS.some(field => state[field].overridden)
   const canReset = STAGED_TEXT_FIELDS.some(field => state[field].overridden || state[field].invalid)
   const connectionInvalid = state.baseURL.invalid || state.proxyURL.invalid
-  const gateway = gatewayKind(state.baseURL.text)
-  const gatewayPreset = customPreset ? 'custom' : gateway
+  const baseURL = state.baseURL.text.trim() || DEFAULT_BASE_URL
+  const gateway = gatewayKind(baseURL)
   const runProbe = async (): Promise<void> => {
     if (!probeConnection || probing || connectionInvalid) return
     const epoch = ++probeEpoch.current
@@ -157,7 +155,7 @@ export function AdvancedSettings({ state, t, locale, disabled, saving, invalidLa
     setProbeError(null)
     try {
       const result = await probeConnection({
-        baseURL: state.baseURL.text.trim() || DEFAULT_BASE_URL,
+        baseURL,
         proxyURL: state.proxyURL.text.trim(),
       })
       if (epoch !== probeEpoch.current) return
@@ -206,7 +204,7 @@ export function AdvancedSettings({ state, t, locale, disabled, saving, invalidLa
           label={t('gatewayPresetLabel')}
           hint={t('gatewayPresetHint')}
           summary={t('gatewayScope')}
-          field={{ text: gatewayPreset, overridden: false, invalid: false }}
+          field={{ text: gateway, overridden: false, invalid: false }}
           options={[
             { value: 'go', label: t('gatewayPresetGo') },
             { value: 'console', label: t('gatewayPresetConsole') },
@@ -215,9 +213,10 @@ export function AdvancedSettings({ state, t, locale, disabled, saving, invalidLa
           invalidLabel={invalidLabel}
           disabled={disabled}
           onEdit={(value) => {
-            setCustomPreset(value === 'custom')
-            if (value === 'custom') document.getElementById('opencode-go-base-url')?.focus()
-            else edit('baseURL', value === 'go' ? DEFAULT_BASE_URL : CONSOLE_BASE_URL)
+            if (value === 'custom') {
+              if (gateway !== 'custom') edit('baseURL', 'https://')
+              document.getElementById('opencode-go-base-url')?.focus()
+            } else edit('baseURL', value === 'go' ? DEFAULT_BASE_URL : CONSOLE_BASE_URL)
           }}
         />
         <ValueField
@@ -301,7 +300,6 @@ export function AdvancedSettings({ state, t, locale, disabled, saving, invalidLa
         <button type="button" className={shared.reset}
           disabled={disabled || saving || !canReset}
           onClick={() => {
-            setCustomPreset(false)
             const resetAlwaysRetry = state.retryMode.text === 'always' && (state.retryMode.overridden || state.retryMode.invalid)
             for (const field of STAGED_TEXT_FIELDS) {
               if (state[field].overridden || state[field].invalid

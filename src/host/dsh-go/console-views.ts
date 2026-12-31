@@ -382,13 +382,14 @@ const accountsTab = (
   single: boolean,
   balanceOnly: boolean,
 ): Node => {
+  const label = balanceOnly ? t.accountsListTitle : t.accountsTab
   const mode: Node[] = balanceOnly ? [] : [{ type: 'segmented', label: t.modeLabel, bind: 'data.accountMode', options: { $: 'data.accountModes' }, onChange: 'set-account-mode' }]
   const summary = { type: 'text', text: { $: 'data.accountsSummary' }, style: { size: 'body', weight: 'semibold' } }
   const scope = scopeLine()
   const notice = noticeLine('data.accountsNotice', 'data.accountsNoticeStyle')
   if (count === 0) {
     return {
-      label: balanceOnly ? t.accountsListTitle : t.accountsTab,
+      label,
       children: [tabBody([
         ...mode, summary,
         scope,
@@ -399,7 +400,7 @@ const accountsTab = (
     }
   }
   return {
-    label: balanceOnly ? t.accountsListTitle : t.accountsTab,
+    label,
     children: [tabBody([
       ...mode,
       single ? { type: 'text', text: { $: 'data.accountLabel' }, style: { size: 'subtitle', weight: 'semibold' } } : {

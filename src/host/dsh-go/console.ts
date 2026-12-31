@@ -317,7 +317,7 @@ export function installDshGoConsole(ctx: Context, options: PanelOptions): void {
         quotaNotice: balance ? t.balance : quotaNotice,
         quotaNoticeColor,
         quotaNoticeStyle: noticeStyle(quotaNoticeColor),
-        ...(state.accountNotice ?? accountNotice(rows.length ? '' : t.accountsEmptyHint, 'gray')),
+        ...(state.accountNotice ?? accountNotice(rows.length ? '' : balance ? t.balanceHint : t.accountsEmptyHint, 'gray')),
         quota: balance ? [] : quota,
         quotaResets: balance ? [] : quotaResets,
         previewAccountId: previewId,
@@ -684,7 +684,7 @@ export function installDshGoConsole(ctx: Context, options: PanelOptions): void {
             try { status = await options.accountManager.execute({ kind: 'add', id, name: name.trim(), key: parsed.value }) }
             catch { status = 'rejected' }
             if (status !== 'applied') return failed()
-            const message = before === 0 ? t.addedRefresh : before === 1 ? t.addedRefreshMulti : t.addedSelect
+            const message = before === 0 ? t.addedRefresh : before === 1 && !balanceOnly() ? t.addedRefreshMulti : t.addedSelect
             const { patch } = publishAccountNotice(scope, message, 'green')
             readScopeQuota(scope, true)
             syncQuotaTimer()

@@ -152,7 +152,7 @@ export function readModelDirectory(body: unknown, baseURL: string): ModelDirecto
     const rawInput = record(data.modalities).input
     const input = normalizeInputModalities(rawInput)
     const imageMediaTypes = readImageMediaTypes(rawInput)
-    const goMonthlyUsage = parseGoMonthlyUsage(record(record(data.go).monthly_usage).go)
+    const goMonthlyUsage = consoleBalance ? undefined : parseGoMonthlyUsage(record(record(data.go).monthly_usage).go)
     details.set(id, { deprecated: data.status === 'deprecated' || data.deprecated === true,
       ...validReleaseDate(data.release_date) ? { releaseDate: data.release_date } : {},
       ...input === undefined ? {} : { inputModalities: input },
