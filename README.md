@@ -96,9 +96,13 @@ Select **Settings → OpenCode Go → Advanced → Gateway mode → Console bala
 
 Console hides free models and plan limits. Official spending history remains available in **Usage**. Switching back to **Go plan** restores the Go catalog, routing mode and pool selections. Both gateways share the same single-account selection. Accounts added in Console stay out of smart routing until you enable them in the pool. The plugin never switches billing gateways automatically.
 
-### Custom gateways
+### Configure a custom gateway in a file
 
-**Custom** uses the URL prefix you enter and shares the Go routing mode and pool. Model listing, inference and quota requests use HTTP. Quota display requires a compatible `/usage` endpoint. Official spending history is unavailable on third-party gateways. Only enter a trusted URL because requests include your API keys.
+Existing custom URLs continue to work. To change the address, set `config.baseURL` under `opencode-go` in your [DSH configuration file](examples/headless.patch.yml). Only use a trusted URL because requests include your API keys.
+
+The interface offers **Go plan** and **Console balance**. Switching to either replaces the configured address. Editing the proxy or resetting other advanced settings leaves the custom URL intact.
+
+Custom gateways share the Go routing mode and pool. Model listing, inference and quota requests use HTTP. Quota display requires a compatible `/usage` endpoint. Official spending history is unavailable on third-party gateways.
 
 ## Model context and default reasoning effort
 

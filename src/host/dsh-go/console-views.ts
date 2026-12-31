@@ -1,5 +1,5 @@
 import {
-  DEFAULT_BASE_URL, isModelEnabled, type AccountPoolStatus, type GoAccount, type GoModel, type GoModelCatalog,
+  isModelEnabled, type AccountPoolStatus, type GoAccount, type GoModel, type GoModelCatalog,
   type OpencodeGoConfig,
 } from '../../shared/contracts.ts'
 import { resolveModelCatalogBadge } from '../../shared/pricing.ts'
@@ -471,6 +471,7 @@ const settingsTab = (t: Copy): Node => ({
       { type: 'toggle', label: t.settingsStrip, bind: 'data.settings.showComposerQuota', onChange: 'settings-strip' },
     ]),
     card([
+      { type: 'text', text: { $: 'data.gatewayStatus' }, style: { size: 'subtitle', weight: 'semibold' } },
       { type: 'text', text: t.gatewayScope, tone: 'muted', style: { size: 'caption' } },
       { type: 'actions', items: [
         { label: t.useGo, action: 'gateway-go' },
@@ -482,7 +483,6 @@ const settingsTab = (t: Copy): Node => ({
         submit: 'settings-network',
         submitLabel: t.settingsSaveNetwork,
         children: [
-          { type: 'textField', label: t.settingsBaseUrl, bind: 'data.form.settings.baseURL', required: true, maxLength: 2048, placeholder: DEFAULT_BASE_URL },
           { type: 'textField', label: t.settingsProxyUrl, bind: 'data.form.settings.proxyURL', maxLength: 2048, placeholder: t.settingsProxyPlaceholder },
         ],
       },

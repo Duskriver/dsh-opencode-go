@@ -1,5 +1,7 @@
 - id: opencode-go
   config:
+    # Optional custom gateway, configured only in this file. Use a trusted address.
+    # baseURL: https://gateway.example/v1
     accounts:
       - id: primary
         name: Primary

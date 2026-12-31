@@ -6,7 +6,7 @@ import { remoteErrorOf } from '@deepseek-ai/dsh-typert-protocol'
 import type { GoAccountManager } from '../accounts/index.ts'
 import type { GoUsageService } from '../usage.ts'
 import type { GoModelsService } from '../llm/catalog.ts'
-import { assertBaseURL, type OpencodeGoConfig } from '../config.ts'
+import type { OpencodeGoConfig } from '../config.ts'
 import { diagnosticURL } from '../redaction.ts'
 import {
   CONSOLE_BASE_URL, DEFAULT_BASE_URL, gatewayKind, previewRefOf,
@@ -234,7 +234,8 @@ export function installDshGoConsole(ctx: Context, options: PanelOptions): void {
       const t = COPY[locale]
       const state = stateFor(scope)
       const cfg = config()
-      const balance = gatewayKind(cfg.baseURL) === 'console'
+      const gateway = gatewayKind(cfg.baseURL)
+      const balance = gateway === 'console'
       const session = sessionFor(scope)
       const ref = session?.ref ?? previewRefOf(cfg)
       const accounts = visibleAccounts(cfg)
@@ -300,6 +301,7 @@ export function installDshGoConsole(ctx: Context, options: PanelOptions): void {
           { label: t.settingsTransportHttp, value: 'http' },
         ],
         ...(state.settingsNotice ?? settingsNotice('', 'gray')),
+        gatewayStatus: t.gatewayStatus[gateway],
         proxyCredentialHint: hasProxyCredentials(cfg.proxyURL) ? t.settingsProxyRedacted : '',
       } : {}
       return {
@@ -341,7 +343,7 @@ export function installDshGoConsole(ctx: Context, options: PanelOptions): void {
           rename: state.rename ?? focused?.label ?? '',
           key: '',
           ...(consoleOpen
-            ? { settings: { baseURL: cfg.baseURL, proxyURL: displayProxyURL(cfg.proxyURL) } }
+            ? { settings: { proxyURL: displayProxyURL(cfg.proxyURL) } }
             : {}),
         },
       }
@@ -455,7 +457,8 @@ export function installDshGoConsole(ctx: Context, options: PanelOptions): void {
     const mutateSettings = async (
       scope: Scope,
       event: Event,
-      ops: Array<{ op: 'set'; path: string[]; value: unknown }>,
+      field: 'enabled' | 'transport' | 'showComposerQuota' | 'baseURL' | 'proxyURL',
+      value: string | boolean,
       rollbackPatch?: Record<string, unknown> | (() => Record<string, unknown>),
       successPatch?: Record<string, unknown>,
     ) => {
@@ -468,25 +471,20 @@ export function installDshGoConsole(ctx: Context, options: PanelOptions): void {
         return { patch: { ...patch, ...rollback() }, toast: t.settingsSaveFailed }
       }
       try {
-        await settings.mutate(row.ns, ops, row.revision)
+        await settings.mutate(row.ns, [{ op: 'set', path: [field], value }], row.revision)
         const { patch } = publishSettingsNotice(scope, t.settingsSaved, 'green')
         syncQuotaTimer()
         refreshInterested()
-        return { patch: { ...patch, ...successPatch }, toast: t.settingsSaved, ...(ops.some(op => op.path[0] === 'baseURL') && { refresh: true }) }
+        return { patch: { ...patch, ...successPatch }, toast: t.settingsSaved, ...(field === 'baseURL' && { refresh: true }) }
       } catch {
         const { patch } = publishSettingsNotice(scope, t.settingsSaveFailed, 'red')
         return { patch: { ...patch, ...rollback() }, toast: t.settingsSaveFailed }
       }
     }
 
-    const switchGateway = (scope: Scope, event: Event, baseURL: string) =>
-      mutateSettings(scope, event, [{ op: 'set', path: ['baseURL'], value: baseURL }], undefined, {
-        form: { settings: { baseURL } },
-      })
-
     const actions = panelActions({
-      'gateway-go': (scope, event) => switchGateway(scope, event, DEFAULT_BASE_URL),
-      'gateway-console': (scope, event) => switchGateway(scope, event, CONSOLE_BASE_URL),
+      'gateway-go': (scope, event) => mutateSettings(scope, event, 'baseURL', DEFAULT_BASE_URL),
+      'gateway-console': (scope, event) => mutateSettings(scope, event, 'baseURL', CONSOLE_BASE_URL),
       'refresh-quota': (scope, event) => {
         readScopeQuota(scope, true)
         return { refresh: true, toast: COPY[language(event.locale)].refreshStarted }
@@ -699,68 +697,43 @@ export function installDshGoConsole(ctx: Context, options: PanelOptions): void {
       'settings-enabled': (scope, event) => {
         const value = eventBoolean(event)
         if (value === undefined) return undefined
-        return mutateSettings(scope, event, [{ op: 'set', path: ['enabled'], value }], {
+        return mutateSettings(scope, event, 'enabled', value, {
           settings: { enabled: config().enabled !== false },
         })
       },
       'settings-transport': (scope, event) => {
         const value = eventString(event, 'value')
         if (value !== 'websocket' && value !== 'http') return undefined
-        return mutateSettings(scope, event, [{ op: 'set', path: ['transport'], value }], {
+        return mutateSettings(scope, event, 'transport', value, {
           settings: { transport: config().transport === 'http' ? 'http' : 'websocket' },
         })
       },
       'settings-strip': (scope, event) => {
         const value = eventBoolean(event)
         if (value === undefined) return undefined
-        return mutateSettings(scope, event, [{ op: 'set', path: ['showComposerQuota'], value }], {
+        return mutateSettings(scope, event, 'showComposerQuota', value, {
           settings: { showComposerQuota: config().showComposerQuota !== false },
         })
       },
       'settings-network': async (scope, event) => {
         const t = COPY[language(event.locale)]
-        const rawBase = formValue(event, 'settings.baseURL')
-        const rawProxy = formValue(event, 'settings.proxyURL')
-        const currentCfg = config()
-        let baseURL: string
+        const raw = formValue(event, 'settings.proxyURL')
         let proxyURL: string
         try {
-          if (typeof rawBase !== 'string' || !rawBase.trim()) throw new Error('missing baseURL')
-          baseURL = assertBaseURL(rawBase.trim())
-          const trimmedProxy = typeof rawProxy === 'string' ? rawProxy.trim() : ''
-          if (!trimmedProxy) {
-            proxyURL = ''
-          } else {
-            const parsedProxy = assertProxyURL(trimmedProxy)
-            proxyURL = hasProxyCredentials(currentCfg.proxyURL)
-              && !hasProxyCredentials(parsedProxy)
-              && diagnosticURL(parsedProxy) === diagnosticURL(currentCfg.proxyURL)
-              ? currentCfg.proxyURL
-              : parsedProxy
-          }
+          if (typeof raw !== 'string') throw new Error('missing proxy field')
+          proxyURL = assertProxyURL(raw)
         } catch {
           const { patch } = publishSettingsNotice(scope, t.settingsInvalidUrl, 'red')
           return { patch, toast: t.settingsInvalidUrl }
         }
-        return mutateSettings(
-          scope,
-          event,
-          [
-            { op: 'set', path: ['baseURL'], value: baseURL },
-            { op: 'set', path: ['proxyURL'], value: proxyURL },
-          ],
-          () => {
-            const persisted = config()
-            return {
-              proxyCredentialHint: hasProxyCredentials(persisted.proxyURL) ? t.settingsProxyRedacted : '',
-              form: { settings: { baseURL: persisted.baseURL, proxyURL: displayProxyURL(persisted.proxyURL) } },
-            }
-          },
-          {
-            proxyCredentialHint: hasProxyCredentials(proxyURL) ? t.settingsProxyRedacted : '',
-            form: { settings: { baseURL, proxyURL: displayProxyURL(proxyURL) } },
-          },
-        )
+        const current = config().proxyURL
+        if (hasProxyCredentials(current) && !hasProxyCredentials(proxyURL)
+          && diagnosticURL(proxyURL) === diagnosticURL(current)) proxyURL = current
+        const proxyPatch = (url: string) => ({
+          proxyCredentialHint: hasProxyCredentials(url) ? t.settingsProxyRedacted : '',
+          form: { settings: { proxyURL: displayProxyURL(url) } },
+        })
+        return mutateSettings(scope, event, 'proxyURL', proxyURL, () => proxyPatch(config().proxyURL), proxyPatch(proxyURL))
       },
       'open-plugin-settings': () => ({ open: 'plugins' }),
     } satisfies PanelHandlers<ConsoleAction>)

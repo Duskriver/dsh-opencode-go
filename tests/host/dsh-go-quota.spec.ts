@@ -1146,7 +1146,7 @@ describe('DSH Go native console', () => {
 
   it('redacts proxy credentials in go-console, isolates them from go-accounts, and preserves them on host-unchanged saves', async () => {
     const secretProxy = 'http://alice:super-secret-pass@127.0.0.1:7890/'
-    const { consolePanel, accountsPanel, mutate } = await fixture({ proxyURL: secretProxy })
+    const { consolePanel, accountsPanel, mutate } = await fixture({ baseURL: 'https://legacy.example/v1', proxyURL: secretProxy })
     const consoleSub = await consoleData(consolePanel)
     const accountsSub = await consoleData(accountsPanel)
 
@@ -1159,13 +1159,15 @@ describe('DSH Go native console', () => {
     expect(consoleSnap.form.settings.proxyURL).toBe('http://127.0.0.1:7890/')
     expect(consoleSnap.proxyCredentialHint).toContain('认证凭据')
 
-    // Saving a new baseURL while keeping the redacted proxy host preserves the stored credentials
+    expect(consoleSnap.gatewayStatus).toContain('配置文件')
+    expect(consoleSnap.form.settings).not.toHaveProperty('baseURL')
+    expect(JSON.stringify(consolePanel.view({}, v2))).not.toContain('settings.baseURL')
+    // An old client may still submit the previous gateway field. Only the proxy is editable.
     const preserved = await consolePanel.actions['settings-network']({}, {
       locale: 'zh-CN',
       value: { values: { 'data.form.settings.baseURL': 'https://next.example/v1', 'data.form.settings.proxyURL': 'http://127.0.0.1:7890/' } },
     })
     expect(mutate).toHaveBeenLastCalledWith('opencode-go', [
-      { op: 'set', path: ['baseURL'], value: 'https://next.example/v1' },
       { op: 'set', path: ['proxyURL'], value: secretProxy },
     ], 7)
     expect(JSON.stringify(preserved)).not.toMatch(/alice|super-secret-pass/)
@@ -1176,7 +1178,6 @@ describe('DSH Go native console', () => {
       value: { values: { 'data.form.settings.baseURL': 'https://next.example/v1', 'data.form.settings.proxyURL': '' } },
     })
     expect(mutate).toHaveBeenLastCalledWith('opencode-go', [
-      { op: 'set', path: ['baseURL'], value: 'https://next.example/v1' },
       { op: 'set', path: ['proxyURL'], value: '' },
     ], 7)
 
@@ -1191,7 +1192,7 @@ describe('DSH Go native console', () => {
     const feed = vi.fn()
     const stop = strip({}, feed, v2)
     expect(feed.mock.lastCall?.[0].text).toContain('余额模式')
-    expect(emit.mock.lastCall?.[0]).toMatchObject({ quota: [], accountMode: 'single', accountLabel: 'work' })
+    expect(emit.mock.lastCall?.[0]).toMatchObject({ quota: [], accountMode: 'single', accountLabel: 'work', gatewayStatus: '当前使用 Console 余额' })
     const view = JSON.stringify(consolePanel.view({}, v2))
     expect(view).not.toContain('"type":"progress"')
     expect(view).not.toContain('set-account-mode')
@@ -1232,18 +1233,17 @@ describe('DSH Go native console', () => {
     mutate.mockClear()
     const badNet = await consolePanel.actions['settings-network']({}, {
       locale: 'zh-CN',
-      value: { values: { 'data.form.settings.baseURL': 'ftp://invalid', 'data.form.settings.proxyURL': '' } },
+      value: { values: { 'data.form.settings.proxyURL': 'ftp://invalid' } },
     })
-    expect(badNet).toMatchObject({ toast: '网关或代理地址格式无效' })
+    expect(badNet).toMatchObject({ toast: '代理地址格式无效' })
     expect(mutate).not.toHaveBeenCalled()
 
     const goodNet = await consolePanel.actions['settings-network']({}, {
       locale: 'zh-CN',
-      value: { values: { 'data.form.settings.baseURL': 'https://proxy.example/v1/', 'data.form.settings.proxyURL': 'http://127.0.0.1:7890' } },
+      value: { values: { 'data.form.settings.proxyURL': 'http://127.0.0.1:7890' } },
     })
     expect(goodNet).toMatchObject({ toast: '设置已保存' })
     expect(mutate).toHaveBeenCalledWith('opencode-go', [
-      { op: 'set', path: ['baseURL'], value: 'https://proxy.example/v1' },
       { op: 'set', path: ['proxyURL'], value: 'http://127.0.0.1:7890/' },
     ], 7)
 
@@ -1337,7 +1337,7 @@ describe('DSH Go native console', () => {
       toast: '设置保存失败，请稍后重试',
       patch: {
         proxyCredentialHint: expect.stringContaining('认证凭据'),
-        form: { settings: { baseURL: DEFAULT_CONFIG.baseURL, proxyURL: 'http://127.0.0.1:7890/' } },
+        form: { settings: { proxyURL: 'http://127.0.0.1:7890/' } },
       },
     })
     expect(JSON.stringify(failedClear)).not.toMatch(/alice|super-secret|unsaved\.example/)
@@ -1354,7 +1354,7 @@ describe('DSH Go native console', () => {
       toast: 'Could not save settings; try again',
       patch: {
         proxyCredentialHint: '',
-        form: { settings: { baseURL: DEFAULT_CONFIG.baseURL, proxyURL: '' } },
+        form: { settings: { proxyURL: '' } },
       },
     })
     expect(JSON.stringify(failedSet)).not.toMatch(/bob|pw|127\.0\.0\.1:8080|unsaved\.example/)

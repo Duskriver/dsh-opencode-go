@@ -1100,27 +1100,27 @@ describe("settings page and catalog capacities", () => {
     it('hangs each hint off its field description, not a visible line', () => {
       renderSection(stateOf())
       openAdvanced()
-      const input = screen.getByLabelText<HTMLInputElement>(en.baseURLLabel)
+      const input = screen.getByLabelText<HTMLInputElement>(en.proxyURLLabel)
       const hint = document.getElementById(input.getAttribute('aria-describedby') ?? '')
-      expect(hint?.textContent).toBe(en.baseURLHint)
-      expect(screen.getAllByText(en.baseURLHint)).toHaveLength(1)
+      expect(hint?.textContent).toBe(en.proxyURLHint)
+      expect(screen.getAllByText(en.proxyURLHint)).toHaveLength(1)
     })
 
     it('opens hints with keyboard focus and closes them when focus moves to the field', () => {
       renderSection(stateOf())
       openAdvanced()
-      const input = screen.getByLabelText<HTMLInputElement>(en.baseURLLabel)
-      const trigger = screen.getByRole<HTMLButtonElement>('button', { name: en.baseURLHint })
+      const input = screen.getByLabelText<HTMLInputElement>(en.proxyURLLabel)
+      const trigger = screen.getByRole<HTMLButtonElement>('button', { name: en.proxyURLHint })
       expect(trigger.type).toBe('button')
       expect(trigger.tabIndex).toBe(0)
       expect(trigger.getAttribute('aria-hidden')).not.toBe('true')
       expect(screen.queryByRole('tooltip')).toBeNull()
       act(() => { trigger.focus() })
       expect(document.activeElement).toBe(trigger)
-      expect(screen.getByRole('tooltip').textContent).toBe(en.baseURLHint)
+      expect(screen.getByRole('tooltip').textContent).toBe(en.proxyURLHint)
       act(() => { input.focus() })
       expect(screen.queryByRole('tooltip')).toBeNull()
-      expect(document.getElementById(input.getAttribute('aria-describedby') ?? '')?.textContent).toBe(en.baseURLHint)
+      expect(document.getElementById(input.getAttribute('aria-describedby') ?? '')?.textContent).toBe(en.proxyURLHint)
     })
 
     it('keeps quota display above the appearance controls and out of the advanced tab', () => {
@@ -1134,7 +1134,7 @@ describe("settings page and catalog capacities", () => {
       selectTab('advanced')
       const advanced = document.getElementById('opencode-go-panel-advanced')?.textContent ?? ''
       const order: [string, string][] = [
-        [en.groupConnection, en.baseURLLabel],
+        [en.groupConnection, en.gatewayPresetLabel],
         [en.groupCacheTimeouts, en.refreshMinutesLabel],
         [en.groupRetryPolicy, en.retryModeLabel],
       ]
@@ -1145,7 +1145,7 @@ describe("settings page and catalog capacities", () => {
       expect(advanced).not.toContain(en.usageDisplayLabel)
     })
 
-    it('switches between Go plan, Console balance, and Custom gateway presets in Advanced settings', () => {
+    it('offers only Go and Console presets without a URL editor', () => {
       const reading = actions()
       renderSection(stateOf({ baseURL: field(DEFAULT_BASE_URL) }), reading, { foldedModels: true })
       openAdvanced()
@@ -1153,9 +1153,8 @@ describe("settings page and catalog capacities", () => {
       expect(within(presets).getByRole('radio', { name: en.gatewayPresetGo }).getAttribute('aria-checked')).toBe('true')
       fireEvent.click(within(presets).getByRole('radio', { name: en.gatewayPresetConsole }))
       expect(reading.edit).toHaveBeenCalledWith('baseURL', 'https://opencode.ai/inference/v1')
-      fireEvent.click(within(presets).getByRole('radio', { name: en.gatewayPresetCustom }))
-      expect(reading.edit).toHaveBeenLastCalledWith('baseURL', 'https://')
-      expect(document.activeElement).toBe(screen.getByLabelText(en.baseURLLabel))
+      expect(within(presets).getAllByRole('radio')).toHaveLength(2)
+      expect(screen.queryByDisplayValue(DEFAULT_BASE_URL)).toBeNull()
       fireEvent.click(within(presets).getByRole('radio', { name: en.gatewayPresetGo }))
       expect(reading.edit).toHaveBeenLastCalledWith('baseURL', DEFAULT_BASE_URL)
       expect(within(presets).getByRole('radio', { name: en.gatewayPresetGo }).getAttribute('aria-checked')).toBe('true')
@@ -1401,11 +1400,11 @@ describe("settings page and catalog capacities", () => {
     it('keeps the tuning fields on the advanced tab, which is marked when customized', () => {
       renderSection(stateOf({ refreshMinutes: field('30', { overridden: true }) }))
 
-      expect(screen.queryByLabelText(en.baseURLLabel)).toBeNull()
+      expect(screen.queryByRole('radiogroup', { name: en.gatewayPresetLabel })).toBeNull()
       expect(screen.getByRole('tab', { name: en.settingsTabAdvanced }).hasAttribute('data-marked')).toBe(true)
 
       openAdvanced()
-      expect(screen.getByLabelText(en.baseURLLabel)).toHaveProperty('value', 'https://opencode.ai/zen/go/v1')
+      expect(screen.getByRole('radio', { name: en.gatewayPresetGo }).getAttribute('aria-checked')).toBe('true')
       expect(screen.getByLabelText(en.refreshMinutesLabel)).toHaveProperty('value', '30')
     })
 
@@ -1450,8 +1449,8 @@ describe("settings page and catalog capacities", () => {
       renderSection(stateOf({ refreshMinutes: field('60', { overridden: true }) }), edits)
       openAdvanced()
 
-      fireEvent.change(screen.getByLabelText(en.baseURLLabel), { target: { value: 'https://other.test/v1' } })
-      expect(edits.edit).toHaveBeenCalledWith('baseURL', 'https://other.test/v1')
+      fireEvent.click(screen.getByRole('radio', { name: en.gatewayPresetConsole }))
+      expect(edits.edit).toHaveBeenCalledWith('baseURL', 'https://opencode.ai/inference/v1')
 
       fireEvent.click(screen.getByText(en.advancedResetAll))
       expect(edits.resetField).toHaveBeenCalledWith('refreshMinutes')
@@ -1496,14 +1495,14 @@ describe("settings page and catalog capacities", () => {
     it('exercises every field control: edits, resets, invalid and numeric states', () => {
       const edits = actions()
       renderSection(stateOf({
-        baseURL: field('https://opencode.ai/zen/go/v1', { overridden: true }),
+        proxyURL: field('http://localhost:7890', { overridden: true }),
         refreshMinutes: field('not-a-number', { overridden: true, invalid: true }),
         streamIdleTimeoutMs: field('300000', { overridden: true }),
       }), edits)
 
       openAdvanced()
       const fields: readonly (readonly [label: string, name: string, numeric: boolean])[] = [
-        [en.baseURLLabel, 'baseURL', false],
+        [en.proxyURLLabel, 'proxyURL', false],
         [en.refreshMinutesLabel, 'refreshMinutes', true],
         [en.streamIdleTimeoutMsLabel, 'streamIdleTimeoutMs', true],
       ]
@@ -1557,7 +1556,7 @@ describe("settings page and catalog capacities", () => {
       const edits = actions()
       renderSection(stateOf({
         usageDisplay: field('always', { overridden: true }),
-        baseURL: field('https://other.test/v1', { overridden: true }),
+        baseURL: field('https://opencode.ai/inference/v1', { overridden: true }),
         showSidebarQuota: field('true', { overridden: true }),
         usagePillStyle: field('concentric', { overridden: true }),
         usagePillBorder: field('false', { overridden: true }),
@@ -1611,8 +1610,8 @@ describe("settings page and catalog capacities", () => {
       cleanup()
       renderSection(stateOf())
       openAdvanced()
-      expect(screen.getByLabelText(en.baseURLLabel).getAttribute('aria-describedby'))
-        .toBe('opencode-go-base-url-hint')
+      expect(screen.getByLabelText(en.proxyURLLabel).getAttribute('aria-describedby'))
+        .toBe('opencode-go-proxy-url-hint')
     })
 
     it('shows the saving state while an advanced save crosses the wire', () => {
@@ -1625,7 +1624,7 @@ describe("settings page and catalog capacities", () => {
   })
 
   describe('OpencodeGoSectionController through the component', () => {
-    it('preserves the current account when resetting advanced settings', async () => {
+    it('preserves the current account and a configured gateway when resetting advanced settings', async () => {
       const host = createConfigForm<OpencodeGoSettings>()
       acceptFormWrites(host)
       const accounts = [
@@ -1633,7 +1632,7 @@ describe("settings page and catalog capacities", () => {
         { id: 'b', name: 'Backup', apiKeyEnv: 'ACCOUNT_B' },
       ]
       const base = { accounts, apiKeyEnv: 'ACCOUNT_A', baseURL: 'https://opencode.ai/zen/go/v1' }
-      const user = { accounts: [accounts[1]!, accounts[0]!], apiKeyEnv: 'ACCOUNT_B', baseURL: 'https://other.test/v1' }
+      const user = { accounts: [accounts[1]!, accounts[0]!], apiKeyEnv: 'ACCOUNT_B', baseURL: 'https://other.test/v1', proxyURL: 'http://proxy.example' }
       host.publish({ status: 'ready', writable: true, value: { ...base, ...user }, base, user })
       const controller = sectionController(host.form, { readModels: async () => ({ ok: true, value: { models: [], stale: false } }) })
       render(<OpencodeGoSection {...controller.inject()} t={t}
@@ -1644,9 +1643,10 @@ describe("settings page and catalog capacities", () => {
         expect(screen.queryByDisplayValue('ACCOUNT_B')).toBeNull()
         fireEvent.click(screen.getByRole('button', { name: en.advancedResetAll }))
         await act(async () => { screen.getByText(en.save).click() })
-        expect(host.mutate).toHaveBeenCalledWith([{ op: 'unset', path: ['baseURL'] }], expect.any(Number))
-        expect(host.form.getSnapshot().value).toEqual({ ...base, accounts: user.accounts, apiKeyEnv: 'ACCOUNT_B' })
-        expect(host.form.getSnapshot().user).toEqual({ accounts: user.accounts, apiKeyEnv: 'ACCOUNT_B' })
+        expect(host.mutate).toHaveBeenCalledWith([{ op: 'unset', path: ['proxyURL'] }], expect.any(Number))
+        const retained = { accounts: user.accounts, apiKeyEnv: 'ACCOUNT_B', baseURL: user.baseURL }
+        expect(host.form.getSnapshot().value).toEqual({ ...base, ...retained })
+        expect(host.form.getSnapshot().user).toEqual(retained)
         expect(screen.getByRole<HTMLButtonElement>('button', { name: en.advancedResetAll }).disabled).toBe(true)
       } finally { controller.dispose() }
     })
@@ -1710,10 +1710,10 @@ describe("settings page and catalog capacities", () => {
       ))
 
       openAdvanced()
-      fireEvent.change(screen.getByLabelText(en.baseURLLabel), { target: { value: 'https://edited.test/v1' } })
+      fireEvent.click(screen.getByRole('radio', { name: en.gatewayPresetConsole }))
       await act(async () => { screen.getByText(en.save).click() })
 
-      await vi.waitFor(() => { expect(host.mutate).toHaveBeenCalledWith([{ op: 'set', path: ['baseURL'], value: 'https://edited.test/v1' }], expect.any(Number)) })
+      await vi.waitFor(() => { expect(host.mutate).toHaveBeenCalledWith([{ op: 'set', path: ['baseURL'], value: 'https://opencode.ai/inference/v1' }], expect.any(Number)) })
     })
   })
 
@@ -1833,7 +1833,7 @@ describe("advanced settings reset", () => {
       const pending = Promise.withResolvers<{ ok: true; latencyMs: number; modelCount: number }>()
       probe.mockReturnValueOnce(pending.promise)
       fireEvent.click(screen.getByRole('button', { name: en.probeConnection }))
-      fireEvent.change(screen.getByLabelText(en.baseURLLabel), { target: { value: 'https://another.gateway/v1' } })
+      fireEvent.click(screen.getByRole('radio', { name: en.gatewayPresetConsole }))
       expect(screen.queryByText(t('probeOk', { latency: 128, count: 9 }))).toBeNull()
       await act(async () => pending.resolve({ ok: true, latencyMs: 10, modelCount: 2 }))
       expect(screen.queryByText(t('probeOk', { latency: 10, count: 2 }))).toBeNull()
@@ -1841,31 +1841,7 @@ describe("advanced settings reset", () => {
     } finally { controller.dispose() }
   })
 
-  it('cannot save a previous Console address under a Custom label', async () => {
-    const host = createConfigForm<OpencodeGoSettings>({ baseURL: 'https://opencode.ai/inference/v1' })
-    const controller = sectionController(host.form)
-    try {
-      const injected = controller.inject()
-      render(<OpencodeGoSection {...injected} useOpencodeGo={bindSnapshotSelector(injected.hooks.opencodeGo)} t={translator()} />)
-      await act(async () => {})
-      fireEvent.click(screen.getByRole('tab', { name: en.settingsTabAdvanced }))
-      const preset = (name: string) => screen.getByRole('radio', { name })
-      const url = screen.getByLabelText(en.baseURLLabel)
-      expect(preset(en.gatewayPresetConsole).getAttribute('aria-checked')).toBe('true')
-      fireEvent.click(preset(en.gatewayPresetCustom))
-      expect(preset(en.gatewayPresetCustom).getAttribute('aria-checked')).toBe('true')
-      expect(url.getAttribute('aria-invalid')).toBe('true')
-      await controller.save()
-      expect(host.mutate).not.toHaveBeenCalled()
-      fireEvent.change(url, { target: { value: 'https://gateway.example/v1' } })
-      fireEvent.click(preset(en.gatewayPresetCustom))
-      expect(url).toHaveProperty('value', 'https://gateway.example/v1')
-      fireEvent.change(url, { target: { value: '' } })
-      expect(preset(en.gatewayPresetGo).getAttribute('aria-checked')).toBe('true')
-    } finally { controller.dispose() }
-  })
-
-  it('probes DEFAULT_BASE_URL when clearing a saved custom baseURL before saving', async () => {
+  it('keeps the configured gateway for probes until the user explicitly chooses an official mode', async () => {
     const t = translator()
     const probe = vi.fn().mockResolvedValue({ ok: true, status: 200, latencyMs: 42, modelCount: 4 })
     const host = createConfigForm<OpencodeGoSettings>()
@@ -1879,9 +1855,18 @@ describe("advanced settings reset", () => {
       render(<OpencodeGoSection {...injected} useOpencodeGo={bindSnapshotSelector(injected.hooks.opencodeGo)} t={t} probeConnection={probe} />)
       await act(async () => { await Promise.resolve() })
       fireEvent.click(screen.getByRole('tab', { name: en.settingsTabAdvanced }))
-      fireEvent.change(screen.getByLabelText(en.baseURLLabel), { target: { value: '' } })
+      expect(screen.getByText(en.gatewayFromConfig)).toBeTruthy()
+      expect(screen.queryByDisplayValue(user.baseURL!)).toBeNull()
+      const group = screen.getByRole('radiogroup', { name: en.gatewayPresetLabel })
+      expect(within(group).queryByRole('radio', { checked: true })).toBeNull()
+      expect(within(group).getByRole('radio', { name: en.gatewayPresetGo }).tabIndex).toBe(0)
+      expect(screen.getByRole<HTMLButtonElement>('button', { name: en.advancedResetAll }).disabled).toBe(true)
       await act(async () => { fireEvent.click(screen.getByRole('button', { name: en.probeConnection })) })
-      expect(probe).toHaveBeenCalledWith({ baseURL: DEFAULT_BASE_URL, proxyURL: '' })
+      expect(probe).toHaveBeenCalledWith({ baseURL: user.baseURL, proxyURL: '' })
+      expect(host.mutate).not.toHaveBeenCalled()
+      fireEvent.click(within(group).getByRole('radio', { name: en.gatewayPresetGo }))
+      await act(async () => { fireEvent.click(screen.getByRole('button', { name: en.save })) })
+      expect(host.mutate).toHaveBeenCalledWith([{ op: 'set', path: ['baseURL'], value: DEFAULT_BASE_URL }], expect.any(Number))
     } finally { controller.dispose() }
   })
 

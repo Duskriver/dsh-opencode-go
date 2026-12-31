@@ -112,8 +112,7 @@ const fields = {
     apiKeyEnv: z.string().role('credential-ref').pattern(ACCOUNT_REF_PATTERN).required(),
     enabled: z.boolean(),
   })).max(MAX_ACCOUNTS).default([]),
-  baseURL: z.string().default(DEFAULT_BASE_URL)
-    .description({ zh: '网关地址（Go 订阅或 Console 余额，自定义网关填前缀）', en: 'Gateway URL (Go plan, Console balance or custom prefix)' } as never),
+  baseURL: z.string().default(DEFAULT_BASE_URL),
   proxyURL: z.string().default('')
     .description({ zh: 'HTTP(S) / SOCKS5 代理地址。留空沿用宿主网络设置，插件不自动读取 Windows 系统代理。', en: 'HTTP(S) or SOCKS5 proxy address. Blank uses host networking. The plugin does not read Windows proxy settings automatically.' } as never),
   refreshMinutes: numericSetting('refreshMinutes')
@@ -138,7 +137,7 @@ const DSH_GO_HIDDEN_FIELDS = new Set<keyof typeof fields>([
   'usagePillStyle', 'usagePanelStyle', 'usagePillBorder', 'usagePillMonthlyBorder',
   'apiKeyEnv', 'accountMode', 'singleAccountId', 'accounts', 'autoEnableNewModels', 'knownModelIds', 'deferredModelIds', 'modelVisibility',
   'modelDefaultEffort', 'modelContextWindows',
-  'retryPolicy',
+  'baseURL', 'retryPolicy',
 ])
 
 export const Config = z.object(Object.fromEntries(

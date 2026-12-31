@@ -88,14 +88,14 @@ export function ValueField(props: ValueFieldProps) {
                 event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="radio"]')[next]?.focus()
               }}
             >
-              <span className={css.segThumb} aria-hidden="true" />
-              {options.map(option => (
+              {selected >= 0 && <span className={css.segThumb} aria-hidden="true" />}
+              {options.map((option, index) => (
                 <button
                   key={option.value}
                   type="button"
                   role="radio"
                   aria-checked={option.value === props.field.text}
-                  tabIndex={option.value === props.field.text ? 0 : -1}
+                  tabIndex={index === Math.max(0, selected) ? 0 : -1}
                   className={css.segOption}
                   disabled={props.disabled}
                   onClick={() => { props.onEdit(option.value) }}

@@ -34,6 +34,12 @@ import {
 } from '../../src/shared/contracts.ts'
 
 describe('quota and composer appearance configuration', () => {
+  it('hides the gateway URL in the generated plugin form while retaining custom file settings', () => {
+    const baseURL = 'https://legacy.example/prefix/v1'
+    expect(Config.dict!.baseURL!.meta.hidden).toBe(true)
+    expect(readConfig(Config({ baseURL })).baseURL).toBe(baseURL)
+  })
+
   it('defaults the new optional surfaces without changing existing toggles', () => {
     expect(SIDEBAR_QUOTA_STYLES).toEqual(['segmented', 'gauge', 'compact'])
     expect(DEFAULT_SIDEBAR_QUOTA_STYLE).toBe('segmented')
