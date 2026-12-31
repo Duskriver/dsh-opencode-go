@@ -9,7 +9,7 @@ import type { GoModelsService } from '../llm/catalog.ts'
 import { assertBaseURL, type OpencodeGoConfig } from '../config.ts'
 import { diagnosticURL } from '../redaction.ts'
 import {
-  previewRefOf,
+  CONSOLE_BASE_URL, DEFAULT_BASE_URL, gatewayKind, previewRefOf,
   accountModeOf, visibleAccounts,
   assertProxyURL,
   autoEnableModelOps,
@@ -111,6 +111,11 @@ export function installDshGoConsole(ctx: Context, options: PanelOptions): void {
     )
     const config = (): OpencodeGoConfig => options.current()
 
+    const balanceOnly = () => gatewayKind(config().baseURL) === 'console'
+    const routingHint = (locale: Locale) => {
+      const t = COPY[locale]
+      return balanceOnly() ? t.balanceHint : accountModeOf(config()) === 'single' ? t.singleHint : t.routeHint
+    }
     const sessionFor = (scope: Scope) => {
       if (typeof scope.sessionId !== 'string' || scope.sessionId.length === 0) return undefined
       try { return options.accountManager.sessionAccount(scope.sessionId) } catch { return undefined }
@@ -152,14 +157,14 @@ export function installDshGoConsole(ctx: Context, options: PanelOptions): void {
       failure(error, previous) {
         const failure = remoteErrorOf(error)
         const details = failure?.code === 'opencode-go/usage-unavailable' ? failure.details : undefined
-        return failedReading(previous, details?.missingCredential ? 'missing' : 'unavailable', details)
+        return failedReading(previous, details?.missingCredential ? 'missing' : details?.goForbidden ? 'forbidden' : 'unavailable', details)
       },
     })
     const catalog = panelCache<GoModelCatalog, boolean>(ready, {
       ttl: MODEL_TTL_MS, now, notify,
       failure: (_error, previous) => ({ value: previous.value, at: now(), error: true }),
     })
-    const readQuota = (ref: string, force = false) => ref ? quotas.load(ref, force, () => usage.readAccount(ref)) : undefined
+    const readQuota = (ref: string, force = false) => ref && !balanceOnly() ? quotas.load(ref, force, () => usage.readAccount(ref)) : undefined
     const eligiblePoolRefs = (): string[] => {
       const accountRefs = new Set(visibleAccounts(config()).map(account => account.apiKeyEnv))
       return [...new Set(poolStatus().eligibleRefs.filter(ref => accountRefs.has(ref)))]
@@ -208,7 +213,7 @@ export function installDshGoConsole(ctx: Context, options: PanelOptions): void {
         loadTimer = undefined
       }
       const subscribed = [...listeners].some(listener => listener.consoleOpen) || config().showComposerQuota && stripListeners.size > 0
-      if (!subscribed) {
+      if (!subscribed || balanceOnly()) {
         if (quotaTimer !== undefined) { clearInterval(quotaTimer); quotaTimer = undefined }
         return
       }
@@ -229,6 +234,7 @@ export function installDshGoConsole(ctx: Context, options: PanelOptions): void {
       const t = COPY[locale]
       const state = stateFor(scope)
       const cfg = config()
+      const balance = gatewayKind(cfg.baseURL) === 'console'
       const session = sessionFor(scope)
       const ref = session?.ref ?? previewRefOf(cfg)
       const accounts = visibleAccounts(cfg)
@@ -251,7 +257,8 @@ export function installDshGoConsole(ctx: Context, options: PanelOptions): void {
       const previewId = previewAccount?.id ?? ''
       const preview = quotas.get(accounts.find(account => account.id === previewId)?.apiKeyEnv ?? ref)
       const failure = preview?.error
-      const error = failure === 'missing' ? t.missingCredential : failure === 'unavailable' ? t.unavailable : undefined
+      const error = failure === 'missing' ? t.missingCredential
+        : failure === 'forbidden' ? t.goForbidden : failure === 'unavailable' ? t.unavailable : undefined
       const currentNow = now()
       const quota = quotaProgress(preview?.value, locale, currentNow, error)
       const poolAverage = poolAveragePercents(eligibleRefs, poolRef => {
@@ -281,7 +288,7 @@ export function installDshGoConsole(ctx: Context, options: PanelOptions): void {
         .filter(Boolean).join(' · ')
       const quotaNoticeColor = failure ? 'amber' : state.quotaNotice ? 'green' : fallbackNotice ? 'amber' : 'gray'
       const scopeLabel = single ? t.single : session?.ref ? t.scopeSession : t.accountsTab
-      const scopeHint = single ? ref ? t.singleHint : t.singleMissing : t.routeHint
+      const scopeHint = single && !ref ? t.singleMissing : routingHint(locale)
       const settingsFields = consoleOpen ? {
         settings: {
           enabled: cfg.enabled !== false,
@@ -307,12 +314,12 @@ export function installDshGoConsole(ctx: Context, options: PanelOptions): void {
         poolReadyValue,
         poolLoadValue,
         poolLoadCaption: t.poolLoadCaption,
-        quotaNotice,
+        quotaNotice: balance ? t.balance : quotaNotice,
         quotaNoticeColor,
         quotaNoticeStyle: noticeStyle(quotaNoticeColor),
         ...(state.accountNotice ?? accountNotice(rows.length ? '' : t.accountsEmptyHint, 'gray')),
-        quota,
-        quotaResets,
+        quota: balance ? [] : quota,
+        quotaResets: balance ? [] : quotaResets,
         previewAccountId: previewId,
         previewAccountLabel: previewAccount?.label ?? t.defaultAccount,
         previewOptions: enabledRows.map(row => ({ label: row.label, value: row.id })),
@@ -465,14 +472,21 @@ export function installDshGoConsole(ctx: Context, options: PanelOptions): void {
         const { patch } = publishSettingsNotice(scope, t.settingsSaved, 'green')
         syncQuotaTimer()
         refreshInterested()
-        return { patch: { ...patch, ...successPatch }, toast: t.settingsSaved }
+        return { patch: { ...patch, ...successPatch }, toast: t.settingsSaved, ...(ops.some(op => op.path[0] === 'baseURL') && { refresh: true }) }
       } catch {
         const { patch } = publishSettingsNotice(scope, t.settingsSaveFailed, 'red')
         return { patch: { ...patch, ...rollback() }, toast: t.settingsSaveFailed }
       }
     }
 
+    const switchGateway = (scope: Scope, event: Event, baseURL: string) =>
+      mutateSettings(scope, event, [{ op: 'set', path: ['baseURL'], value: baseURL }], undefined, {
+        form: { settings: { baseURL } },
+      })
+
     const actions = panelActions({
+      'gateway-go': (scope, event) => switchGateway(scope, event, DEFAULT_BASE_URL),
+      'gateway-console': (scope, event) => switchGateway(scope, event, CONSOLE_BASE_URL),
       'refresh-quota': (scope, event) => {
         readScopeQuota(scope, true)
         return { refresh: true, toast: COPY[language(event.locale)].refreshStarted }
@@ -510,7 +524,7 @@ export function installDshGoConsole(ctx: Context, options: PanelOptions): void {
             focusedAccountId: account.id,
             focusedAccountTitle: label,
             focusedEnabled: account.enabled !== false,
-            ...accountNotice(accountModeOf(config()) === 'single' ? COPY[locale].singleHint : COPY[locale].routeHint, 'gray'),
+            ...accountNotice(routingHint(locale), 'gray'),
             form: { rename: label, key: '' },
           },
         }
@@ -547,7 +561,7 @@ export function installDshGoConsole(ctx: Context, options: PanelOptions): void {
         const value = eventBoolean(event)
         if (!account || value === undefined) return publishAccountNotice(scope, t.poolChangeFailed, 'red', false)
         const status = await options.accountManager.execute({ kind: 'set-account-enabled', ref: account.apiKeyEnv, value })
-        if (status === 'applied') return publishAccountNotice(scope, t.routeHint, 'green')
+        if (status === 'applied') return publishAccountNotice(scope, balanceOnly() ? t.balanceHint : t.routeHint, 'green')
         notify()
         return { patch: { focusedEnabled: account.enabled !== false }, toast: t.poolChangeFailed }
       },
@@ -776,7 +790,10 @@ export function installDshGoConsole(ctx: Context, options: PanelOptions): void {
 
     const { consoleView, accountsView } = consoleViews(() => {
       const all = visibleAccounts(config())
-      return { total: all.length, single: accountModeOf(config()) === 'single', enabled: all.filter(account => account.enabled !== false).length }
+      return {
+        total: all.length, enabled: all.filter(account => account.enabled !== false).length,
+        single: accountModeOf(config()) === 'single', balanceOnly: balanceOnly(),
+      }
     })
     bridge.panel('go-console', {
       view: consoleView,

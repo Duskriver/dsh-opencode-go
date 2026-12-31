@@ -1,6 +1,6 @@
 import { clampPercent, historyMoney, historyNumber, resetInterval, windowTone, worstTone } from '../../shared/formatters.ts'
 import type { Context } from '@deepseek-ai/cordis'
-import { accountsOf, visibleAccounts, PROFILE_ENTRY_ID, USAGE_WINDOWS, type GoUsage, type OpencodeGoConfig } from '../../shared/contracts.ts'
+import { accountsOf, gatewayKind, visibleAccounts, PROFILE_ENTRY_ID, USAGE_WINDOWS, type GoUsage, type OpencodeGoConfig } from '../../shared/contracts.ts'
 
 export type Locale = 'zh' | 'en'
 export type Scope = { sessionId?: string }
@@ -391,7 +391,13 @@ export const COPY = {
     settingsTransportHttp: 'HTTP',
     settingsStrip: '输入框上方显示额度条',
     settingsNetworkTitle: '网关与代理',
-    settingsBaseUrl: 'Go 网关地址',
+    settingsBaseUrl: '网关地址',
+    useGo: '切换为 Go 订阅',
+    useConsole: '切换为 Console 余额',
+    gatewayScope: '切换立即对全部账号和会话生效。Console 直接按量扣除余额，跳过 Go 套餐。',
+    balance: '余额模式',
+    balanceHint: '当前直接使用 Console 余额，无 Go 套餐额度。',
+    goForbidden: '请检查 API Key 和订阅。没有 Go 订阅时，可在设置中切换为 Console 余额。',
     settingsProxyUrl: '代理地址（可选）',
     settingsProxyPlaceholder: '留空沿用宿主网络设置，支持 HTTP(S) / SOCKS5',
     settingsSaveNetwork: '保存网络设置',
@@ -529,6 +535,12 @@ export const COPY = {
     settingsStrip: 'Show composer quota strip',
     settingsNetworkTitle: 'Gateway & proxy',
     settingsBaseUrl: 'Gateway URL',
+    useGo: 'Switch to Go plan',
+    useConsole: 'Switch to Console balance',
+    gatewayScope: 'Switching applies immediately to all accounts and sessions. Console bills your balance directly and bypasses the Go plan.',
+    balance: 'Balance',
+    balanceHint: 'Paying from Console balance. Go plan limits do not apply.',
+    goForbidden: 'Check your API key and plan. Without a Go plan, switch to Console balance in Settings.',
     settingsProxyUrl: 'Proxy URL (optional)',
     settingsProxyPlaceholder: 'HTTP(S) or SOCKS5. Blank uses host networking.',
     settingsSaveNetwork: 'Save network',
@@ -643,7 +655,7 @@ function truncateText(value: string, max: number): string {
   return points.slice(0, max - 1).join('') + '…'
 }
 
-export type QuotaFailure = 'missing' | 'unavailable'
+export type QuotaFailure = 'missing' | 'unavailable' | 'forbidden'
 
 export function stripPayload(
   cfg: OpencodeGoConfig, ref: string, cached: PanelEntry<GoUsage, QuotaFailure> | undefined, locale: Locale,
@@ -655,12 +667,13 @@ export function stripPayload(
   if (accounts.length === 0) return { text: t.stripNoKey, tone: 'warn' }
   if (accounts.every(row => row.enabled === false)) return { text: t.poolDisabled, tone: 'warn' }
   const account = accounts.find(entry => entry.apiKeyEnv === ref)?.name?.trim() || t.defaultAccount
+  if (gatewayKind(cfg.baseURL) === 'console') return { text: stripStatus(account, t.balance) }
   if (cached?.value) {
     const tone = cached.error ? 'warn' : quotaTone(cached.value)
     return { text: stripText(cached.value, locale, account), ...(tone ? { tone } : {}) }
   }
   if (cached?.error === 'missing') return { text: stripStatus(account, t.stripNoKey), tone: 'warn' }
-  if (cached?.error === 'unavailable') return { text: stripStatus(account, t.stripUnavailable), tone: 'warn' }
+  if (cached?.error) return { text: stripStatus(account, t.stripUnavailable), tone: 'warn' }
   return { text: stripStatus(account, t.stripLoading) }
 }
 

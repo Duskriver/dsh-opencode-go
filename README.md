@@ -19,11 +19,11 @@ Use **OpenCode Go** models in [DeepSeek Harness (DSH)](https://github.com/deepse
 
 ## Installation
 
-You'll need **DSH 0.3.x** (starting with 0.3.0-rc.1) or **DSH 0.4.x** (starting with 0.4.0-alpha.1), and an **OpenCode Go API key**.
+You'll need **DSH 0.3.x** (starting with 0.3.0-rc.1) or **DSH 0.4.x** (starting with 0.4.0-alpha.1), and an **OpenCode Console API key**.
 
 1. Download [dsh-opencode-go-0.7.16.tgz](dsh-opencode-go-0.7.16.tgz). Leave it compressed.
 2. In DSH Desktop, DSH Web or DS Bot, open **Plugins → Add plugin** and enter the full local path to the package. Select **Install → Enable now**, then fully restart the app or `dsh web`.
-3. Go to **Settings → OpenCode Go → General**, select **Add account**, and enter an account name and your API key.
+3. Go to **Settings → OpenCode Go → General**, select **Add account**, and enter an account name and your API key. Without a Go subscription, [switch to Console balance](#use-console-credit-without-a-go-subscription).
 4. In a conversation, select a model under **DSH OpenCode Go**. The quota indicator should appear beside the composer.
 
 **Upgrading?** Remove the old version from the plugin list before installing the new package. Your saved accounts and settings carry over. Existing profiles with accounts keep smart routing. Uncheck any accounts you want to exclude.
@@ -88,6 +88,12 @@ An empty `knownModelIds` list keeps no models enabled by default. To preserve an
 
 ## Features
 
+### Use Console credit without a Go subscription
+
+Add your Console API key, select **Settings → OpenCode Go → Advanced → Gateway mode → Console balance**, save, then pick a paid model from the new list. In DSH Go, switch gateways in the plugin console’s Settings tab.
+
+**The gateway applies to all accounts and sessions.** Console charges your balance directly and bypasses any Go plan. Free models and plan limits are hidden. Official spending history remains available in **Usage**. Switch back to **Go plan** to restore the default catalog. The plugin never switches billing gateways automatically.
+
 ## Model context and default reasoning effort
 
 In **Settings → OpenCode Go → Models**, select a model to configure per-model preferences:
@@ -107,7 +113,7 @@ Enable **Sidebar entry** in **Settings → OpenCode Go → Appearance → Sideba
 - **Manage up to 20 accounts** in **Settings → OpenCode Go → General → Account management**. Both modes remember their selections. Changing modes leaves requests already sent running.
   - **Single account** is the default when adding your first account. All chats and subagents use only the selected account. Switching in the composer affects all chats. After removing the selected account, choose another to resume.
   - **Smart routing** distributes new chats and agents across checked accounts. Existing chats keep their account when possible. Paid models prefer accounts with plan allowance left. The plugin can try another account on rate limits, exhausted quota or key failures when safe to retry. Switching in the composer affects only that chat.
-  - **After reaching the plan limit**, both modes still send requests to the gateway. With [Use balance](https://opencode.ai/docs/console/go/#usage-beyond-limits) enabled in Console and enough credit, paid requests draw from your balance. Otherwise, the gateway may decline them. Free models remain available.
+  - **After reaching the Go plan limit**, both modes still send requests to the gateway. With [Use balance](https://opencode.ai/docs/console/go/#usage-beyond-limits) enabled in Console and enough credit, paid requests draw from your balance. Otherwise, the gateway may decline them. Free models remain available.
 - **Track usage and spending**. The inline bar below the composer aggregates task-wide Go usage across the main session, subagents, Agent Teams, and context compaction, showing peak-multiplier surcharges, coverage gaps, and in-popover branch drill-down. In **Usage**, compare official requests, tokens, cache hit rate and spending for today or the last 7, 30 or 90 days without switching your chat’s account.
 - **Choose models and default reasoning effort**. Compare prices, context windows and output limits. Hide models you rarely use, set a persistent per-model default reasoning effort in model details (handled natively by DSH), and adjust effort in chat whenever needed.
 - **Customize the display**. The interface follows your DSH theme. Choose from five composer quota styles. In **Appearance → Customize**, drag sidebar modules to reorder them, switch between three quota layouts, or keep just the quota bars. You can also float the card and move it around the window.

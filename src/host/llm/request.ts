@@ -131,7 +131,7 @@ export class OpencodeGoRequestExecutor {
       preparation[Symbol.dispose]()
       watchdog.signal.throwIfAborted()
       const diagnostics = {
-        provider: String(options.provider), model: model.id, apiKey, proxyURL: config.proxyURL,
+        provider: String(options.provider), model: model.id, apiKey, baseURL: config.baseURL, proxyURL: config.proxyURL,
         contextWindow: model.contextWindow, maxTokens, estimatedContextTokens: budget.tokens,
         reservedMaxTokens,
         inputChars: budget.chars, signal: watchdog.signal,

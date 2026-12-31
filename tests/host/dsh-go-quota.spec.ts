@@ -1184,6 +1184,27 @@ describe('DSH Go native console', () => {
     accountsSub.close()
   })
 
+  it('offers explicit gateway switches and skips all quota reads in Console mode', async () => {
+    const baseURL = 'https://opencode.ai/inference/v1'
+    const { consolePanel, strip, readAccount, mutate, current, context } = await fixture({ baseURL })
+    const { emit, close } = await consoleData(consolePanel)
+    const feed = vi.fn()
+    const stop = strip({}, feed, v2)
+    expect(feed.mock.lastCall?.[0].text).toContain('余额模式')
+    expect(emit.mock.lastCall?.[0].quota).toEqual([])
+    expect(JSON.stringify(consolePanel.view({}, v2))).not.toContain('"type":"progress"')
+    expect(readAccount).not.toHaveBeenCalled()
+    for (const [action, value] of [['gateway-go', DEFAULT_CONFIG.baseURL], ['gateway-console', baseURL]] as const) {
+      await consolePanel.actions[action]({}, { locale: 'zh-CN' })
+      expect(mutate).toHaveBeenLastCalledWith('opencode-go', [{ op: 'set', path: ['baseURL'], value }], 7)
+    }
+    current.baseURL = DEFAULT_CONFIG.baseURL
+    context.emit('loader/volatile-update')
+    await vi.waitFor(() => expect(feed.mock.lastCall?.[0].text).toContain('84%'))
+    stop()
+    close()
+  })
+
   it('edits core plugin settings inside the Settings tab and opens native plugin management', async () => {
     const { consolePanel, mutate } = await fixture()
     const { emit, close } = await consoleData(consolePanel)

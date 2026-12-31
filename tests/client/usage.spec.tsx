@@ -2440,6 +2440,35 @@ describe("conversation usage", () => {
     expect(openPanel()).toBeTruthy()
   })
 
+  it('stops polling in Console mode and resumes Go quota after switching back', async () => {
+    const host = usageSettings({ usageDisplay: 'always' })
+    const read = vi.fn(async () => usage)
+    const store = createSharedUsageStore({ settings: () => host.form.getSnapshot().value, readActive: read, readAccount: read })
+    const switchTo = (baseURL: string) => act(async () => {
+      host.publish({ status: 'ready', value: { ...host.form.getSnapshot().value, baseURL } })
+      store.syncSettings()
+    })
+    await act(async () => {
+      render(<>
+        <UsagePill settings={host.form} directory={directory('dsh-opencode-go')} usageStore={store} t={t} />
+        <SidebarQuota wide settings={host.form} usageStore={store} t={t} />
+      </>)
+    })
+    expect(trigger().title).toContain(percentageLabel(usage))
+    read.mockClear()
+    await switchTo('https://opencode.ai/inference/v1')
+    await act(async () => { await vi.advanceTimersByTimeAsync(120_000) })
+    expect(read).not.toHaveBeenCalled()
+    expect(trigger().textContent).toContain(en.usageBalanceShort)
+    showDetails()
+    expect(within(openPanel()).getByText(en.usageBalanceHint)).toBeTruthy()
+    expect(within(sidebarQuota()).getByText(en.usageBalanceHint)).toBeTruthy()
+    expect(screen.queryByRole('alert')).toBeNull()
+    await switchTo('https://opencode.ai/inference/go/v1')
+    expect(read).toHaveBeenCalled()
+    expect(trigger().title).toContain(percentageLabel(usage))
+  })
+
   it('explains Console balance charges when a single account reaches its plan limit', async () => {
     const host = usageSettings({ accountMode: 'single', singleAccountId: 'primary', usageDisplay: 'always' })
     const limit = { ...usageWindow, percent: 100, resetsAt: new Date(Date.now() + 60_000).toISOString() }

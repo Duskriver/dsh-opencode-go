@@ -144,7 +144,9 @@ export function AccountsCard({ state, actions, writable, t, locale, defaultOpen 
                 <PoolAccountHeader group={group} state={state} index={index} panelId={panelId}
                   actions={actions} t={t} disabled={disabled} expanded={expanded} toggle={() => toggleDetails(account.apiKeyEnv)} />
                 {account.failed ? <div className={css.accountProblems} role="alert">
-                  <p className={shared.failedNote}>{account.problem ?? t(account.stale ? 'usageStaleHint' : 'usageRefreshFailed')}</p>
+                  <p className={shared.failedNote}>{account.problem ?? t(account.stale ? 'usageStaleHint' : 'usageRefreshFailed')}
+                    {account.goForbidden ? <><br />{t('goForbiddenHint')}</> : null}
+                  </p>
                   <button type="button" className={css.accountRetry} disabled={state.refreshing}
                     onClick={actions.loadAccounts}>{t('usageRetry')}</button>
                 </div> : null}

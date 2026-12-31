@@ -1145,6 +1145,23 @@ describe("settings page and catalog capacities", () => {
       expect(advanced).not.toContain(en.usageDisplayLabel)
     })
 
+    it('switches between Go plan, Console balance, and Custom gateway presets in Advanced settings', () => {
+      const reading = actions()
+      renderSection(stateOf({ baseURL: field(DEFAULT_BASE_URL) }), reading, { foldedModels: true })
+      openAdvanced()
+      const presets = screen.getByRole('radiogroup', { name: en.gatewayPresetLabel })
+      expect(within(presets).getByRole('radio', { name: en.gatewayPresetGo }).getAttribute('aria-checked')).toBe('true')
+      fireEvent.click(within(presets).getByRole('radio', { name: en.gatewayPresetConsole }))
+      expect(reading.edit).toHaveBeenCalledWith('baseURL', 'https://opencode.ai/inference/v1')
+      // Clicking Custom keeps Custom selected and focuses the gateway URL input instead of snapping back.
+      fireEvent.click(within(presets).getByRole('radio', { name: en.gatewayPresetCustom }))
+      expect(within(presets).getByRole('radio', { name: en.gatewayPresetCustom }).getAttribute('aria-checked')).toBe('true')
+      expect(document.activeElement).toBe(screen.getByLabelText(en.baseURLLabel))
+      fireEvent.click(within(presets).getByRole('radio', { name: en.gatewayPresetGo }))
+      expect(reading.edit).toHaveBeenLastCalledWith('baseURL', DEFAULT_BASE_URL)
+      expect(within(presets).getByRole('radio', { name: en.gatewayPresetGo }).getAttribute('aria-checked')).toBe('true')
+    })
+
     it('renders nothing until every injected seat is present', () => {
       const { container } = render(<OpencodeGoSection t={t} />)
       expect(container.innerHTML).toBe('')

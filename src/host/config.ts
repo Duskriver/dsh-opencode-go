@@ -1,7 +1,7 @@
 import { diagnosticURL } from './redaction.ts'
 import { MODULES } from '../shared/quota-layout.ts'
 import z from '@deepseek-ai/schemastery'
-import { installProfileMigrations, isRecord, migrateGatewayBaseURL, removeRetiredSettings } from './migrations.ts'
+import { installProfileMigrations, isRecord, removeRetiredSettings } from './migrations.ts'
 import {
   RETRY_CODE_CHOICES,
   resolveRetryPolicy,
@@ -13,7 +13,7 @@ import {
 import { MAX_TIMER_DELAY_MS } from '@deepseek-ai/dsh-timeout'
 import { SETTING_LIMITS, type NumericFieldLimit, type NumericSetting } from '../shared/setting-limits.ts'
 import {
-  DEFAULT_BASE_URL,
+  DEFAULT_BASE_URL, migrateGatewayBaseURL,
   DEFAULT_TRANSPORT,
   DEFAULT_USAGE_DISPLAY,
   USAGE_DISPLAY_MODES,
@@ -113,7 +113,7 @@ const fields = {
     enabled: z.boolean(),
   })).max(MAX_ACCOUNTS).default([]),
   baseURL: z.string().default(DEFAULT_BASE_URL)
-    .description({ zh: 'Go 网关地址（官方网关自动匹配端点，自定义网关填前缀）', en: 'Go gateway URL (official endpoints auto-selected)' } as never),
+    .description({ zh: '网关地址（Go 订阅或 Console 余额，自定义网关填前缀）', en: 'Gateway URL (Go plan, Console balance or custom prefix)' } as never),
   proxyURL: z.string().default('')
     .description({ zh: 'HTTP(S) / SOCKS5 代理地址。留空沿用宿主网络设置，插件不自动读取 Windows 系统代理。', en: 'HTTP(S) or SOCKS5 proxy address. Blank uses host networking. The plugin does not read Windows proxy settings automatically.' } as never),
   refreshMinutes: numericSetting('refreshMinutes')

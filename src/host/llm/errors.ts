@@ -3,6 +3,7 @@ import {
   CONTEXT_WINDOW_EXCEEDED_CODE, QUOTA_EXCEEDED_CODE, LlmError,
   isContextWindowExceededError, isQuotaExceededError,
 } from '@deepseek-ai/dsh-llm'
+import { gatewayKind } from '../../shared/contracts.ts'
 import { networkDiagnostic } from '../network-errors.ts'
 import { redact } from '../redaction.ts'
 
@@ -31,6 +32,7 @@ export interface GatewayDiagnostics extends ContextBudget {
   provider: string
   model: string
   apiKey: string
+  baseURL?: string
   proxyURL?: string
 }
 
@@ -226,7 +228,10 @@ export function gatewayFailure(options: GatewayDiagnostics, error: unknown): Llm
   const code = gatewayCode(error.reason, status, text, options)
   const presence = text ? 'nonempty' : body === undefined ? 'unavailable' : 'empty'
   message += ` [HTTP ${status}; response body: ${presence}${truncated ? ', truncated' : ''}${body === undefined ? ', incomplete read' : ''}]`
-  if (status === 413) {
+  if (status === 403 && options.baseURL && gatewayKind(options.baseURL) === 'go'
+    && /\b(?:EntitlementError|Go subscription)\b/i.test(text)) {
+    message += ' [Without a Go subscription, choose Console balance under Advanced → Gateway mode. This applies to all accounts.]'
+  } else if (status === 413) {
     message += ' [Request body too large. Reduce attachment sizes or compact the conversation (/compact) before retrying.]'
   } else if ((status === 400 || status === 422) && code !== 'CONTENT_REFUSED') {
     const { maxTokens, contextWindow } = options

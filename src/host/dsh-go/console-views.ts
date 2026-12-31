@@ -18,7 +18,7 @@ export type ConsoleAction =
   | 'set-account-enabled' | 'set-account-mode' | 'select-single-account'
   | 'replace-key' | 'add-account' | 'remove-account'
   | 'settings-enabled' | 'settings-transport' | 'settings-strip'
-  | 'settings-network' | 'open-plugin-settings'
+  | 'gateway-go' | 'gateway-console' | 'settings-network' | 'open-plugin-settings'
 
 export function accountData(
   accounts: readonly GoAccount[], active: string, focusedId: string | undefined, pool: AccountPoolStatus, t: Copy, single = false,
@@ -469,6 +469,11 @@ const settingsTab = (t: Copy): Node => ({
       { type: 'toggle', label: t.settingsStrip, bind: 'data.settings.showComposerQuota', onChange: 'settings-strip' },
     ]),
     card([
+      { type: 'text', text: t.gatewayScope, tone: 'muted', style: { size: 'caption' } },
+      { type: 'actions', items: [
+        { label: t.useGo, action: 'gateway-go' },
+        { label: t.useConsole, action: 'gateway-console' },
+      ] },
       {
         type: 'form',
         label: t.settingsNetworkTitle,
@@ -491,15 +496,18 @@ const settingsTab = (t: Copy): Node => ({
   ])],
 })
 
-export function consoleViews(counts: () => { total: number; enabled: number; single: boolean }) {
+export function consoleViews(counts: () => { total: number; enabled: number; single: boolean; balanceOnly: boolean }) {
   const viewFor = (full: boolean) => (scope: unknown, caps?: Caps) => {
     const session = isScope(scope) && typeof scope.sessionId === 'string' && scope.sessionId.length > 0
     const t = COPY[language(caps?.locale)]
-    const { total, enabled, single } = counts()
+    const { total, enabled, single, balanceOnly } = counts()
     const accounts = accountsTab(t, session, total, single)
     return {
       v: 2, type: 'tabs', accent: 'app',
-      items: full ? [quotaTab(t, session && !single, total, enabled), accounts, modelsTab(t), settingsTab(t)] : [accounts],
+      items: full ? [
+        ...(balanceOnly ? [] : [quotaTab(t, session && !single, total, enabled)]),
+        accounts, modelsTab(t), settingsTab(t),
+      ] : [accounts],
     } satisfies PanelView<ConsoleAction>
   }
   return { consoleView: viewFor(true), accountsView: viewFor(false) }

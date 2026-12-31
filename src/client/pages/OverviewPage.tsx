@@ -84,6 +84,8 @@ export function OverviewPage({ state, actions, locale, go }: PageViewProps): Rea
   const usageUpdatedAt = reading?.updatedAt ?? 0
   const refreshQuota = () => actions.loadAccounts()
   const usageNote = active?.enabled === false ? t('poolOff')
+    : state.accounts.balanceOnly ? t('usageBalanceHint')
+    : quota?.failure?.goForbidden || active?.goForbidden ? t('goForbiddenHint')
     : !usageStore || quota?.failure || active?.failed || state.accounts.failure === 'read' ? t('usageUnavailable')
       : t('usageLoading')
   const today = report?.totals
@@ -191,8 +193,8 @@ export function OverviewPage({ state, actions, locale, go }: PageViewProps): Rea
             {usageUpdatedAt === 0 ? null : <span className={css.stamp}>
               {t('usageLastUpdated')} {formatDateTime(usageUpdatedAt, locale, { hour: '2-digit', minute: '2-digit', second: '2-digit' })}
             </span>}
-            <Button variant="outline" size="sm" disabled={state.accounts.refreshing}
-              onClick={refreshQuota}>{t(state.accounts.refreshing ? 'usageRefreshing' : 'usageRefresh')}</Button>
+            {!state.accounts.balanceOnly && <Button variant="outline" size="sm" disabled={state.accounts.refreshing}
+              onClick={refreshQuota}>{t(state.accounts.refreshing ? 'usageRefreshing' : 'usageRefresh')}</Button>}
             <Button variant="outline" size="sm" onClick={() => { go('usage') }}>{t('overviewOpenUsage')}</Button>
           </div>
         </>}

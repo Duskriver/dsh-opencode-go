@@ -765,7 +765,7 @@ export function SidebarQuotaCard({
   const showPool = (!custom || extras) && layout.blocks.includes('pool') && readPool !== undefined && accounts.length > 1
   const needsQuota = variant === 'sidebar-icon' || placementChrome?.collapsed || layout.pages.includes('quota')
     || (extras && hasForecast) || showPool
-  const { current, usage, failure, stale, refreshing, refresh } = useQuotaPolling(usageStore, !needsQuota ? '' : accounts.length ? activeRef : undefined, false)
+  const { balanceOnly, current, usage, failure, stale, refreshing, refresh } = useQuotaPolling(usageStore, !needsQuota ? '' : accounts.length ? activeRef : undefined, false)
   const tabBaseId = useId()
   const [poolRefreshToken, setPoolRefreshToken] = useState(0)
   const tokens = useGoThemeTokens()
@@ -773,11 +773,12 @@ export function SidebarQuotaCard({
   const staleUpdated = stale && !failure && current
     ? ` · ${t('usageLastUpdated')} ${formatDateTime(current.updatedAt, getLocale?.(), { hour: '2-digit', minute: '2-digit' })}`
     : ''
+  const placeholder = balanceOnly ? t('usageBalanceShort') : failure ? t('usageUnavailable') : '…'
   const label = !needsQuota
     ? (layout.pages.includes('trend') ? t('sidebarQuotaTabTrend') : t('usageTitle'))
     : usage
     ? `${t('usageRollingShort')} ${usage.rolling.percent}% · ${t('usageWeekShort')} ${usage.weekly.percent}% · ${t('usage_monthly')} ${usage.monthly.percent}%${failure || stale ? ` · ${t('usageStaleShort')}` : ''}${staleUpdated}${accounts.length > 0 ? ` · ${accountName}` : ''}`
-    : `${failure ? t('usageUnavailable') : '…'}${accounts.length > 0 ? ` · ${accountName}` : ''}`
+    : `${placeholder}${accounts.length > 0 ? ` · ${accountName}` : ''}`
 
   const locale = getLocale?.()
   const account = accounts.find(item => item.apiKeyEnv === activeRef)
@@ -812,7 +813,7 @@ export function SidebarQuotaCard({
     {statusBadge}
   </span> : null
 
-  const poolSummary = (compact = false) => showPool
+  const poolSummary = (compact = false) => showPool && !balanceOnly
     ? <PoolSummary store={usageStore} read={readPool} accounts={accounts} activeRef={activeRef}
       refreshToken={poolRefreshToken} t={t} compact={compact} />
     : null
@@ -826,7 +827,7 @@ export function SidebarQuotaCard({
         aria-label={`${t('usageTitle')}: ${label}`}
         data-stale={failure || stale ? '' : undefined}
         {...dragSurfaceProps(placementChrome, t)}>
-        <span className={shared.pillStatus} data-warning={warning ? '' : undefined} data-level={failure || tone === 'limited' ? 'limited' : !usage && !stale ? 'unknown' : undefined} aria-hidden="true" />
+        <span className={shared.pillStatus} data-warning={warning ? '' : undefined} data-level={failure || tone === 'limited' ? 'limited' : !balanceOnly && !usage && !stale ? 'unknown' : undefined} aria-hidden="true" />
         {usage ? <span className={css.sidebarCompactReading}>
           <span className={shared.unit}>{t('usageRollingShort')} </span>
           <span className={shared.valTone} data-level={windowTone(usage.rolling)}>{usage.rolling.percent}%</span>
@@ -839,7 +840,7 @@ export function SidebarQuotaCard({
           </> : null}
           {!failure && stale && current ? <span className={shared.stale}> · {t('usageStaleShort')}</span> : null}
         </span> : <span className={css.sidebarCompactMuted}>
-          {failure ? t('usageUnavailable') : '…'}
+          {placeholder}
         </span>}
         {accounts.length > 1 ? <span className={css.sidebarCompactAccount} title={accountName}>{accountName}</span> : null}
         <span className={css.sidebarCompactActions}>
@@ -857,7 +858,7 @@ export function SidebarQuotaCard({
       accountName={accountName} fixed={placementChrome?.floating !== true} tokens={tokens}
       onSelect={onViewAccount} onReturnToMain={() => onViewAccount()} t={t} />
       : <span className={css.sidebarBadge} title={accountName}>{accounts.length ? accountName : 'Go'}</span>,
-    refresh: <button type="button" className={css.sidebarRefresh} disabled={refreshing}
+    refresh: balanceOnly && page !== 'trend' ? null : <button type="button" className={css.sidebarRefresh} disabled={refreshing}
       aria-label={t(refreshing ? 'usageRefreshing' : 'usageRefresh')}
       title={t(refreshing ? 'usageRefreshing' : 'usageRefresh')}
       onClick={refreshAll}>
@@ -873,7 +874,9 @@ export function SidebarQuotaCard({
   const tabs = page && layout.pages.length > 1
     ? <SidebarPageTabs page={page} pages={layout.pages} onChange={setPage} t={t} idPrefix={tabBaseId} bottom={quotaStyle === 'gauge'} />
     : null
-  const quota = <QuotaVisual usage={usage} failed={!!failure} quotaStyle={quotaStyle} t={t} />
+  const quota = balanceOnly
+    ? <span className={css.sidebarSetupText}>{t('usageBalanceHint')}</span>
+    : <QuotaVisual usage={usage} failed={!!failure} quotaStyle={quotaStyle} t={t} />
   const trend = <span className={css.sidebarTrendPage}>
     <SidebarTrend report={report} failure={trendError} loading={trendLoading}
       range={range} metric={metric} onRange={setRange} onMetric={setMetric}

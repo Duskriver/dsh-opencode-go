@@ -456,14 +456,14 @@ describe("route lifecycle", () => {
       expect(chunks.find(chunk => chunk.type === 'finish')).toMatchObject({ reason: { kind: 'stop' } })
     })
 
-    it('discovers by an OpenCode baseURL alone, without the route name', async () => {
+    it.each(['https://opencode.ai/zen/go/v1', 'https://opencode.ai/inference/v1'])('discovers by OpenCode URL %s alone', async baseURL => {
       vi.stubEnv('OPENCODE_API_KEY', 'test-key')
       const gateway = await mockGateway({ status: 200, body: listingBody(fullLiveListing()) })
       const ctx = new Context()
       await ctx.plugin(LlmRuntime)
       apply(ctx, configOf(gateway.url))
 
-      const models = await ctx.llm.discoverModels('opencode-go', { baseURL: 'https://opencode.ai/zen/go/v1' })
+      const models = await ctx.llm.discoverModels('opencode-go', { baseURL })
 
       expect(models.map(model => model.id)).toContain('deepseek-v4.1-flash')
     })
