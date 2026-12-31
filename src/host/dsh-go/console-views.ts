@@ -380,16 +380,17 @@ const accountsTab = (
   session: boolean,
   count: number,
   single: boolean,
+  balanceOnly: boolean,
 ): Node => {
-  const mode: Node = { type: 'segmented', label: t.modeLabel, bind: 'data.accountMode', options: { $: 'data.accountModes' }, onChange: 'set-account-mode' }
+  const mode: Node[] = balanceOnly ? [] : [{ type: 'segmented', label: t.modeLabel, bind: 'data.accountMode', options: { $: 'data.accountModes' }, onChange: 'set-account-mode' }]
   const summary = { type: 'text', text: { $: 'data.accountsSummary' }, style: { size: 'body', weight: 'semibold' } }
   const scope = scopeLine()
   const notice = noticeLine('data.accountsNotice', 'data.accountsNoticeStyle')
   if (count === 0) {
     return {
-      label: t.accountsTab,
+      label: balanceOnly ? t.accountsListTitle : t.accountsTab,
       children: [tabBody([
-        mode, summary,
+        ...mode, summary,
         scope,
         notice,
         addAccountForm(t, true),
@@ -398,9 +399,9 @@ const accountsTab = (
     }
   }
   return {
-    label: t.accountsTab,
+    label: balanceOnly ? t.accountsListTitle : t.accountsTab,
     children: [tabBody([
-      mode,
+      ...mode,
       single ? { type: 'text', text: { $: 'data.accountLabel' }, style: { size: 'subtitle', weight: 'semibold' } } : {
         type: 'grid',
         columns: 2,
@@ -501,7 +502,7 @@ export function consoleViews(counts: () => { total: number; enabled: number; sin
     const session = isScope(scope) && typeof scope.sessionId === 'string' && scope.sessionId.length > 0
     const t = COPY[language(caps?.locale)]
     const { total, enabled, single, balanceOnly } = counts()
-    const accounts = accountsTab(t, session, total, single)
+    const accounts = accountsTab(t, session, total, single, balanceOnly)
     return {
       v: 2, type: 'tabs', accent: 'app',
       items: full ? [

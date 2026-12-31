@@ -1,7 +1,7 @@
 import { credentialRef, normalizeApiKey, type CredentialProvider } from '@deepseek-ai/dsh-credentials'
 import {
   ACCOUNT_REF_PREFIX, MAX_ACCOUNTS, PROFILE_ENTRY_ID,
-  accountModeOf, accountRefOf, accountsOf, ownsAccountCredential, parseAccountCommand,
+  accountModeOf, accountRefOf, accountsOf, configuredAccountMode, ownsAccountCredential, parseAccountCommand, supportsSmartRouting,
   type AccountCommand, type AccountSettings, type GoAccount, type SettingsWriteResult,
 } from '../../shared/contracts.ts'
 export { ownsAccountCredential }
@@ -106,6 +106,7 @@ export class GoAccountCommands {
       return 'applied'
     }
     if (command.kind === 'set-account-mode') {
+      if (!supportsSmartRouting(value)) return 'rejected'
       return write({ accountMode: command.mode })
     }
     if (command.kind === 'add') {
@@ -137,7 +138,7 @@ export class GoAccountCommands {
         const result = await write({
           accounts: next,
           ...(!retained.length && accountModeOf(value) === 'single'
-            ? { accountMode: 'single', singleAccountId: added.id } : {}),
+            ? { accountMode: configuredAccountMode(value), singleAccountId: added.id } : {}),
           apiKeyEnv: retained.length ? accountRefOf(value) : ref,
         })
         this.publishCredential(ref, parsed.value)
@@ -192,7 +193,7 @@ export class GoAccountCommands {
         const result = await write({
           accounts: [...accounts],
           ...(value.singleAccountId === account.id ? { singleAccountId: '' } : {}),
-          ...(!accounts.length ? { accountMode: accountModeOf(value) } : {}),
+          ...(!accounts.length ? { accountMode: configuredAccountMode(value) } : {}),
           apiKeyEnv: accounts.some(entry => entry.apiKeyEnv === currentRef)
             ? currentRef
             : accounts[0]?.apiKeyEnv ?? currentRef,

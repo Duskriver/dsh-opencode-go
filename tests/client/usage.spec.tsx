@@ -2441,7 +2441,7 @@ describe("conversation usage", () => {
   })
 
   it('stops polling in Console mode and resumes Go quota after switching back', async () => {
-    const host = usageSettings({ usageDisplay: 'always' })
+    const host = usageSettings({ usageDisplay: 'always', singleAccountId: 'primary' })
     const read = vi.fn(async () => usage)
     const store = createSharedUsageStore({ settings: () => host.form.getSnapshot().value, readActive: read, readAccount: read })
     const switchTo = (baseURL: string) => act(async () => {

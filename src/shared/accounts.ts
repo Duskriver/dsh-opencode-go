@@ -1,4 +1,5 @@
 import type { RemoteResult, RemoteStreamHandle } from '@deepseek-ai/dsh-typert-protocol'
+import { gatewayKind } from './gateway.ts'
 
 export type GoAccount = {
   id: string
@@ -30,6 +31,7 @@ export function ownsAccountCredential(account: GoAccount): boolean {
 export type AccountMode = 'single' | 'smart'
 
 export interface AccountSettings {
+  baseURL?: string
   accountMode?: AccountMode
   singleAccountId?: string
   apiKeyEnv?: string
@@ -38,8 +40,17 @@ export interface AccountSettings {
 
 // Profiles created before routing modes keep their pool. Persist the chosen
 // mode when the first account is added so later additions cannot change it.
-export function accountModeOf(settings: AccountSettings): AccountMode {
+export function configuredAccountMode(settings: AccountSettings): AccountMode {
   return settings.accountMode ?? (settings.accounts?.length ? 'smart' : 'single')
+}
+
+export function supportsSmartRouting(settings: AccountSettings): boolean {
+  return gatewayKind(settings.baseURL) !== 'console'
+}
+
+// Console charges a single selected account. Keep the saved pool mode for other gateways.
+export function accountModeOf(settings: AccountSettings): AccountMode {
+  return supportsSmartRouting(settings) ? configuredAccountMode(settings) : 'single'
 }
 
 // Pool membership is remembered independently of the global selection.

@@ -878,6 +878,19 @@ describe("account pool cards and quota rows", () => {
     return render(<LiveAccounts />)
   }
 
+  it('only offers global account selection on Console, preserving the saved pool', async () => {
+    const fixture = setup({ accounts, accountMode: 'smart', baseURL: 'https://opencode.ai/inference/v1' })
+    mountAccounts(fixture)
+    await act(async () => {})
+    expect(screen.queryByRole('button', { name: en.modeSmart })).toBeNull()
+    expect(screen.queryByRole('checkbox')).toBeNull()
+    expect(screen.getByText(en.singleMissing)).toBeTruthy()
+    await act(async () => { fireEvent.click(screen.getByRole('radio', { name: t('singleSelect', { name: 'Backup' }) })) })
+    expect(fixture.server.value()).toMatchObject({ accountMode: 'smart', singleAccountId: 'b' })
+    expect(screen.getByText(en.usageBalanceHint)).toBeTruthy()
+    expect(fixture.read).not.toHaveBeenCalled()
+  })
+
   it('keeps the global radio selection separate from the smart routing checkboxes', async () => {
     const fixture = setup({ accounts: [accounts[0]!, { ...accounts[1]!, enabled: false }] })
     mountAccounts(fixture)

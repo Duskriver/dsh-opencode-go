@@ -92,7 +92,9 @@ An empty `knownModelIds` list keeps no models enabled by default. To preserve an
 
 Add your Console API key, select **Settings → OpenCode Go → Advanced → Gateway mode → Console balance**, save, then pick a paid model from the new list. In DSH Go, switch gateways in the plugin console’s Settings tab.
 
-**The gateway applies to all accounts and sessions.** Console charges your balance directly and bypasses any Go plan. Free models and plan limits are hidden. Official spending history remains available in **Usage**. Switch back to **Go plan** to restore the default catalog. The plugin never switches billing gateways automatically.
+**The gateway applies to all accounts and sessions. Console supports single-account mode only.** All sessions draw from the selected account’s balance and bypass any Go plan. If no account is selected, choose one in **General → Accounts**. A failed request or insufficient credit never triggers an account switch.
+
+Console hides free models and plan limits. Official spending history remains available in **Usage**. Switching back to **Go plan** restores the Go catalog, routing mode and pool selections. Both gateways share the same single-account selection. The plugin never switches billing gateways automatically.
 
 ## Model context and default reasoning effort
 

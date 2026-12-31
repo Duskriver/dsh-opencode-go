@@ -1186,13 +1186,16 @@ describe('DSH Go native console', () => {
 
   it('offers explicit gateway switches and skips all quota reads in Console mode', async () => {
     const baseURL = 'https://opencode.ai/inference/v1'
-    const { consolePanel, strip, readAccount, mutate, current, context } = await fixture({ baseURL })
+    const { consolePanel, strip, readAccount, mutate, current, context } = await fixture({ baseURL, accountMode: 'smart', singleAccountId: ID_A })
     const { emit, close } = await consoleData(consolePanel)
     const feed = vi.fn()
     const stop = strip({}, feed, v2)
     expect(feed.mock.lastCall?.[0].text).toContain('余额模式')
-    expect(emit.mock.lastCall?.[0].quota).toEqual([])
-    expect(JSON.stringify(consolePanel.view({}, v2))).not.toContain('"type":"progress"')
+    expect(emit.mock.lastCall?.[0]).toMatchObject({ quota: [], accountMode: 'single', accountLabel: 'work' })
+    const view = JSON.stringify(consolePanel.view({}, v2))
+    expect(view).not.toContain('"type":"progress"')
+    expect(view).not.toContain('set-account-mode')
+    expect(view).toContain('select-single-account')
     expect(readAccount).not.toHaveBeenCalled()
     for (const [action, value] of [['gateway-go', DEFAULT_CONFIG.baseURL], ['gateway-console', baseURL]] as const) {
       await consolePanel.actions[action]({}, { locale: 'zh-CN' })

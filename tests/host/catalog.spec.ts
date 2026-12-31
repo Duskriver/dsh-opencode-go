@@ -171,7 +171,7 @@ describe('gateway directory parsing', () => {
 
   it('switches the catalog and inference endpoint together without probing quota or falling back to Go', async () => {
     let baseURL = DEFAULT_BASE_URL
-    const adapter = new OpencodeGoAdapter({ config: () => configOf(baseURL), resolveApiKey: async () => 'fixture-key' })
+    const adapter = new OpencodeGoAdapter({ config: () => configOf(baseURL, { singleAccountId: 'primary' }), resolveApiKey: async () => 'fixture-key' })
     const urls: string[] = []
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
       const url = input instanceof Request ? input.url : String(input)

@@ -1,8 +1,9 @@
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createGoAccountRouter } from '../../src/host/accounts/index.ts'
 import { OpencodeGoAdapter } from '../../src/host/llm/adapter.ts'
-import { accountModeOf, enabledAccounts, parseAccountCommand, parseSessionAccount, previewRefOf } from '../../src/shared/contracts.ts'
+import { accountModeOf, CONSOLE_BASE_URL, DEFAULT_BASE_URL, enabledAccounts, parseAccountCommand, parseSessionAccount, previewRefOf } from '../../src/shared/contracts.ts'
 import { accountHarness, drain, requestOf } from '../support/host.ts'
+import { modelsDocument, pricedGoEntry } from '../support/data.ts'
 import { closeMockGateways, listingBody, mockGateway, textEvents } from '../support/gateway.ts'
 
 const accounts = ['A', 'B', 'C'].map(id => ({ id, name: id, apiKeyEnv: 'KEY_' + id, enabled: id !== 'B' }))
@@ -34,6 +35,53 @@ describe('account modes', () => {
     expect(accountModeOf({ accounts })).toBe('smart')
     expect(() => parseAccountCommand({ ...single, mode: 'invalid' })).toThrow()
     expect(() => parseAccountCommand({ ...choose('A'), mode: 'smart' })).toThrow()
+  })
+
+  it('pauses Console until a single account is selected and restores Go pool choices on return', async () => {
+    const { manager, value, externalEdit } = accountHarness({ accounts, accountMode: 'smart' })
+    manager.selectSession('chat', 'KEY_C')
+    externalEdit({ baseURL: CONSOLE_BASE_URL })
+    expect(manager.sessionAccount('chat')).toMatchObject({ ref: '', paused: true })
+    expect(enabledAccounts(value())).toEqual([])
+    expect(await manager.execute(smart)).toBe('rejected')
+    expect(await manager.execute({ kind: 'set-account-enabled', ref: 'KEY_B', value: true })).toBe('rejected')
+    expect(() => manager.selectSession('chat', 'KEY_A')).toThrow()
+    expect(await manager.execute(choose('B'))).toBe('applied')
+    expect(manager.sessionAccount('chat').ref).toBe('KEY_B')
+    expect(manager.sessionAccount('other').ref).toBe('KEY_B')
+    expect(await manager.execute({ kind: 'remove', ref: 'KEY_B' })).toBe('applied')
+    expect(manager.sessionAccount('chat')).toMatchObject({ ref: '', paused: true })
+    externalEdit({ baseURL: DEFAULT_BASE_URL })
+    expect(accountModeOf(value())).toBe('smart')
+    expect(enabledAccounts(value()).map(row => row.id)).toEqual(['A', 'C'])
+    expect(manager.sessionAccount('chat').ref).toBe('KEY_C')
+  })
+
+  it('keeps the saved pool mode when adding the first and removing the last Console account', async () => {
+    const { manager, value } = accountHarness({ accounts: [], baseURL: CONSOLE_BASE_URL, accountMode: 'smart' })
+    const id = 'a'.repeat(32)
+    expect(await manager.execute({ kind: 'add', name: 'test', key: 'test-key', id })).toBe('applied')
+    expect(value()).toMatchObject({ accountMode: 'smart', singleAccountId: id })
+    expect(await manager.execute({ kind: 'remove', ref: previewRefOf(value()) })).toBe('applied')
+    expect(value()).toMatchObject({ accountMode: 'smart', singleAccountId: '' })
+  })
+
+  it('never charges a second Console key after a credit rejection with a saved smart pool', async () => {
+    const host = accountHarness({ accounts, accountMode: 'smart', singleAccountId: 'B', baseURL: CONSOLE_BASE_URL })
+    const sent: (string | null)[] = []
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      if (String(input).endsWith('/models')) return Response.json(modelsDocument({ paid: pricedGoEntry() }))
+      sent.push(new Headers(init?.headers).get('authorization'))
+      return Response.json({ error: { type: 'CreditsError', message: 'No credit' } }, { status: 402 })
+    })
+    const adapter = new OpencodeGoAdapter({
+      config: host.value, accountRouter: createGoAccountRouter(host.manager), resolveApiKey: async cfg => cfg.apiKeyEnv,
+    })
+    try {
+      const chunks = await drain(adapter.stream(requestOf({ model: 'paid' })))
+      expect(chunks.at(-1)).toMatchObject({ reason: { failure: { code: 'QUOTA', status: 402 } } })
+      expect(sent).toEqual(['Bearer KEY_B'])
+    } finally { await adapter.dispose() }
   })
 
   it('preserves smart membership and session choices and pauses after the global account is removed', async () => {

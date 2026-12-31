@@ -561,7 +561,7 @@ export function installDshGoConsole(ctx: Context, options: PanelOptions): void {
         const value = eventBoolean(event)
         if (!account || value === undefined) return publishAccountNotice(scope, t.poolChangeFailed, 'red', false)
         const status = await options.accountManager.execute({ kind: 'set-account-enabled', ref: account.apiKeyEnv, value })
-        if (status === 'applied') return publishAccountNotice(scope, balanceOnly() ? t.balanceHint : t.routeHint, 'green')
+        if (status === 'applied') return publishAccountNotice(scope, t.routeHint, 'green')
         notify()
         return { patch: { focusedEnabled: account.enabled !== false }, toast: t.poolChangeFailed }
       },
