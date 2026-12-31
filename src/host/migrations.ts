@@ -1,12 +1,7 @@
 import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-settings'
 import type {} from '@deepseek-ai/dsh-config-editor'
-import { DEFAULT_BASE_URL, PROFILE_ENTRY_ID } from '../shared/contracts.ts'
-
-export function migrateGatewayBaseURL(baseURL: string): string {
-  return baseURL.replace(/\/+$/, '') === 'https://opencode.ai/zen/go/v1'
-    ? DEFAULT_BASE_URL : baseURL
-}
+import { migrateGatewayBaseURL, PROFILE_ENTRY_ID } from '../shared/contracts.ts'
 
 export function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)

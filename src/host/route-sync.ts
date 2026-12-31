@@ -5,7 +5,7 @@ import {
   LlmError, type AdapterRegistrationHandle,
   type LlmModelDiscoveryRequest,
 } from '@deepseek-ai/dsh-llm'
-import { accountModeOf, accountRefOf, accountsOf, enabledAccounts, PROFILE_ENTRY_ID, type OpencodeGoConfig } from '../shared/contracts.ts'
+import { gatewayKind, accountModeOf, accountRefOf, accountsOf, enabledAccounts, PROFILE_ENTRY_ID, type OpencodeGoConfig } from '../shared/contracts.ts'
 import type { GoAccountManager } from './accounts/index.ts'
 import type { OpencodeGoAdapter } from './llm/adapter.ts'
 import { PROVIDER_ID, discoverCatalogModels, type GoCatalogManager } from './llm/catalog.ts'
@@ -72,6 +72,7 @@ async function probeCredential(provider: CredentialProvider, ref: string): Promi
 
 function isOfficialEndpoint(raw: string | undefined): boolean {
   if (!raw) return false
+  if (gatewayKind(raw) === 'console') return true
   try {
     const url = new URL(raw)
     return url.hostname === 'opencode.ai' && url.pathname.includes('/go/')
@@ -84,7 +85,7 @@ function installModelDiscovery(ctx: Context, { current, catalogs }: RouteOptions
     undiscover = ctx.llm.registerModelDiscovery(PROFILE_ENTRY_ID, async (request: LlmModelDiscoveryRequest, signal?: AbortSignal) => {
       if (request.provider !== PROVIDER_ID && !isOfficialEndpoint(request.baseURL)) {
         throw new LlmError(
-          'llm-opencode-go discovers only OpenCode Go endpoints; enter this provider\'s models by hand',
+          'llm-opencode-go discovers only OpenCode endpoints; enter this provider\'s models by hand',
           'DISCOVERY_UNSUPPORTED',
         )
       }

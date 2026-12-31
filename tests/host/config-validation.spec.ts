@@ -34,6 +34,12 @@ import {
 } from '../../src/shared/contracts.ts'
 
 describe('quota and composer appearance configuration', () => {
+  it('hides the gateway URL in the generated plugin form while retaining custom file settings', () => {
+    const baseURL = 'https://legacy.example/prefix/v1'
+    expect(Config.dict!.baseURL!.meta.hidden).toBe(true)
+    expect(readConfig(Config({ baseURL })).baseURL).toBe(baseURL)
+  })
+
   it('defaults the new optional surfaces without changing existing toggles', () => {
     expect(SIDEBAR_QUOTA_STYLES).toEqual(['segmented', 'gauge', 'compact'])
     expect(DEFAULT_SIDEBAR_QUOTA_STYLE).toBe('segmented')
@@ -129,6 +135,9 @@ describe('gateway base URL validation', () => {
     expect(assertBaseURL('https://gateway.example/v1/')).toBe('https://gateway.example/v1')
     expect(assertBaseURL('http://127.0.0.1:8080')).toBe('http://127.0.0.1:8080')
     expect(assertBaseURL('https://opencode.ai/zen/go/v1')).toBe('https://opencode.ai/inference/go/v1')
+    expect(assertBaseURL('https://opencode.ai/zen/v1/')).toBe('https://opencode.ai/inference/v1')
+    expect(assertBaseURL('https://opencode.ai/inference/')).toBe('https://opencode.ai/inference/v1')
+    expect(assertBaseURL('https://opencode.ai/inference/go/')).toBe('https://opencode.ai/inference/go/v1')
   })
 
   it.each(['baseURL'] as const)('rejects embedded credentials in %s without echoing them', field => {

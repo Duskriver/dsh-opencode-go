@@ -1,8 +1,9 @@
 import { notifySubscribers } from '@deepseek-ai/dsh-client-store'
-import { previewRefOf, parseAccountSwitch, type GoAccountSwitch, type GoUsage, type OpencodeGoSettings } from '../../shared/contracts.ts'
+import { gatewayKind, previewRefOf, parseAccountSwitch, type GoAccountSwitch, type GoUsage, type OpencodeGoSettings } from '../../shared/contracts.ts'
 import { endpointKeyOf } from '../models/model-catalog-store.ts'
 
 export interface UsageFailure {
+  goForbidden?: true
   message?: string
   retainPrevious: boolean
   source?: string
@@ -18,6 +19,7 @@ function usageFailure(error: unknown): UsageFailure {
     const message = 'message' in error && typeof error.message === 'string' ? error.message : undefined
     return {
       ...(message ? { message: message.length > 512 ? message.slice(0, 512) + '…' : message } : {}),
+      ...(details.goForbidden === true ? { goForbidden: true } : {}),
       retainPrevious: details.retryable === true && details.retainPrevious === true,
       ...(typeof details.source === 'string' ? { source: details.source } : {}),
       ...(lastSwitch ? { lastSwitch } : {}),
@@ -32,6 +34,7 @@ export interface UsageReading {
 }
 
 export interface UsageSnapshot {
+  readonly balanceOnly?: true
   readonly reading?: UsageReading
   readonly failure?: UsageFailure
   readonly refreshing: boolean
@@ -39,8 +42,8 @@ export interface UsageSnapshot {
 }
 
 export interface SharedUsageStore {
-  readActive(force?: boolean): Promise<GoUsage>
-  readAccount(ref: string, force?: boolean): Promise<GoUsage>
+  readActive(force?: boolean): Promise<GoUsage | undefined>
+  readAccount(ref: string, force?: boolean): Promise<GoUsage | undefined>
   getSnapshot(ref?: string): UsageSnapshot
   getRevision(): number
   subscribe(listener: () => void): () => void
@@ -52,6 +55,7 @@ export interface SharedUsageStore {
 const ACTIVE_KEY = Symbol('active')
 type UsageKey = string | typeof ACTIVE_KEY
 const IDLE: UsageSnapshot = { refreshing: false }
+const BALANCE_ONLY: UsageSnapshot = { refreshing: false, balanceOnly: true }
 const TIMED_OUT = Symbol('quota timed out')
 const invalidated = () => new DOMException('Usage invalidated', 'AbortError')
 
@@ -63,6 +67,7 @@ interface Pending {
 function identity(settings: OpencodeGoSettings = {}) {
   return {
     endpoint: endpointKeyOf(settings),
+    balanceOnly: gatewayKind(settings.baseURL) === 'console',
     active: previewRefOf(settings),
     ids: new Map(settings.accounts?.map(account => [account.apiKeyEnv, account.id])),
   }
@@ -115,9 +120,10 @@ export function createSharedUsageStore(
     if (retired.size) clear(retired)
   }
 
-  const fetchKey = (key: UsageKey, force = false): Promise<GoUsage> => {
+  const fetchKey = (key: UsageKey, force = false): Promise<GoUsage | undefined> => {
     if (disposed) return Promise.reject(invalidated())
     syncSettings()
+    if (context.balanceOnly) return Promise.resolve(undefined)
     const previous = snapshots.get(key) ?? IDLE
     const pending = inflight.get(key)
     if (!force) {
@@ -168,7 +174,7 @@ export function createSharedUsageStore(
   return {
     readActive: force => fetchKey(ACTIVE_KEY, force),
     readAccount: (ref, force) => fetchKey(ref, force),
-    getSnapshot: ref => snapshots.get(ref ?? ACTIVE_KEY) ?? IDLE,
+    getSnapshot: ref => context.balanceOnly ? BALANCE_ONLY : snapshots.get(ref ?? ACTIVE_KEY) ?? IDLE,
     getRevision: () => revision,
     subscribe: listener => { listeners.add(listener); return () => { listeners.delete(listener) } },
     syncSettings, invalidate,

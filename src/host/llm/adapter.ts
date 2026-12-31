@@ -1,6 +1,7 @@
 import {
   type OpencodeGoConfig,
   accountModeOf,
+  supportsSmartRouting,
   DEFAULT_REQUEST_PREPARATION_TIMEOUT_MS,
   DEFAULT_REQUEST_TIMEOUT_MS,
   isModelEnabled,
@@ -318,12 +319,13 @@ export class OpencodeGoAdapter extends LlmAdapter {
     const gateway = accountGateway(snapshot.config)
     const { sessionAccount: session, routeSessionId } = snapshot
     const settle = !options.purpose
-    if (accountModeOf(routeConfig) === 'single' && routeConfig.accounts.length
+    const mode = accountModeOf(routeConfig)
+    if (mode === 'single' && routeConfig.accounts.length
       && !routeConfig.accounts.some(account => account.id === routeConfig.singleAccountId)) {
       throw new LlmError('Select an account in OpenCode Go settings before sending a message', 'MISSING_CREDENTIAL')
     }
     // Free models and single-account calls never need to defer a key for paid usage.
-    const preferAllowance = accountModeOf(routeConfig) !== 'single' && !isFreePrice(snapshot.model.price)
+    const preferAllowance = mode === 'smart' && !isFreePrice(snapshot.model.price)
     const pool = this.accountHealth.candidates(routeConfig, gateway, preferAllowance)
     const { preferred, roster, ordered } = accountCandidates(routeConfig, session, pool)
     let accountAttempt = 0
@@ -339,8 +341,7 @@ export class OpencodeGoAdapter extends LlmAdapter {
       options.signal?.throwIfAborted()
       const current = this.options.config()
       assertGoNetwork(snapshot.config, current)
-      if (accountModeOf(current) !== accountModeOf(routeConfig)
-        || (accountModeOf(current) === 'single' && current.singleAccountId !== routeConfig.singleAccountId)) {
+      if (accountModeOf(current) !== mode || (mode === 'single' && current.singleAccountId !== routeConfig.singleAccountId)) {
         throw new LlmError('OpenCode Go routing changed; prepare the model call again', 'INVALID_PREPARED_CALL')
       }
       if (session && session.revision > 0 && routeSessionId && !this.poolRouter.isSessionCurrent(routeSessionId, session.revision)) {
@@ -400,7 +401,8 @@ export class OpencodeGoAdapter extends LlmAdapter {
       let release: (() => void) | undefined
       try {
         check(ref)
-        release = this.accountHealth.load.reserve(ref, settle ? routeSessionId : undefined)
+        // Console traffic must not move a Go session's load or advance the pool's rotation.
+        if (supportsSmartRouting(routeConfig)) release = this.accountHealth.load.reserve(ref, settle ? routeSessionId : undefined)
         version = this.accountHealth.version(ref)
         const candidateVersion = version
         for await (const chunk of this.requestExecutor.stream(options, {

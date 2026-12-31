@@ -117,14 +117,14 @@ export function AccountsCard({ state, actions, writable, t, locale, defaultOpen 
       </span>
     </div>
     {open ? <div id="opencode-go-accounts" className={shared.cardBody}>
-      <div className={`${segCss.track} ${css.modeSelector}`} role="group" aria-label={t('accountMode')}>
+      {state.balanceOnly ? null : <div className={`${segCss.track} ${css.modeSelector}`} role="group" aria-label={t('accountMode')}>
         {(['single', 'smart'] as const).map(mode => (
           <button type="button" key={mode} aria-pressed={(state.mode ?? 'smart') === mode} disabled={disabled}
             onClick={() => { if (mode !== state.mode) void actions.setAccountMode(mode) }}>
             {t(mode === 'single' ? 'modeSingle' : 'modeSmart')}
           </button>
         ))}
-      </div>
+      </div>}
       {state.blocked ? <p className={shared.hint}>{t('accountsBlocked')}</p> : null}
       {state.failure ? <p className={shared.failedNote} role="alert">{t(state.failure === 'remove' ? 'accountsRemoveKeyFailed'
         : state.failure === 'read' ? 'accountsReadFailed' : 'accountsWriteFailed')}</p> : null}
@@ -144,7 +144,9 @@ export function AccountsCard({ state, actions, writable, t, locale, defaultOpen 
                 <PoolAccountHeader group={group} state={state} index={index} panelId={panelId}
                   actions={actions} t={t} disabled={disabled} expanded={expanded} toggle={() => toggleDetails(account.apiKeyEnv)} />
                 {account.failed ? <div className={css.accountProblems} role="alert">
-                  <p className={shared.failedNote}>{account.problem ?? t(account.stale ? 'usageStaleHint' : 'usageRefreshFailed')}</p>
+                  <p className={shared.failedNote}>{account.problem ?? t(account.stale ? 'usageStaleHint' : 'usageRefreshFailed')}
+                    {account.goForbidden ? <><br />{t('goForbiddenHint')}</> : null}
+                  </p>
                   <button type="button" className={css.accountRetry} disabled={state.refreshing}
                     onClick={actions.loadAccounts}>{t('usageRetry')}</button>
                 </div> : null}

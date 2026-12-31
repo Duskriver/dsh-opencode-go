@@ -2,6 +2,7 @@ import type { BackoffConfig, RetryPolicyConfig } from '@deepseek-ai/dsh-llm'
 import type { AccountSettings, GoAccount } from './accounts.ts'
 
 export { validReleaseDate, type PriceMultiplier } from './pricing.ts'
+export * from './gateway.ts'
 export * from './accounts.ts'
 export * from './models.ts'
 export * from './usage.ts'
@@ -12,8 +13,6 @@ export * from './rpc.ts'
 export const PROVIDER_ID = 'dsh-opencode-go'
 
 export const DISPLAY_NAME = 'DSH OpenCode Go'
-
-export const DEFAULT_BASE_URL = 'https://opencode.ai/inference/go/v1'
 
 export const DEFAULT_TRANSPORT = 'websocket'
 
