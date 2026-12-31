@@ -114,7 +114,7 @@ function ComposerUsagePill({
   pillBorder: boolean
   pillBorderMode: UsagePillMonthlyBorderMode
 }) {
-  const { current, usage, failure, stale, refreshing, refresh } = useQuotaPolling(usageStore, usageRef, true)
+  const { balanceOnly, current, usage, failure, stale, refreshing, refresh } = useQuotaPolling(usageStore, usageRef, true)
   const [open, setOpen] = useState(false)
   const [switching, setSwitching] = useState(false)
   const [switchFailed, setSwitchFailed] = useState(false)
@@ -142,7 +142,7 @@ function ComposerUsagePill({
   const accountName = accounts.find(account => account.apiKeyEnv === callingRef)?.name || t(single && !callingRef ? 'singleChoose' : 'accountDefault')
   const canPick = accounts.length > 1 || (single && !callingRef && accounts.length > 0)
   const accountsView = view === 'accounts' && canPick
-  const statusTone = failure ? 'limited' : !usage ? 'unknown' : worstTone(usage.rolling, usage.weekly, usage.monthly)
+  const statusTone = balanceOnly ? 'normal' : failure ? 'limited' : !usage ? 'unknown' : worstTone(usage.rolling, usage.weekly, usage.monthly)
 
   useEffect(() => { setSwitchFailed(false) }, [callingRef])
 
@@ -345,14 +345,15 @@ function ComposerUsagePill({
     && (pillBorderMode === 'always' || monthlyUsed > 50))
   const monthlyStrokeDrawn = Boolean(monthlyBorderActive && (pillBorder || monthlyUsed > 0))
   const showMonthlyLabel = monthlyAlert || (monthlyBorderActive && monthlyUsed > 0)
+  const placeholder = balanceOnly ? t('usageBalanceShort') : failure ? t('usageUnavailable') : '…'
   const label = usage
     ? `${t('usageRollingShort')} ${usage.rolling.percent}% · ${t('usageWeekShort')} ${usage.weekly.percent}%${showMonthlyLabel ? ` · ${t('usageMonthShort')} ${Math.round(monthlyUsed)}%` : ''}${failure || stale ? ` · ${t('usageStaleShort')}` : ''}${staleUpdated}${notice ? ` · ${t('usageFallbackShort')}` : ''}${accounts.length > 0 ? ` · ${accountName}` : ''}`
-    : `${failure ? t('usageUnavailable') : '…'}${notice ? ` · ${t('usageFallbackShort')}` : ''}${accounts.length > 0 ? ` · ${accountName}` : ''}`
+    : `${placeholder}${notice ? ` · ${t('usageFallbackShort')}` : ''}${accounts.length > 0 ? ` · ${accountName}` : ''}`
 
   const showPillAccount = accounts.length > 1
   const unavailableSegments = <>
-    <span className={css.pillStatus} data-warning={failure || stale || notice ? '' : undefined} data-level={failure ? 'limited' : stale || notice ? undefined : 'unknown'} aria-hidden="true" />
-    {!callingRef ? t('singleChoose') : failure ? t('usageUnavailable') : '…'}
+    <span className={css.pillStatus} data-warning={failure || stale || notice ? '' : undefined} data-level={failure ? 'limited' : balanceOnly || stale || notice ? undefined : 'unknown'} aria-hidden="true" />
+    {!callingRef ? t('singleChoose') : placeholder}
     {notice ? <span className={css.fallback}> · {t('usageFallbackShort')}</span> : null}
     {showPillAccount && callingRef ? <><span className={css.accountSep}> · </span><span className={css.account}>{accountName}</span></> : null}
   </>
@@ -411,12 +412,13 @@ function ComposerUsagePill({
         {failure ? <div className={css.warning} role="alert">
           <strong>{t('usageRefreshFailed')}</strong>
           <p>{failure.message ?? t('usageUnavailable')}</p>
+          {failure.goForbidden ? <p>{t('goForbiddenHint')}</p> : null}
           {usage ? <p>{t('usageStaleHint')}</p> : null}
         </div> : null}
         {failure ? <button type="button" className={css.retry} disabled={refreshing}
           onClick={refresh}>{t(refreshing ? 'usageRefreshing' : 'usageRetry')}</button> : null}
         {usage ? <UsageDetails usage={usage} t={t} getLocale={getLocale} panelStyle={panelStyle} />
-          : failure || !callingRef ? null : <p className={css.hint}>{t('usageLoading')}</p>}
+          : failure || !callingRef ? null : <p className={css.hint}>{t(balanceOnly ? 'usageBalanceHint' : 'usageLoading')}</p>}
         {readAnalytics || current ? <div className={css.actions}>
           {readAnalytics ? <button type="button" className={css.hist} aria-haspopup="dialog"
             onClick={() => { setOpen(false); onAnalyticsOpenChange(true) }}>

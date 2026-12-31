@@ -1,6 +1,6 @@
 import { clampPercent, historyMoney, historyNumber, resetInterval, windowTone, worstTone } from '../../shared/formatters.ts'
 import type { Context } from '@deepseek-ai/cordis'
-import { accountsOf, visibleAccounts, PROFILE_ENTRY_ID, USAGE_WINDOWS, type GoUsage, type OpencodeGoConfig } from '../../shared/contracts.ts'
+import { accountsOf, gatewayKind, visibleAccounts, PROFILE_ENTRY_ID, USAGE_WINDOWS, type GoUsage, type OpencodeGoConfig } from '../../shared/contracts.ts'
 
 export type Locale = 'zh' | 'en'
 export type Scope = { sessionId?: string }
@@ -55,7 +55,7 @@ interface AccountFormState {
   add: { name: string; key: string }
   rename: string
   key: string
-  settings?: { baseURL: string; proxyURL: string }
+  settings?: { proxyURL: string }
 }
 
 interface ConsoleSettingsData {
@@ -105,6 +105,7 @@ export interface ConsoleData {
   transportOptions?: SelectOption[]
   settingsNotice?: string
   settingsNoticeStyle?: NoticeStyle
+  gatewayStatus?: string
   proxyCredentialHint?: string
   form: AccountFormState
 }
@@ -390,14 +391,20 @@ export const COPY = {
     settingsTransportWs: 'WebSocket（优先）',
     settingsTransportHttp: 'HTTP',
     settingsStrip: '输入框上方显示额度条',
-    settingsNetworkTitle: '网关与代理',
-    settingsBaseUrl: 'Go 网关地址',
+    settingsNetworkTitle: '代理',
+    gatewayStatus: { go: '当前使用 Go 订阅', console: '当前使用 Console 余额', custom: '当前使用配置文件中的网关，切换将替换该地址。' },
+    useGo: '切换为 Go 订阅',
+    useConsole: '切换为 Console 余额',
+    gatewayScope: '切换立即对全部会话生效。Console 仅对选中的单账号按量扣费。',
+    balance: '余额模式',
+    balanceHint: '所有会话都从选中账号的 Console 余额按量扣费，不会自动换号。',
+    goForbidden: '请检查 API Key 和订阅。没有 Go 订阅时，可在设置中切换为 Console 余额。',
     settingsProxyUrl: '代理地址（可选）',
     settingsProxyPlaceholder: '留空沿用宿主网络设置，支持 HTTP(S) / SOCKS5',
-    settingsSaveNetwork: '保存网络设置',
+    settingsSaveNetwork: '保存代理设置',
     settingsSaved: '设置已保存',
     settingsSaveFailed: '设置保存失败，请稍后重试',
-    settingsInvalidUrl: '网关或代理地址格式无效',
+    settingsInvalidUrl: '代理地址格式无效',
     settingsProxyRedacted: '当前代理含认证凭据（页面已脱敏，不回显用户名密码）；保持地址不变将保留原凭据，清空可取消代理。',
     settingsHint: '超时与刷新间隔等高级项可在 DSH Go 插件管理中调整。',
     settingsOpenPlugins: '打开插件管理',
@@ -527,14 +534,20 @@ export const COPY = {
     settingsTransportWs: 'WebSocket (preferred)',
     settingsTransportHttp: 'HTTP',
     settingsStrip: 'Show composer quota strip',
-    settingsNetworkTitle: 'Gateway & proxy',
-    settingsBaseUrl: 'Gateway URL',
+    settingsNetworkTitle: 'Proxy',
+    gatewayStatus: { go: 'Using Go plan', console: 'Using Console balance', custom: 'Using the configured gateway. Switching replaces its address.' },
+    useGo: 'Switch to Go plan',
+    useConsole: 'Switch to Console balance',
+    gatewayScope: 'Switching affects all sessions immediately. Console bills only the selected account.',
+    balance: 'Balance',
+    balanceHint: 'All sessions use the selected account’s Console balance. Accounts never switch automatically.',
+    goForbidden: 'Check your API key and plan. Without a Go plan, switch to Console balance in Settings.',
     settingsProxyUrl: 'Proxy URL (optional)',
     settingsProxyPlaceholder: 'HTTP(S) or SOCKS5. Blank uses host networking.',
-    settingsSaveNetwork: 'Save network',
+    settingsSaveNetwork: 'Save proxy',
     settingsSaved: 'Settings saved',
     settingsSaveFailed: 'Could not save settings; try again',
-    settingsInvalidUrl: 'Invalid gateway or proxy URL',
+    settingsInvalidUrl: 'Invalid proxy URL',
     settingsProxyRedacted: 'Current proxy includes credentials (redacted here); keeping this host preserves them, clearing removes the proxy.',
     settingsHint: 'Adjust timeouts and refresh interval in DSH Go Plugin settings.',
     settingsOpenPlugins: 'Open plugin settings',
@@ -643,7 +656,7 @@ function truncateText(value: string, max: number): string {
   return points.slice(0, max - 1).join('') + '…'
 }
 
-export type QuotaFailure = 'missing' | 'unavailable'
+export type QuotaFailure = 'missing' | 'unavailable' | 'forbidden'
 
 export function stripPayload(
   cfg: OpencodeGoConfig, ref: string, cached: PanelEntry<GoUsage, QuotaFailure> | undefined, locale: Locale,
@@ -655,12 +668,13 @@ export function stripPayload(
   if (accounts.length === 0) return { text: t.stripNoKey, tone: 'warn' }
   if (accounts.every(row => row.enabled === false)) return { text: t.poolDisabled, tone: 'warn' }
   const account = accounts.find(entry => entry.apiKeyEnv === ref)?.name?.trim() || t.defaultAccount
+  if (gatewayKind(cfg.baseURL) === 'console') return { text: stripStatus(account, t.balance) }
   if (cached?.value) {
     const tone = cached.error ? 'warn' : quotaTone(cached.value)
     return { text: stripText(cached.value, locale, account), ...(tone ? { tone } : {}) }
   }
   if (cached?.error === 'missing') return { text: stripStatus(account, t.stripNoKey), tone: 'warn' }
-  if (cached?.error === 'unavailable') return { text: stripStatus(account, t.stripUnavailable), tone: 'warn' }
+  if (cached?.error) return { text: stripStatus(account, t.stripUnavailable), tone: 'warn' }
   return { text: stripStatus(account, t.stripLoading) }
 }
 
@@ -770,7 +784,7 @@ export function eventStrings(event: Event): string[] | undefined {
 
 export function formValue(
   event: Event,
-  path: 'rename' | 'key' | 'add.name' | 'add.key' | 'settings.baseURL' | 'settings.proxyURL',
+  path: 'rename' | 'key' | 'add.name' | 'add.key' | 'settings.proxyURL',
 ): unknown {
   const values = (event.value as { values?: unknown } | undefined)?.values
   if (!values || typeof values !== 'object') return undefined

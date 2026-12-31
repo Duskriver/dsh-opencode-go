@@ -1,7 +1,7 @@
 import type { ConfigForm } from '@deepseek-ai/dsh-client-ui-settings/client'
 import { createSnapshotStore } from '@deepseek-ai/dsh-client-store'
 import { useLayoutEffect, useRef, useState } from 'react'
-import { accountModeOf, visibleAccounts, enabledAccounts, type GoSessionAccount, type OpencodeGoSettings } from '../../shared/contracts.ts'
+import { accountModeOf, supportsSmartRouting, visibleAccounts, enabledAccounts, type GoSessionAccount, type OpencodeGoSettings } from '../../shared/contracts.ts'
 import type { createSessionRemote } from '../remotes.ts'
 import { useSettingsSnapshot } from './usage-shared.tsx'
 import { UsagePill, type UsagePillProps } from './UsagePill.tsx'
@@ -40,8 +40,10 @@ export function createConversationUsage(sessions: ReturnType<typeof createSessio
       }
     }, [sessionId, follow])
 
-    const single = accountModeOf(config.value ?? {}) === 'single'
+    const cfg = config.value ?? {}
+    const single = accountModeOf(cfg) === 'single'
     const writable = config.writable && config.status === 'ready'
+    const canEnableSmart = single && writable && supportsSmartRouting(cfg)
     const select = async (ref: string): Promise<boolean> => {
       const current = settings.getSnapshot()
       const cfg = current.value ?? {}
@@ -57,7 +59,7 @@ export function createConversationUsage(sessions: ReturnType<typeof createSessio
     const account = snapshot?.id === sessionId ? snapshot.account : undefined
     return <UsagePill {...props} sessionId={sessionId} sessionAccount={account}
       selectAccount={!single || writable ? select : undefined}
-      enableSmartRouting={single && writable ? () => sessions.changeGlobal({ kind: 'set-account-mode', mode: 'smart' }) : undefined} />
+      enableSmartRouting={canEnableSmart ? () => sessions.changeGlobal({ kind: 'set-account-mode', mode: 'smart' }) : undefined} />
   }
   return { activeConversation, ConversationUsage }
 }

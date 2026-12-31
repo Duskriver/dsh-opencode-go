@@ -1,7 +1,7 @@
 import { credentialRef, normalizeApiKey, type CredentialProvider } from '@deepseek-ai/dsh-credentials'
 import {
   ACCOUNT_REF_PREFIX, MAX_ACCOUNTS, PROFILE_ENTRY_ID,
-  accountModeOf, accountRefOf, accountsOf, ownsAccountCredential, parseAccountCommand,
+  accountModeOf, accountRefOf, accountsOf, configuredAccountMode, ownsAccountCredential, parseAccountCommand, supportsSmartRouting,
   type AccountCommand, type AccountSettings, type GoAccount, type SettingsWriteResult,
 } from '../../shared/contracts.ts'
 export { ownsAccountCredential }
@@ -106,6 +106,7 @@ export class GoAccountCommands {
       return 'applied'
     }
     if (command.kind === 'set-account-mode') {
+      if (!supportsSmartRouting(value)) return 'rejected'
       return write({ accountMode: command.mode })
     }
     if (command.kind === 'add') {
@@ -117,6 +118,8 @@ export class GoAccountCommands {
       const conflicts = (rows: readonly GoAccount[]) => rows.length >= MAX_ACCOUNTS
         || rows.some(account => account.id === command.id || account.apiKeyEnv === ref)
       if (conflicts(accounts)) return 'rejected'
+      // A key added in Console must be explicitly enabled before the pool can use it.
+      const enroll = supportsSmartRouting(value)
       const target = await credentials.describe(credentialRef(ref))
       if (target.configured || !target.writable || conflicts(accountsOf(this.read(connection).value))) return 'rejected'
       await credentials.set(credentialRef(ref), parsed.value)
@@ -130,14 +133,14 @@ export class GoAccountCommands {
         const added: GoAccount = {
           id: command.id,
           name: command.name.trim(),
-          enabled: true,
+          enabled: enroll && supportsSmartRouting(value),
           apiKeyEnv: ref,
         }
         const next = [...retained, added]
         const result = await write({
           accounts: next,
           ...(!retained.length && accountModeOf(value) === 'single'
-            ? { accountMode: 'single', singleAccountId: added.id } : {}),
+            ? { accountMode: configuredAccountMode(value), singleAccountId: added.id } : {}),
           apiKeyEnv: retained.length ? accountRefOf(value) : ref,
         })
         this.publishCredential(ref, parsed.value)
@@ -192,7 +195,7 @@ export class GoAccountCommands {
         const result = await write({
           accounts: [...accounts],
           ...(value.singleAccountId === account.id ? { singleAccountId: '' } : {}),
-          ...(!accounts.length ? { accountMode: accountModeOf(value) } : {}),
+          ...(!accounts.length ? { accountMode: configuredAccountMode(value) } : {}),
           apiKeyEnv: accounts.some(entry => entry.apiKeyEnv === currentRef)
             ? currentRef
             : accounts[0]?.apiKeyEnv ?? currentRef,

@@ -565,6 +565,14 @@ describe("HTTP classification", () => {
     expect(gatewayFailure(diagnostics, httpError(status, body, tag)).code).toBe(expected)
   })
 
+  it('suggests Console balance only for subscription failures on the Go gateway', () => {
+    const go = { ...diagnostics, baseURL: 'https://opencode.ai/inference/go/v1' }
+    const expired = httpError(403, { error: { type: 'EntitlementError' } }, 'Authentication')
+    expect(gatewayFailure(go, expired).message).toContain('Console balance')
+    expect(gatewayFailure(go, httpError(403, 'Access denied')).message).not.toContain('Console balance')
+    expect(gatewayFailure({ ...go, baseURL: 'https://opencode.ai/inference/v1' }, expired).message).not.toContain('Console balance')
+  })
+
   it('reports a 413 as a request size limit without suggesting a smaller output budget', () => {
     const failure = gatewayFailure(diagnostics, httpError(413, 'request body too large'))
     expect(failure).toMatchObject({ code: 'INVALID_REQUEST', status: 413 })

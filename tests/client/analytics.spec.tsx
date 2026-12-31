@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { createSnapshotStore } from '@deepseek-ai/dsh-client-store'
 import type { AnalyticsQuery, AnalyticsReport, GoUsage } from '../../src/shared/contracts.ts'
+import { createSharedUsageStore } from '../../src/client/usage/usage-store.ts'
 import { historyMoney, historyNumber } from '../../src/shared/formatters.ts'
 import { AnalyticsDialog, type AnalyticsDialogProps } from '../../src/client/usage/AnalyticsDialog.tsx'
 import { en, zh } from '../../src/client/i18n/index.ts'
@@ -156,6 +157,18 @@ describe('official history dashboard', () => {
     expect(await screen.findByText(en.analyticsPermission)).toBeTruthy()
     expect(screen.queryByText('$1.23')).toBeNull()
     expect(screen.queryByText('$0.0000')).toBeNull()
+  })
+
+  it('shows Console history without a Go quota or error state', async () => {
+    const read = vi.fn()
+    const usageStore = createSharedUsageStore({
+      settings: () => ({ baseURL: 'https://opencode.ai/inference/v1' }), readAccount: read, readActive: read,
+    })
+    render(<AnalyticsDialog {...props({ usageStore })} />)
+    expect(await screen.findByRole('table')).toBeTruthy()
+    expect(screen.queryByText(en.analyticsQuotaFailed)).toBeNull()
+    expect(screen.queryByText(en.analyticsQuota)).toBeNull()
+    expect(read).not.toHaveBeenCalled()
   })
 
   it('keeps history usable when quota fails and localizes the new surface', async () => {

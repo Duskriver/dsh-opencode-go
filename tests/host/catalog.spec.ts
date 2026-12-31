@@ -12,10 +12,11 @@ import {
 import { OpencodeGoAdapter } from '../../src/host/llm/adapter.ts'
 import { ProxyTransport } from '../../src/host/transport.ts'
 import { PlainConfig, validateGoConfig } from '../../src/host/config.ts'
-import { autoEnableModelOps, DEFAULT_BASE_URL, isModelEnabled, isNewModel, sortModels, parseGoModelCatalog } from '../../src/shared/contracts.ts'
+import { selectTransport } from '../../src/host/llm/transport-policy.ts'
+import { autoEnableModelOps, CONSOLE_BASE_URL, DEFAULT_BASE_URL, isModelEnabled, isNewModel, sortModels, parseGoModelCatalog } from '../../src/shared/contracts.ts'
 import { listingBody, mockGateway, textEvents } from '../support/gateway.ts'
 import { modelsDocument, modelEntry, peakMultipliers, pricedGoEntry, protocolEntry, zeroCost } from '../support/data.ts'
-import { configOf, context, mountRemotes, invokeRemote } from '../support/host.ts'
+import { configOf, context, drain, mountRemotes, invokeRemote, requestOf } from '../support/host.ts'
 import type { PeerScope } from '@deepseek-ai/dsh-typert-protocol'
 
 const catalog = (url: string, options: { fetcher?: typeof fetch; onRefresh?: () => void; onFallback?: ReturnType<typeof vi.fn>; onWarning?: ReturnType<typeof vi.fn>; onPricesReady?: () => void } = {}) =>
@@ -120,10 +121,90 @@ describe('gateway directory parsing', () => {
     expect(result.models.find(entry => entry.id === 'paidWrite')).not.toHaveProperty('price')
   })
   it('takes official protocol URLs from the listing and keeps custom prefixes', () => {
-    const entry = modelEntry({ api: protocolEntry('messages', { base_url: 'https://opencode.ai/new/anthropic/v1/' }) })
+    const entry = pricedGoEntry({ api: protocolEntry('messages', { base_url: 'https://opencode.ai/new/anthropic/v1/' }) })
     expect(readModelDirectory(modelsDocument({ a: entry }), DEFAULT_BASE_URL).models.get('a')?.baseURL).toBe('https://opencode.ai/new/anthropic/v1')
+    expect(readModelDirectory(modelsDocument({ a: entry }), CONSOLE_BASE_URL).models.get('a')?.baseURL).toBe('https://opencode.ai/new/anthropic/v1')
+    expect(modelBaseURL('responses', CONSOLE_BASE_URL)).toBe('https://opencode.ai/inference/openai/v1')
+    expect(modelBaseURL('messages', CONSOLE_BASE_URL)).toBe('https://opencode.ai/inference/anthropic/v1')
+    expect(modelBaseURL('generate-content', CONSOLE_BASE_URL)).toBe('https://opencode.ai/inference/google/v1beta')
     expect(readModelDirectory(modelsDocument({ a: entry }), 'https://custom.example/prefix/v1/').models.get('a')?.baseURL).toBe('https://custom.example/prefix/v1')
   })
+  it('filters Console free-tier chat models on the Console pay-as-you-go gateway while keeping paid models and Go free models', () => {
+    const doc = modelsDocument({
+      'paid-claude': modelEntry({
+        api: protocolEntry('messages', { base_url: 'https://opencode.ai/inference/anthropic/v1' }),
+        cost: { text: { input: { price: 2 }, output: { price: 10 } } },
+      }),
+      'paid-gpt': pricedGoEntry({
+        api: protocolEntry('responses', { base_url: 'https://opencode.ai/inference/openai/v1' }),
+        cost: { text: { input: { price: 1 }, output: { price: 4 } } },
+      }),
+      'console-free': modelEntry({
+        api: protocolEntry('chat-completions', { base_url: 'https://opencode.ai/inference/openai/v1' }),
+        cost: { text: { input: { price: 0 }, output: { price: 0 } } },
+      }),
+    })
+    const consoleDir = readModelDirectory(doc, CONSOLE_BASE_URL)
+    expect([...consoleDir.models.keys()].sort()).toEqual(['paid-claude', 'paid-gpt'])
+    expect(consoleDir.details.has('console-free')).toBe(false)
+    expect(consoleDir.details.get('paid-gpt')).not.toHaveProperty('goMonthlyUsage')
+
+    const goDir = readModelDirectory(doc, DEFAULT_BASE_URL)
+    expect(goDir.models.has('console-free')).toBe(true)
+    expect(goDir.details.get('paid-gpt')?.goMonthlyUsage).toBe(15)
+
+    const gpt = consoleDir.models.get('paid-gpt')!
+    expect(selectTransport(configOf(CONSOLE_BASE_URL), gpt, true))
+      .toEqual({ transport: 'websocket', reason: 'configured' })
+  })
+  it('reads standard Console chat prices without applying batch or optional service tiers', () => {
+    const cost = { text: { input: { price: 1 }, output: { price: 4 } } }
+    const dated = { when: { date: { gte: '2027-01-01' } }, factor: 2 }
+    const entry = (...multipliers: unknown[]) => modelEntry({ cost: { ...cost, multipliers } })
+    const directory = readModelDirectory(modelsDocument({
+      regular: entry({ when: { batch: { equals: true } }, factor: { text: 0.5 } }),
+      dated: entry({ when: { service_tier: { equals: 'priority' } }, factor: { text: 2 } }, dated),
+      unknown: entry({ when: { future: { equals: true } }, factor: 3 }),
+    }), CONSOLE_BASE_URL)
+    expect(directory.models.get('regular')?.price).toEqual({ input: 1, output: 4, cacheRead: 0, cacheWrite: 0 })
+    expect(directory.details.get('dated')?.pricingMultipliers).toEqual([dated])
+    expect(directory.models.get('unknown')?.price).toBeUndefined()
+  })
+
+  it('switches the catalog and inference endpoint together without probing quota or falling back to Go', async () => {
+    let baseURL = DEFAULT_BASE_URL
+    const adapter = new OpencodeGoAdapter({ config: () => configOf(baseURL, { singleAccountId: 'primary' }), resolveApiKey: async () => 'fixture-key' })
+    const urls: string[] = []
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = input instanceof Request ? input.url : String(input)
+      urls.push(url)
+      if (url.endsWith('/models')) {
+        const endpoint = new URL('openai/v1', url.replace('/models', '')).href
+        return Response.json(modelsDocument({
+          [url.startsWith(CONSOLE_BASE_URL) ? 'console-paid' : 'go-paid']: pricedGoEntry({
+            api: protocolEntry('chat-completions', { base_url: endpoint }),
+          }),
+        }))
+      }
+      expect(new Headers(init?.headers).get('authorization')).toBe('Bearer fixture-key')
+      return new Response(textEvents.map(event => 'data: ' + event + '\n\n').join(''), {
+        headers: { 'content-type': 'text/event-stream' },
+      })
+    })
+    try {
+      const models = async () => (await adapter.listModels(requestOf().provider)).map(model => model.id)
+      expect(await models()).toEqual(['go-paid'])
+      baseURL = CONSOLE_BASE_URL
+      expect(await models()).toEqual(['console-paid'])
+      const chunks = await drain(adapter.stream(requestOf({ model: 'console-paid' })))
+      expect(chunks.at(-1)).toMatchObject({ reason: { kind: 'stop' } })
+      expect(urls).toEqual([DEFAULT_BASE_URL + '/models', CONSOLE_BASE_URL + '/models',
+        'https://opencode.ai/inference/openai/v1/chat/completions'])
+      baseURL = DEFAULT_BASE_URL
+      expect(await models()).toEqual(['go-paid'])
+    } finally { await adapter.dispose() }
+  })
+
   it('does not use listing credentials or headers for inference', () => {
     const result = model('future', modelEntry({ headers: { authorization: 'secret' }, api: protocolEntry('chat-completions', { headers: { 'x-key': 'secret' } }) }))
     expect(result).not.toHaveProperty('headers')

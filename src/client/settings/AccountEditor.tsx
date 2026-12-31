@@ -115,7 +115,7 @@ export function AccountDetails({ account, label, panelId, start, t, state, disab
           onClick={event => { start({ kind: 'remove', id: account.id, ref: account.apiKeyEnv, name: label }, event.currentTarget) }}>{t('accountRemove')}</Button>
       </div>
     </div>
-    {account.enabled === false ? null : account.usage ? <div className={css.accountUsage} data-account-quotas="">
+    {account.enabled === false || state.balanceOnly ? null : account.usage ? <div className={css.accountUsage} data-account-quotas="">
       {USAGE_WINDOWS.map(window => {
         const level = quotaLevel(account.usage![window])
         return <div key={window} className={css.accountBentoTile}>

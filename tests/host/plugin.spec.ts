@@ -16,7 +16,7 @@ import {
 import { SessionId } from '@deepseek-ai/dsh-session'
 import * as OpencodeGo from '../../src/index.ts'
 import { apply } from '../../src/index.ts'
-import { autoEnableModelOps, parseGoModelCatalog } from '../../src/shared/contracts.ts'
+import { autoEnableModelOps, CONSOLE_BASE_URL, DEFAULT_BASE_URL, parseGoModelCatalog } from '../../src/shared/contracts.ts'
 import { configOf, context, mountRemotes, invokeRemote, requestOf } from '../support/host.ts'
 import { createSession, mountSessions } from '../support/sessions.ts'
 import { closeMockGateways, listingBody, mockGateway, textEvents, fullLiveListing } from '../support/gateway.ts'
@@ -456,14 +456,14 @@ describe("route lifecycle", () => {
       expect(chunks.find(chunk => chunk.type === 'finish')).toMatchObject({ reason: { kind: 'stop' } })
     })
 
-    it('discovers by an OpenCode baseURL alone, without the route name', async () => {
+    it.each(['https://opencode.ai/zen/go/v1', 'https://opencode.ai/inference/v1'])('discovers by OpenCode URL %s alone', async baseURL => {
       vi.stubEnv('OPENCODE_API_KEY', 'test-key')
       const gateway = await mockGateway({ status: 200, body: listingBody(fullLiveListing()) })
       const ctx = new Context()
       await ctx.plugin(LlmRuntime)
       apply(ctx, configOf(gateway.url))
 
-      const models = await ctx.llm.discoverModels('opencode-go', { baseURL: 'https://opencode.ai/zen/go/v1' })
+      const models = await ctx.llm.discoverModels('opencode-go', { baseURL })
 
       expect(models.map(model => model.id)).toContain('deepseek-v4.1-flash')
     })
@@ -1288,6 +1288,46 @@ describe('profile forms and live configuration', () => {
     await execute({ kind: 'select-single-account', ref: 'DSH_OPENCODE_GO_ACCOUNT_' + 'B'.repeat(32) })
     await run()
     expect(gateway.headers.at(-1)?.authorization).toBe('Bearer test-b')
+    expect(entry.fiber).toBe(fiber)
+  })
+
+  it('restores the live Go route, retry policy and session after pausing and selecting a Console account', async () => {
+    const sent: string[] = []
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = String(input)
+      if (url.endsWith('/models')) return Response.json(modelsDocument({
+        paid: pricedGoEntry({ api: protocolEntry('chat-completions', { base_url: undefined }) }),
+      }))
+      sent.push(url + ' ' + new Headers(init?.headers).get('authorization'))
+      return new Response(textEvents.map(event => 'data: ' + event + '\n\n').join(''), {
+        headers: { 'content-type': 'text/event-stream' },
+      })
+    })
+    const { ctx, view, entry, fiber } = await profile(DEFAULT_BASE_URL, { accountMode: 'smart', retryPolicy: { mode: 'always' } })
+    const call = (method: string, args: Record<string, unknown>) =>
+      invokeRemote(ctx, { namespace: 'opencodeGoAccounts', method, args })
+    const request = requestOf({ model: 'paid', sessionId: SessionId('round-trip') })
+    const run = async (mode: string) => {
+      await expect.poll(() => ctx.llm.listProviders().map(row => row.id)).toContain(request.provider)
+      expect(ctx.llm.providerRetryPolicy(request.provider)).toMatchObject({ mode })
+      expect((await Array.fromAsync(ctx.llm.stream(request))).at(-1)).toMatchObject({ reason: { kind: 'stop' } })
+    }
+    await call('execute', { command: { kind: 'add', id: 'b'.repeat(32), name: 'Backup', key: 'backup' } })
+    await call('selectSession', { sessionId: request.sessionId, ref: 'DSH_OPENCODE_GO_ACCOUNT_' + 'B'.repeat(32) })
+    await run('always')
+    await ctx.settings.update('opencode-go', { baseURL: CONSOLE_BASE_URL })
+    await expect.poll(() => ctx.llm.listProviders()).toHaveLength(0)
+    await expect(call('execute', { command: { kind: 'set-account-mode', mode: 'smart' } })).resolves.toBe('rejected')
+    await call('execute', { command: { kind: 'select-single-account', ref: 'OPENCODE_API_KEY' } })
+    await run('normal')
+    await ctx.settings.update('opencode-go', { baseURL: DEFAULT_BASE_URL })
+    await run('always')
+    expect(sent).toEqual([
+      'https://opencode.ai/inference/go/openai/v1/chat/completions Bearer backup',
+      'https://opencode.ai/inference/openai/v1/chat/completions Bearer profile-key',
+      'https://opencode.ai/inference/go/openai/v1/chat/completions Bearer backup',
+    ])
+    expect(view().value).toMatchObject({ accountMode: 'smart', singleAccountId: 'primary' })
     expect(entry.fiber).toBe(fiber)
   })
 

@@ -120,12 +120,14 @@ export function useSidebarCredentials(
 export function useQuotaPolling(store: SharedUsageStore, ref: string | undefined, retainPreviousOnError: boolean) {
   const snapshot = useUsageSnapshot(store, ref)!
   const revision = useUsageRevision(store)
+  const balanceOnly = snapshot.balanceOnly
   const read = useCallback((force: boolean) => {
-    if (ref === '' || (document.visibilityState === 'hidden' && !force)) return
+    if (balanceOnly || ref === '' || (document.visibilityState === 'hidden' && !force)) return
     const request = ref ? store.readAccount(ref, force) : store.readActive(force)
     void request.catch(() => {}) // The store publishes both failures and recoveries.
-  }, [store, ref])
+  }, [store, ref, balanceOnly])
   useEffect(() => {
+    if (balanceOnly) return
     const run = () => read(false)
     run()
     const timer = setInterval(run, 60_000)
@@ -134,11 +136,11 @@ export function useQuotaPolling(store: SharedUsageStore, ref: string | undefined
       clearInterval(timer)
       document.removeEventListener('visibilitychange', run)
     }
-  }, [read, revision])
+  }, [read, revision, balanceOnly])
 
   const current = snapshot.failure && !retainPreviousOnError ? undefined : snapshot.reading
   return {
-    current, usage: current?.usage, failure: snapshot.failure, stale: snapshot.stale,
+    balanceOnly, current, usage: current?.usage, failure: snapshot.failure, stale: snapshot.stale,
     refreshing: snapshot.refreshing, refresh: () => read(true),
   }
 }

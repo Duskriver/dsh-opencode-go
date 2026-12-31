@@ -5,7 +5,7 @@ import { Context } from '@deepseek-ai/cordis'
 import { RemoteError, type PeerScope } from '@deepseek-ai/dsh-typert-protocol'
 import { AccountIdentityRegistry, InvalidAccountProxy } from '../../src/host/account-access.ts'
 import { GoUsageService } from '../../src/host/usage.ts'
-import { parseGoUsage, PROFILE_ENTRY_ID } from '../../src/shared/contracts.ts'
+import { CONSOLE_BASE_URL, DEFAULT_BASE_URL, parseGoUsage, PROFILE_ENTRY_ID } from '../../src/shared/contracts.ts'
 import { fetchJsonResponse, readUsageError } from '../../src/host/transport.ts'
 import { mountRemotes, invokeRemote } from '../support/host.ts'
 
@@ -17,6 +17,23 @@ describe("official quota RPC", () => {
   const cleanups: Array<() => Promise<unknown>> = []
 
   afterEach(async () => { for (const close of cleanups.splice(0).reverse()) await close() })
+
+  it('skips Console credentials and quota requests, then reports Go 403 with switching guidance', async () => {
+    const ctx = new Context()
+    cleanups.push(() => ctx.fiber.dispose())
+    await mountRemotes(ctx)
+    let baseURL = CONSOLE_BASE_URL
+    const resolveApiKey = vi.fn(async () => 'fixture-key')
+    const fetch = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response('Go subscription required', { status: 403 }))
+    await ctx.plugin(GoUsageService, { baseURL: () => baseURL, resolveApiKey })
+    const read = () => invokeRemote(ctx, { namespace: 'opencodeGoUsage', method: 'read', args: {} })
+    await expect(read()).rejects.toMatchObject({ details: { retryable: false } })
+    expect(resolveApiKey).not.toHaveBeenCalled()
+    expect(fetch).not.toHaveBeenCalled()
+    baseURL = DEFAULT_BASE_URL
+    await expect(read()).rejects.toMatchObject({ details: { goForbidden: true } })
+    expect(fetch).toHaveBeenCalledOnce()
+  })
 
   it('queries authenticated account usage through the actual Host RPC gateway and follows credential changes', async () => {
     const requests: Array<{ url?: string; auth?: string; encoding?: string }> = []

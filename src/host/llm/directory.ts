@@ -1,9 +1,9 @@
 import {
+  gatewayKind,
   normalizeInputModalities,
   validReleaseDate,
   type GoModel,
   type GoModelPrice,
-  DEFAULT_BASE_URL,
 } from '../../shared/contracts.ts'
 import { assertBaseURL } from '../config.ts'
 import { isFreePrice, parseGoMonthlyUsage, readModelCost } from '../../shared/pricing.ts'
@@ -51,7 +51,7 @@ function positiveInteger(value: unknown, field: string): number {
 
 export function modelBaseURL(api: Api, baseURL: string, declared?: unknown): string {
   const base = assertBaseURL(baseURL)
-  if (base !== DEFAULT_BASE_URL) return base
+  if (gatewayKind(base) === 'custom') return base
   if (typeof declared === 'string') return assertBaseURL(declared)
   const path = api === 'messages' ? 'anthropic/v1'
     : api === 'generate-content' || api === 'interactions' ? 'google/v1beta' : 'openai/v1'
@@ -75,7 +75,7 @@ function readEndpoint(data: Record<string, unknown>, baseURL: string) {
     ? [...new Set(reasoning.effort.filter((id): id is string => typeof id === 'string' && id.trim().length > 0))]
     : []
   // The official Flash route supports disabled thinking even when the listing omits its toggle.
-  const flash = baseURL === DEFAULT_BASE_URL && data.id === 'deepseek-v4.1-flash'
+  const flash = data.id === 'deepseek-v4.1-flash' && gatewayKind(baseURL) !== 'custom'
   const chatToggle = api === 'chat-completions' && reasoning.toggle === true && !efforts.includes('none')
   const messagesToggle = api === 'messages' && reasoning.toggle === true
   const disableThinking = reasoning.supported === true && (messagesToggle || chatToggle || api === 'chat-completions' && flash)
@@ -124,17 +124,35 @@ function readImageMediaTypes(rawInput: unknown): readonly string[] | undefined {
   return mediaTypes.length > 0 ? mediaTypes : undefined
 }
 
+// Interactive Console requests never opt into batch or special service tiers.
+// Keep date/time rules and leave unknown conditions to the strict price parser.
+function consoleChatCost(raw: unknown): unknown {
+  const cost = record(raw)
+  if (!Array.isArray(cost.multipliers)) return raw
+  const multipliers = cost.multipliers.filter(rule => {
+    const when = record(record(rule).when)
+    const tier = record(when.service_tier).equals
+    if (record(when.batch).equals === true) return false
+    return typeof tier !== 'string' || !['priority', 'flex', 'fast', 'ultrafast'].includes(tier)
+  })
+  return { ...cost, multipliers: multipliers.length ? multipliers : undefined }
+}
+
 export function readModelDirectory(body: unknown, baseURL: string): ModelDirectory {
   const models = new Map<string, DirectoryModel>(), details = new Map<string, ModelDetails>(), errors = new Map<string, string>()
   const { rows, warning } = listingRows(body)
+  const consoleBalance = gatewayKind(baseURL) === 'console'
   for (const data of rows) {
     if (data.type !== 'chat') continue
-    const id = data.id as string, pricing = readModelCost(data.cost)
+    const id = data.id as string
+    const pricing = readModelCost(consoleBalance ? consoleChatCost(data.cost) : data.cost)
+    // OpenCode blocks free-tier Console chat models for external harnesses (HTTP 403).
+    if (consoleBalance && pricing?.free) continue
     if (details.has(id)) continue
     const rawInput = record(data.modalities).input
     const input = normalizeInputModalities(rawInput)
     const imageMediaTypes = readImageMediaTypes(rawInput)
-    const goMonthlyUsage = parseGoMonthlyUsage(record(record(data.go).monthly_usage).go)
+    const goMonthlyUsage = consoleBalance ? undefined : parseGoMonthlyUsage(record(record(data.go).monthly_usage).go)
     details.set(id, { deprecated: data.status === 'deprecated' || data.deprecated === true,
       ...validReleaseDate(data.release_date) ? { releaseDate: data.release_date } : {},
       ...input === undefined ? {} : { inputModalities: input },
