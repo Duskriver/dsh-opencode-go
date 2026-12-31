@@ -38,7 +38,7 @@ const noop = () => {}
 const form = { getSnapshot: () => ({ status: 'loading' }), subscribe: () => noop }
 let sessionUsageReadId
 try {
-  use(FakeRemote)
+  await use(FakeRemote)
   ctx.provide('slots', {
     inject(name, callback) {
       slots.add(name)
