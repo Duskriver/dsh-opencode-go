@@ -199,7 +199,7 @@ describe('bundle quick settings entry: navigation', () => {
     act(() => store.set(sectionStateOf()))
     await jump
     expect(done).toHaveBeenCalledWith(true)
-    const selector = target === 'accounts' ? '[aria-controls="opencode-go-accounts"]' : '#opencode-go-tab-' + target
+    const selector = target === 'accounts' ? '[aria-controls^="opencode-go-accounts-"]' : `[id^="opencode-go-tab-${target}-"]`
     const button = view.container.querySelector(selector)
     expect(button?.getAttribute(target === 'accounts' ? 'aria-expanded' : 'aria-selected')).toBe('true')
     expect(document.activeElement).toBe(button)
@@ -220,7 +220,7 @@ describe('bundle quick settings entry: navigation', () => {
     expect(done).toHaveBeenCalledWith(false)
     act(() => store.set(sectionStateOf()))
     const current = reason === 'closed' ? mount() : view
-    expect(current.container.querySelector('#opencode-go-tab-overview')?.getAttribute('aria-selected')).toBe('true')
+    expect(current.container.querySelector('[id^="opencode-go-tab-overview-"]')?.getAttribute('aria-selected')).toBe('true')
   })
 
   it('routes only to the native dialog, waits for React and reveals accounts under StrictMode', async () => {
@@ -250,21 +250,31 @@ describe('bundle quick settings entry: navigation', () => {
     expect(advanced.getAttribute('aria-busy')).toBe('true')
     act(() => store.set(ready))
     await waitFor(() => expect(advanced.hasAttribute('aria-busy')).toBe(false))
-    expect(document.activeElement).toBe(panel.querySelector('#opencode-go-tab-advanced'))
-    expect(inline.querySelector('#opencode-go-tab-overview')?.getAttribute('aria-selected')).toBe('true')
-    const appearance = panel.querySelector('#opencode-go-tab-appearance')!
+    for (const section of [inline, panel]) {
+      const selected = section.querySelector('[role="tab"][aria-selected="true"]')!
+      const content = section.querySelector('[role="tabpanel"]')!
+      expect(document.getElementById(selected.getAttribute('aria-controls')!)).toBe(content)
+      expect(document.getElementById(content.getAttribute('aria-labelledby')!)).toBe(selected)
+    }
+    expect(document.activeElement).toBe(panel.querySelector('[id^="opencode-go-tab-advanced-"]'))
+    expect(inline.querySelector('[id^="opencode-go-tab-overview-"]')?.getAttribute('aria-selected')).toBe('true')
+    const appearance = panel.querySelector('[id^="opencode-go-tab-appearance-"]')!
     const clicked = vi.fn()
     appearance.addEventListener('click', clicked)
     fireEvent.click(shortcut(COPY.appearance))
     await waitFor(() => expect(document.activeElement).toBe(appearance))
     expect(clicked).not.toHaveBeenCalled()
     await act(async () => { expect(await navigation.open()).toBe(true) })
-    const toggle = () => panel.querySelector('[aria-controls="opencode-go-accounts"]')!
+    const toggle = () => panel.querySelector('[aria-controls^="opencode-go-accounts-"]')!
     expect(toggle().getAttribute('aria-expanded')).toBe('false')
     fireEvent.click(shortcut(COPY.accounts))
     await waitFor(() => expect(toggle().getAttribute('aria-expanded')).toBe('true'))
     expect(document.activeElement).toBe(toggle())
-    expect(inline.querySelector('[aria-controls="opencode-go-accounts"]')?.getAttribute('aria-expanded')).toBe('false')
+    expect(toggle().getAttribute('aria-controls')).not.toBe(
+      inline.querySelector('[aria-controls^="opencode-go-accounts-"]')?.getAttribute('aria-controls'),
+    )
+    expect(panel.contains(document.getElementById(toggle().getAttribute('aria-controls')!))).toBe(true)
+    expect(inline.querySelector('[aria-controls^="opencode-go-accounts-"]')?.getAttribute('aria-expanded')).toBe('false')
     fireEvent.click(toggle())
     expect(toggle().getAttribute('aria-expanded')).toBe('false')
     expect(open).toHaveBeenCalledTimes(4)

@@ -83,6 +83,9 @@ async function openSettingsDialog(root: ParentNode, timeoutMs: number, signal?: 
   const expanded = () => trigger.getAttribute('aria-expanded') === 'true'
   const wasOpen = expanded()
   const otherMenus = new Set(wasOpen ? [] : root.querySelectorAll('[role="menu"]'))
+  const closeMenu = () => { if (!wasOpen && expanded()) trigger.click() }
+  // Close our menu before the next request starts, never after it takes over.
+  signal?.addEventListener('abort', closeMenu, { once: true })
   if (!wasOpen) trigger.click()
   const item = await waitFor(root, () => {
     if (!expanded()) return
@@ -93,8 +96,10 @@ async function openSettingsDialog(root: ParentNode, timeoutMs: number, signal?: 
       if (button && !button.disabled) return button
     }
   }, timeoutMs, signal)
-  if (!item || signal?.aborted) {
-    if (!wasOpen && expanded()) trigger.click()
+  signal?.removeEventListener('abort', closeMenu)
+  if (signal?.aborted) return false
+  if (!item) {
+    closeMenu()
     return false
   }
   item.click()
@@ -102,7 +107,7 @@ async function openSettingsDialog(root: ParentNode, timeoutMs: number, signal?: 
 }
 
 // The service is optional on 0.3 and may appear or disappear while mounted.
-export function openNativeSettings(ctx: Context): boolean {
+function openNativeSettings(ctx: Context): boolean {
   try {
     const navigation: { open(target: { section: string }): void } | undefined = ctx.get('settingsNavigation')
     if (typeof navigation?.open !== 'function') return false
@@ -138,31 +143,62 @@ export interface SettingsRequest {
 
 export type SettingsReceiver = (request: SettingsRequest | 'overview' | null) => void
 
-// Only the dialog instance subscribes. Keep one destination until React mounts
-// the section and acknowledges it, or the caller cancels the jump.
+// Only dialogs subscribe. New jumps go to the most recently mounted dialog.
 export function createSettingsNavigation(ctx: Context, label: () => string) {
-  let receive: SettingsReceiver | undefined
+  const dialogs: SettingsReceiver[] = []
+  let opening: AbortController | undefined
   let pending: SettingsRequest | undefined
+  let owner: SettingsReceiver | undefined
   let mountTimer: ReturnType<typeof setTimeout> | undefined
 
-  function attach(listener: SettingsReceiver) {
-    receive = listener
+  function deliver(listener: SettingsReceiver) {
+    if (!pending || owner) return
     clearTimeout(mountTimer)
-    if (pending) listener(pending)
+    owner = listener
+    listener(pending)
+  }
+
+  function attach(listener: SettingsReceiver) {
+    dialogs.push(listener)
+    deliver(listener)
     return () => {
-      if (receive !== listener) return
-      receive = undefined
+      const index = dialogs.indexOf(listener)
+      if (index === -1) return
+      dialogs.splice(index, 1)
+      if (owner !== listener) return
+      owner = undefined
       // StrictMode reattaches synchronously. Only cancel a real dialog exit.
       const request = pending
-      if (request) queueMicrotask(() => { if (!receive) request.finish(false) })
+      if (request) queueMicrotask(() => { if (!owner) request.finish(false) })
     }
+  }
+
+  function cancelPrevious() {
+    opening?.abort()
+    opening = undefined
+    pending?.finish(false)
+  }
+
+  function openFromDialog() {
+    cancelPrevious()
+    return openNativeSettings(ctx) || openSettingsSection(label())
   }
 
   async function open(target?: SettingsPanel, signal?: AbortSignal): Promise<boolean> {
     if (signal?.aborted) return false
-    if (!openNativeSettings(ctx) && !await openLegacySettings({ label: label(), signal })) return false
+    // Cancel before waiting for the host, so an older menu or row cannot win.
+    cancelPrevious()
+    if (!openNativeSettings(ctx)) {
+      const controller = new AbortController()
+      opening = controller
+      const wait = signal ? AbortSignal.any([signal, controller.signal]) : controller.signal
+      const opened = await openLegacySettings({ label: label(), signal: wait })
+      if (opening !== controller) return false
+      opening = undefined
+      if (!opened) return false
+    }
     if (signal?.aborted) return false
-    pending?.finish(false)
+    const receive = dialogs.at(-1)
     // The sidebar only asks to open the section. A newly mounted view
     // starts on overview, and a slow config load is still a successful open.
     if (!target) {
@@ -176,16 +212,18 @@ export function createSettingsNavigation(ctx: Context, label: () => string) {
         clearTimeout(mountTimer)
         signal?.removeEventListener('abort', abort)
         pending = undefined
-        receive?.(null)
+        const listener = owner
+        owner = undefined
+        listener?.(null)
         resolve(opened)
       }
       signal?.addEventListener('abort', abort, { once: true })
       pending = { target, finish }
       // Bound the wait for the dialog, not the host's config load.
-      if (receive) receive(pending)
+      if (receive) deliver(receive)
       else mountTimer = setTimeout(abort, SETTINGS_NAVIGATION_TIMEOUT_MS)
     })
   }
 
-  return { attach, open }
+  return { attach, open, openFromDialog }
 }

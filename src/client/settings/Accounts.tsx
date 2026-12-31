@@ -45,6 +45,7 @@ export function AccountsCard({ state, actions, writable, t, locale, defaultOpen 
   const [editor, setEditor] = useState<Editor | null>(null)
   const disabled = state.busy || state.blocked || !writable
   const group = useId()
+  const bodyId = `opencode-go-accounts-${group}`
   const total = state.entries.length
   const toggleDetails = (ref: string): void => {
     setExpandedRefs(previous => {
@@ -109,7 +110,7 @@ export function AccountsCard({ state, actions, writable, t, locale, defaultOpen 
   </>
   return <section className={cardClass}>
     <div className={shared.cardHead + ' ' + shared.accountsHead}>
-      {collapsible ? <button ref={toggleRef} type="button" className={shared.cardTrigger} aria-expanded={open} aria-controls="opencode-go-accounts"
+      {collapsible ? <button ref={toggleRef} type="button" className={shared.cardTrigger} aria-expanded={open} aria-controls={bodyId}
         onClick={() => { setOpen(!open) }}>
         {headerContent}
       </button> : <div className={css.cardTriggerStatic}>
@@ -124,7 +125,7 @@ export function AccountsCard({ state, actions, writable, t, locale, defaultOpen 
         {open && !editor ? add : null}
       </span>
     </div>
-    {open ? <div id="opencode-go-accounts" className={shared.cardBody}>
+    {open ? <div id={bodyId} className={shared.cardBody}>
       {state.balanceOnly ? null : <div className={`${segCss.track} ${css.modeSelector}`} role="group" aria-label={t('accountMode')}>
         {(['single', 'smart'] as const).map(mode => (
           <button type="button" key={mode} aria-pressed={(state.mode ?? 'smart') === mode} disabled={disabled}

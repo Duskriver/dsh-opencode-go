@@ -43,6 +43,62 @@ afterEach(() => {
 })
 
 describe('settings navigation', () => {
+  it('cancels a delayed legacy jump before a newer overview request clicks the row', async () => {
+    triggerButton(() => {})
+    const nav = createSettingsNavigation(new Context(), () => LABEL)
+    const first = nav.open('advanced')
+    await Promise.resolve()
+    const pressed = vi.fn()
+    dialog([LABEL]).rows.get(LABEL)!.addEventListener('click', pressed)
+    const receive = vi.fn()
+    nav.attach(receive)
+    expect(await nav.open()).toBe(true)
+    expect(pressed).toHaveBeenCalledOnce()
+    expect(receive.mock.calls).toEqual([['overview']])
+    expect(await first).toBe(false)
+  })
+
+  it('routes new jumps to the previous dialog after the top dialog closes', async () => {
+    const nav = createSettingsNavigation({ get: () => ({ open() {} }) } as never, () => LABEL)
+    const first = vi.fn()
+    nav.attach(first)
+    const close = nav.attach(vi.fn())
+    const jump = nav.open('accounts')
+    close()
+    expect(await jump).toBe(false)
+    expect(first).not.toHaveBeenCalled()
+    expect(await nav.open()).toBe(true)
+    expect(first).toHaveBeenCalledWith('overview')
+  })
+
+  it('does not dismiss the new launcher menu when cancelling an older jump', async () => {
+    const trigger = triggerButton(() => {
+      trigger.setAttribute('aria-expanded', String(trigger.getAttribute('aria-expanded') !== 'true'))
+    })
+    trigger.setAttribute('aria-haspopup', 'menu')
+    const nav = createSettingsNavigation(new Context(), () => LABEL)
+    const first = nav.open('accounts', new AbortController().signal)
+    const latest = nav.open()
+    expect(await first).toBe(false)
+    expect(trigger.getAttribute('aria-expanded')).toBe('true')
+    const popup = document.createElement('div')
+    popup.setAttribute('role', 'menu')
+    popup.innerHTML = '<button role="menuitem"><svg data-icon="dsw-icon-settings-outline-regular"></svg></button>'
+    popup.firstElementChild!.addEventListener('click', () => dialog([LABEL]))
+    document.body.append(popup)
+    expect(await latest).toBe(true)
+  })
+
+  it('cancels a pending shortcut when the models footer opens the section', async () => {
+    const nav = createSettingsNavigation({ get: () => ({ open() {} }) } as never, () => LABEL)
+    const jump = nav.open('appearance')
+    expect(nav.openFromDialog()).toBe(true)
+    expect(await jump).toBe(false)
+    const receive = vi.fn()
+    nav.attach(receive)
+    expect(receive).not.toHaveBeenCalled()
+  })
+
   it('follows the account launcher through its portalled Settings menu without selecting another menu', async () => {
     const launcher = document.createElement('div')
     launcher.dataset.slot = 'settings.launcher'

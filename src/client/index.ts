@@ -130,7 +130,7 @@ function mountWeb(ctx: Context, settings: ConfigForm<OpencodeGoSettings>, mounte
     installSettingsNavIcon(ctx),
     installSettingsModelsEntry(ctx, () => ({
       open: t('modelsEntryOpen'), hint: t('modelsEntryHint'), unavailable: t('modelsEntryUnavailable'),
-    }), () => t('nav'), hostScheme),
+    }), navigation.openFromDialog, hostScheme),
     installBundleSettingsEntry(ctx, () => ({
       title: t('bundleSettingsTitle'),
       hint: t('bundleSettingsHint'),

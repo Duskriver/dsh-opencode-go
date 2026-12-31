@@ -4,7 +4,7 @@ import { Button, Switch } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { Translate } from '../i18n/index.ts'
 import { type HostScheme, HostSchemeProvider, useGoThemeTokens } from '../theme/host-scheme.ts'
 import { themeStyle } from '../theme/tokens.ts'
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
 import type { OpencodeGoSectionFace, OpencodeGoSectionState } from './controller.ts'
 import { STAGED_TEXT_FIELDS } from './controller.ts'
 import { type ConnectionProbeInput, type ProbeEndpointResult } from '../../shared/contracts.ts'
@@ -14,7 +14,7 @@ import { AdvancedSettings } from './Advanced.tsx'
 import { AppearanceSettings } from './Appearance.tsx'
 import { ModelsSettings } from './Models.tsx'
 import type { SettingsReceiver, SettingsRequest } from './navigation.ts'
-import { SETTINGS_TABS, settingsTabId, type SettingsPanel, type SettingsTab } from './tabs.ts'
+import { SETTINGS_TABS, type SettingsPanel, type SettingsTab } from './tabs.ts'
 
 export type { OpencodeGoSectionState } from './controller.ts'
 
@@ -96,34 +96,42 @@ export function OpencodeGoSection(props: OpencodeGoSectionProps) {
 
 const noopSubscribe = () => () => {}
 
-function Loaded(props: SectionProps) {
-  const { t, useOpencodeGo } = props
-  const state = useOpencodeGo(snapshot => snapshot)
-  const locale = props.getLocale?.()
-  const tokens = useGoThemeTokens()
+function useDialogNavigation(status: OpencodeGoSectionState['status'], attachNavigation: SectionProps['attachNavigation']) {
   const [tab, setTab] = useState<SettingsTab>('overview')
   const pageRef = useRef<HTMLDivElement>(null)
-  const pageBodyRef = useRef<HTMLDivElement | null>(null)
   const selectedTab = useRef<HTMLButtonElement>(null)
   const [request, setRequest] = useState<SettingsRequest | null>(null)
   useLayoutEffect(() => {
     // DSH may also render this section inline on the plugin detail page.
     if (!pageRef.current?.closest('[role="dialog"]')) return
-    return props.attachNavigation?.(next => {
+    return attachNavigation?.(next => {
       if (next === 'overview') return setTab('overview')
       setRequest(next)
     })
-  }, [props.attachNavigation])
+  }, [attachNavigation])
   useLayoutEffect(() => {
-    if (!request || state.status === 'loading') return
-    if (state.status === 'unavailable') return request.finish(false)
+    if (!request || status === 'loading') return
+    if (status === 'unavailable') return request.finish(false)
     const target = request.target === 'accounts' ? 'overview' : request.target
     if (target !== tab) return setTab(target)
     // AccountsCard acknowledges the request after expanding.
     if (request.target === 'accounts') return
     selectedTab.current?.focus({ preventScroll: true })
     request.finish(!!selectedTab.current)
-  }, [request, state.status, tab])
+  }, [request, status, tab])
+  return { pageRef, selectedTab, tab, setTab, request }
+}
+
+function Loaded(props: SectionProps) {
+  const { t, useOpencodeGo } = props
+  const state = useOpencodeGo(snapshot => snapshot)
+  const locale = props.getLocale?.()
+  const tokens = useGoThemeTokens()
+  const { pageRef, selectedTab, tab, setTab, request } = useDialogNavigation(state.status, props.attachNavigation)
+  const pageBodyRef = useRef<HTMLDivElement>(null)
+  const instance = useId()
+  const tabId = (id: SettingsTab) => `opencode-go-tab-${id}-${instance}`
+  const panelId = (id: SettingsTab) => `opencode-go-panel-${id}-${instance}`
   const staticOpenPage = useCallback(() => Boolean(props.openPage), [props.openPage])
   const pageAvailable = useSyncExternalStore(
     props.pageOpen?.subscribe ?? noopSubscribe,
@@ -168,8 +176,8 @@ function Loaded(props: SectionProps) {
           : <h2 className={css.title}>{t('titleLabel')}</h2>}
       </div>
       <div className={`${segCss.track} ${css.pageTabs}`} role="tablist" aria-label={t('settingsTabsLabel')}>
-        {tabs.map((item, index) => <button key={item.id} type="button" role="tab" id={settingsTabId(item.id)}
-          ref={tab === item.id ? selectedTab : undefined} aria-selected={tab === item.id} aria-controls={`opencode-go-panel-${item.id}`}
+        {tabs.map((item, index) => <button key={item.id} type="button" role="tab" id={tabId(item.id)}
+          ref={tab === item.id ? selectedTab : undefined} aria-selected={tab === item.id} aria-controls={panelId(item.id)}
           data-marked={item.mark ? '' : undefined}
           data-mark-tone={item.mark}
           tabIndex={tab === item.id ? 0 : -1} className={css.pageTab}
@@ -181,14 +189,14 @@ function Loaded(props: SectionProps) {
               : event.key === 'End' ? SETTINGS_TABS[SETTINGS_TABS.length - 1]
               : SETTINGS_TABS[(index + (event.key === 'ArrowRight' ? 1 : SETTINGS_TABS.length - 1)) % SETTINGS_TABS.length]
             setTab(next)
-            pageBodyRef.current?.querySelector<HTMLButtonElement>('#' + settingsTabId(next))?.focus()
+            event.currentTarget.ownerDocument.getElementById(tabId(next))?.focus()
           }}>
           {item.label}
           {item.mark ? <span className={css.tabMark} data-tone={item.mark}
             title={t(item.mark === 'issue' ? 'tabIssue' : state.dirty ? 'tabUnsaved' : 'overridden')} aria-hidden="true" /> : null}
         </button>)}
       </div>
-      {tab === 'overview' ? <div className={css.tabPanel} role="tabpanel" id="opencode-go-panel-overview" aria-labelledby="opencode-go-tab-overview">
+      {tab === 'overview' ? <div className={css.tabPanel} role="tabpanel" id={panelId(tab)} aria-labelledby={tabId(tab)}>
       <div className={css.overviewRows}>
       <section className={css.card}>
         <div className={css.overviewToggle}>
@@ -208,7 +216,7 @@ function Loaded(props: SectionProps) {
       <SettingsContent tab="accounts" state={state} actions={props} locale={locale} surface="settings"
         onAccountsRevealed={request?.target === 'accounts' ? () => request.finish(true) : undefined} />
       </div>
-      </div> : <div className={css.tabPanel} role="tabpanel" id={`opencode-go-panel-${tab}`} aria-labelledby={`opencode-go-tab-${tab}`}>
+      </div> : <div className={css.tabPanel} role="tabpanel" id={panelId(tab)} aria-labelledby={tabId(tab)}>
         <SettingsContent tab={tab} state={state} actions={props} locale={locale} surface="settings" />
       </div>}
       {disabled ? <p className={css.hint}>{t('readOnly')}</p> : null}

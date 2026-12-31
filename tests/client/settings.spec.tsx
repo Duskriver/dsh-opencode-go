@@ -67,7 +67,7 @@ describe("settings page and catalog capacities", () => {
   type SettingsTabId = 'overview' | 'models' | 'appearance' | 'advanced'
 
   function selectTab(tab: SettingsTabId): void {
-    const button = document.getElementById(`opencode-go-tab-${tab}`)
+    const button = document.querySelector(`[id^="opencode-go-tab-${tab}-"]`)
     if (button !== null) fireEvent.click(button)
   }
 
@@ -76,14 +76,14 @@ describe("settings page and catalog capacities", () => {
   }
 
   function openModelLimits(): void {
-    const trigger = document.getElementById('opencode-go-tab-models')
+    const trigger = document.querySelector<HTMLElement>('[id^="opencode-go-tab-models-"]')
     if (trigger !== null) fireEvent.click(trigger)
   }
 
   describe('OpencodeGoSection', () => {
     it('resets the section scroll body to the top when switching settings tabs', () => {
       renderSection(stateOf(), actions(), { foldedModels: true })
-      const pageBody = document.getElementById('opencode-go-tab-overview')?.closest('[class*="pageBody"]') as HTMLElement
+      const pageBody = document.querySelector<HTMLElement>('[id^="opencode-go-tab-overview-"]')?.closest('[class*="pageBody"]') as HTMLElement
       expect(pageBody).toBeTruthy()
       pageBody.scrollTop = 220
       expect(pageBody.scrollTop).toBe(220)
@@ -142,7 +142,7 @@ describe("settings page and catalog capacities", () => {
       expect(screen.queryByRole('radiogroup', { name: en.usagePillMonthlyBorderLabel })).toBeNull()
       expect(screen.queryByRole('radiogroup', { name: en.usagePillStyleLabel })).toBeNull()
       selectTab('appearance')
-      const panel = document.getElementById('opencode-go-panel-appearance') as HTMLElement
+      const panel = document.querySelector<HTMLElement>('[id^="opencode-go-panel-appearance-"]') as HTMLElement
       expect(panel.textContent).toContain(en.usageDisplayLabel)
       expect(panel.textContent).toContain(en.usageDisplaySummary)
       expect(within(panel).getByRole('button', { name: en.usageDisplayHint })).toBeTruthy()
@@ -1071,14 +1071,14 @@ describe("settings page and catalog capacities", () => {
     it('reports a refused appearance write from the appearance card only', () => {
       renderSection(stateOf({ writeFailed: 'usageDisplay' }), {}, { foldedModels: true })
       selectTab('appearance')
-      const appearance = document.getElementById('opencode-go-panel-appearance') as HTMLElement
+      const appearance = document.querySelector<HTMLElement>('[id^="opencode-go-panel-appearance-"]') as HTMLElement
       expect(within(appearance).getByRole('alert').textContent).toBe(en.immediateWriteFailed)
     })
 
     it('explains on the advanced card that only it waits for Save', () => {
       renderSection(stateOf(), {}, { foldedModels: true })
       openAdvanced()
-      const advanced = document.getElementById('opencode-go-panel-advanced') as HTMLElement
+      const advanced = document.querySelector<HTMLElement>('[id^="opencode-go-panel-advanced-"]') as HTMLElement
       expect(within(advanced).getByText(en.advancedSaveHint)).toBeTruthy()
       const card = advanced.querySelector('p')!
       expect(card.textContent).toBe(en.advancedSaveHint)
@@ -1126,13 +1126,13 @@ describe("settings page and catalog capacities", () => {
     it('keeps quota display above the appearance controls and out of the advanced tab', () => {
       renderSection(stateOf())
       selectTab('appearance')
-      const appearance = document.getElementById('opencode-go-panel-appearance')?.textContent ?? ''
+      const appearance = document.querySelector<HTMLElement>('[id^="opencode-go-panel-appearance-"]')?.textContent ?? ''
       expect(appearance).toContain(en.usageDisplayLabel)
       expect(appearance).toContain(en.showSidebarQuotaLabel)
       expect(appearance.indexOf(en.usageDisplayLabel)).toBeLessThan(appearance.indexOf(en.showSidebarQuotaLabel))
 
       selectTab('advanced')
-      const advanced = document.getElementById('opencode-go-panel-advanced')?.textContent ?? ''
+      const advanced = document.querySelector<HTMLElement>('[id^="opencode-go-panel-advanced-"]')?.textContent ?? ''
       const order: [string, string][] = [
         [en.groupConnection, en.gatewayPresetLabel],
         [en.groupCacheTimeouts, en.refreshMinutesLabel],
@@ -1423,12 +1423,13 @@ describe("settings page and catalog capacities", () => {
       renderSection(stateOf())
       const advancedTab = screen.getByRole('tab', { name: en.settingsTabAdvanced })
       expect(advancedTab.getAttribute('aria-selected')).toBe('false')
-      expect(advancedTab.getAttribute('aria-controls')).toBe('opencode-go-panel-advanced')
-      expect(document.getElementById('opencode-go-panel-advanced')).toBeNull()
+      const panelId = advancedTab.getAttribute('aria-controls')!
+      expect(panelId).toBeTruthy()
+      expect(document.getElementById(panelId)).toBeNull()
 
       fireEvent.click(advancedTab)
       expect(screen.getByRole('tab', { name: en.settingsTabAdvanced }).getAttribute('aria-selected')).toBe('true')
-      expect(document.getElementById('opencode-go-panel-advanced')).not.toBeNull()
+      expect(document.getElementById(panelId)?.getAttribute('aria-labelledby')).toBe(advancedTab.id)
     })
 
     it('orders the tabs as overview, models, appearance and advanced', () => {
@@ -1735,7 +1736,7 @@ describe("advanced settings reset", () => {
     render(<OpencodeGoSection {...controller.inject()} t={key => en[key]}
       useOpencodeGo={bindSnapshotSelector(controller.inject().hooks.opencodeGo)} />)
     await act(async () => { await Promise.resolve() })
-    fireEvent.click(document.getElementById('opencode-go-tab-advanced') as HTMLElement)
+    fireEvent.click(document.querySelector<HTMLElement>('[id^="opencode-go-tab-advanced-"]') as HTMLElement)
     return { host, controller }
   }
 
@@ -2104,7 +2105,7 @@ describe("installed Host locale and theme services", () => {
       </>
     }
     await act(async () => { render(<Surfaces />) })
-    await act(async () => { fireEvent.click(document.getElementById('opencode-go-tab-models') as HTMLElement) })
+    await act(async () => { fireEvent.click(document.querySelector<HTMLElement>('[id^="opencode-go-tab-models-"]') as HTMLElement) })
     return { snapshot: face.hooks.opencodeGo.getSnapshot, readModels, readUsage }
   }
 
@@ -2148,7 +2149,7 @@ describe("installed Host locale and theme services", () => {
     const { locale, host } = createLocale(['zh-CN'])
     const { snapshot, readModels, readUsage } = await mountSurfaces(locale)
     const t = locale.bind(namespace)
-    fireEvent.click(document.getElementById('opencode-go-tab-advanced') as HTMLElement)
+    fireEvent.click(document.querySelector<HTMLElement>('[id^="opencode-go-tab-advanced-"]') as HTMLElement)
     const refreshInput = screen.getByLabelText(zh.refreshMinutesLabel)
     fireEvent.change(refreshInput, { target: { value: '30' } })
     fireEvent.click(screen.getByRole('button', { name: `${zh.usageTitle}: ${zh.usageRollingShort} 0% · ${zh.usageWeekShort} 10% · Work` }))
@@ -2160,7 +2161,7 @@ describe("installed Host locale and theme services", () => {
     expect(screen.getByLabelText(en.refreshMinutesLabel)).toBe(refreshInput)
     expect(refreshInput).toHaveProperty('value', '30')
     expect(snapshot().dirty).toBe(true)
-    await act(async () => { fireEvent.click(document.getElementById('opencode-go-tab-models') as HTMLElement) })
+    await act(async () => { fireEvent.click(document.querySelector<HTMLElement>('[id^="opencode-go-tab-models-"]') as HTMLElement) })
     expectCopy('en')
     expect(screen.getByRole('dialog', { name: en.usageTitle })).toBeTruthy()
     expect(screen.getAllByTitle(new RegExp(`^${en.usageResets} `))).toHaveLength(3)
