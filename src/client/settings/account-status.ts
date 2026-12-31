@@ -23,11 +23,13 @@ export interface GoAccountView extends GoAccount {
   stale?: boolean
   loading?: boolean
   failed?: boolean
+  goForbidden?: true
   problem?: string
 }
 
 export interface GoAccountsState {
   entries: readonly GoAccountView[]
+  balanceOnly?: true
   mode: AccountMode
   activeRef: string
   pool?: AccountPoolStatus
@@ -88,10 +90,12 @@ export class SectionAccounts {
         const failed = Boolean(failure || stale)
         return {
           ...account, ...meta, ...reading, loading: refreshing, failed,
+          ...(failure?.goForbidden ? { goForbidden: true as const } : {}),
           ...(failed && reading ? { stale: true } : {}),
           ...(failure?.message ? { problem: failure.message } : {}),
         }
       }),
+      balanceOnly: this.services.usage.getSnapshot().balanceOnly,
       mode: accountModeOf(config),
       activeRef: previewRefOf(config),
       ...(this.poolStatus ? { pool: this.poolStatus } : {}),
@@ -149,7 +153,7 @@ export class SectionAccounts {
         return
       }
       this.accountFailure = undefined
-      const reads: Promise<GoUsage>[] = []
+      const reads: Promise<GoUsage | undefined>[] = []
       for (const { apiKeyEnv: ref, enabled } of accounts) {
         const info = described.value[ref]
         this.accountRows.set(ref, { configured: !!info?.configured, writable: info?.writable ?? true })

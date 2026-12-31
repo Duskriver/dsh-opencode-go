@@ -8,10 +8,12 @@ import type { NumericSetting } from '../../shared/setting-limits.ts'
 import type { TextField, OpencodeGoSectionState } from './controller.ts'
 import { STAGED_TEXT_FIELDS, type StagedTextField, NUMERIC_FIELD_LIMITS } from './controller.ts'
 import {
+  CONSOLE_BASE_URL,
   DEFAULT_BASE_URL,
   DEFAULT_TRANSPORT,
   DEFAULT_RETRY_MODE,
   DEFAULT_RETRY_STREAM_CLOSED,
+  gatewayKind,
   type ConnectionProbeInput,
   type ProbeEndpointResult,
   RETRY_MODES,
@@ -21,7 +23,6 @@ import { ValueField } from './Fields.tsx'
 type NumericField = NumericSetting | 'retryMaxRetries' | 'retryMaxDelayMs'
 
 function defaultText(field: StagedTextField): string {
-  if (field === 'baseURL') return DEFAULT_BASE_URL
   if (field === 'transport') return DEFAULT_TRANSPORT
   if (field === 'retryMode') return DEFAULT_RETRY_MODE
   if (field === 'retryStreamClosed') return String(DEFAULT_RETRY_STREAM_CLOSED)
@@ -68,7 +69,6 @@ function formatAdvancedDefault(
     return t('advancedDefaultValue', { value: t(DEFAULT_RETRY_STREAM_CLOSED ? 'retryStreamClosedOn' : 'retryStreamClosedOff') })
   }
   if (field === 'transport') return t('advancedDefaultValue', { value: raw === 'websocket' ? t('websocketLabel') : 'HTTP (SSE)' })
-  if (field === 'baseURL') return t('advancedDefaultValue', { value: raw })
   const formatted = formatTokenCount(Number(raw), locale)
   const unit = formatAdvancedUnit(field, raw, t)
   return t('advancedDefaultValue', { value: unit ? `${formatted} (${unit})` : formatted })
@@ -82,7 +82,6 @@ function invalidDetailFor(
 ): string | undefined {
   if (field === 'proxyURL' || field === 'retryMode') return undefined
   if (field === 'retryStreamClosed') return t('invalidRetryStreamClosedDetail')
-  if (field === 'baseURL') return t('invalidUrlDetail')
   const limit = NUMERIC_FIELD_LIMITS[field]
   if (!limit) return undefined
   if (field === 'retryMaxDelayMs') {
@@ -140,8 +139,11 @@ export function AdvancedSettings({ state, t, locale, disabled, saving, invalidLa
     setProbeError(null)
     return () => { probeEpoch.current++ }
   }, [state.baseURL.text, state.proxyURL.text])
-  const advancedOverridden = STAGED_TEXT_FIELDS.some(field => state[field].overridden)
-  const canReset = STAGED_TEXT_FIELDS.some(field => state[field].overridden || state[field].invalid)
+  const baseURL = state.baseURL.text.trim() || DEFAULT_BASE_URL
+  const gateway = gatewayKind(baseURL)
+  const resetFields = STAGED_TEXT_FIELDS.filter(field => field !== 'baseURL' || gateway !== 'custom')
+  const advancedOverridden = resetFields.some(field => state[field].overridden)
+  const canReset = advancedOverridden || resetFields.some(field => state[field].invalid)
   const connectionInvalid = state.baseURL.invalid || state.proxyURL.invalid
   const runProbe = async (): Promise<void> => {
     if (!probeConnection || probing || connectionInvalid) return
@@ -151,7 +153,7 @@ export function AdvancedSettings({ state, t, locale, disabled, saving, invalidLa
     setProbeError(null)
     try {
       const result = await probeConnection({
-        baseURL: state.baseURL.text.trim() || DEFAULT_BASE_URL,
+        baseURL,
         proxyURL: state.proxyURL.text.trim(),
       })
       if (epoch !== probeEpoch.current) return
@@ -196,14 +198,18 @@ export function AdvancedSettings({ state, t, locale, disabled, saving, invalidLa
       <div className={shared.rows}>
         <div className={shared.groupHead}>{t('groupConnection')}</div>
         <ValueField
-          id="opencode-go-base-url"
-          label={t('baseURLLabel')}
-          hint={t('baseURLHint')}
-          field={state.baseURL}
+          id="opencode-go-gateway-preset"
+          label={t('gatewayPresetLabel')}
+          hint={t('gatewayPresetHint')}
+          summary={t(gateway === 'custom' ? 'gatewayFromConfig' : 'gatewayScope')}
+          field={{ text: gateway, overridden: false, invalid: false }}
+          options={[
+            { value: 'go', label: t('gatewayPresetGo') },
+            { value: 'console', label: t('gatewayPresetConsole') },
+          ]}
           invalidLabel={invalidLabel}
-          {...metaFor('baseURL', t('baseURLLabel'))}
           disabled={disabled}
-          onEdit={(text) => { edit('baseURL', text) }}
+          onEdit={value => edit('baseURL', value === 'go' ? DEFAULT_BASE_URL : CONSOLE_BASE_URL)}
         />
         <ValueField
           id="opencode-go-transport"
@@ -237,7 +243,7 @@ export function AdvancedSettings({ state, t, locale, disabled, saving, invalidLa
           </div>
           {probeError ? <p className={shared.failedNote} role="alert">{t('probeFailed', { error: probeError })}</p> : null}
           {probeResult ? <div className={css.probeResults} role="status">
-            <ProbeRow label={t('probeGoLabel')} result={probeResult} t={t} />
+            <ProbeRow label={t(gateway === 'console' ? 'gatewayPresetConsole' : gateway === 'go' ? 'probeGoLabel' : 'probeConfiguredGateway')} result={probeResult} t={t} />
           </div> : null}
         </div> : null}
         <div className={shared.groupHead}>{t('groupCacheTimeouts')}</div>
@@ -277,7 +283,7 @@ export function AdvancedSettings({ state, t, locale, disabled, saving, invalidLa
           disabled={disabled || saving || !canReset}
           onClick={() => {
             const resetAlwaysRetry = state.retryMode.text === 'always' && (state.retryMode.overridden || state.retryMode.invalid)
-            for (const field of STAGED_TEXT_FIELDS) {
+            for (const field of resetFields) {
               if (state[field].overridden || state[field].invalid
                 || ((field === 'retryMaxRetries' || field === 'retryStreamClosed') && resetAlwaysRetry)) {
                 resetField(field)

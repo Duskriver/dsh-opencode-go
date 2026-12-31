@@ -129,6 +129,20 @@ it('does not let a late selection acknowledgement overwrite a newer Host snapsho
   view.unmount()
 })
 
+it('offers only manual selection when switching from a smart pool to Console without a selected account', async () => {
+  const { app, settings } = composer()
+  settings.publish({ status: 'ready', writable: true, value: {
+    ...settings.form.getSnapshot().value!, usageDisplay: 'always', accountMode: 'smart', baseURL: 'https://opencode.ai/inference/v1',
+  } })
+  const view = render(app('chat-console'))
+  await act(async () => {})
+  fireEvent.click(screen.getByRole('button', { name: /usageTitle/ }))
+  expect(screen.getByText('singleMissing')).toBeTruthy()
+  expect(screen.getByRole('button', { name: 'accountSwitchTitle' })).toBeTruthy()
+  expect(screen.queryByRole('button', { name: 'enableSmartRouting' })).toBeNull()
+  view.unmount()
+})
+
 it('offers global selection and smart routing when a single account runs out of quota', async () => {
   const { host, app, settings, readUsage, execute } = composer()
   const limit = { status: 'rate-limited', percent: 100, resetsAt: new Date(Date.now() + 60_000).toISOString() }

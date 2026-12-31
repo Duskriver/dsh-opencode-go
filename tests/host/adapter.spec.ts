@@ -7,6 +7,7 @@ import {
   createAssistantMessage,
   createUserMessage,
   MessageId,
+  ToolCallId,
   userAgent,
   type GenerateOptions,
   type StreamChunk,
@@ -156,6 +157,26 @@ describe("requests and deadlines", () => {
       expect(chunks.find(chunk => chunk.type === 'usage')).toMatchObject({
         usage: { inputTokens: 3, outputTokens: 1, totalTokens: 4 },
       })
+    })
+
+    it('sends null assistant content when an empty text block precedes a tool call (M-1294)', async () => {
+      const gateway = await mockGateway({ status: 200, body: listingBody(fullLiveListing()) })
+      gateway.pushCompletions({ events: textEvents })
+      const adapter = await adapterFor(gateway.url)
+      const callId = ToolCallId('call-1')
+      const previous = createAssistantMessage({
+        content: [
+          { type: 'text', text: '' },
+          { type: 'tool-call', id: callId, name: 'lookup', arguments: '{}' },
+        ],
+        source: { provider: PROVIDER_ID, model: 'deepseek-v4.1-flash' },
+      })
+
+      await drain(adapter.stream(requestOf({ messages: [...requestOf().messages, previous] })))
+
+      const body = gateway.bodies[0] as { messages: { role: string; content?: unknown; tool_calls?: unknown[] }[] }
+      const wire = body.messages.find(message => message.role === 'assistant')
+      expect(wire).toMatchObject({ role: 'assistant', content: null, tool_calls: [{ id: callId }] })
     })
 
     it.each([

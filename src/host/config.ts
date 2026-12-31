@@ -1,7 +1,7 @@
 import { diagnosticURL } from './redaction.ts'
 import { MODULES } from '../shared/quota-layout.ts'
 import z from '@deepseek-ai/schemastery'
-import { installProfileMigrations, isRecord, migrateGatewayBaseURL, removeRetiredSettings } from './migrations.ts'
+import { installProfileMigrations, isRecord, removeRetiredSettings } from './migrations.ts'
 import {
   RETRY_CODE_CHOICES,
   resolveRetryPolicy,
@@ -13,7 +13,7 @@ import {
 import { MAX_TIMER_DELAY_MS } from '@deepseek-ai/dsh-timeout'
 import { SETTING_LIMITS, type NumericFieldLimit, type NumericSetting } from '../shared/setting-limits.ts'
 import {
-  DEFAULT_BASE_URL,
+  DEFAULT_BASE_URL, migrateGatewayBaseURL,
   DEFAULT_TRANSPORT,
   DEFAULT_USAGE_DISPLAY,
   USAGE_DISPLAY_MODES,
@@ -82,7 +82,7 @@ const fields = {
     z.const('websocket').description({ zh: 'WebSocket（优先）', en: 'WebSocket' } as never),
     z.const('http').description({ zh: 'HTTP', en: 'HTTP' } as never),
   ]).default(DEFAULT_TRANSPORT)
-    .description({ zh: '传输协议（仅官方 Go 网关的 Responses 会话可用 WebSocket，其余使用 HTTP）', en: 'Transport (WebSocket is available only for Responses sessions on the official Go gateway)' } as never),
+    .description({ zh: '传输协议（仅 OpenCode 官方网关的 Responses 会话可用 WebSocket，其余使用 HTTP）', en: 'Transport (WebSocket is available only for Responses sessions on official OpenCode gateways)' } as never),
   sidebarEntry: z.boolean().default(false),
   usageDisplay: z.union(USAGE_DISPLAY_MODES.map(mode => z.const(mode))).default(DEFAULT_USAGE_DISPLAY),
   showSidebarQuota: z.boolean().default(DEFAULT_SHOW_SIDEBAR_QUOTA),
@@ -112,8 +112,7 @@ const fields = {
     apiKeyEnv: z.string().role('credential-ref').pattern(ACCOUNT_REF_PATTERN).required(),
     enabled: z.boolean(),
   })).max(MAX_ACCOUNTS).default([]),
-  baseURL: z.string().default(DEFAULT_BASE_URL)
-    .description({ zh: 'Go 网关地址（官方网关自动匹配端点，自定义网关填前缀）', en: 'Go gateway URL (official endpoints auto-selected)' } as never),
+  baseURL: z.string().default(DEFAULT_BASE_URL),
   proxyURL: z.string().default('')
     .description({ zh: 'HTTP(S) / SOCKS5 代理地址。留空沿用宿主网络设置，插件不自动读取 Windows 系统代理。', en: 'HTTP(S) or SOCKS5 proxy address. Blank uses host networking. The plugin does not read Windows proxy settings automatically.' } as never),
   refreshMinutes: numericSetting('refreshMinutes')
@@ -138,7 +137,7 @@ const DSH_GO_HIDDEN_FIELDS = new Set<keyof typeof fields>([
   'usagePillStyle', 'usagePanelStyle', 'usagePillBorder', 'usagePillMonthlyBorder',
   'apiKeyEnv', 'accountMode', 'singleAccountId', 'accounts', 'autoEnableNewModels', 'knownModelIds', 'deferredModelIds', 'modelVisibility',
   'modelDefaultEffort', 'modelContextWindows',
-  'retryPolicy',
+  'baseURL', 'retryPolicy',
 ])
 
 export const Config = z.object(Object.fromEntries(

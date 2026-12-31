@@ -48,6 +48,7 @@ declare module '@deepseek-ai/dsh-typert-protocol' {
       readonly retryable: boolean
       readonly retainPrevious: boolean
       readonly missingCredential?: true
+      readonly goForbidden?: true
       readonly source?: string
       readonly lastSwitch?: GoAccountSwitch
     }

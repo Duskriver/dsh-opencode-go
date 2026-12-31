@@ -4,19 +4,20 @@ import type { GoAccountsState } from './account-status.ts'
 export function poolSummary(state: GoAccountsState, t: Translate) {
   const pool = state.pool
   const available = pool?.eligibleRefs.filter(ref => !pool.coolingRefs?.includes(ref)).length
+  const hint = state.balanceOnly ? 'usageBalanceHint' : state.mode === 'single' ? 'singleHint' : 'poolHint'
   if (state.mode === 'single') {
     const selected = state.entries.find(row => row.apiKeyEnv === state.activeRef)
     return {
       enabled: !!selected, available, availability: t('modeSingle'),
       activity: selected?.name ?? t('singleChoose'),
-      status: t(selected || !state.entries.length ? 'singleHint' : 'singleMissing'),
+      status: t(selected || !state.entries.length ? hint : 'singleMissing'),
     }
   }
   const enabled = state.entries.some(entry => entry.enabled !== false)
   return {
     available, enabled,
     availability: available === undefined ? t('accountsStatusUnknown') : t('poolAvailability', { ready: available, total: state.entries.length }),
-    status: !enabled && state.entries.length ? t('poolPaused') : t('poolHint'),
+    status: !enabled && state.entries.length ? t('poolPaused') : t(hint),
     activity: pool?.loads ? t('poolLoad', {
       requests: pool.loads.reduce((sum, load) => sum + load.inFlight, 0),
       sessions: pool.loads.reduce((sum, load) => sum + load.sessions, 0),

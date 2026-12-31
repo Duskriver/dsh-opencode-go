@@ -1,7 +1,7 @@
 import type { Context } from '@deepseek-ai/cordis'
 import { attributionHeaders } from '@deepseek-ai/dsh-llm'
 import { TypertRemoteService, RemoteError } from '@deepseek-ai/dsh-typert-protocol'
-import { parseGoUsage, type GoAccountSwitch, type GoUsage } from '../shared/contracts.ts'
+import { gatewayKind, parseGoUsage, type GoAccountSwitch, type GoUsage } from '../shared/contracts.ts'
 import {
   AccountIdentityRegistry, accountNetwork, accountTransport, InvalidAccountProxy, sameNetwork, temporaryStatus,
   type AccountConnection, type AccountIdentity, type AccountNetwork,
@@ -31,6 +31,13 @@ export class GoUsageService extends TypertRemoteService {
     this.identities = new AccountIdentityRegistry(ctx, {
       accountRefs: options.accountRefs,
       network: () => this.network(),
+      beforeResolve: () => {
+        if (gatewayKind(options.baseURL()) === 'console') {
+          throw new RemoteError('opencode-go/usage-unavailable', 'Console balance has no Go quota windows', {
+            retryable: false, retainPrevious: false,
+          })
+        }
+      },
       resolveApiKey: ref => options.resolveApiKey(ref),
       cancelled: source => this.cancelled(source),
       missingCredential: (missing, cause) => new RemoteError('opencode-go/usage-unavailable', missing
@@ -155,6 +162,7 @@ export class GoUsageService extends TypertRemoteService {
       const reason = typeof body === 'string' && body ? ` Upstream: ${body}` : ''
       throw new RemoteError('opencode-go/usage-unavailable', `OpenCode Go usage unavailable (HTTP ${response.status})${hint}${reason}`, {
         retryable: temporary, retainPrevious: temporary, source,
+        ...(response.status === 403 && gatewayKind(baseURL) === 'go' ? { goForbidden: true as const } : {}),
       })
     }
     try {
