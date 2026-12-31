@@ -204,7 +204,17 @@ export async function toContext(options: GenerateOptions, api: Api, images?: Ima
           return
         }
         switch (block.type) {
-          case 'text': parts.push({ type: 'text', text: block.text, native }); break
+          case 'text':
+            // An empty text block alongside tool-calls becomes content: "" on
+            // the wire, which OpenAI-compatible providers reject (messages[].content
+            // must be a string, non-empty content array, or null). Omit it so the
+            // adapter serializes content: null when tool_calls exist (M-1294).
+            // Google APIs keep replay signatures on text parts, so preserve
+            // empty blocks there instead of dropping the signature.
+            if (block.text.length > 0 || api === 'generate-content' || api === 'interactions') {
+              parts.push({ type: 'text', text: block.text, native })
+            }
+            break
           case 'reasoning': parts.push({ type: 'reasoning', text: block.text, native, encrypted }); break
           case 'tool-call':
             toolNames.set(block.id, block.name)
