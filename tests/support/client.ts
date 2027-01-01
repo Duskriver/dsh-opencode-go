@@ -256,7 +256,7 @@ export function sectionActions() {
 }
 
 export function openBatchMenu(): void {
-  openMenu(en.modelsBatchMenuLabel)
+  openMenu(en.modelManageMenuLabel)
 }
 
 export function openFilterSortMenu(): void {
@@ -265,9 +265,8 @@ export function openFilterSortMenu(): void {
   if (trigger.getAttribute('aria-expanded') !== 'true') fireEvent.click(trigger)
 }
 
-export function openModelPreferences(name: string = en.modelPreferences): void {
-  const trigger = screen.getByRole('button', { name })
-  if (trigger.getAttribute('aria-expanded') !== 'true') fireEvent.click(trigger)
+export function openModelPreferences(): void {
+  openMenu(en.modelManageMenuLabel)
 }
 
 export function openModelBudgetTab(name: string = en.modelTabBudgetLabel): void {

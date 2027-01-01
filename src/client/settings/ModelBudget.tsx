@@ -2,8 +2,6 @@ import css from './Models.module.css'
 import {
   Button,
   IconChevronRightOutlineRegular as ChevronRight,
-  Tag,
-  Tooltip,
 } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import { useEffect, useId, useRef, useState } from 'react'
 import type { Translate } from '../i18n/index.ts'
@@ -16,6 +14,7 @@ import {
   minCustomContextWindow,
   type GoModel,
 } from '../../shared/contracts.ts'
+import { ModelHint } from './ModelHint.tsx'
 
 const CONTEXT_PRESET_K = [64, 128, 200, 256, 512] as const
 
@@ -63,33 +62,25 @@ export function ModelBudgetSummary({ model, contextWindow, overridden, dirty, on
   locale?: string
 }) {
   const effectiveContext = effectiveContextWindow(model.contextWindow, contextWindow)
-  const summary = dirty ? t('modelBudgetSummaryDirty')
-    : overridden ? t('modelBudgetSummarySaved')
-      : t('modelBudgetSummaryDefault')
   return <section className={css.budgetSummary} aria-label={t('modelCurrentBudget')}>
-    <div className={css.budgetSummaryHead}>
-      <span className={css.budgetSummaryTitle}>{t('modelCurrentBudget')}</span>
-      {dirty ? <Tag tone="warning" className={css.budgetSummaryTag}>{t('modelBudgetUnsaved')}</Tag>
-        : overridden ? <Tag tone="outline" className={css.budgetSummaryTag}>{t('overridden')}</Tag> : null}
-    </div>
-    <div className={css.budgetSummaryGrid}>
-      <div className={css.budgetSummaryItem}>
+    <div className={css.budgetSummaryValues}>
+      <span className={css.budgetSummaryItem}>
         <span className={css.budgetSummaryLabel}>{t('modelBudgetContextLabel')}</span>
-        <span className={css.budgetSummaryValue}
-          title={effectiveContext === undefined ? undefined : `${formatTokenCount(effectiveContext, locale)} tokens`}>
-          <strong>{effectiveContext === undefined ? t('capacityMissing') : formatContextK(effectiveContext, locale)}</strong>
-        </span>
-      </div>
-      <div className={css.budgetSummaryItem}>
+        <strong title={effectiveContext === undefined ? undefined : `${formatTokenCount(effectiveContext, locale)} tokens`}>
+          {effectiveContext === undefined ? t('capacityMissing') : formatContextK(effectiveContext, locale)}
+        </strong>
+      </span>
+      <span className={css.budgetSummaryDivider} aria-hidden="true">/</span>
+      <span className={css.budgetSummaryItem}>
         <span className={css.budgetSummaryLabel}>{t('modelBudgetCatalogLimit')}</span>
-        <span className={css.budgetSummaryValue}
-          title={model.contextWindow === undefined ? undefined : `${formatTokenCount(model.contextWindow, locale)} tokens`}>
-          <strong>{model.contextWindow === undefined ? t('capacityMissing') : formatContextK(model.contextWindow, locale)}</strong>
-        </span>
-      </div>
+        <strong title={model.contextWindow === undefined ? undefined : `${formatTokenCount(model.contextWindow, locale)} tokens`}>
+          {model.contextWindow === undefined ? t('capacityMissing') : formatContextK(model.contextWindow, locale)}
+        </strong>
+      </span>
     </div>
-    <div className={css.budgetSummaryFoot}>
-      <span>{summary}</span>
+    <div className={css.budgetSummaryActions}>
+      {dirty ? <span className={css.budgetSummaryTag} data-state="dirty">{t('modelBudgetUnsaved')}</span>
+        : overridden ? <span className={css.budgetSummaryTag}>{t('overridden')}</span> : null}
       <button type="button" className={css.budgetSummaryAction} onClick={onEdit}>
         {dirty ? t('modelBudgetContinue') : t('modelBudgetAdjust')}
         <ChevronRight size={14} />
@@ -230,7 +221,6 @@ export function ModelBudget({ model, contextWindow, disabled, busy, onSetContext
     }
   }
 
-  const titleId = useId()
   const contextId = useId()
   const contextPresets = CONTEXT_PRESET_K.filter(k => {
     const tokens = k * 1_000
@@ -239,23 +229,14 @@ export function ModelBudget({ model, contextWindow, disabled, busy, onSetContext
     return true
   })
 
-  return <section className={css.budgetCard} aria-labelledby={titleId}>
+  return <section className={css.budgetPanel} aria-label={t('modelBudgetTitle')}>
     <form className={css.budgetForm} noValidate onSubmit={event => { event.preventDefault(); void save() }}>
-      <div className={css.budgetHead}>
-        <h4 id={titleId} className={css.budgetTitle}>{t('modelBudgetTitle')}</h4>
-        {draftDirty || hasOverride ? <div className={css.budgetTags}>
-          {draftDirty ? <Tag tone="warning">{t('modelBudgetUnsaved')}</Tag> : null}
-          {hasOverride ? <Tag tone="outline">{t('overridden')}</Tag> : null}
-        </div> : null}
-      </div>
       <div className={css.budgetGrid}>
         <div className={css.budgetField}>
           <div className={css.budgetFieldTop}>
             <span className={css.budgetFieldLabelWrap}>
               <label htmlFor={contextId}>{t('modelBudgetContextLabel')}</label>
-              <Tooltip label={t('modelBudgetContextHint')} side="top" maxWidth={260}>
-                <button type="button" className={css.budgetHelpBtn} aria-label={t('modelBudgetContextHelpAria')}>?</button>
-              </Tooltip>
+              <ModelHint hint={t('modelBudgetContextHint')} />
             </span>
             {model.contextWindow !== undefined
               ? <span className={css.budgetFieldMeta} title={`${formatTokenCount(model.contextWindow, locale)} tokens`}>
@@ -294,14 +275,12 @@ export function ModelBudget({ model, contextWindow, disabled, busy, onSetContext
         </div>
       </div>
 
-      <p className={css.budgetTriggerNote}>{t('modelBudgetCompactionNote')}</p>
-
       {error ? <p className={css.fieldError} role="alert">{error}</p> : null}
       <div className={css.budgetActions}>
         <button type="button" className={css.budgetReset} aria-label={t('modelBudgetResetAria')}
           disabled={!canReset} onClick={() => { void reset() }}>{t('modelBudgetReset')}</button>
         {notice ? <span className={css.budgetSaved} role="status">{notice}</span> : null}
-        <Button variant="outline" size="sm" type="submit" disabled={!canSave}>
+        <Button variant="primary" size="sm" type="submit" disabled={!canSave}>
           {saving ? t('saving') : t('modelBudgetSave')}
         </Button>
       </div>

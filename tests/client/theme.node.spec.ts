@@ -513,6 +513,13 @@ describe('model split-pane scroll contract', () => {
     expect(modelsCss).toMatch(/@media\s*\(height > 480px\)\s*\{\s*@container\s*\(width > 440px\)\s*\{\s*\.modelsGroups\[data-surface='page'\] \.modelLayout\s*\{\s*contain:\s*size/)
   })
 
+  it('keeps detail fact rows at their intended height and aligns settings group headers across tabs', () => {
+    const layoutCss = readFileSync(new URL('../../src/client/settings/SettingsLayout.module.css', import.meta.url), 'utf8')
+    expect(allRuleBodies(modelsCss, '.fact')).toMatch(/box-sizing:\s*border-box/)
+    expect(allRuleBodies(modelsCss, '.effortSelect')).toMatch(/box-sizing:\s*border-box/)
+    expect(allRuleBodies(layoutCss, '.groupHead')).toMatch(/min-height:\s*28px/)
+  })
+
   it('keeps both model panes scrollable with parent scroll chaining and contained outer scrollers', () => {
     for (const selector of ['.modelList', '.modelDetailScroll']) {
       const body = allRuleBodies(modelsCss, selector)

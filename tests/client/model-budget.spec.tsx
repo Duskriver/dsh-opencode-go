@@ -63,7 +63,9 @@ describe('ModelBudget', () => {
     const context = screen.getByLabelText(en.modelBudgetContextLabel)
     expect(context).toHaveProperty('value', '')
     expect(context.getAttribute('placeholder')).toBe('Default 1000')
-    expect(screen.getByText(en.modelBudgetCompactionNote)).toBeTruthy()
+    const help = screen.getByRole('button', { name: en.modelBudgetContextHint })
+    act(() => { help.focus() })
+    expect(screen.getByRole('tooltip').textContent).toBe(en.modelBudgetContextHint)
     expect(screen.getByRole<HTMLButtonElement>('button', { name: en.modelBudgetSave }).disabled).toBe(true)
 
     fireEvent.change(context, { target: { value: '200K' } })
@@ -183,7 +185,7 @@ describe('ModelBudget', () => {
       onEdit={onEdit} t={t} locale={locale} />)
     expect(screen.getByRole('region', { name: en.modelCurrentBudget })).toBeTruthy()
     expect(screen.getAllByText('1,000K')).toHaveLength(2)
-    expect(screen.getByText(en.modelBudgetSummaryDefault)).toBeTruthy()
+    expect(screen.queryByText(en.overridden)).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: en.modelBudgetAdjust }))
     expect(onEdit).toHaveBeenCalledOnce()
 
@@ -191,7 +193,7 @@ describe('ModelBudget', () => {
       onEdit={onEdit} t={t} locale={locale} />)
     expect(screen.getByText('200K')).toBeTruthy()
     expect(screen.getByText('1,000K')).toBeTruthy()
-    expect(screen.getByText(en.modelBudgetSummarySaved)).toBeTruthy()
+    expect(screen.getByText(en.overridden)).toBeTruthy()
   })
 })
 

@@ -20,7 +20,7 @@ import {
   pagePropsOf,
   pageShellOf,
   pageStateOf,
-  readersOf, testUsageStore, openModelBudgetTab, openModelPreferences,
+  readersOf, testUsageStore, openModelBudgetTab, openBatchMenu, openModelPreferences,
 } from '../support/client.ts'
 
 const ACCOUNT = { id: 'primary', name: 'Primary', apiKeyEnv: 'OPENCODE_API_KEY' } as const
@@ -543,7 +543,6 @@ describe('console sub-pages', () => {
     openModelBudgetTab()
     expect(screen.getByRole('textbox', { name: en.modelBudgetContextLabel })).toBeTruthy()
     expect(screen.queryByText('The gateway supplies model details and limits. Visibility is saved in your settings.')).toBeNull()
-    expect(screen.getByText(en.visibilityHint)).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: en.modelsRefresh }))
     expect(props.actions.loadModels).toHaveBeenCalledTimes(1)
     openModelPreferences()
@@ -552,7 +551,7 @@ describe('console sub-pages', () => {
     const visible = en.modelVisibleLabel.replace('{name}', GO_MODEL.name)
     fireEvent.click(screen.getByRole('switch', { name: visible }))
     expect(props.actions.setModelEnabled).toHaveBeenCalledWith(GO_MODEL.id, false)
-    fireEvent.click(screen.getByRole('button', { name: en.modelsBatchMenuLabel }))
+    openBatchMenu()
     fireEvent.click(screen.getByRole('button', { name: en.modelsDisableAll }))
     expect(props.actions.setModelEnabled).toHaveBeenCalledWith([GO_MODEL.id], false)
   })
