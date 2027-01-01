@@ -1,5 +1,7 @@
 import shared from './Section.module.css'
+import layout from './SettingsLayout.module.css'
 import css from './Advanced.module.css'
+import { SettingsGroup } from './SettingsLayout.tsx'
 import { Button, Tag } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { Translate } from '../i18n/index.ts'
 import { formatTokenCount } from '../format.ts'
@@ -57,23 +59,6 @@ function formatAdvancedUnit(
   return undefined
 }
 
-function formatAdvancedDefault(
-  field: StagedTextField,
-  t: Translate,
-  locale?: string,
-): string {
-  const raw = defaultText(field)
-  if (!raw) return t('advancedDefaultEmpty')
-  if (field === 'retryMode') return t('advancedDefaultValue', { value: t(`retryMode_${DEFAULT_RETRY_MODE}`) })
-  if (field === 'retryStreamClosed') {
-    return t('advancedDefaultValue', { value: t(DEFAULT_RETRY_STREAM_CLOSED ? 'retryStreamClosedOn' : 'retryStreamClosedOff') })
-  }
-  if (field === 'transport') return t('advancedDefaultValue', { value: raw === 'websocket' ? t('websocketLabel') : 'HTTP (SSE)' })
-  const formatted = formatTokenCount(Number(raw), locale)
-  const unit = formatAdvancedUnit(field, raw, t)
-  return t('advancedDefaultValue', { value: unit ? `${formatted} (${unit})` : formatted })
-}
-
 function invalidDetailFor(
   field: StagedTextField,
   retryInitialDelayMs: number,
@@ -117,7 +102,7 @@ function ProbeRow({ label, result, t }: { label: string; result: ProbeEndpointRe
   </div>
 }
 
-export function AdvancedSettings({ state, t, locale, disabled, saving, invalidLabel, edit, resetField, probeConnection, surface = 'settings' }: {
+export function AdvancedSettings({ state, t, locale, disabled, saving, invalidLabel, edit, resetField, probeConnection }: {
   state: OpencodeGoSectionState
   t: Translate
   locale?: string
@@ -127,7 +112,6 @@ export function AdvancedSettings({ state, t, locale, disabled, saving, invalidLa
   edit: (field: TextField, text: string) => void
   resetField: (field: TextField) => void
   probeConnection?: (input: ConnectionProbeInput) => Promise<ProbeEndpointResult>
-  surface?: 'settings' | 'page'
 }) {
   const [probing, setProbing] = useState(false)
   const [probeResult, setProbeResult] = useState<ProbeEndpointResult | null>(null)
@@ -174,7 +158,6 @@ export function AdvancedSettings({ state, t, locale, disabled, saving, invalidLa
     const detail = invalidDetailFor(field, state.retryInitialDelayMs, t, locale)
     return {
       ...(liveUnit ? { unitHint: t('advancedUnitApprox', { value: liveUnit }) } : {}),
-      defaultHint: formatAdvancedDefault(field, t, locale),
       ...(detail ? { invalidDetail: detail } : {}),
       ...(fieldState.overridden || fieldState.invalid ? {
         resetLabel: t('reset'),
@@ -192,48 +175,46 @@ export function AdvancedSettings({ state, t, locale, disabled, saving, invalidLa
       disabled={disabled || field === 'retryMaxRetries' && state.retryMode.text === 'always'}
       onEdit={text => { edit(field, text) }} />
   }
-  return <section className={surface === 'page' ? shared.cardPage : shared.card}>
-    <div className={shared.cardBody}>
-      <p className={shared.hint}>{t('advancedSaveHint')}</p>
-      <div className={shared.rows}>
-        <div className={shared.groupHead}>{t('groupConnection')}</div>
-        <ValueField
-          id="opencode-go-gateway-preset"
-          label={t('gatewayPresetLabel')}
-          hint={t('gatewayPresetHint')}
-          summary={t(gateway === 'custom' ? 'gatewayFromConfig' : 'gatewayScope')}
-          field={{ text: gateway, overridden: false, invalid: false }}
-          options={[
-            { value: 'go', label: t('gatewayPresetGo') },
-            { value: 'console', label: t('gatewayPresetConsole') },
-          ]}
-          invalidLabel={invalidLabel}
-          disabled={disabled}
-          onEdit={value => edit('baseURL', value === 'go' ? DEFAULT_BASE_URL : CONSOLE_BASE_URL)}
-        />
-        <ValueField
-          id="opencode-go-transport"
-          label={t('transportLabel')}
-          hint={t('transportHint')}
-          field={state.transport}
-          options={[{ value: 'http', label: 'HTTP (SSE)' }, { value: 'websocket', label: t('websocketLabel') }]}
-          invalidLabel={invalidLabel}
-          {...metaFor('transport', t('transportLabel'))}
-          disabled={disabled}
-          onEdit={text => { edit('transport', text) }}
-        />
-        <ValueField
-          id="opencode-go-proxy-url"
-          label={t('proxyURLLabel')}
-          hint={t('proxyURLHint')}
-          placeholder="http://127.0.0.1:7890"
-          field={state.proxyURL}
-          invalidLabel={t('proxyURLInvalid')}
-          {...metaFor('proxyURL', t('proxyURLLabel'))}
-          disabled={disabled}
-          onEdit={(text) => { edit('proxyURL', text) }}
-        />
-        {probeConnection ? <div className={css.probeBox}>
+  return <div className={layout.groups}>
+    <SettingsGroup title={t('groupConnection')}>
+      <ValueField
+        id="opencode-go-gateway-preset"
+        label={t('gatewayPresetLabel')}
+        hint={t('gatewayPresetHint')}
+        summary={t(gateway === 'custom' ? 'gatewayFromConfig' : 'gatewayScope')}
+        field={{ text: gateway, overridden: false, invalid: false }}
+        options={[
+          { value: 'go', label: t('gatewayPresetGo') },
+          { value: 'console', label: t('gatewayPresetConsole') },
+        ]}
+        invalidLabel={invalidLabel}
+        disabled={disabled}
+        onEdit={value => edit('baseURL', value === 'go' ? DEFAULT_BASE_URL : CONSOLE_BASE_URL)}
+      />
+      <ValueField
+        id="opencode-go-transport"
+        label={t('transportLabel')}
+        hint={t('transportHint')}
+        field={state.transport}
+        options={[{ value: 'http', label: 'HTTP (SSE)' }, { value: 'websocket', label: t('websocketLabel') }]}
+        invalidLabel={invalidLabel}
+        {...metaFor('transport', t('transportLabel'))}
+        disabled={disabled}
+        onEdit={text => { edit('transport', text) }}
+      />
+      <ValueField
+        id="opencode-go-proxy-url"
+        label={t('proxyURLLabel')}
+        hint={t('proxyURLHint')}
+        placeholder="http://127.0.0.1:7890"
+        field={state.proxyURL}
+        invalidLabel={t('proxyURLInvalid')}
+        {...metaFor('proxyURL', t('proxyURLLabel'))}
+        disabled={disabled}
+        onEdit={(text) => { edit('proxyURL', text) }}
+      />
+      {probeConnection ? <div className={layout.cardSection}>
+        <div className={css.probeBox}>
           <div className={css.probeHead}>
             <span className={shared.hint + ' ' + css.probeHint}>{t('probeHint')}</span>
             <Button variant="outline" size="sm" disabled={probing || connectionInvalid}
@@ -245,54 +226,59 @@ export function AdvancedSettings({ state, t, locale, disabled, saving, invalidLa
           {probeResult ? <div className={css.probeResults} role="status">
             <ProbeRow label={t(gateway === 'console' ? 'gatewayPresetConsole' : gateway === 'go' ? 'probeGoLabel' : 'probeConfiguredGateway')} result={probeResult} t={t} />
           </div> : null}
-        </div> : null}
-        <div className={shared.groupHead}>{t('groupCacheTimeouts')}</div>
-        {numericRow('refreshMinutes', 'refresh-minutes')}
-        {numericRow('streamIdleTimeoutMs', 'stream-idle')}
-        {numericRow('requestPreparationTimeoutMs', 'request-preparation-timeout')}
-        {numericRow('requestTimeoutMs', 'request-timeout')}
-        <div className={shared.groupHead}>{t('groupRetryPolicy')}</div>
-        <ValueField
-          id="opencode-go-retry-mode"
-          label={t('retryModeLabel')}
-          hint={t('retryModeHint')}
-          field={state.retryMode}
-          options={RETRY_MODES.map(value => ({ value, label: t(`retryMode_${value}`) }))}
-          invalidLabel={invalidLabel}
-          {...metaFor('retryMode', t('retryModeLabel'))}
-          disabled={disabled}
-          onEdit={(text) => { edit('retryMode', text) }}
-        />
-        {numericRow('retryMaxRetries', 'retry-max-retries')}
-        {numericRow('retryMaxDelayMs', 'retry-max-delay-ms')}
-        <ValueField
-          id="opencode-go-retry-stream-closed"
-          label={t('retryStreamClosedLabel')}
-          hint={t('retryStreamClosedHint')}
-          field={state.retryStreamClosed}
-          toggle
-          invalidLabel={invalidLabel}
-          {...metaFor('retryStreamClosed', t('retryStreamClosedLabel'))}
-          disabled={disabled || state.retryMode.text === 'always'}
-          onEdit={(text) => { edit('retryStreamClosed', text) }}
-        />
-      </div>
-      <div className={shared.cardActions}>
-        {advancedOverridden ? <Tag tone="neutral">{t('overridden')}</Tag> : null}
-        <button type="button" className={shared.reset}
-          disabled={disabled || saving || !canReset}
-          onClick={() => {
-            const resetAlwaysRetry = state.retryMode.text === 'always' && (state.retryMode.overridden || state.retryMode.invalid)
-            for (const field of resetFields) {
-              if (state[field].overridden || state[field].invalid
-                || ((field === 'retryMaxRetries' || field === 'retryStreamClosed') && resetAlwaysRetry)) {
-                resetField(field)
-              }
+        </div>
+      </div> : null}
+    </SettingsGroup>
+
+    <SettingsGroup title={t('groupCacheTimeouts')}>
+      {numericRow('refreshMinutes', 'refresh-minutes')}
+      {numericRow('streamIdleTimeoutMs', 'stream-idle')}
+      {numericRow('requestPreparationTimeoutMs', 'request-preparation-timeout')}
+      {numericRow('requestTimeoutMs', 'request-timeout')}
+    </SettingsGroup>
+
+    <SettingsGroup title={t('groupRetryPolicy')}>
+      <ValueField
+        id="opencode-go-retry-mode"
+        label={t('retryModeLabel')}
+        hint={t('retryModeHint')}
+        field={state.retryMode}
+        options={RETRY_MODES.map(value => ({ value, label: t(`retryMode_${value}`) }))}
+        invalidLabel={invalidLabel}
+        {...metaFor('retryMode', t('retryModeLabel'))}
+        disabled={disabled}
+        onEdit={(text) => { edit('retryMode', text) }}
+      />
+      {numericRow('retryMaxRetries', 'retry-max-retries')}
+      {numericRow('retryMaxDelayMs', 'retry-max-delay-ms')}
+      <ValueField
+        id="opencode-go-retry-stream-closed"
+        label={t('retryStreamClosedLabel')}
+        hint={t('retryStreamClosedHint')}
+        field={state.retryStreamClosed}
+        toggle
+        invalidLabel={invalidLabel}
+        {...metaFor('retryStreamClosed', t('retryStreamClosedLabel'))}
+        disabled={disabled || state.retryMode.text === 'always'}
+        onEdit={(text) => { edit('retryStreamClosed', text) }}
+      />
+    </SettingsGroup>
+
+    <div className={layout.resetRow}>
+      {advancedOverridden ? <Tag tone="neutral">{t('overridden')}</Tag> : null}
+      <button type="button" className={shared.reset}
+        disabled={disabled || saving || !canReset}
+        onClick={() => {
+          const resetAlwaysRetry = state.retryMode.text === 'always' && (state.retryMode.overridden || state.retryMode.invalid)
+          for (const field of resetFields) {
+            if (state[field].overridden || state[field].invalid
+              || ((field === 'retryMaxRetries' || field === 'retryStreamClosed') && resetAlwaysRetry)) {
+              resetField(field)
             }
-          }}>
-          {t('advancedResetAll')}
-        </button>
-      </div>
+          }
+        }}>
+        {t('advancedResetAll')}
+      </button>
     </div>
-  </section>
+  </div>
 }

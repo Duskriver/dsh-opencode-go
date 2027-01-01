@@ -194,13 +194,14 @@ function CostHero({ microCents, peakExtraMicroCents, complete, t, locale }: {
     base: historyMoney(String(baseMicroCents), locale),
   }) : undefined
   return <span className={css.heroRight}>
-    <strong className={css.costPill} data-incomplete={!complete ? '' : undefined}>
-      ≈ {historyMoney(String(microCents), locale)}{complete ? '' : '*'}
-    </strong>
-    {!complete ? <small className={css.costSub}>{t('composerUsagePartialCost')}</small> : null}
-    {peakText
-      ? <small className={css.peakSub} title={peakText}>{peakText}</small>
-      : complete ? <small className={css.costSub}>{t('composerUsageEstimateHint')}</small> : null}
+    <span className={css.costRow}>
+      <strong className={css.costPill} data-incomplete={!complete ? '' : undefined}>
+        ≈ {historyMoney(String(microCents), locale)}{complete ? '' : '*'}
+      </strong>
+      {peakText ? <span className={css.peakBadge} title={peakText}>{t('composerUsagePeakBadge')}</span> : null}
+    </span>
+    <small className={css.costSub}>{complete ? t('composerUsageEstimateHint') : t('composerUsagePartialCost')}</small>
+    {peakText ? <span className={css.srOnly}>{peakText}</span> : null}
   </span>
 }
 
@@ -425,7 +426,6 @@ function SessionPanel({ report, onDrill, drillBlockedTitle, t, locale }: {
         {mainDetails}
       </details>
       : mainDetails}
-    <p className={css.note}>{t('composerUsageNotAdditive')}</p>
   </>
 }
 
@@ -910,7 +910,7 @@ function ComposerUsageContent({
         {props.openUsagePage || readAnalytics ? <button type="button" className={css.details} onClick={openDetails}>
           <ChartIcon className={css.detailsIcon} /><span>{props.t('composerUsageOpenDetails')}</span><ChevronRight className={css.detailsChevron} />
         </button> : <span />}
-        {tab === 'session' ? <small>{props.t('composerUsageSessionSource')}</small> : null}
+        {tab === 'session' ? <small title={props.t('composerUsageNotAdditive')}>{props.t('composerUsageSessionSource')}</small> : null}
       </div>
     </div>, document.body) : null
 

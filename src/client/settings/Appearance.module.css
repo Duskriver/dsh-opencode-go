@@ -1,8 +1,5 @@
 .root {
   container-type: inline-size;
-  display: flex;
-  flex-direction: column;
-  gap: 22px;
   min-width: 0;
 }
 
@@ -21,106 +18,12 @@
   border: 0;
 }
 
-.group {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  min-width: 0;
-}
-
-.groupHeader {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 0 4px;
-}
-
-.groupTitle {
-  font-size: var(--go-fs-sm);
-  font-weight: 600;
-  line-height: 1.4;
-  letter-spacing: .01em;
-  color: color-mix(in srgb, var(--go-text) 85%, var(--go-muted));
-}
-
-.groupNote {
-  font-size: var(--go-fs-2xs);
-  line-height: 1.4;
-  color: var(--go-muted-soft);
-}
-
-.groupCard {
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
-  border: 1px solid var(--go-settings-stroke);
-  border-radius: var(--go-radius-card);
-  background: var(--go-settings-fill);
-  overflow: clip;
-}
-
-.fieldset {
-  position: relative;
-  min-width: 0;
-  margin: 0;
-  padding: 10px;
-  border: 0;
-}
-
-.fieldRow {
-  padding: 2px 16px;
-}
-
-.switchRow {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 16px;
-  padding: 12px 16px;
-}
-
-.switchRow + .switchRow,
-.switchRow + .fieldRow,
-.fieldRow + .switchRow,
-.fieldRow + .blockField,
-.switchRow + .zone,
-.blockField + .switchRow,
-.switchRow + .blockField {
-  border-top: 1px solid var(--go-border-subtle);
-}
-
 .rowAlert {
   margin: 0 16px 10px;
 }
 
-.zone {
-  display: flex;
-  flex-direction: column;
-  transition: opacity 120ms ease;
-}
-
-.zone[data-inactive='true'] {
-  opacity: .5;
-}
-
-.blockField {
-  position: relative;
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  min-width: 0;
-  margin: 0;
-  padding: 12px 16px;
-  border: 0;
-}
-
 .panelLegend {
   padding: 0;
-}
-
-.blockDesc {
-  margin-top: -6px;
 }
 
 .modeSeg {
@@ -954,12 +857,6 @@
   font-size: 8px;
 }
 
-.footer {
-  display: flex;
-  justify-content: flex-end;
-  padding: 0 2px;
-}
-
 @container (max-width: 560px) {
   .pillChipTrack {
     display: flex;
@@ -996,7 +893,6 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .zone,
   .modeSegBtn,
   .pillChip,
   .panelChip {

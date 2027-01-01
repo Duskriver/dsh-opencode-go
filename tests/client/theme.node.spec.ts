@@ -476,9 +476,9 @@ describe('model split-pane scroll contract', () => {
     const layoutBody = allRuleBodies(modelsCss, '.modelLayout')
     expect(layoutBody).toMatch(/grid-template-rows:\s*minmax\(0,\s*1fr\)/)
     expect(layoutBody).toMatch(/max-height:\s*clamp\(/)
-    const pageLayoutBody = allRuleBodies(modelsCss, '.cardModelsPage .modelLayout')
+    const pageLayoutBody = allRuleBodies(modelsCss, ".modelsGroups[data-surface='page'] .modelLayout")
     expect(pageLayoutBody).toMatch(/max-height:\s*none/)
-    expect(allRuleBodies(modelsCss, '.cardModelsPage .modelDetails')).not.toMatch(/overflow(?:-y)?:\s*visible/)
+    expect(allRuleBodies(modelsCss, ".modelsGroups[data-surface='page'] .modelDetails")).not.toMatch(/overflow(?:-y)?:\s*visible/)
     const stackedMatch = modelsCss.match(/@container\s*\(max-width:\s*440px\)\s*\{([\s\S]*?)\n\}/)
     expect(stackedMatch, '@container (max-width: 440px) block must exist').not.toBeNull()
     expect(stackedMatch![1]).toMatch(/grid-template-rows:\s*auto/)
@@ -497,14 +497,20 @@ describe('model split-pane scroll contract', () => {
       const body = allRuleBodies(pageCss, `.root[data-page-tab='models'] .${selector}`)
       expect(body, selector).toMatch(/flex:\s*1 0 auto/)
     }
-    for (const selector of ['.cardModelsPage', '.cardModelsPage > .modelsBody', '.cardModelsPage .modelPanel', '.limitsEditor']) {
+    for (const selector of [
+      ".modelsGroups[data-surface='page']",
+      ".modelsGroups[data-surface='page'] .modelsGroup",
+      ".modelsGroups[data-surface='page'] .modelsCard",
+      ".modelsGroups[data-surface='page'] .modelsBody",
+      ".modelsGroups[data-surface='page'] .limitsEditor",
+    ]) {
       expect(allRuleBodies(modelsCss, selector), selector).toMatch(/flex:\s*1 0 auto/)
     }
   })
 
   it('reserves space for the split panes without sizing the page to the entire catalog', () => {
-    expect(allRuleBodies(modelsCss, '.cardModelsPage .modelLayout')).toMatch(/min-height:\s*144px/)
-    expect(modelsCss).toMatch(/@media\s*\(height > 480px\)\s*\{\s*@container\s*\(width > 440px\)\s*\{\s*\.cardModelsPage \.modelLayout\s*\{\s*contain:\s*size/)
+    expect(allRuleBodies(modelsCss, ".modelsGroups[data-surface='page'] .modelLayout")).toMatch(/min-height:\s*144px/)
+    expect(modelsCss).toMatch(/@media\s*\(height > 480px\)\s*\{\s*@container\s*\(width > 440px\)\s*\{\s*\.modelsGroups\[data-surface='page'\] \.modelLayout\s*\{\s*contain:\s*size/)
   })
 
   it('keeps both model panes scrollable with parent scroll chaining and contained outer scrollers', () => {

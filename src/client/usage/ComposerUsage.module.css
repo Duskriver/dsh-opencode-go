@@ -83,9 +83,12 @@
 .costPill[data-incomplete] { color: var(--go-warning-text); }
 .costSub { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%;
   color: var(--go-muted-soft); font-size: var(--go-fs-2xs); }
-.peakSub { max-width: 100%; text-align: right; line-height: 1.3;
-  color: var(--go-warning-text); font-size: var(--go-fs-2xs); font-family: var(--go-number-font);
-  font-variant-numeric: tabular-nums; }
+.costRow { display: inline-flex; align-items: center; justify-content: flex-end; gap: 6px; max-width: 100%; }
+.peakBadge { flex: none; padding: 1px 6px; border-radius: var(--go-radius-small);
+  background: color-mix(in srgb, var(--go-warning) 14%, transparent); color: var(--go-warning-text);
+  font-size: var(--go-fs-2xs); line-height: 1.4; white-space: nowrap; }
+.srOnly { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden;
+  clip-path: inset(50%); white-space: nowrap; border: 0; }
 
 .shareBlock { flex: none; display: flex; flex-direction: column; gap: 6px; margin-top: 8px; padding: 8px 10px;
   border: 1px solid var(--go-border-subtle); border-radius: var(--go-radius-control); background: var(--go-surface-sunken); }

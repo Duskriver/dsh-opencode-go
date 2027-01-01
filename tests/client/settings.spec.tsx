@@ -144,20 +144,9 @@ describe("settings page and catalog capacities", () => {
       selectTab('appearance')
       const panel = document.querySelector<HTMLElement>('[id^="opencode-go-panel-appearance-"]') as HTMLElement
       expect(panel.textContent).toContain(en.usageDisplayLabel)
-      expect(panel.textContent).toContain(en.usageDisplaySummary)
-      expect(within(panel).getByRole('button', { name: en.usageDisplayHint })).toBeTruthy()
-      expect(within(panel).getByRole('button', { name: en.showSidebarQuotaHint })).toBeTruthy()
-      expect(en.showSidebarQuotaHint).toContain('dragged by its header')
-      expect(en.showSidebarQuotaHint).toContain('resized from either edge')
-      expect(zh.showSidebarQuotaHint).toContain('标题栏')
-      expect(zh.showSidebarQuotaHint).toContain('调宽')
       expect(within(panel).getByRole('button', { name: en.showModelMultiplierHint })).toBeTruthy()
       expect(en.showModelMultiplierHint).toMatch(/turn off/i)
       expect(zh.showModelMultiplierHint).toContain('关闭后')
-      expect(panel.textContent).toContain(en.usagePillBorderSummary)
-      expect(panel.textContent).toContain(en.usagePillMonthlyBorderSummary)
-      expect(panel.textContent).toContain(en.showSidebarQuotaSummary)
-      expect(panel.textContent).toContain(en.showModelMultiplierSummary)
       expect(panel.querySelector('[name="opencode-go-appearance-theme"]')).toBeNull()
       const toggle = screen.getByRole('switch', { name: en.showSidebarQuotaLabel })
       expect(toggle.getAttribute('aria-checked')).toBe('false')
@@ -960,11 +949,11 @@ describe("settings page and catalog capacities", () => {
       expect(document.activeElement).toBe(budget)
     })
 
-    it('shows the WebSocket default and stages an HTTP override in advanced settings', () => {
+    it('shows the WebSocket selection and stages an HTTP override in advanced settings', () => {
       const reading = actions()
       renderSection(stateOf(), reading)
       openAdvanced()
-      expect(screen.getByText(t('advancedDefaultValue', { value: 'WebSocket' }))).toBeTruthy()
+      expect(screen.queryByText(/^Default:/)).toBeNull()
       expect(screen.getByRole('radio', { name: en.websocketLabel }).getAttribute('aria-checked')).toBe('true')
       fireEvent.click(screen.getByRole('radio', { name: 'HTTP (SSE)' }))
       expect(reading.edit).toHaveBeenCalledWith('transport', 'http')
@@ -1073,16 +1062,6 @@ describe("settings page and catalog capacities", () => {
       selectTab('appearance')
       const appearance = document.querySelector<HTMLElement>('[id^="opencode-go-panel-appearance-"]') as HTMLElement
       expect(within(appearance).getByRole('alert').textContent).toBe(en.immediateWriteFailed)
-    })
-
-    it('explains on the advanced card that only it waits for Save', () => {
-      renderSection(stateOf(), {}, { foldedModels: true })
-      openAdvanced()
-      const advanced = document.querySelector<HTMLElement>('[id^="opencode-go-panel-advanced-"]') as HTMLElement
-      expect(within(advanced).getByText(en.advancedSaveHint)).toBeTruthy()
-      const card = advanced.querySelector('p')!
-      expect(card.textContent).toBe(en.advancedSaveHint)
-      expect(advanced.textContent!.indexOf(en.advancedSaveHint)).toBeLessThan(advanced.textContent!.indexOf(en.groupConnection))
     })
 
     it('moves the segmented selection with the arrow keys', () => {
@@ -1815,7 +1794,6 @@ describe("advanced settings reset", () => {
 
       expect(screen.getByText('≈ 2 h')).toBeTruthy()
       expect(screen.queryByText('≈ 5 min')).toBeNull()
-      expect(screen.getByText('Default: 300,000 (5 min)')).toBeTruthy()
 
       const resetRefresh = screen.getByRole('button', { name: t('advancedResetField', { label: en.refreshMinutesLabel }) })
       fireEvent.click(resetRefresh)

@@ -1,6 +1,6 @@
 import segCss from '../Segmented.module.css'
 import css from './Section.module.css'
-import { Button, Switch } from '@deepseek-ai/dsh-client-ui-primitives/client'
+import { Button } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { Translate } from '../i18n/index.ts'
 import { type HostScheme, HostSchemeProvider, useGoThemeTokens } from '../theme/host-scheme.ts'
 import { themeStyle } from '../theme/tokens.ts'
@@ -13,6 +13,8 @@ import { AccountsCard } from './Accounts.tsx'
 import { AdvancedSettings } from './Advanced.tsx'
 import { AppearanceSettings } from './Appearance.tsx'
 import { ModelsSettings } from './Models.tsx'
+import layout from './SettingsLayout.module.css'
+import { SettingsGroup, SettingsSwitchRow } from './SettingsLayout.tsx'
 import type { SettingsReceiver, SettingsRequest } from './navigation.ts'
 import { SETTINGS_TABS, type SettingsPanel, type SettingsTab } from './tabs.ts'
 
@@ -85,7 +87,7 @@ export function SettingsContent({ tab, state, actions, locale, surface, onAccoun
         setSidebarEntry={surface === 'settings' ? actions.setSidebarEntry : undefined} />
     case 'advanced':
       return <AdvancedSettings state={state} t={t} locale={locale} disabled={disabled} saving={state.saving}
-        invalidLabel={t('invalidValue')} edit={edit} resetField={resetField} probeConnection={actions.probeConnection} surface={surface} />
+        invalidLabel={t('invalidValue')} edit={edit} resetField={resetField} probeConnection={actions.probeConnection} />
   }
 }
 
@@ -197,24 +199,20 @@ function Loaded(props: SectionProps) {
         </button>)}
       </div>
       {tab === 'overview' ? <div className={css.tabPanel} role="tabpanel" id={panelId(tab)} aria-labelledby={tabId(tab)}>
-      <div className={css.overviewRows}>
-      <section className={css.card}>
-        <div className={css.overviewToggle}>
-          <div className={css.settingCopy}>
-            <h3 className={css.cardTitle}>{t('enabledLabel')}</h3>
-            <p className={css.settingDesc}>{enabledSummary}</p>
-          </div>
-          <Switch
+      <div className={layout.groups}>
+        <SettingsGroup title={t('overviewGroupBasic')}>
+          <SettingsSwitchRow
+            title={t('enabledLabel')}
+            description={enabledSummary}
             checked={state.enabled}
             label={t('enabledLabel')}
             disabled={disabled || state.saving || state.pickerSaving}
             onChange={props.setEnabled}
           />
-        </div>
-        {state.enabledFailed ? <p className={css.failedNote} role="alert">{t('enabledFailed')}</p> : null}
-      </section>
-      <SettingsContent tab="accounts" state={state} actions={props} locale={locale} surface="settings"
-        onAccountsRevealed={request?.target === 'accounts' ? () => request.finish(true) : undefined} />
+          {state.enabledFailed ? <p className={`${layout.cardNote} ${layout.cardNoteAlert}`} role="alert">{t('enabledFailed')}</p> : null}
+        </SettingsGroup>
+        <SettingsContent tab="accounts" state={state} actions={props} locale={locale} surface="settings"
+          onAccountsRevealed={request?.target === 'accounts' ? () => request.finish(true) : undefined} />
       </div>
       </div> : <div className={css.tabPanel} role="tabpanel" id={panelId(tab)} aria-labelledby={tabId(tab)}>
         <SettingsContent tab={tab} state={state} actions={props} locale={locale} surface="settings" />

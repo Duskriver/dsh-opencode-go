@@ -424,7 +424,12 @@ describe('composer usage', () => {
     expect(dialog.style.height).toBe('480px')
     expect(within(dialog).getByText(en.composerUsageCompaction)).toBeTruthy()
     expect(within(dialog).getByText(en.composerUsageCompactionInclChildren)).toBeTruthy()
+    const peakBadge = within(dialog).getByText(en.composerUsagePeakBadge)
+    expect(peakBadge.getAttribute('title')).toContain('Incl. peak')
     expect(within(dialog).getByText(/Incl\. peak/)).toBeTruthy()
+    expect(within(dialog).queryByText(en.composerUsageNotAdditive)).toBeNull()
+    const sessionSource = within(dialog).getByText(en.composerUsageSessionSource)
+    expect(sessionSource.getAttribute('title')).toBe(en.composerUsageNotAdditive)
     expect(within(dialog).getAllByText(en.composerUsageTeamGroup)).toHaveLength(2)
     expect(within(dialog).getByText(en.composerUsageTaskInProgress)).toBeTruthy()
     expect(within(dialog).getByText('+1 nested')).toBeTruthy()
@@ -548,7 +553,9 @@ describe('composer usage', () => {
     expect(bars).toHaveLength(2)
     expect(bars[0]!.style.flexGrow).toBe('10000')
     expect(bars[1]!.style.flexGrow).toBe('990000')
-    // Both partial estimate and peak surcharge are visible together
+    // Both the partial estimate and the compact peak badge are visible together.
+    const peakBadge = within(dialog).getByText(en.composerUsagePeakBadge)
+    expect(peakBadge.getAttribute('title')).toContain('Incl. peak')
     expect(within(dialog).getByText(en.composerUsagePartialCost)).toBeTruthy()
     expect(within(dialog).getByText(/Incl\. peak/)).toBeTruthy()
     // Branch pointing to current root is disabled with clear title
