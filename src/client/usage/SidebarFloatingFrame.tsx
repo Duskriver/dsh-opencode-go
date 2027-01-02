@@ -11,7 +11,7 @@ import type {
 import { GoRowIcon } from '../GoMark.tsx'
 import { themeStyle } from '../theme/tokens.ts'
 import { useGoThemeTokens } from '../theme/host-scheme.ts'
-import { ChevronDown, CollapseIcon, DockIcon, FloatIcon } from './usage-shared.tsx'
+import { ChevronDown, CollapseIcon, DockIcon, FloatIcon, type QuotaSurfaceSharedProps } from './usage-shared.tsx'
 import {
   clampSidebarQuotaPosition,
   clampSidebarQuotaWidth,
@@ -49,6 +49,17 @@ export interface SidebarPlacementChrome {
   toggleRef: RefObject<HTMLButtonElement | null>
   collapseRef?: RefObject<HTMLButtonElement | null>
   dragHandlers?: DragSurfaceHandlers
+}
+
+export function dragSurfaceProps(chrome: SidebarPlacementChrome | undefined, t: QuotaSurfaceSharedProps['t']) {
+  if (chrome === undefined || !chrome.floating) return {}
+  return {
+    ...chrome.dragHandlers,
+    'data-draggable': '',
+    'data-dragging': chrome.dragging ? '' : undefined,
+    tabIndex: 0,
+    title: t('sidebarQuotaDragHandle'),
+  }
 }
 
 const INTERACTIVE_CONTROL_SELECTOR = 'button, input, select, textarea, a, [role="option"], [data-no-drag]'
