@@ -89,7 +89,7 @@ OpenCode Go 网关支持基于会话粘性的 Prompt Cache 复用。插件会将
 | 诊断字段 | 如何解读 |
 | --- | --- |
 | `api`、`configuredTransport`、`actualTransport` | 目录协议、配置偏好、最后实际使用的协议。准备阶段失败时为 `unsent`。原有 `transport` 保留完整路径，包括 `websocket→http`。 |
-| `transportReason` | `configured` 按配置选择，`model-protocol` 模型协议要求 HTTP，`no-stable-session` 无稳定会话或辅助请求，`custom-endpoint` 非官方端点，`request-compatibility` Chat 请求参数无法等价映射到 Responses，`ws-fallback` 本轮回退，`circuit-open` 命中短熔断。 |
+| `transportReason` | `configured` 按配置选择，`model-protocol` 模型协议要求 HTTP，`no-stable-session` 无稳定会话或辅助请求，`custom-endpoint` 当前协议不支持的端点，`request-compatibility` Chat 请求参数无法等价映射到 Responses，`ws-fallback` 本轮回退，`session-cooldown` 当前会话暂用 HTTP，`circuit-open` 网关级短熔断。 |
 | `proxyConfigured` | 仅表示插件是否显式配置代理。留空沿用宿主网络设置，不能据此判断流量一定直连。插件不会主动读取 Windows 系统代理。 |
 | `phase`、`networkCode` | 最后观察到的阶段和可识别的 HTTP 网络错误码。阶段包括准备 `prepare`、连接 `connect`、WebSocket 写入前 `send`、等待帧 `wait-frame`、等待 HTTP 响应头 `wait-headers`、接收响应 `stream`。只记录已知网络错误码。多个地址同码时保留该码，仅当所有路径均明确建连失败时才标记为连接阶段。普通 `ETIMEDOUT` 需要 `syscall=connect` 才能判定为建连超时。 |
 | `httpStatus` | 最后一次 HTTP 请求的状态码，未收到响应头时省略。WebSocket 握手不计入。 |
@@ -118,7 +118,20 @@ OpenCode Go 网关支持基于会话粘性的 Prompt Cache 复用。插件会将
 
 WebSocket 使用 Responses 帧和 `store: false`。SDK 检查上下文前缀，匹配时用 `previous_response_id` 续接。编辑或压缩历史后，前缀不再匹配时会发送完整上下文。Chat Completions 模型经官方 Go 网关使用 Responses WebSocket 时保留原生模型 ID、provider 与端点，实际执行协议为 Responses；回退到 Chat HTTP 后按 Chat Completions 重新转换历史，只保留跨协议兼容的公开文本、reasoning 与工具历史，不携带不兼容的私有重放字段。连接按会话、账号及凭据版本、模型、端点和代理隔离。握手上限为 15 秒，空闲或深度思考期间每 25 秒发送 WebSocket PING 保活并主动清理无响应的空闲死连接；使用满 45 分钟后在下次请求时轮换，空闲 10 分钟后释放。切换会话账号时会排空在途请求后再关闭旧连接，不中断正在生成的回复。HTTP、HTTPS 和 SOCKS5 代理与 HTTP 请求共用配置，代理失败不会改为直连。
 
-当增量续接点失效（如 `previous_response_not_found`）且无输出或用量证据时，插件优先在 WebSocket 同协议内执行一次全量重放以保留前缀缓存；对于 Chat Completions 模型在 Responses WebSocket 上收到明确的 `[invalid_value] Invalid value for 'messages[n].content'` 协议转换拒绝且无输出、执行证据与送达风险时，插件不进行无意义的 WS 全量重试，也不触发熔断，而是单次回退到原生 Chat HTTP 并从原始历史重新准备上下文；下一次独立请求仍按正常策略尝试 WebSocket。同一跨协议路径收到与检查点、历史无关的独立参数校验错误（如 `temperature`）且无输出或执行证据时，插件直接返回参数错误，不进行 WS 全量重试、HTTP 回退或熔断；与历史或检查点关联的字段仍沿用保守的检查点恢复策略。若握手失败或网关返回全局不支持错误（`websocket_not_supported`、`unsupported_transport`、`unsupported_protocol`），插件会回退到模型原生 HTTP 协议并触发 2 分钟的网关级短熔断（配置/代理变更或冷却结束后自动恢复）；但 Chat Completions 模型跨协议 WS 的 `unsupported_protocol` 仅回退当前请求到原生 Chat HTTP 且不触发网关熔断，下层全局错误与原生 Responses 路径仍按原规则熔断；若触发单轮容量或瞬时限制（`1009`、单帧超过 32 MiB、`first_frame_timeout`、`websocket_connection_limit_reached`、`unsupported_model` 或并发请求冲突），仅当前回合安全回退到 HTTP 而不熔断整个网关。`response.created` 之后若收到无输出与用量证据的错误帧（如 503/400）会透出网关真实错误；模型已开始输出后断连则报 `STREAM_CLOSED` 并附关闭码（默认开启自动重试，亦可在高级设置中关闭改为手动续写）；输出后收到的确定性拒绝（如 401/402 凭据或额度错误、内容拦截等）会直接透出原错误码，且不触发换号或重试。仅在没有输出、工具调用和正用量时才允许换号。发送后状态不明时，插件停止自动重放，请先核对本轮是否已执行。取消请求会关闭相应连接。
+### WebSocket 失败后会发生什么
+
+下表中的重发与回退都要先通过送达检查。插件只在有依据确认可以安全重发时才换协议。Chat 模型回退时，会从原始消息重新生成 Chat 请求，按 HTTP 的图片限额处理，不会沿用 Responses 的私有字段。
+
+| 情况 | 本轮 | 后续请求 |
+|---|---|---|
+| 增量请求的续接点失效，或 SDK 将未分类的增量拒绝判为可恢复 | 断开旧连接，用 WS 完整重放一次 | 成功后从新检查点续接 |
+| Chat 模型明确拒绝 Responses（`unsupported_model`、`unsupported_protocol`），或网关拒绝转换无正文工具消息（#191 的 `messages[n].content` 校验错误） | 跳过 WS 全量重试，回退原生 Chat HTTP | 仅该会话暂用 HTTP 两分钟，其他会话仍可用 WS |
+| 握手失败、网关不支持 WS 或该传输方式、原生 Responses 拒绝协议 | 回退模型原生 HTTP | 同一网关和代理下的会话暂用 HTTP 两分钟 |
+| 发送前发现单帧过大、当前连接正忙、连接数或首帧时间受限 | 满足安全条件时仅本轮走 HTTP | 不启动会话冷却或网关熔断 |
+| 已发送但不确定是否执行 | 返回 `AMBIGUOUS_DELIVERY`，不自动重发 | 先核对本轮执行情况 |
+| 已有文本、推理、工具调用或用量证据 | 不通过换协议重复推理。输出后断线报 `STREAM_CLOSED`，明确的凭据、额度或内容拒绝保留错误码 | DSH 的流中断重试配置仍然生效 |
+
+会话冷却从拒绝时开始计时，期间的 HTTP 请求不续期。到期后，下一次符合条件的请求会尝试 WS，不额外发送探测请求。如果仍被拒绝，重新计时。切换模型、账号、凭据、网关或代理后不沿用旧记录。关闭会话或收到 `compaction/end` 也会清除记录。每个适配器最多在内存中保留 128 条，满时淘汰最早的记录。诊断中可用 `transportReason` 区分本轮回退、会话冷却和网关熔断，`wsFallback` 保留触发原因。
 
 插件在 SDK 计算增量后按 UTF-8 检查单条消息。超过 32 MiB 时，插件跳过本次 WebSocket 写入，改用 HTTP 发送完整上下文。实测 Go 的 WebSocket 网关还对同一连接的累计会话上下文设置了 32 MiB 上限，即使本轮只追加少量文字也可能超限。如果在收到任何响应之前，网关以 `1009` 关闭连接，插件会回退 HTTP 一次。收到响应后再断线不会自动重发。HTTP 回退不会建立 WebSocket 续接点，长会话后续仍可能需要全量上传。
 

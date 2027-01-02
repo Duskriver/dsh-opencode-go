@@ -62,7 +62,7 @@ type Action = 'http-413' | 'http-reason-cipher' | 'http-chat-reason' | 'http-cha
   'overload-hint' | 'overload' | 'nested-output' | 'normal' | 'handshake' | 'first_frame_timeout' | 'previous_response_not_found' | 'invalid_api_key' |
   'websocket_connection_limit_reached' | 'unsupported_transport' | 'unsupported_protocol' | 'unsupported_model' | 'websocket_not_supported' |
   'insufficient_quota' | 'BudgetLimitError' | 'content_policy_violation' | 'chat-invalid-content' | 'chat-invalid-content-7' |
-  'unknown-invalid-value' | `invalid-value:${string}` | 'created-then-invalid-value' | 'partial-invalid-value' | 'usage-invalid-value' |
+  'unknown-invalid-value' | 'created-then-invalid-value' | 'partial-invalid-value' | 'usage-invalid-value' |
   'rate-limit' | 'drop' | 'partial' | 'accepted' | 'usage' | 'nested-usage' | 'hang' | 'tool' | 'other' |
   'created-then-503' | 'created-then-failed-503' | 'created-then-string-error' | 'created-then-model-only-400' |
   'created-then-first-frame-timeout' | 'created-then-conn-limit' | 'keepalive-then-unsupported' |
@@ -204,12 +204,6 @@ async function gateway(protocol = 'responses', settings: SocketSettings = {}, im
       }
       if (action === 'unknown-invalid-value') {
         send(temperatureErrorFrame())
-        return
-      }
-      if (action.startsWith('invalid-value:')) {
-        const field = action.slice('invalid-value:'.length)
-        send({ type: 'error', status: 400, error: { type: 'invalid_request_error', code: 'server_error',
-          message: `Upstream request failed: [invalid_value] Invalid value for '${field}': invalid item` } })
         return
       }
       if (action === 'created-then-invalid-value') {
@@ -872,6 +866,7 @@ describe('Go WebSocket transport', () => {
       expect(timing.wsCircuitOpen).toBeUndefined()
       expect(second.source.replayState.response).toMatchObject({ api: 'chat-completions', model, provider: g.input.provider })
 
+      g.adapter.onCompaction('session-a')
       const third = await g.answer({ model, messages: [...messages, second, user('next')], tools })
       expect(g.history.at(-1)?.method).toBe('ws')
       expect(g.handshakes).toHaveLength(2)
@@ -911,60 +906,6 @@ describe('Go WebSocket transport', () => {
       expect(JSON.parse(g.timings[1]!)).toMatchObject({
         transport: 'websocket', wsFullRetry: true, wsFallback: 'previous_response_not_found', outcome: 'stop',
       })
-    })
-
-    it('returns an incremental temperature parameter error without WS replay or HTTP fallback', async () => {
-      const g = await gateway('responses', { circuitBreakerMs: 60_000 })
-      const first = await g.answer({ model })
-      const messages = [...g.input.messages, first, user('next')]
-      g.actions.push('unknown-invalid-value')
-      const chunks = await g.run({ model, messages })
-      expect(chunks.at(-1)).toMatchObject({
-        reason: { kind: 'error', failure: { code: 'INVALID_REQUEST', message: expect.stringContaining("'temperature'") } },
-      })
-      expect(g.history.map(row => row.method)).toEqual(['ws', 'ws'])
-      expect(g.history[1]?.body.previous_response_id).toBe('resp_1')
-      expect(g.handshakes).toHaveLength(1)
-      const timing = JSON.parse(g.timings[1]!)
-      expect(timing).toMatchObject({ transport: 'websocket', outcome: 'INVALID_REQUEST' })
-      expect(timing.wsFullRetry).toBeUndefined()
-      expect(timing.wsCircuitOpen).toBeUndefined()
-
-      await g.answer({ sessionId: 'session-b' as never })
-      expect(g.history.at(-1)?.method).toBe('ws')
-      expect(g.handshakes).toHaveLength(2)
-      expect(JSON.parse(g.timings[2]!).wsCircuitOpen).toBeUndefined()
-    })
-
-    it('propagates a first-round temperature parameter error without replay or fallback', async () => {
-      const g = await gateway('responses')
-      g.actions.push('unknown-invalid-value')
-      const chunks = await g.run({ model })
-      expect(chunks.at(-1)).toMatchObject({
-        reason: { kind: 'error', failure: { code: 'INVALID_REQUEST', message: expect.stringContaining("'temperature'") } },
-      })
-      expect(g.history.map(row => row.method)).toEqual(['ws'])
-      expect(g.handshakes).toHaveLength(1)
-      expect(JSON.parse(g.timings[0]!).wsFullRetry).toBeUndefined()
-    })
-
-    it.each([
-      'conversation.id',
-      'previous_item_id',
-      'checkpoint_id',
-      'metadata.item_id',
-      'opaque_field',
-    ])('keeps conservative incremental WS recovery for invalid_value field %s', async field => {
-      const g = await gateway('responses')
-      const first = await g.answer({ model })
-      const messages = [...g.input.messages, first, user('next')]
-      g.actions.push(`invalid-value:${field}`)
-      await g.answer({ model, messages })
-      expect(g.history.map(row => row.method)).toEqual(['ws', 'ws', 'ws'])
-      expect(g.history[1]?.body.previous_response_id).toBe('resp_1')
-      expect(g.history[2]?.body.previous_response_id).toBeUndefined()
-      expect(JSON.parse(g.timings[1]!).wsFullRetry).toBe(true)
-      expect(JSON.parse(g.timings[1]!).wsCircuitOpen).toBeUndefined()
     })
 
     it.each([
@@ -1029,12 +970,15 @@ describe('Go WebSocket transport', () => {
       expect(JSON.parse(g.timings[1]!).wsCircuitOpen).toBeUndefined()
     })
 
-    it('resumes normal WebSocket selection on the next chat turn after an unsupported_protocol fallback', async () => {
+    it('rebuilds the WS checkpoint after chat cooldown and resumes incremental requests', async () => {
+      const now = Date.now()
+      const clock = vi.spyOn(Date, 'now').mockReturnValue(now)
       const g = await gateway('responses', { circuitBreakerMs: 60_000 })
       const first = await g.answer({ model })
       const messages = [...g.input.messages, first, user('next')]
       g.actions.push('unsupported_protocol')
       const second = await g.answer({ model, messages })
+      clock.mockReturnValue(now + 60_000)
       const thirdMessages = [...messages, second, user('third')]
       const third = await g.answer({ model, messages: thirdMessages })
       expect(g.history.map(row => row.method)).toEqual([
@@ -1083,20 +1027,64 @@ describe('Go WebSocket transport', () => {
       })
     })
 
-    it('keeps a chat unsupported_model fallback isolated from the gateway breaker', async () => {
-      const g = await gateway('responses', { circuitBreakerMs: 60_000 })
-      g.actions.push('unsupported_model')
-      await g.answer({ model })
-      expect(g.history.map(row => row.method)).toEqual([
-        'ws', '/inference/go/openai/v1/chat/completions',
-      ])
-      expect(JSON.parse(g.timings[0]!).wsCircuitOpen).toBeUndefined()
-      await g.answer({ model, sessionId: 'session-b' as never })
-      expect(g.history.at(-1)?.method).toBe('ws')
-      await g.answer({ model })
-      expect(g.history.at(-1)?.method).toBe('ws')
-      expect(JSON.parse(g.timings.at(-1)!).wsCircuitOpen).toBeUndefined()
-    })
+    it.each(['unsupported_protocol', 'unsupported_model', 'chat-invalid-content'] as const)(
+      'avoids repeated full image uploads after %s without disabling other sessions', async action => {
+        const now = Date.now()
+        const clock = vi.spyOn(Date, 'now').mockReturnValue(now)
+        const g = await gateway('responses', {}, imageAccess)
+        const messages: GenerateOptions['messages'][number][] = [createUserMessage({
+          content: pictures([65536]), source: { kind: 'plugin', plugin: 'test' },
+        })]
+        g.actions.push('tool')
+        const call = await g.answer({ model, messages, tools })
+        messages.push(call, createToolResultMessage({
+          callId: ToolCallId('call_probe'), content: [{ type: 'text', text: 'done' }], isError: false,
+        }))
+        g.actions.push(action)
+        const answer = await g.answer({ model, messages, tools })
+        messages.push(answer, user('next'))
+        expect(g.history[1]?.body.previous_response_id).toBe('resp_1')
+        const chat = '/inference/go/openai/v1/chat/completions'
+        expect(g.history.map(row => row.method)).toEqual(['ws', 'ws', chat])
+        for (const elapsed of [1, 119_999]) {
+          clock.mockReturnValue(now + elapsed)
+          const reply = await g.answer({ model, messages, tools })
+          messages.push(reply, user('again'))
+          expect(JSON.parse(g.timings.at(-1)!)).toMatchObject({
+            transport: 'http', transportReason: 'session-cooldown',
+            wsFallback: action === 'chat-invalid-content' ? 'protocol-rejected' : action,
+          })
+        }
+        expect(g.handshakes).toHaveLength(1)
+        expect(g.history.map(row => row.method)).toEqual(['ws', 'ws', chat, chat, chat])
+        expect(g.history.map(row => imageCount(row.body))).toEqual([1, 0, 1, 1, 1])
+        await g.answer({ model, sessionId: 'session-b' as never })
+        expect(g.history.at(-1)?.method).toBe('ws')
+        clock.mockReturnValue(now + 120_000)
+        g.actions.push(action)
+        await g.answer({ model, messages, tools })
+        expect(g.history.slice(-2).map(row => row.method)).toEqual(['ws', chat])
+        expect(g.history.at(-2)?.body.previous_response_id).toBeUndefined()
+        await g.answer({ model, messages, tools })
+        expect(g.handshakes).toHaveLength(3)
+        expect(g.history.at(-1)?.method).toBe(chat)
+      },
+    )
+
+    it.each(['session', 'credentials', 'network', 'model', 'drain'] as const)(
+      'clears chat cooldown on a change to %s', async change => {
+        const g = await gateway('responses')
+        g.actions.push('unsupported_model')
+        await g.answer({ model })
+        if (change === 'session') g.adapter.closeSession('session-a')
+        if (change === 'credentials') g.adapter.forgetRejectedKey('A')
+        if (change === 'network') g.adapter.syncConnections({ ...g.config, transport: 'http' })
+        if (change === 'model') await g.answer({ model: 'gpt-5' })
+        if (change === 'drain') g.adapter.drainSession('session-a')
+        await g.answer({ model })
+        expect(g.history.at(-1)?.method).toBe('ws')
+      },
+    )
 
     it('does not replay after sent-then-dropped or partial-output chat WS failures', async () => {
       const dropped = await gateway('responses')
@@ -1160,7 +1148,7 @@ describe('Go WebSocket transport', () => {
     })
 
     it('keeps public history across WS → Chat HTTP → WS without private field leakage', async () => {
-      const g = await gateway('responses')
+      const g = await gateway('responses', { circuitBreakerMs: 0 })
       g.actions.push('reason-cipher')
       const first = await g.answer({ model })
       expect(first.source.replayState.response.api).toBe('responses')
@@ -1261,7 +1249,7 @@ describe('WebSocket lifecycle and policy', () => {
     expect(g.history[0]).toMatchObject({ method: 'ws', body: { model: 'gpt-5', type: 'response.create', store: false } })
   })
 
-  it('routes chat-completions models like deepseek-v4.1-flash directly over HTTP without opening WS', async () => {
+  it('keeps disabled thinking and stop sequences on native Chat HTTP', async () => {
     const g = await gateway('responses')
     await g.answer({ model: 'deepseek-v4.1-flash', reasoningEffort: ReasoningEffortId('off'), stop: ['END'] })
     expect(g.handshakes).toHaveLength(0)

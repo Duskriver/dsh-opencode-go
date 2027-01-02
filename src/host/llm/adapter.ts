@@ -139,6 +139,10 @@ export class OpencodeGoAdapter extends LlmAdapter {
     ])
   }
 
+  onCompaction(session: string): void {
+    this.clearImageLimits(session)
+    this.requestExecutor.inference.clearChatCooldown(opencodeSessionValue(session))
+  }
   clearImageLimits(session: string): void { this.requestExecutor.imageLimits.clearSession(opencodeSessionValue(session)) }
   drainSession(session: string): void { this.requestExecutor.inference.drainSession(opencodeSessionValue(session)) }
   closeSession(session: string): void {

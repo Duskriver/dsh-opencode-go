@@ -478,48 +478,21 @@ function frameFailure(parsed: FrameError): LlmError {
   })
 }
 
-const INVALID_VALUE_FIELD = /(?:^|\s)\[invalid_value\] Invalid value for '([^']+)'(?=:|$)/
-const CHAT_RESPONSES_CONTENT_FIELD = /^messages\[\d+\]\.content$/
-// Independent generation parameters actually used by this plugin/SDK on the
-// cross-protocol path. Unknown or history-related fields stay conservative.
-const CHAT_RESPONSES_GENERATION_FIELDS = new Set([
-  'temperature',
-  'max_output_tokens',
-  'max_tokens',
-  'reasoning',
-])
-
-function invalidValueField(message: string): string | undefined {
-  return INVALID_VALUE_FIELD.exec(message)?.[1]
-}
+const CHAT_RESPONSES_PROTOCOL_REJECTION = /(?:^|\s)\[invalid_value\] Invalid value for 'messages\[\d+\]\.content'(?=:|$)/
 
 function isChatWebSocketAttempt(attempt: Attempt): boolean {
   return attempt.request.model.api === 'chat-completions' && attempt.request.transport === 'websocket'
 }
 
-function isChatRejectedFrame(attempt: Attempt, parsed: FrameError, cause: unknown): boolean {
+function isChatResponsesProtocolRejection(attempt: Attempt, parsed: FrameError, cause: unknown): boolean {
   if (!isChatWebSocketAttempt(attempt) || attempt.accepted || attempt.outputStarted) return false
   if (parsed.status !== 400 || parsed.code !== 'INVALID_REQUEST') return false
+  if (!CHAT_RESPONSES_PROTOCOL_REJECTION.test(parsed.message)) return false
   const reason = cause instanceof AIError ? cause.reason : undefined
   return parsed.errorType === 'invalid_request_error'
     || parsed.hint === 'invalid_request_error'
     || reason?._tag === 'InvalidRequest'
     || (reason?._tag === 'Network' && reason.delivery === 'rejected')
-}
-
-// The Go gateway translates Responses input into Chat Completions messages.
-// This narrow validation failure is specific to that cross-protocol conversion,
-// not to a missing checkpoint or an arbitrary invalid_value in the request.
-function isChatResponsesProtocolRejection(attempt: Attempt, parsed: FrameError, cause: unknown, field: string | undefined): boolean {
-  return isChatRejectedFrame(attempt, parsed, cause)
-    && field !== undefined && CHAT_RESPONSES_CONTENT_FIELD.test(field)
-}
-
-// A standalone request parameter such as temperature cannot be repaired by
-// replaying the complete conversation over WebSocket.
-function isChatResponsesParameterRejection(attempt: Attempt, parsed: FrameError, cause: unknown, field: string | undefined): boolean {
-  return isChatRejectedFrame(attempt, parsed, cause)
-    && field !== undefined && CHAT_RESPONSES_GENERATION_FIELDS.has(field)
 }
 
 export function ambiguousDelivery(transport: 'WebSocket' | 'HTTP' = 'WebSocket', closeCode?: number): LlmError {
@@ -554,7 +527,7 @@ function imageRejection(cause: unknown): ImageRejection | undefined {
 
 type ReplayAction =
   | { kind: 'retry-ws'; reason: string }
-  | { kind: 'fallback-http'; reason: string; tripBreaker: boolean }
+  | { kind: 'fallback-http'; reason: string; scope: 'turn' | 'session' | 'gateway' }
 
 // Inspect classified frames and transport errors to decide whether a same-protocol
 // WS full replay, a turn/circuit HTTP fallback, or a terminal error is safe.
@@ -591,7 +564,7 @@ function assertSafeReplay(attempt: Attempt, cause: unknown): ReplayAction {
           : isHandshake ? 'handshake'
           : safeFallbackReason(reason.code) ?? outcome
         : outcome
-      return { kind: 'fallback-http', reason: fallbackReason, tripBreaker: isHandshake }
+      return { kind: 'fallback-http', reason: fallbackReason, scope: isHandshake ? 'gateway' : 'turn' }
     }
     throw delivery.wsPending ? ambiguousDelivery('WebSocket', closeCode) : cause
   }
@@ -599,8 +572,7 @@ function assertSafeReplay(attempt: Attempt, cause: unknown): ReplayAction {
   const parsed = extractFrameError(attempt.errorFrame, cause, budget)
   if (!parsed || executionEvidence(parsed.data)) throw ambiguousDelivery('WebSocket', closeCode)
 
-  const { status, code, hint, message } = parsed
-  const field = invalidValueField(message)
+  const { status, code, hint } = parsed
   if (code === 'INVALID_REQUEST' && imageRejection(cause)) {
     delivery.wsPending = false
     throw cause
@@ -609,28 +581,17 @@ function assertSafeReplay(attempt: Attempt, cause: unknown): ReplayAction {
   // A chat-completions model cannot represent a textless assistant tool turn
   // through the gateway's Responses-to-Chat translation. Fall back to native
   // Chat HTTP once instead of replaying the same incompatible frame.
-  if (isChatResponsesProtocolRejection(attempt, parsed, cause, field)) {
-    return { kind: 'fallback-http', reason: 'protocol-rejected', tripBreaker: false }
+  if (isChatResponsesProtocolRejection(attempt, parsed, cause)) {
+    return { kind: 'fallback-http', reason: 'protocol-rejected', scope: 'session' }
   }
 
   // Same-protocol WS full replay preserves the Responses wire format and prompt cache
   // when only an incremental checkpoint was lost (not a transport/protocol rejection).
   const isTransportReject = hint !== undefined && (CIRCUIT_BREAKER_CODES.has(hint) || TURN_FALLBACK_CODES.has(hint))
   if (!attempt.accepted && attempt.incremental && !isTransportReject
-    && hint === 'previous_response_not_found' && (code === 'INVALID_REQUEST' || code === 'AI_ERROR')) {
-    return { kind: 'retry-ws', reason: 'previous_response_not_found' }
-  }
-
-  // A standalone request parameter such as temperature cannot be repaired by
-  // replaying the complete conversation over WebSocket or switching protocol.
-  if (isChatResponsesParameterRejection(attempt, parsed, cause, field)) {
-    delivery.wsPending = false
-    throw frameFailure(parsed)
-  }
-
-  if (!attempt.accepted && attempt.incremental && !isTransportReject
-    && outcome === 'rejected' && (code === 'INVALID_REQUEST' || code === 'AI_ERROR')) {
-    return { kind: 'retry-ws', reason: 'stale-checkpoint' }
+    && (hint === 'previous_response_not_found' || outcome === 'rejected')
+    && (code === 'INVALID_REQUEST' || code === 'AI_ERROR')) {
+    return { kind: 'retry-ws', reason: hint === 'previous_response_not_found' ? 'previous_response_not_found' : 'stale-checkpoint' }
   }
 
   // Never turn a server failure into a second inference, even with a stale checkpoint hint.
@@ -640,19 +601,20 @@ function assertSafeReplay(attempt: Attempt, cause: unknown): ReplayAction {
   if (eligibleFallback && hint !== undefined) {
     if (attempt.accepted) {
       if (POST_ACCEPT_FALLBACK_CODES.has(hint)) {
-        return { kind: 'fallback-http', reason: hint, tripBreaker: false }
+        return { kind: 'fallback-http', reason: hint, scope: 'turn' }
       }
+    } else if (isChatWebSocketAttempt(attempt) && (hint === 'unsupported_protocol' || hint === 'unsupported_model')) {
+      return { kind: 'fallback-http', reason: hint, scope: 'session' }
     } else if (CIRCUIT_BREAKER_CODES.has(hint)) {
-      const chatProtocolRejected = hint === 'unsupported_protocol' && isChatWebSocketAttempt(attempt)
-      return { kind: 'fallback-http', reason: hint, tripBreaker: !chatProtocolRejected }
+      return { kind: 'fallback-http', reason: hint, scope: 'gateway' }
     } else if (TURN_FALLBACK_CODES.has(hint) || hint === 'previous_response_not_found') {
-      return { kind: 'fallback-http', reason: hint, tripBreaker: false }
+      return { kind: 'fallback-http', reason: hint, scope: 'turn' }
     }
   }
   // Stale incremental requests can lack a gateway code. Specific account and
   // model rejections must reach DSH instead of being retried over HTTP.
   if (!attempt.accepted && outcome === 'rejected' && (code === 'INVALID_REQUEST' || code === 'AI_ERROR')) {
-    return { kind: 'fallback-http', reason: safeFallbackReason(hint) ?? 'rejected', tripBreaker: false }
+    return { kind: 'fallback-http', reason: safeFallbackReason(hint) ?? 'rejected', scope: 'turn' }
   }
   delivery.wsPending = false
   throw frameFailure(parsed)
@@ -666,6 +628,14 @@ function networkKey(config: OpencodeGoConfig): string {
   return digest([config.enabled, config.baseURL, config.proxyURL, config.transport])
 }
 
+type SessionRoute = Pick<Request, 'config' | 'model' | 'sessionId' | 'credentialVersion'>
+
+function sessionFingerprint({ sessionId, config, model, credentialVersion }: SessionRoute, apiKey: string): string {
+  return digest([sessionId, config.apiKeyEnv, credentialVersion, apiKey, model.id, model.api, model.baseURL, config.proxyURL])
+}
+
+const MAX_CHAT_COOLDOWNS = 128
+
 type SocketOutcome =
   | { kind: 'completed' }
   | ReplayAction
@@ -673,6 +643,8 @@ type SocketOutcome =
 export class Inference {
   private readonly sessions = new Map<string, SessionConnection>()
   private readonly byPoolKey = new Map<string, SessionConnection>()
+  // A rejected socket is closed immediately. Keep only its route identity and deadline.
+  private readonly chatCooldowns = new Map<string, CircuitBreaker & { account: string; fingerprint: string }>()
   private circuitBreaker?: CircuitBreaker
   private connSeq = 0
   private readonly circuitBreakerMs: number
@@ -769,7 +741,29 @@ export class Inference {
     }
   }
 
+  chatCooldown(route: SessionRoute, apiKey: string): string | undefined {
+    const cooldown = this.chatCooldowns.get(route.sessionId)
+    if (!cooldown) return
+    if (Date.now() < cooldown.until && cooldown.fingerprint === sessionFingerprint(route, apiKey)) {
+      return cooldown.reason
+    }
+    this.chatCooldowns.delete(route.sessionId)
+  }
+
+  clearChatCooldown(session: string): void { this.chatCooldowns.delete(session) }
+
+  private coolDownChat(entry: SessionConnection, reason: string): void {
+    if (this.circuitBreakerMs <= 0 || entry.draining) return
+    const { session, network, fingerprint, account } = entry
+    this.chatCooldowns.delete(session)
+    if (this.chatCooldowns.size >= MAX_CHAT_COOLDOWNS) {
+      this.chatCooldowns.delete(this.chatCooldowns.keys().next().value!)
+    }
+    this.chatCooldowns.set(session, { account, network, fingerprint, reason, until: Date.now() + this.circuitBreakerMs })
+  }
+
   drainSession(session: string): void {
+    this.clearChatCooldown(session)
     const entry = this.sessions.get(session)
     if (!entry) return
     if (entry.active) entry.draining = true
@@ -777,17 +771,22 @@ export class Inference {
   }
 
   closeSession(session: string): void {
+    this.clearChatCooldown(session)
     const entry = this.sessions.get(session)
     if (entry) this.closeEntry(entry)
   }
 
   closeAccount(account: string): void {
+    for (const [session, cooldown] of this.chatCooldowns) {
+      if (cooldown.account === account) this.clearChatCooldown(session)
+    }
     for (const entry of [...this.sessions.values()]) {
       if (entry.account === account) this.closeEntry(entry)
     }
   }
 
   clear(): void {
+    this.chatCooldowns.clear()
     this.circuitBreaker = undefined
     for (const entry of [...this.sessions.values()]) this.closeEntry(entry)
   }
@@ -799,6 +798,9 @@ export class Inference {
     }
     const accounts = new Set(accountsOf(config).map(account => account.apiKeyEnv))
     const enabled = new Set(enabledAccounts(config).map(account => account.apiKeyEnv))
+    for (const [session, cooldown] of this.chatCooldowns) {
+      if (cooldown.network !== network || !enabled.has(cooldown.account)) this.clearChatCooldown(session)
+    }
     for (const entry of [...this.sessions.values()]) {
       if (entry.network !== network || !accounts.has(entry.account)) this.closeEntry(entry)
       else if (!enabled.has(entry.account)) {
@@ -850,7 +852,7 @@ export class Inference {
           if (outcome.kind === 'completed') return
           const reason = safeFallbackReason(outcome.reason) ?? 'fallback'
           if (req.timing) req.timing.wsFallback = reason
-          if (outcome.kind === 'fallback-http' && outcome.tripBreaker) {
+          if (outcome.kind === 'fallback-http' && outcome.scope === 'gateway') {
             this.tripCircuitBreaker(req.config, reason)
           }
           // Reproject the original history on a safe fallback. Once on HTTP,
@@ -890,12 +892,12 @@ export class Inference {
   }
 
   private async *socketAttempt(req: Request): AsyncGenerator<StreamEvent, SocketOutcome> {
-    const { sessionId, config, model, signal } = req
+    const { sessionId, config, signal } = req
     const account = config.apiKeyEnv
-    const fingerprint = digest([sessionId, account, req.credentialVersion, req.apiKey, model.id, model.api, model.baseURL, config.proxyURL])
+    const fingerprint = sessionFingerprint(req, req.apiKey)
     const existing = this.sessions.get(sessionId)
     // Concurrent branches of one conversation must not share or disrupt an active checkpoint.
-    if (existing?.active) return { kind: 'fallback-http', reason: 'concurrent', tripBreaker: false }
+    if (existing?.active) return { kind: 'fallback-http', reason: 'concurrent', scope: 'turn' }
     if (existing && existing.fingerprint !== fingerprint) this.closeEntry(existing)
     const entry = existing && existing.fingerprint === fingerprint
       ? existing
@@ -928,6 +930,9 @@ export class Inference {
         throw new LlmError('WebSocket session closed', 'INVALID_PREPARED_CALL')
       }
       action = assertSafeReplay(attempt, error)
+      if (action.kind === 'fallback-http' && action.scope === 'session') {
+        this.coolDownChat(entry, action.reason)
+      }
       req.delivery.wsPending = false
     } finally {
       signal.removeEventListener('abort', abort)

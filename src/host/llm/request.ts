@@ -93,8 +93,6 @@ export class OpencodeGoRequestExecutor {
       hasStop: Boolean(options.stop?.length),
     })
     const circuitReason = choice.transport === 'websocket' ? this.inference.wsCircuitOpen(config) : undefined
-    const transport = circuitReason === undefined ? choice.transport : 'http'
-    const effectiveApi = executionApi(model.api, transport)
     const consumer = new AbortController()
     const upstream = options.signal === undefined
       ? consumer.signal
@@ -127,6 +125,13 @@ export class OpencodeGoRequestExecutor {
       )
       if (!apiKey) throw new LlmError('llm-opencode-go: no credential resolved for the route', 'MISSING_CREDENTIAL')
       snapshot.checkApiKey(apiKey)
+      const cooldown = options.purpose ? undefined : this.inference.chatCooldown(snapshot, apiKey)
+      const transport = circuitReason || cooldown ? 'http' : choice.transport
+      const effectiveApi = executionApi(model.api, transport)
+      if (timing && cooldown && !circuitReason && choice.transport === 'websocket') {
+        timing.wsSessionCooldown = true
+        timing.wsFallback = cooldown
+      }
       const limits = this.imageLimits.forRequest(sessionId, model, transport)
       const imageRequest = imageContextForRequest(options.messages, model, this.processor, limits, this.options.imageAccess)
       const onReplayDegrade = this.options.onReplayDegrade === undefined ? undefined

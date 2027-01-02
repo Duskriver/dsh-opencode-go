@@ -145,6 +145,8 @@ Console 隐藏免费模型和套餐额度，保留「用量」中的官方消费
 
 遇到 `UND_ERR_CONNECT_TIMEOUT` 时，先检查到网关或代理的网络连接。这个错误本身无法说明模型过载。WebSocket 为优先传输方式：官方 Go 网关满足条件的 Chat Completions 模型可通过 Responses WebSocket 增量续接，不兼容请求使用原生 HTTP。依赖 HTTP 拦截的第三方插件可手动选择 HTTP。
 
+如果网关明确拒绝某个 Chat 模型的 WS 协议或工具历史，插件会在确认可以安全重发后改用 Chat HTTP。接下来两分钟，这个会话直接走 HTTP，避免每轮先用 WS 上传全部图片、失败后再上传一次。其他会话仍可用 WS。两分钟后，下一次符合条件的请求会自动重试 WS。
+
 插件不会主动读取 Windows 系统代理。代理地址留空时沿用宿主网络设置。如需代理，在 **设置 → OpenCode Go → 高级 → 代理地址** 填入 HTTP(S) 或 SOCKS5 地址，测试连接后保存。测试只访问模型目录，成功后还需验证实际对话。
 
 启动 DSH 前设置 `DSH_GO_TIMING=1` 可查看[分阶段诊断日志](docs/development.md#推理协议和-websocket-增量传输)。
