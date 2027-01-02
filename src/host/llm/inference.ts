@@ -15,7 +15,7 @@ import type { ProxyTransport } from '../transport.ts'
 import { gatewayCode, type ContextBudget } from './errors.ts'
 import type { TransportTiming } from './timing.ts'
 import { executionEvidence, LIFECYCLE_EVENTS } from './evidence.ts'
-import { isResponsesApi } from './transport-policy.ts'
+import { executionApi, isResponsesApi } from './transport-policy.ts'
 import type { Api, DirectoryModel } from './directory.ts'
 import type { ImageRejection, ImageTransport } from './image-limits.ts'
 import type { InferenceContext } from './conversion.ts'
@@ -44,9 +44,10 @@ interface Request {
   model: DirectoryModel
   config: OpencodeGoConfig
   context: InferenceContext
+  execution: { api: Api }
   budget?: ContextBudget
   transport: ImageTransport
-  projectImages?: (transport: ImageTransport, failure?: ImageRejection) => Promise<InferenceContext | undefined>
+  projectContext?: (transport: ImageTransport, failure?: ImageRejection) => Promise<InferenceContext | undefined>
   effort?: string
   thinkingBudget?: number
   sessionId: string
@@ -259,8 +260,6 @@ async function sendMessage(entry: SessionConnection, channel: WebSocket.Channel,
   if (timing) timing.wsSentBytes += bytes
 }
 
-export const RESPONSES_MIN_OUTPUT_TOKENS = 16
-
 function route(api: Api, req: Request) {
   const { model: { id, baseURL }, apiKey, headers } = req
   const settings = { apiKey, headers, baseURL }
@@ -461,11 +460,66 @@ function extractFrameError(frame: string, cause: unknown, budget?: ContextBudget
     || (typeof data.message === 'string' && data.message)
     || (cause instanceof AIError && cause.message)
     || 'WebSocket request rejected'
+  const errorType = typeof errorObj?.type === 'string' ? errorObj.type : undefined
   const sdkDelay = cause instanceof AIError && cause.retryAfterMs !== undefined
     && Number.isSafeInteger(cause.retryAfterMs) && cause.retryAfterMs > 0
     ? cause.retryAfterMs : undefined
   const retryAfterMs = sdkDelay ?? jsonRetryAfterMs(data, errorObj)
-  return { data, status, code, hint, message: String(message), retryAfterMs }
+  return { data, status, code, hint, errorType, message: String(message), retryAfterMs }
+}
+
+type FrameError = NonNullable<ReturnType<typeof extractFrameError>>
+
+function frameFailure(parsed: FrameError): LlmError {
+  return LlmError.fromFailure({
+    code: parsed.code, message: parsed.message,
+    ...(parsed.status >= 400 ? { status: parsed.status } : {}),
+    ...(parsed.retryAfterMs !== undefined ? { providerRetryAfterMs: parsed.retryAfterMs } : {}),
+  })
+}
+
+const INVALID_VALUE_FIELD = /(?:^|\s)\[invalid_value\] Invalid value for '([^']+)'(?=:|$)/
+const CHAT_RESPONSES_CONTENT_FIELD = /^messages\[\d+\]\.content$/
+// Independent generation parameters actually used by this plugin/SDK on the
+// cross-protocol path. Unknown or history-related fields stay conservative.
+const CHAT_RESPONSES_GENERATION_FIELDS = new Set([
+  'temperature',
+  'max_output_tokens',
+  'max_tokens',
+  'reasoning',
+])
+
+function invalidValueField(message: string): string | undefined {
+  return INVALID_VALUE_FIELD.exec(message)?.[1]
+}
+
+function isChatWebSocketAttempt(attempt: Attempt): boolean {
+  return attempt.request.model.api === 'chat-completions' && attempt.request.transport === 'websocket'
+}
+
+function isChatRejectedFrame(attempt: Attempt, parsed: FrameError, cause: unknown): boolean {
+  if (!isChatWebSocketAttempt(attempt) || attempt.accepted || attempt.outputStarted) return false
+  if (parsed.status !== 400 || parsed.code !== 'INVALID_REQUEST') return false
+  const reason = cause instanceof AIError ? cause.reason : undefined
+  return parsed.errorType === 'invalid_request_error'
+    || parsed.hint === 'invalid_request_error'
+    || reason?._tag === 'InvalidRequest'
+    || (reason?._tag === 'Network' && reason.delivery === 'rejected')
+}
+
+// The Go gateway translates Responses input into Chat Completions messages.
+// This narrow validation failure is specific to that cross-protocol conversion,
+// not to a missing checkpoint or an arbitrary invalid_value in the request.
+function isChatResponsesProtocolRejection(attempt: Attempt, parsed: FrameError, cause: unknown, field: string | undefined): boolean {
+  return isChatRejectedFrame(attempt, parsed, cause)
+    && field !== undefined && CHAT_RESPONSES_CONTENT_FIELD.test(field)
+}
+
+// A standalone request parameter such as temperature cannot be repaired by
+// replaying the complete conversation over WebSocket.
+function isChatResponsesParameterRejection(attempt: Attempt, parsed: FrameError, cause: unknown, field: string | undefined): boolean {
+  return isChatRejectedFrame(attempt, parsed, cause)
+    && field !== undefined && CHAT_RESPONSES_GENERATION_FIELDS.has(field)
 }
 
 export function ambiguousDelivery(transport: 'WebSocket' | 'HTTP' = 'WebSocket', closeCode?: number): LlmError {
@@ -545,19 +599,38 @@ function assertSafeReplay(attempt: Attempt, cause: unknown): ReplayAction {
   const parsed = extractFrameError(attempt.errorFrame, cause, budget)
   if (!parsed || executionEvidence(parsed.data)) throw ambiguousDelivery('WebSocket', closeCode)
 
-  const { status, code, hint, message, retryAfterMs } = parsed
+  const { status, code, hint, message } = parsed
+  const field = invalidValueField(message)
   if (code === 'INVALID_REQUEST' && imageRejection(cause)) {
     delivery.wsPending = false
     throw cause
+  }
+
+  // A chat-completions model cannot represent a textless assistant tool turn
+  // through the gateway's Responses-to-Chat translation. Fall back to native
+  // Chat HTTP once instead of replaying the same incompatible frame.
+  if (isChatResponsesProtocolRejection(attempt, parsed, cause, field)) {
+    return { kind: 'fallback-http', reason: 'protocol-rejected', tripBreaker: false }
   }
 
   // Same-protocol WS full replay preserves the Responses wire format and prompt cache
   // when only an incremental checkpoint was lost (not a transport/protocol rejection).
   const isTransportReject = hint !== undefined && (CIRCUIT_BREAKER_CODES.has(hint) || TURN_FALLBACK_CODES.has(hint))
   if (!attempt.accepted && attempt.incremental && !isTransportReject
-    && (hint === 'previous_response_not_found' || outcome === 'rejected')
-    && (code === 'INVALID_REQUEST' || code === 'AI_ERROR')) {
-    return { kind: 'retry-ws', reason: hint === 'previous_response_not_found' ? 'previous_response_not_found' : 'stale-checkpoint' }
+    && hint === 'previous_response_not_found' && (code === 'INVALID_REQUEST' || code === 'AI_ERROR')) {
+    return { kind: 'retry-ws', reason: 'previous_response_not_found' }
+  }
+
+  // A standalone request parameter such as temperature cannot be repaired by
+  // replaying the complete conversation over WebSocket or switching protocol.
+  if (isChatResponsesParameterRejection(attempt, parsed, cause, field)) {
+    delivery.wsPending = false
+    throw frameFailure(parsed)
+  }
+
+  if (!attempt.accepted && attempt.incremental && !isTransportReject
+    && outcome === 'rejected' && (code === 'INVALID_REQUEST' || code === 'AI_ERROR')) {
+    return { kind: 'retry-ws', reason: 'stale-checkpoint' }
   }
 
   // Never turn a server failure into a second inference, even with a stale checkpoint hint.
@@ -570,7 +643,8 @@ function assertSafeReplay(attempt: Attempt, cause: unknown): ReplayAction {
         return { kind: 'fallback-http', reason: hint, tripBreaker: false }
       }
     } else if (CIRCUIT_BREAKER_CODES.has(hint)) {
-      return { kind: 'fallback-http', reason: hint, tripBreaker: true }
+      const chatProtocolRejected = hint === 'unsupported_protocol' && isChatWebSocketAttempt(attempt)
+      return { kind: 'fallback-http', reason: hint, tripBreaker: !chatProtocolRejected }
     } else if (TURN_FALLBACK_CODES.has(hint) || hint === 'previous_response_not_found') {
       return { kind: 'fallback-http', reason: hint, tripBreaker: false }
     }
@@ -581,11 +655,7 @@ function assertSafeReplay(attempt: Attempt, cause: unknown): ReplayAction {
     return { kind: 'fallback-http', reason: safeFallbackReason(hint) ?? 'rejected', tripBreaker: false }
   }
   delivery.wsPending = false
-  throw LlmError.fromFailure({
-    code, message,
-    ...(status >= 400 ? { status } : {}),
-    ...(retryAfterMs !== undefined ? { providerRetryAfterMs: retryAfterMs } : {}),
-  })
+  throw frameFailure(parsed)
 }
 
 function digest(values: unknown[]): string {
@@ -747,7 +817,8 @@ export class Inference {
 
   private run(req: Request, poolKey?: string) {
     // Only `@opencode/ai/providers/openai/responses` provides OpenResponsesChannel WebSocket transport.
-    const api = poolKey ? 'responses' : req.model.api
+    const api = executionApi(req.model.api, poolKey ? 'websocket' : 'http')
+    req.execution.api = api
     const native = nativeOptions(api, req)
     return this.client.stream({
       ...req.context, model: route(api, req), native, maxTokens: req.maxTokens,
@@ -785,7 +856,7 @@ export class Inference {
           // Reproject the original history on a safe fallback. Once on HTTP,
           // keep any size recovery on HTTP for the remainder of this call.
           req.signal.throwIfAborted()
-          const context = await req.projectImages?.('http') ?? req.context
+          const context = await req.projectContext?.('http') ?? req.context
           req = { ...req, transport: 'http', context }
         }
         for await (const event of this.run(req)) {
@@ -806,11 +877,11 @@ export class Inference {
           if (req.timing && evidence === 'usage') req.timing.positiveUsage = true
           if (evidence) throw ambiguousDelivery('HTTP')
         }
-        if (observed || req.delivery.wsPending || !req.projectImages || retries >= 4) throw error
+        if (observed || req.delivery.wsPending || !req.projectContext || retries >= 4) throw error
         req.signal.throwIfAborted()
         const failure = imageRejection(error)
         if (!failure) throw error
-        const context = await req.projectImages(req.transport, failure)
+        const context = await req.projectContext(req.transport, failure)
         if (!context) throw error
         if (req.timing) req.timing.imageRecoveries = retries + 1
         req = { ...req, context }
