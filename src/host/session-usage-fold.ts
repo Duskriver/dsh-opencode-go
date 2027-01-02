@@ -1,4 +1,3 @@
-import { type SessionStore } from '@deepseek-ai/dsh-session'
 import { PROVIDER_ID, type GoModelPrice, type SessionUsageBranchMode, type SessionUsageBucket, type SessionUsageGap, type SessionUsageGapKind, type SessionUsageModelRow, type SessionUsageReport, type SessionUsageTaskStatus, type SessionUsageTotals, type SessionUsageTurnRow } from '../shared/contracts.ts'
 import { evaluateMultiplierBreakdown, type PriceMultiplier } from '../shared/pricing.ts'
 
@@ -12,43 +11,6 @@ export interface SessionUsageEvent {
   type: string
   time: number
   data: unknown
-}
-
-export interface PersistedSessionHeaderLike {
-  readonly id?: string
-  readonly parentSession?: string
-  readonly origin?: string
-  readonly createdAt?: number
-}
-
-export interface PersistedSessionStatLike {
-  readonly header?: PersistedSessionHeaderLike
-  readonly revision: unknown
-}
-
-export interface PersistedSessionReadResultLike {
-  readonly events: readonly SessionUsageEvent[]
-}
-
-export interface PersistedSessionHandleLike {
-  readonly id: string
-  readonly header?: PersistedSessionHeaderLike
-  readonly inheritedEventCount?: number
-  read(offset?: number, length?: number): Promise<PersistedSessionReadResultLike | readonly SessionUsageEvent[]>
-  close(): Promise<void> | void
-}
-
-export interface SessionPersistenceLike {
-  readonly identity?: symbol
-  stat(id: string): Promise<PersistedSessionStatLike | undefined>
-  open(id: string, mode: 'read'): Promise<PersistedSessionHandleLike>
-}
-
-export interface SessionUsageOptions {
-  sessions: () => SessionStore | undefined
-  sessionPersistence?: () => SessionPersistenceLike | undefined
-  priceOf?: (model: string) => SessionModelPrice | undefined
-  now?: () => number
 }
 
 type UsageCounts = Omit<SessionUsageTotals, 'requests'>
@@ -166,12 +128,7 @@ interface NodeSummary {
 
 const MAX_BY_MODEL = 64
 const MAX_BY_TURN = 100
-export const MAX_TREE_DEPTH = 12
-export const MAX_TREE_SESSIONS = 256
-export const MAX_REPORT_BRANCHES = 64
 const MAX_REPORT_GAPS = 32
-export const MAX_PERSISTED_CACHE_PER_SERVICE = 512
-export const MAX_PARENT_MAP = 4096
 const MAX_UNPRICED_DETAIL_GAPS = 10
 const MAX_USAGE_INT = 8_640_000_000_000_000
 const CONTROL_CHARS_RE = /[\u0000-\u001f\u007f]/
@@ -261,10 +218,6 @@ function clampUsageInt(value: number): number {
   if (Number.isNaN(value) || value <= 0) return 0
   if (!Number.isFinite(value) || value >= MAX_USAGE_INT) return MAX_USAGE_INT
   return Math.round(value)
-}
-
-export function isOwnEvent(session: { isOwnSeq?: (seq: never) => boolean }, seq: number): boolean {
-  return typeof session.isOwnSeq === 'function' ? session.isOwnSeq(seq as never) : true
 }
 
 function usageOf(usage: unknown): UsageCounts | undefined {
@@ -739,12 +692,6 @@ export function buildGaps(acc: GapAccumulator): SessionUsageGap[] {
     if (count > 0) result.push({ kind, count })
   }
   return result.slice(0, MAX_REPORT_GAPS)
-}
-
-export function pickMemberTask(tasks: readonly TeamTaskFact[]): TeamTaskFact | undefined {
-  if (tasks.length === 0) return undefined
-  const priority = (status: RawTaskStatus): number => status === 'in_progress' ? 3 : status === 'pending' ? 2 : status === 'completed' ? 1 : 0
-  return [...tasks].sort((a, b) => priority(b.status) - priority(a.status) || b.order - a.order)[0]
 }
 
 export function foldEventsIntoFacts(events: readonly SessionUsageEvent[], minSeq = 0): SessionFacts {

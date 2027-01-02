@@ -26,7 +26,6 @@ export interface FlippablePopoverInput {
   margin: number
   measuredWidth?: number
   measuredHeight?: number
-  roundMaxHeight?: boolean
 }
 
 export type FlippablePopoverPosition = {
@@ -39,6 +38,13 @@ const DEFAULT_WIDTH = 210
 const DEFAULT_MARGIN = 12
 const DEFAULT_GAP = 6
 
+function clampViewportMargin(viewportWidthRaw: number, viewportHeightRaw: number, marginRaw: number) {
+  const viewportWidth = Math.max(0, viewportWidthRaw)
+  const viewportHeight = Math.max(0, viewportHeightRaw)
+  const margin = Math.min(marginRaw, viewportWidth / 2, viewportHeight / 2)
+  return { viewportWidth, viewportHeight, margin }
+}
+
 export function placeAnchoredPopover(input: {
   anchor: PopoverAnchorRect
   viewportWidth: number
@@ -48,9 +54,11 @@ export function placeAnchoredPopover(input: {
   margin?: number
   gap?: number
 }): AnchoredPopoverPosition {
-  const viewportWidth = Math.max(0, input.viewportWidth)
-  const viewportHeight = Math.max(0, input.viewportHeight)
-  const margin = Math.min(input.margin ?? DEFAULT_MARGIN, viewportWidth / 2, viewportHeight / 2)
+  const { viewportWidth, viewportHeight, margin } = clampViewportMargin(
+    input.viewportWidth,
+    input.viewportHeight,
+    input.margin ?? DEFAULT_MARGIN,
+  )
   const gap = input.gap ?? DEFAULT_GAP
   const width = Math.floor(Math.min(input.preferredWidth ?? DEFAULT_WIDTH, Math.max(0, viewportWidth - margin * 2)))
   const maxLeft = Math.max(margin, viewportWidth - margin - width)
@@ -84,13 +92,19 @@ export function clampPopoverTop(preferredTop: number, height: number, viewportHe
  * anchoring when placed above and top-edge anchoring when placed below.
  */
 export function placeFlippablePopover(input: FlippablePopoverInput): FlippablePopoverPosition {
-  const { anchor, viewportWidth, viewportHeight, margin, gap } = input
+  const { anchor, gap } = input
+  const { viewportWidth, viewportHeight, margin } = clampViewportMargin(
+    input.viewportWidth,
+    input.viewportHeight,
+    input.margin,
+  )
   const width = input.measuredWidth !== undefined && input.measuredWidth > 0
     ? input.measuredWidth
     : Math.min(input.fallbackWidth, Math.max(0, viewportWidth - margin * 2))
-  const left = input.align === 'right'
-    ? Math.round(clampPopoverLeft(anchor.right - width, width, viewportWidth, margin))
-    : clampPopoverLeft(anchor.left + anchor.width / 2 - width / 2, width, viewportWidth, margin)
+  const rawLeft = input.align === 'right'
+    ? anchor.right - width
+    : anchor.left + anchor.width / 2 - width / 2
+  const left = Math.round(clampPopoverLeft(rawLeft, width, viewportWidth, margin))
   const above = anchor.top - gap - margin
   const below = viewportHeight - anchor.bottom - gap - margin
   const preferredSpace = input.preferredSide === 'above' ? above : below
@@ -100,8 +114,7 @@ export function placeFlippablePopover(input: FlippablePopoverInput): FlippablePo
     ? measuredHeight > preferredSpace && oppositeSpace > preferredSpace
     : preferredSpace < input.fallbackMinSpace && oppositeSpace > preferredSpace
   const sideSpace = useOpposite ? oppositeSpace : preferredSpace
-  const rawMaxHeight = Math.min(input.maxHeightCap, sideSpace)
-  const maxHeight = input.roundMaxHeight ? Math.max(0, Math.round(rawMaxHeight)) : Math.max(0, rawMaxHeight)
+  const maxHeight = Math.max(0, Math.round(Math.min(input.maxHeightCap, sideSpace)))
   const placeAbove = input.preferredSide === 'above' ? !useOpposite : useOpposite
   const sideAnchor = placeAbove
     ? { bottom: Math.round(Math.max(margin, viewportHeight - anchor.top + gap)) }

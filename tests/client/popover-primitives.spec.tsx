@@ -33,6 +33,22 @@ describe('useDisclosurePopover (shared)', () => {
     expect(onClose).toHaveBeenCalledTimes(1)
   })
 
+  it('deduplicates back-to-back pointerdown and mousedown outside events into a single onClose call', () => {
+    const onClose = vi.fn()
+    function ControlledFixture() {
+      const refs = useDisclosurePopover(true, onClose)
+      return <div>
+        <div ref={refs.wrapRef}><button ref={refs.triggerRef} type="button">trigger</button></div>
+        <button type="button" data-testid="outside">outside</button>
+      </div>
+    }
+    const view = render(<ControlledFixture />)
+    const outside = view.getByTestId('outside')
+    outside.dispatchEvent(new Event('pointerdown', { bubbles: true }))
+    outside.dispatchEvent(new Event('mousedown', { bubbles: true }))
+    expect(onClose).toHaveBeenCalledTimes(1)
+  })
+
   it('handles Escape on capture, restores trigger focus, and respects modifiers, defaultPrevented, and onEscape', () => {
     const onClose = vi.fn()
     const view = render(<DisclosureFixture onClose={onClose} />)
@@ -111,6 +127,8 @@ describe('observePopoverPosition and isOutsideElements', () => {
     const insideEvent = { target: child } as unknown as Event
     expect(isOutsideElements(insideEvent, [a, b, null])).toBe(false)
     expect(isOutsideElements(insideEvent, [a, null])).toBe(true)
+    expect(isOutsideElements({ target: null } as unknown as Event, [a, b])).toBe(false)
+    expect(isOutsideElements({ target: {} } as unknown as Event, [a, b])).toBe(false)
     a.remove()
     b.remove()
   })

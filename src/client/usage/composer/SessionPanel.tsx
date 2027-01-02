@@ -4,9 +4,14 @@ import { type SessionUsageBranchRow, type SessionUsageReport } from '../../../sh
 import { formatDateTime } from '../../format.ts'
 import { historyMoney, historyNumber } from '../../../shared/formatters.ts'
 import { ChartIcon, ChevronRight, formatTranslated, type QuotaSurfaceSharedProps } from '../usage-shared.tsx'
-import { fallbackBucket, hasTaskBranches, compactNumber, computeShareSegments, formatGap } from './composer-format.ts'
+import { fallbackBucket, hasTaskBranches, compactNumber, computeShareSegments, formatGap, type ShareSegment } from './composer-format.ts'
 
 const INITIAL_VISIBLE_BRANCHES = 5
+const SHARE_SEGMENT_CLASS: Record<ShareSegment['key'], string> = {
+  main: css.segMain,
+  team: css.segTeam,
+  subagent: css.segSubagent,
+}
 
 function BarSpark({ turns, label, t, locale, activeIndex, onActiveIndex }: {
   turns: readonly { turn: number; tokens: number }[]
@@ -204,13 +209,13 @@ export function SessionPanel({ report, onDrill, drillBlockedTitle, t, locale }: 
       </div>
       {visibleSegments.length > 0 ? <div className={css.shareBar} role="img"
         aria-label={t(shareBasis === 'cost' ? 'composerUsageShareCost' : 'composerUsageShareTokens')}>
-        {visibleSegments.map(seg => <i key={seg.key} className={seg.className} style={{ flexGrow: seg.weight }}
+        {visibleSegments.map(seg => <i key={seg.key} className={SHARE_SEGMENT_CLASS[seg.key]} style={{ flexGrow: seg.weight }}
           title={`${seg.label} · ${seg.percent.toFixed(0)}%`} />)}
       </div> : null}
       <div className={css.shareLegend}>
         {segments.map(seg => <div key={seg.key} className={css.shareRow}>
           <span className={css.shareKey}>
-            <span className={`${css.shareDot} ${seg.className}`} aria-hidden="true" />
+            <span className={`${css.shareDot} ${SHARE_SEGMENT_CLASS[seg.key]}`} aria-hidden="true" />
             <span>{seg.label}</span>
             {seg.countText ? <small>{seg.countText}</small> : null}
           </span>

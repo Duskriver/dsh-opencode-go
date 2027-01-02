@@ -241,7 +241,6 @@ function ComposerUsagePill({
         maxHeightCap: Math.round(window.innerHeight * 0.72),
         gap: 9,
         margin: 12,
-        roundMaxHeight: true,
       })
       const next: { left: number; top?: number; bottom?: number; maxHeight?: number } = {
         left: placed.left,
@@ -285,7 +284,6 @@ function ComposerUsagePill({
         maxHeightCap: Math.round(window.innerHeight * 0.6),
         gap: 6,
         margin: 12,
-        roundMaxHeight: true,
       })
       const next: { left: number; top?: number; bottom?: number; maxHeight?: number } = {
         left: placed.left,

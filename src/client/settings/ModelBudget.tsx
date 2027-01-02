@@ -1,4 +1,4 @@
-import css from './Models.module.css'
+import css from './ModelBudget.module.css'
 import {
   Button,
   IconChevronRightOutlineRegular as ChevronRight,

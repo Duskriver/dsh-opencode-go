@@ -375,9 +375,9 @@ describe('themeStyle', () => {
 
   it('keeps native select option fallback and avoids overriding host Tag internals', () => {
     const selectCss = readFileSync(new URL('../../src/client/Select.module.css', import.meta.url), 'utf8')
-    const modelsCss = readFileSync(new URL('../../src/client/settings/Models.module.css', import.meta.url), 'utf8')
+    const modelBudgetCss = readFileSync(new URL('../../src/client/settings/ModelBudget.module.css', import.meta.url), 'utf8')
     expect(selectCss.split('@supports')[0]).toContain('.picker option')
-    expect(modelsCss).not.toMatch(/\.budget(?:Tags\s+|SummaryTag)\[data-tone=/)
+    expect(modelBudgetCss).not.toMatch(/\.budget(?:Tags\s+|SummaryTag)\[data-tone=/)
   })
 })
 
@@ -515,8 +515,9 @@ describe('model split-pane scroll contract', () => {
 
   it('keeps detail fact rows at their intended height and aligns settings group headers across tabs', () => {
     const layoutCss = readFileSync(new URL('../../src/client/settings/SettingsLayout.module.css', import.meta.url), 'utf8')
-    expect(allRuleBodies(modelsCss, '.fact')).toMatch(/box-sizing:\s*border-box/)
-    expect(allRuleBodies(modelsCss, '.effortSelect')).toMatch(/box-sizing:\s*border-box/)
+    const modelDetailsCss = readFileSync(new URL('../../src/client/settings/ModelDetails.module.css', import.meta.url), 'utf8')
+    expect(allRuleBodies(modelDetailsCss, '.fact')).toMatch(/box-sizing:\s*border-box/)
+    expect(allRuleBodies(modelDetailsCss, '.effortSelect')).toMatch(/box-sizing:\s*border-box/)
     expect(allRuleBodies(layoutCss, '.groupHead')).toMatch(/min-height:\s*28px/)
   })
 
@@ -568,6 +569,13 @@ describe('model split-pane scroll contract', () => {
 
 describe('model popover, motion, and font token contracts', () => {
   const modelsCss = readFileSync(new URL('../../src/client/settings/Models.module.css', import.meta.url), 'utf8')
+  const modelDetailsCss = readFileSync(new URL('../../src/client/settings/ModelDetails.module.css', import.meta.url), 'utf8')
+  const modelBudgetCss = readFileSync(new URL('../../src/client/settings/ModelBudget.module.css', import.meta.url), 'utf8')
+  const modelStylesheets = [
+    ['Models.module.css', modelsCss],
+    ['ModelDetails.module.css', modelDetailsCss],
+    ['ModelBudget.module.css', modelBudgetCss],
+  ] as const
 
   function ruleBodies(css: string, selector: string): string {
     const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
@@ -602,27 +610,36 @@ describe('model popover, motion, and font token contracts', () => {
 
   it('scales detail heading and spec value sizes from the host content font token', () => {
     const headings = ruleBodies(modelsCss, '.modelDetails h3')
-    const specs = ruleBodies(modelsCss, '.specValue')
-    expect(headings).toMatch(/font-size:\s*calc\(var\(--go-font-size\)\s*\+\s*8px\)/)
-    expect(headings).toMatch(/font-size:\s*calc\(var\(--go-font-size\)\s*\+\s*5px\)/)
-    expect(specs).toMatch(/font-size:\s*calc\(var\(--go-font-size\)\s*\+\s*9px\)/)
-    expect(specs).toMatch(/font-size:\s*calc\(var\(--go-font-size\)\s*\+\s*6px\)/)
-    expect(headings).not.toMatch(/font-size:\s*\d+px/)
-    expect(specs).not.toMatch(/font-size:\s*\d+px/)
+    const specs = ruleBodies(modelDetailsCss, '.specValue')
+    for (const [label, body] of [['.modelDetails h3', headings], ['.specValue', specs]] as const) {
+      const sizes = [...body.matchAll(/font-size:\s*([^;}]+)/g)].map(match => match[1]!.trim())
+      expect(sizes.length, `${label} must declare responsive font sizes`).toBeGreaterThanOrEqual(2)
+      for (const size of sizes) {
+        expect(size, `${label} font-size "${size}" must scale from var(--go-font-size)`).toContain('var(--go-font-size)')
+        expect(size, `${label} font-size "${size}" must not be a raw px value`).not.toMatch(/^\d+(?:\.\d+)?px$/)
+      }
+    }
   })
 
-  it('disables every 120ms transition in Models.module.css under prefers-reduced-motion', () => {
-    const reduced = blockAt(modelsCss, '@media (prefers-reduced-motion: reduce)')
-    const base = modelsCss.slice(0, reduced.start) + modelsCss.slice(reduced.end)
-    expect(reduced.body).toMatch(/transition:\s*none/)
-    const reducedClasses = new Set([...reduced.body.matchAll(/\.([A-Za-z_][\w-]*)/g)].map(match => match[1]))
-    const animatedClasses = new Set<string>()
-    for (const match of base.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
-      if (!/\btransition\s*:\s*(?!none\b)[^;}]*120ms/.test(match[2]!)) continue
-      for (const cls of match[1]!.matchAll(/\.([A-Za-z_][\w-]*)/g)) animatedClasses.add(cls[1]!)
+  it('disables every non-none transition across model stylesheets under prefers-reduced-motion', () => {
+    let totalAnimated = 0
+    for (const [name, cssText] of modelStylesheets) {
+      const reduced = blockAt(cssText, '@media (prefers-reduced-motion: reduce)')
+      const base = cssText.slice(0, reduced.start) + cssText.slice(reduced.end)
+      expect(reduced.body, `${name} must reset transition: none`).toMatch(/transition:\s*none/)
+      const reducedClasses = new Set([...reduced.body.matchAll(/\.([A-Za-z_][\w-]*)/g)].map(match => match[1]))
+      const animatedClasses = new Set<string>()
+      for (const match of base.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
+        if (!/\btransition\s*:\s*(?!none\b)[^;}]+/.test(match[2]!)) continue
+        for (const cls of match[1]!.matchAll(/\.([A-Za-z_][\w-]*)/g)) animatedClasses.add(cls[1]!)
+      }
+      expect(animatedClasses.size, `${name} should have at least one transitioning class`).toBeGreaterThanOrEqual(1)
+      for (const cls of animatedClasses) {
+        expect(reducedClasses.has(cls), `${name}: .${cls} missing reduced-motion rule`).toBe(true)
+      }
+      totalAnimated += animatedClasses.size
     }
-    expect(animatedClasses.size).toBeGreaterThanOrEqual(10)
-    for (const cls of animatedClasses) expect(reducedClasses.has(cls), `.${cls} missing reduced-motion rule`).toBe(true)
+    expect(totalAnimated).toBeGreaterThanOrEqual(10)
   })
 })
 

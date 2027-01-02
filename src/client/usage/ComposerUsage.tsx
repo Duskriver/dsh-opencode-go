@@ -15,7 +15,7 @@ import { useAnalyticsReady } from './analytics-data.ts'
 import { ChartIcon, ChevronLeft, ChevronRight, formatTranslated, RefreshIcon, useUsageRevision, useSettingsSnapshot, useSidebarCredentials, type QuotaSurfaceSharedProps, type SidebarCredentialReader } from './usage-shared.tsx'
 import { placeFlippablePopover } from '../popover/position.ts'
 import { isOutsideElements, observePopoverPosition } from '../popover/lifecycle.ts'
-import { fallbackBucket, hasTaskBranches, compactNumber, computeShareSegments } from './composer/composer-format.ts'
+import { fallbackBucket, hasTaskBranches, compactNumber, computeShareSegments, type ShareSegment } from './composer/composer-format.ts'
 import { SessionPanel } from './composer/SessionPanel.tsx'
 import { TodayPanel } from './composer/TodayPanel.tsx'
 
@@ -33,6 +33,11 @@ type ComposerTab = 'session' | 'today'
 const COMPOSER_PANEL_HEIGHT = 418
 const COMPOSER_PANEL_TREE_HEIGHT = 480
 const MAX_INSPECT_DEPTH = 12
+const SHARE_SEGMENT_CLASS: Record<ShareSegment['key'], string> = {
+  main: css.segMain,
+  team: css.segTeam,
+  subagent: css.segSubagent,
+}
 
 const noSubscription = () => () => {}
 const noConversation = () => undefined
@@ -261,7 +266,10 @@ function ComposerUsageContent({
       const height = Math.min(targetPanelHeight, placed.maxHeight)
       setPosition({ left: placed.left, ...('top' in placed ? { top: placed.top } : { bottom: placed.bottom }), width: placed.width, height, maxHeight: placed.maxHeight })
     }
-    return observePopoverPosition(place, { targets: [rootRef] })
+    return observePopoverPosition(place, {
+      targets: [rootRef],
+      ignoreScrollInside: () => panelRef.current,
+    })
   }, [open, targetPanelHeight])
 
   useEffect(() => {
@@ -480,7 +488,7 @@ function ComposerUsageContent({
           · ≈{historyMoney(String(triggerBucket.costMicroCents), locale)}{triggerBucket.costComplete ? '' : '*'}
         </span> : null}
       {triggerSegments.length > 0 ? <span className={css.miniBar} aria-hidden="true">
-        {triggerSegments.map(seg => <i key={seg.key} className={seg.className} style={{ flexGrow: seg.weight }} />)}
+        {triggerSegments.map(seg => <i key={seg.key} className={SHARE_SEGMENT_CLASS[seg.key]} style={{ flexGrow: seg.weight }} />)}
       </span> : null}
     </button>
     {panel}

@@ -8,7 +8,7 @@ import {
 } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { Translate } from '../i18n/index.ts'
 import { formatDateTime } from '../format.ts'
-import { useMemo, useState } from 'react'
+import { useId, useMemo, useState } from 'react'
 import type { OpencodeGoModels, OpencodeGoSectionState } from './controller.ts'
 import { isModelEnabled, sortModels } from '../../shared/contracts.ts'
 import { useScheduledTransitionClock } from '../models/quota-badge.ts'
@@ -88,16 +88,17 @@ function ManageControl({ t, autoEnableNewModels, autoEnableDisabled, setAutoEnab
   onBatch: (enable: boolean) => Promise<void>
 }) {
   const [open, setOpen] = useState(false)
+  const manageMenuId = `opencode-go-model-manage-menu-${useId()}`
   const popover = useDisclosurePopover(open, () => setOpen(false))
   return <div ref={popover.wrapRef} className={css.popoverWrap}>
     <button ref={popover.triggerRef} type="button" className={css.modelManageTrigger}
       aria-label={t('modelManageMenuLabel')} aria-expanded={open}
-      aria-controls="opencode-go-model-manage-menu"
+      aria-controls={manageMenuId}
       onClick={() => { setOpen(current => !current) }}>
       <span>{t('modelManage')}</span>
       <ChevronDown className={open ? css.popoverChevronOpen : css.popoverChevron} />
     </button>
-    {open ? <div id="opencode-go-model-manage-menu" className={`${css.modelPopover} ${css.managePopover}`} role="group" aria-label={t('modelManageMenuLabel')}>
+    {open ? <div id={manageMenuId} className={`${css.modelPopover} ${css.managePopover}`} role="group" aria-label={t('modelManageMenuLabel')}>
       <div className={css.manageSection} role="group" aria-label={t('modelsBatchMenuLabel')}>
         <div className={css.manageSectionTitle}>{t('modelsBatchMenu')}</div>
         <div className={css.batchActionRow}>

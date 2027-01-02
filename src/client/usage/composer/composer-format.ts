@@ -1,4 +1,3 @@
-import css from '../ComposerUsage.module.css'
 import { type SessionUsageBucket, type SessionUsageGap, type SessionUsageReport } from '../../../shared/contracts.ts'
 import { formatTranslated, type QuotaSurfaceSharedProps } from '../usage-shared.tsx'
 
@@ -26,7 +25,6 @@ export function compactNumber(value: string | number, locale?: string): string {
 export interface ShareSegment {
   key: 'main' | 'team' | 'subagent'
   label: string
-  className: string
   weight: number
   percent: number
   tokens: number
@@ -43,18 +41,16 @@ export function computeShareSegments(report: SessionUsageReport, t: QuotaSurface
   const team = report.team
   const subagents = report.subagents
   const raw = [
-    { key: 'main' as const, label: t('composerUsageMainSession'), className: css.segMain, bucket: main, countText: undefined },
+    { key: 'main' as const, label: t('composerUsageMainSession'), bucket: main, countText: undefined },
     ...(team && team.members > 0 ? [{
       key: 'team' as const,
       label: t('composerUsageTeamGroup'),
-      className: css.segTeam,
       bucket: team.total,
       countText: formatTranslated(t, 'composerUsageTeamMembers', { count: team.members }),
     }] : []),
     ...(subagents && subagents.branches > 0 ? [{
       key: 'subagent' as const,
       label: t(team && team.members > 0 ? 'composerUsageOtherSubagentsGroup' : 'composerUsageSubagentsGroup'),
-      className: css.segSubagent,
       bucket: subagents.total,
       countText: formatTranslated(t, 'composerUsageBranchCount', { count: subagents.branches }),
     }] : []),
@@ -68,7 +64,6 @@ export function computeShareSegments(report: SessionUsageReport, t: QuotaSurface
     segments: raw.map((item, index) => ({
       key: item.key,
       label: item.label,
-      className: item.className,
       weight: weights[index]!,
       percent: totalWeight > 0 ? weights[index]! / totalWeight * 100 : 0,
       tokens: item.bucket.tokens,

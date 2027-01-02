@@ -3,19 +3,89 @@ import { type Session, type SessionEvent, type SessionLogOffset, type SessionSto
 import { RemoteError, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
 import { requireHostOwner } from './rpc-auth.ts'
 import { parseSessionUsageReport, type SessionUsageBranchCategory, type SessionUsageBranchMode, type SessionUsageBranchRow, type SessionUsageBranchStatus, type SessionUsageReport, type SessionUsageTaskStatus } from '../shared/contracts.ts'
-import { MAX_TREE_DEPTH, MAX_TREE_SESSIONS, MAX_REPORT_BRANCHES, MAX_PERSISTED_CACHE_PER_SERVICE, MAX_PARENT_MAP, VALID_MODES, emptyBucket, emptyFacts, emptyGaps, isValidUsageText, sanitizeText, normalizeEventTime, isOwnEvent, addBucket, finalizeBucket, assistantIdentity, compactionIdentity, parseCatalogEvent, applyEvent, summarizeFacts, recordSummaryGaps, buildGaps, pickMemberTask, foldEventsIntoFacts, type PersistedSessionStatLike, type PersistedSessionReadResultLike, type PersistedSessionHandleLike, type SessionUsageOptions, type CatalogChildFact, type DescriptorFact, type TeamTaskFact, type SessionFacts, type MutableBucket } from './session-usage-fold.ts'
+import {
+  VALID_MODES,
+  addBucket,
+  applyEvent,
+  assistantIdentity,
+  buildGaps,
+  compactionIdentity,
+  emptyBucket,
+  emptyFacts,
+  emptyGaps,
+  finalizeBucket,
+  foldEventsIntoFacts,
+  isValidUsageText,
+  normalizeEventTime,
+  parseCatalogEvent,
+  recordSummaryGaps,
+  sanitizeText,
+  summarizeFacts,
+  type CatalogChildFact,
+  type DescriptorFact,
+  type MutableBucket,
+  type SessionFacts,
+  type SessionModelPrice,
+  type SessionUsageEvent,
+  type TeamTaskFact,
+} from './session-usage-fold.ts'
 
 export { summarizeSessionUsage } from './session-usage-fold.ts'
-export type {
-  PersistedSessionHandleLike,
-  PersistedSessionHeaderLike,
-  PersistedSessionReadResultLike,
-  PersistedSessionStatLike,
-  SessionModelPrice,
-  SessionPersistenceLike,
-  SessionUsageEvent,
-  SessionUsageOptions,
-} from './session-usage-fold.ts'
+export type { SessionModelPrice, SessionUsageEvent } from './session-usage-fold.ts'
+
+export interface PersistedSessionHeaderLike {
+  readonly id?: string
+  readonly parentSession?: string
+  readonly origin?: string
+  readonly createdAt?: number
+}
+
+export interface PersistedSessionStatLike {
+  readonly header?: PersistedSessionHeaderLike
+  readonly revision: unknown
+}
+
+export interface PersistedSessionReadResultLike {
+  readonly events: readonly SessionUsageEvent[]
+}
+
+export interface PersistedSessionHandleLike {
+  readonly id: string
+  readonly header?: PersistedSessionHeaderLike
+  readonly inheritedEventCount?: number
+  read(offset?: number, length?: number): Promise<PersistedSessionReadResultLike | readonly SessionUsageEvent[]>
+  close(): Promise<void> | void
+}
+
+export interface SessionPersistenceLike {
+  readonly identity?: symbol
+  stat(id: string): Promise<PersistedSessionStatLike | undefined>
+  open(id: string, mode: 'read'): Promise<PersistedSessionHandleLike>
+}
+
+export interface SessionUsageOptions {
+  sessions: () => SessionStore | undefined
+  sessionPersistence?: () => SessionPersistenceLike | undefined
+  priceOf?: (model: string) => SessionModelPrice | undefined
+  now?: () => number
+}
+
+const MAX_TREE_DEPTH = 12
+const MAX_TREE_SESSIONS = 256
+const MAX_REPORT_BRANCHES = 64
+const MAX_PERSISTED_CACHE_PER_SERVICE = 512
+const MAX_PARENT_MAP = 4096
+
+function isOwnEvent(session: { isOwnSeq?: (seq: never) => boolean }, seq: number): boolean {
+  return typeof session.isOwnSeq === 'function' ? session.isOwnSeq(seq as never) : true
+}
+
+function pickMemberTask(tasks: readonly TeamTaskFact[]): TeamTaskFact | undefined {
+  if (tasks.length === 0) return undefined
+  const priority = (status: TeamTaskFact['status']): number =>
+    status === 'in_progress' ? 3 : status === 'pending' ? 2 : status === 'completed' ? 1 : 0
+  return [...tasks].sort((a, b) => priority(b.status) - priority(a.status) || b.order - a.order)[0]
+}
 
 interface PersistedFactsEntry {
   identity: symbol | undefined

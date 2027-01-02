@@ -1,5 +1,5 @@
 import shared from './Section.module.css'
-import css from './Models.module.css'
+import css from './ModelDetails.module.css'
 import selectCss from '../Select.module.css'
 import { useId } from 'react'
 import { Tooltip } from '@deepseek-ai/dsh-client-ui-primitives/client'

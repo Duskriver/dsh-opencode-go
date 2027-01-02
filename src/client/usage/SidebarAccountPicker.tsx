@@ -62,7 +62,7 @@ export function SidebarAccountPicker({ accounts, activeRef, callingRef, accountN
     }
     return observePopoverPosition(position, {
       targets: [picker, menu],
-      ignoreScrollInside: fixed ? undefined : () => menu.current,
+      ignoreScrollInside: () => menu.current,
     })
   }, [open, fixed])
   useEffect(() => {

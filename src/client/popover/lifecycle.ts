@@ -29,6 +29,6 @@ export function observePopoverPosition(place: () => void, options: ObservePopove
 
 export function isOutsideElements(event: Event, elements: readonly (Node | null | undefined)[]): boolean {
   const target = event.target
-  const node = target instanceof Node ? target : null
-  return !elements.some(element => element != null && element.contains(node))
+  if (!(target instanceof Node)) return false
+  return !elements.some(element => element != null && element.contains(target))
 }

@@ -7,7 +7,7 @@ import {
   Tooltip,
 } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { en, Translate } from '../i18n/index.ts'
-import { useEffect, useLayoutEffect, useRef, useState, type Dispatch, type KeyboardEvent as ReactKeyboardEvent, type SetStateAction } from 'react'
+import { useEffect, useId, useLayoutEffect, useRef, useState, type Dispatch, type KeyboardEvent as ReactKeyboardEvent, type SetStateAction } from 'react'
 import { createPortal } from 'react-dom'
 import { isNewModel, modelDefaultEffortOf, ownEntry, type GoModel } from '../../shared/contracts.ts'
 import { resolveModelMultiplierBadge } from '../models/quota-badge.ts'
@@ -77,6 +77,14 @@ export function ModelEditor({ enabledModels, t, locale, disabled, visibilitySavi
   onSetContextWindow: (id: string, value: number | null) => Promise<boolean>
   view: ModelViewState
 }) {
+  const idPrefix = useId()
+  const filterInputId = `opencode-go-model-filter-${idPrefix}`
+  const filterMenuId = `opencode-go-model-filter-menu-${idPrefix}`
+  const overviewTabId = `opencode-go-model-overview-tab-${idPrefix}`
+  const budgetTabId = `opencode-go-model-budget-tab-${idPrefix}`
+  const overviewPanelId = `opencode-go-model-overview-panel-${idPrefix}`
+  const budgetPanelId = `opencode-go-model-budget-panel-${idPrefix}`
+  const budgetStatusId = `opencode-go-model-budget-status-${idPrefix}`
   const { all, entries, counts, now, query, setQuery, filters, setFilters, sortMode, setSortMode, batchUndo, setBatchUndo } = view
   const [filterMenuOpen, setFilterMenuOpen] = useState(false)
   const [selected, setSelected] = useState<string>()
@@ -123,7 +131,10 @@ export function ModelEditor({ enabledModels, t, locale, disabled, visibilitySavi
         && current.left === next.left && current.top === next.top
         && current.maxHeight === next.maxHeight && current.width === next.width ? current : next)
     }
-    return observePopoverPosition(place, { targets: [filterTriggerRef, filterPopoverRef] })
+    return observePopoverPosition(place, {
+      targets: [filterTriggerRef, filterPopoverRef],
+      ignoreScrollInside: () => filterPopoverRef.current,
+    })
   }, [filterMenuOpen, filterTriggerRef, filterPopoverRef])
   const visibilityDisabled = disabled || visibilitySaving
   const isCustomized = (entry: GoModel): boolean => isModelCustomized(entry, contextWindows, modelDefaultEffort)
@@ -181,14 +192,14 @@ export function ModelEditor({ enabledModels, t, locale, disabled, visibilitySavi
           <div className={css.listTools}>
             <label className={css.searchField}>
               <SearchIcon className={css.searchIcon} size={14} aria-hidden="true" />
-              <input id="opencode-go-model-filter" type="search" autoComplete="off"
+              <input id={filterInputId} type="search" autoComplete="off"
                 aria-label={t('limitsFilterLabel')} placeholder={t('limitsFilterPlaceholder')}
                 value={query} onChange={event => { setQuery(event.target.value) }} />
             </label>
             <div ref={filterPopover.wrapRef} className={css.popoverWrap}>
               <button ref={filterPopover.triggerRef} type="button" className={css.modelFilterTrigger}
                 data-active={filterSortActive ? 'true' : undefined}
-                aria-expanded={filterMenuOpen} aria-controls="opencode-go-model-filter-menu"
+                aria-expanded={filterMenuOpen} aria-controls={filterMenuId}
                 aria-label={filterSortLabel} title={fullFilterSortSummary || t('modelsFilterSortBtn')}
                 onClick={() => { setFilterMenuOpen(open => !open) }}>
                 <SlidersIcon size={14} />
@@ -266,24 +277,24 @@ export function ModelEditor({ enabledModels, t, locale, disabled, visibilitySavi
               </div>
               : <>
                 <div className={css.modelDetailTabs} role="tablist" aria-label={t('modelDetailsTabsLabel')}>
-                  <button ref={overviewTabRef} type="button" role="tab" id="opencode-go-model-overview-tab" className={css.modelDetailTab}
-                    aria-selected={detailTab === 'overview'} aria-controls="opencode-go-model-overview-panel"
+                  <button ref={overviewTabRef} type="button" role="tab" id={overviewTabId} className={css.modelDetailTab}
+                    aria-selected={detailTab === 'overview'} aria-controls={overviewPanelId}
                     aria-label={t('modelTabOverviewLabel')} tabIndex={detailTab === 'overview' ? 0 : -1}
                     onKeyDown={onDetailTabKeyDown}
                     onClick={() => { setDetailTab('overview') }}>{t('modelTabOverview')}</button>
-                  <button ref={budgetTabRef} type="button" role="tab" id="opencode-go-model-budget-tab" className={css.modelDetailTab}
-                    aria-selected={detailTab === 'budget'} aria-controls="opencode-go-model-budget-panel"
+                  <button ref={budgetTabRef} type="button" role="tab" id={budgetTabId} className={css.modelDetailTab}
+                    aria-selected={detailTab === 'budget'} aria-controls={budgetPanelId}
                     aria-label={t('modelTabBudgetLabel')} tabIndex={detailTab === 'budget' ? 0 : -1}
-                    aria-describedby={budgetTabFlag ? 'opencode-go-model-budget-status' : undefined}
+                    aria-describedby={budgetTabFlag ? budgetStatusId : undefined}
                     onKeyDown={onDetailTabKeyDown}
                     onClick={() => { setDetailTab('budget') }}>
                     {t('modelTabBudget')}
-                    {budgetTabFlag ? <span id="opencode-go-model-budget-status" className={css.modelTabFlag} data-state={budgetDirty ? 'dirty' : 'custom'}>{budgetTabFlag}</span> : null}
+                    {budgetTabFlag ? <span id={budgetStatusId} className={css.modelTabFlag} data-state={budgetDirty ? 'dirty' : 'custom'}>{budgetTabFlag}</span> : null}
                   </button>
                 </div>
                 <div ref={detailScrollRef} className={css.modelDetailScroll} data-model-detail-scroll>
-                  <div id="opencode-go-model-overview-panel" role="tabpanel" className={css.modelTabPanel}
-                    aria-labelledby="opencode-go-model-overview-tab" hidden={detailTab !== 'overview'}>
+                  <div id={overviewPanelId} role="tabpanel" className={css.modelTabPanel}
+                    aria-labelledby={overviewTabId} hidden={detailTab !== 'overview'}>
                     <ModelDetails
                       model={model}
                       t={t}
@@ -296,8 +307,8 @@ export function ModelEditor({ enabledModels, t, locale, disabled, visibilitySavi
                     <ModelBudgetSummary model={model} contextWindow={ownEntry(contextWindows, model.id)}
                       overridden={detailBudgetCustomized} dirty={budgetDirty} onEdit={() => { setDetailTab('budget') }} t={t} locale={locale} />
                   </div>
-                  <div id="opencode-go-model-budget-panel" role="tabpanel" className={css.modelTabPanel}
-                    aria-labelledby="opencode-go-model-budget-tab" hidden={detailTab !== 'budget'}>
+                  <div id={budgetPanelId} role="tabpanel" className={css.modelTabPanel}
+                    aria-labelledby={budgetTabId} hidden={detailTab !== 'budget'}>
                     <ModelBudget key={model.id} model={model} contextWindow={ownEntry(contextWindows, model.id)}
                       disabled={disabled} busy={budgetBusy}
                       onSetContextWindow={value => onSetContextWindow(model.id, value)}
@@ -313,7 +324,7 @@ export function ModelEditor({ enabledModels, t, locale, disabled, visibilitySavi
         )}
       </div>
       {filterMenuOpen && typeof document !== 'undefined' ? createPortal(
-        <div ref={filterPopover.popoverRef} id="opencode-go-model-filter-menu"
+        <div ref={filterPopover.popoverRef} id={filterMenuId}
           className={`${css.modelPopover} ${css.filterPopover}`} role="group" aria-label={t('modelsFilterSortLabel')}
           style={{ ...themeStyle(tokens), ...filterPosition }}>
           <div className={css.popoverSectionTitle}>{t('modelsMoreFiltersHeading')}</div>

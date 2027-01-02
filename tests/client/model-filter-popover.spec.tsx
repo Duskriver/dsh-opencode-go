@@ -19,8 +19,8 @@ function mockPopoverLayout(initial: { vw: number; vh: number; left: number; top:
   vi.stubGlobal('innerHeight', initial.vh)
   const layout = { trigger: domRect(initial.left, initial.top, 28, 28), popoverHeight: initial.popoverHeight }
   vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
-    if (this.getAttribute('aria-controls') === 'opencode-go-model-filter-menu') return layout.trigger
-    if (this.id === 'opencode-go-model-filter-menu') return domRect(0, 0, 210, layout.popoverHeight)
+    if (this.getAttribute('aria-controls')?.startsWith('opencode-go-model-filter-menu-')) return layout.trigger
+    if (this.id.startsWith('opencode-go-model-filter-menu-')) return domRect(0, 0, 210, layout.popoverHeight)
     return domRect(0, 0, 0, 0)
   })
   return layout
@@ -49,8 +49,9 @@ describe('model filter portal popover', () => {
     const layout = mockPopoverLayout({ vw: 360, vh: 220, left: 310, top: 40, popoverHeight: 340 })
     renderModels()
     const trigger = screen.getByRole('button', { name: en.modelsFilterSortLabel })
+    const filterMenuId = trigger.getAttribute('aria-controls')
     expect(trigger.getAttribute('aria-expanded')).toBe('false')
-    expect(trigger.getAttribute('aria-controls')).toBe('opencode-go-model-filter-menu')
+    expect(filterMenuId).toMatch(/^opencode-go-model-filter-menu-/)
     expect(trigger.hasAttribute('aria-haspopup')).toBe(false)
 
     openFilterSortMenu()
@@ -91,7 +92,7 @@ describe('model filter portal popover', () => {
     expect(filterMenu()).toBeNull()
     expect(document.activeElement).toBe(trigger)
     expect(trigger.getAttribute('aria-expanded')).toBe('false')
-    expect(trigger.getAttribute('aria-controls')).toBe('opencode-go-model-filter-menu')
+    expect(trigger.getAttribute('aria-controls')).toBe(filterMenuId)
 
     // Repositions on window resize/scroll while open.
     layout.trigger = domRect(200, 300, 28, 28)
@@ -138,5 +139,40 @@ describe('model filter portal popover', () => {
     fireEvent.keyDown(document, { key: 'Escape' })
     expect(manage.getAttribute('aria-expanded')).toBe('false')
     expect(document.activeElement).toBe(manage)
+  })
+
+  it('scopes DOM IDs across concurrently mounted ModelsSettings instances without duplicates', () => {
+    const actions = sectionActions()
+    const state = sectionStateOf({ models: modelsOf(sampleModels) })
+    const view = render(
+      <>
+        <ModelsSettings state={state} t={translator('en')} disabled={false}
+          setAutoEnableNewModels={actions.setAutoEnableNewModels}
+          setModelEnabled={actions.setModelEnabled}
+          setModelDefaultEffort={actions.setModelDefaultEffort}
+          setModelContextWindow={actions.setModelContextWindow}
+          loadModels={actions.loadModels} />
+        <ModelsSettings state={state} t={translator('en')} disabled={false}
+          setAutoEnableNewModels={actions.setAutoEnableNewModels}
+          setModelEnabled={actions.setModelEnabled}
+          setModelDefaultEffort={actions.setModelDefaultEffort}
+          setModelContextWindow={actions.setModelContextWindow}
+          loadModels={actions.loadModels} />
+      </>,
+    )
+    const manageButtons = view.getAllByRole('button', { name: en.modelManageMenuLabel })
+    const filterButtons = view.getAllByRole('button', { name: en.modelsFilterSortLabel })
+    for (const button of [...manageButtons, ...filterButtons]) fireEvent.click(button)
+    expect(manageButtons).toHaveLength(2)
+    expect(filterButtons).toHaveLength(2)
+    expect(manageButtons[0]!.getAttribute('aria-controls')).not.toBe(manageButtons[1]!.getAttribute('aria-controls'))
+    expect(filterButtons[0]!.getAttribute('aria-controls')).not.toBe(filterButtons[1]!.getAttribute('aria-controls'))
+
+    const seen = new Set<string>()
+    for (const el of document.querySelectorAll('[id]')) {
+      if (el.id === 'opencode-go-models') continue
+      expect(seen.has(el.id), `duplicate id: ${el.id}`).toBe(false)
+      seen.add(el.id)
+    }
   })
 })
