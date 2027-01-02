@@ -7,11 +7,16 @@ import {
   Tooltip,
 } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { en, Translate } from '../i18n/index.ts'
-import { useEffect, useRef, useState, type Dispatch, type KeyboardEvent as ReactKeyboardEvent, type SetStateAction } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type Dispatch, type KeyboardEvent as ReactKeyboardEvent, type SetStateAction } from 'react'
+import { createPortal } from 'react-dom'
 import { isNewModel, modelDefaultEffortOf, ownEntry, type GoModel } from '../../shared/contracts.ts'
 import { resolveModelMultiplierBadge } from '../models/quota-badge.ts'
+import { useGoThemeTokens } from '../theme/host-scheme.ts'
+import { themeStyle } from '../theme/tokens.ts'
 import { ModelDetails } from './ModelDetails.tsx'
 import { ModelBudget, ModelBudgetSummary } from './ModelBudget.tsx'
+import { placeAnchoredPopover, type AnchoredPopoverPosition } from './popover-position.ts'
+import { useDisclosurePopover } from './useDisclosurePopover.ts'
 import {
   MODEL_ATTRIBUTE_FILTERS,
   emptyModelFilters,
@@ -56,38 +61,6 @@ export interface ModelViewState {
   setBatchUndo: (next: BatchUndoState | null) => void
 }
 
-export function useDisclosurePopover(open: boolean, onClose: () => void, onEscape?: () => boolean | void) {
-  const wrapRef = useRef<HTMLDivElement | null>(null)
-  const triggerRef = useRef<HTMLButtonElement | null>(null)
-  const closeRef = useRef(onClose)
-  const escapeRef = useRef(onEscape)
-  closeRef.current = onClose
-  escapeRef.current = onEscape
-  useEffect(() => {
-    if (!open) return
-    const onPointerDown = (event: MouseEvent): void => {
-      if (wrapRef.current && !wrapRef.current.contains(event.target as Node)) closeRef.current()
-    }
-    const onKeyDown = (event: KeyboardEvent): void => {
-      if (event.defaultPrevented || event.key !== 'Escape') return
-      if (event.ctrlKey || event.altKey || event.metaKey || event.shiftKey) return
-      event.preventDefault()
-      event.stopPropagation()
-      if (escapeRef.current) {
-        if (escapeRef.current() === true) return
-      } else closeRef.current()
-      triggerRef.current?.focus()
-    }
-    document.addEventListener('mousedown', onPointerDown)
-    document.addEventListener('keydown', onKeyDown, { capture: true })
-    return () => {
-      document.removeEventListener('mousedown', onPointerDown)
-      document.removeEventListener('keydown', onKeyDown, { capture: true })
-    }
-  }, [open])
-  return { wrapRef, triggerRef }
-}
-
 export function ModelEditor({ enabledModels, t, locale, disabled, visibilitySaving, onModelEnabled, view,
   modelDefaultEffort, contextWindows, budgetBusy, onModelDefaultEffort, onSetContextWindow }: {
   enabledModels: ReadonlySet<GoModel>
@@ -108,6 +81,8 @@ export function ModelEditor({ enabledModels, t, locale, disabled, visibilitySavi
   const [selected, setSelected] = useState<string>()
   const [detailTab, setDetailTab] = useState<ModelDetailTab>('overview')
   const [budgetDirty, setBudgetDirty] = useState(false)
+  const tokens = useGoThemeTokens()
+  const [filterPosition, setFilterPosition] = useState<AnchoredPopoverPosition>()
   const filterPopover = useDisclosurePopover(filterMenuOpen, () => { setFilterMenuOpen(false) })
   const normalized = query.trim().toLocaleLowerCase()
   const model = entries.find(entry => entry.id === selected) ?? entries[0]
@@ -127,6 +102,38 @@ export function ModelEditor({ enabledModels, t, locale, disabled, visibilitySavi
     }
   }, [selectedModelId, detailTab])
   useEffect(() => { setBudgetDirty(false) }, [selectedModelId])
+  const filterTriggerRef = filterPopover.triggerRef
+  const filterPopoverRef = filterPopover.popoverRef
+  useLayoutEffect(() => {
+    if (!filterMenuOpen) return
+    const place = (): void => {
+      const trigger = filterTriggerRef.current
+      if (!trigger) return
+      const rect = trigger.getBoundingClientRect()
+      const popover = filterPopoverRef.current
+      const popoverHeight = popover ? Math.max(popover.scrollHeight + 2, popover.getBoundingClientRect().height) : 0
+      const next = placeAnchoredPopover({
+        anchor: rect,
+        viewportWidth: window.innerWidth,
+        viewportHeight: window.innerHeight,
+        popoverHeight,
+      })
+      setFilterPosition(current => current
+        && current.left === next.left && current.top === next.top
+        && current.maxHeight === next.maxHeight && current.width === next.width ? current : next)
+    }
+    place()
+    const observer = typeof ResizeObserver === 'function' ? new ResizeObserver(place) : undefined
+    if (filterTriggerRef.current) observer?.observe(filterTriggerRef.current)
+    if (filterPopoverRef.current) observer?.observe(filterPopoverRef.current)
+    window.addEventListener('resize', place)
+    window.addEventListener('scroll', place, true)
+    return () => {
+      observer?.disconnect()
+      window.removeEventListener('resize', place)
+      window.removeEventListener('scroll', place, true)
+    }
+  }, [filterMenuOpen, filterTriggerRef, filterPopoverRef])
   const visibilityDisabled = disabled || visibilitySaving
   const isCustomized = (entry: GoModel): boolean => isModelCustomized(entry, contextWindows, modelDefaultEffort)
   const activeAttributes = MODEL_ATTRIBUTE_FILTERS.filter(attribute => filters.attributes.has(attribute))
@@ -195,32 +202,6 @@ export function ModelEditor({ enabledModels, t, locale, disabled, visibilitySavi
                 onClick={() => { setFilterMenuOpen(open => !open) }}>
                 <SlidersIcon size={14} />
               </button>
-              {filterMenuOpen ? <div id="opencode-go-model-filter-menu" className={css.modelPopover} role="group" aria-label={t('modelsFilterSortLabel')}>
-                <div className={css.popoverSectionTitle}>{t('modelsMoreFiltersHeading')}</div>
-                {MODEL_ATTRIBUTE_FILTERS.map(attribute => <button key={attribute} type="button" className={css.popoverItem}
-                  aria-pressed={filters.attributes.has(attribute)}
-                  aria-label={`${t(ATTRIBUTE_LABEL_KEYS[attribute])} ${counts.attributes[attribute]}`}
-                  title={attribute === 'customized' ? t('filterCustomizedHint') : undefined}
-                  onClick={() => { toggleAttribute(attribute) }}>
-                  <span>{t(ATTRIBUTE_LABEL_KEYS[attribute])}</span>
-                  <span className={css.popoverCount}>{counts.attributes[attribute]}</span>
-                </button>)}
-                <hr className={css.popoverDivider} />
-                <div className={css.popoverSectionTitle}>{t('modelSortLabel')}</div>
-                {sortOptions.map(([mode, labelKey]) => <button key={mode} type="button" className={css.popoverItem}
-                  aria-pressed={sortMode === mode}
-                  onClick={() => { setSortMode(mode); setFilterMenuOpen(false) }}>
-                  <span>{t(labelKey)}</span>
-                  {sortMode === mode ? <span className={css.popoverCheck} aria-hidden="true">✓</span> : null}
-                </button>)}
-                {filterSortActive ? <>
-                  <hr className={css.popoverDivider} />
-                  <button type="button" className={css.popoverResetBtn}
-                    onClick={() => { setFilters(emptyModelFilters()); setSortMode('default'); setFilterMenuOpen(false) }}>
-                    {t('modelsResetFilterSort')}
-                  </button>
-                </> : null}
-              </div> : null}
             </div>
           </div>
           <div className={css.listStatus}>
@@ -340,6 +321,37 @@ export function ModelEditor({ enabledModels, t, locale, disabled, visibilitySavi
           </section>
         )}
       </div>
+      {filterMenuOpen && typeof document !== 'undefined' ? createPortal(
+        <div ref={filterPopover.popoverRef} id="opencode-go-model-filter-menu"
+          className={`${css.modelPopover} ${css.filterPopover}`} role="group" aria-label={t('modelsFilterSortLabel')}
+          style={{ ...themeStyle(tokens), ...filterPosition }}>
+          <div className={css.popoverSectionTitle}>{t('modelsMoreFiltersHeading')}</div>
+          {MODEL_ATTRIBUTE_FILTERS.map(attribute => <button key={attribute} type="button" className={css.popoverItem}
+            aria-pressed={filters.attributes.has(attribute)}
+            aria-label={`${t(ATTRIBUTE_LABEL_KEYS[attribute])} ${counts.attributes[attribute]}`}
+            title={attribute === 'customized' ? t('filterCustomizedHint') : undefined}
+            onClick={() => { toggleAttribute(attribute) }}>
+            <span>{t(ATTRIBUTE_LABEL_KEYS[attribute])}</span>
+            <span className={css.popoverCount}>{counts.attributes[attribute]}</span>
+          </button>)}
+          <hr className={css.popoverDivider} />
+          <div className={css.popoverSectionTitle}>{t('modelSortLabel')}</div>
+          {sortOptions.map(([mode, labelKey]) => <button key={mode} type="button" className={css.popoverItem}
+            aria-pressed={sortMode === mode}
+            onClick={() => { setSortMode(mode); setFilterMenuOpen(false) }}>
+            <span>{t(labelKey)}</span>
+            {sortMode === mode ? <span className={css.popoverCheck} aria-hidden="true">✓</span> : null}
+          </button>)}
+          {filterSortActive ? <>
+            <hr className={css.popoverDivider} />
+            <button type="button" className={css.popoverResetBtn}
+              onClick={() => { setFilters(emptyModelFilters()); setSortMode('default'); setFilterMenuOpen(false) }}>
+              {t('modelsResetFilterSort')}
+            </button>
+          </> : null}
+        </div>,
+        document.body,
+      ) : null}
     </div>
   )
 }

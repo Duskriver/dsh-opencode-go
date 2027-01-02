@@ -37,7 +37,7 @@ const SANDBOX_ALERT_WINDOWS = {
   monthly: { status: 'ok' as const, percent: 62, resetsAt: '2026-12-01T00:00:00Z' },
 }
 
-export function AppearanceSettings({ state, t, disabled, saving, onEdit, onEditMany, resetField, setSidebarEntry, surface = 'settings' }: {
+export function AppearanceSettings({ state, t, disabled, saving, onEdit, onEditMany, resetField, setSidebarEntry }: {
   state: OpencodeGoSectionState
   t: Translate
   disabled: boolean
@@ -46,7 +46,6 @@ export function AppearanceSettings({ state, t, disabled, saving, onEdit, onEditM
   onEditMany?: EditMany
   resetField: (field: TextField) => void
   setSidebarEntry?: (next: boolean) => void
-  surface?: 'settings' | 'page'
 }) {
   const locked = disabled || state.saving
   const [sandboxAlert, setSandboxAlert] = useState(false)
@@ -74,7 +73,7 @@ export function AppearanceSettings({ state, t, disabled, saving, onEdit, onEditM
     ? resolveSidebarQuotaStyle(state.pendingImmediate.sidebarQuotaStyle)
     : undefined
 
-  return <div className={`${layout.groups} ${css.root}`} data-surface={surface}>
+  return <div className={`${layout.groups} ${css.root}`}>
     <SettingsGroup title={t('appearanceGroupComposer')} note={t(composerOff ? 'usageDisplayOffNote' : 'appearanceImmediateNote')}>
       <ValueField
         id="opencode-go-usage-display"

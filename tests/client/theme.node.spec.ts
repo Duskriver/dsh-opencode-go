@@ -566,6 +566,66 @@ describe('model split-pane scroll contract', () => {
   })
 })
 
+describe('model popover, motion, and font token contracts', () => {
+  const modelsCss = readFileSync(new URL('../../src/client/settings/Models.module.css', import.meta.url), 'utf8')
+
+  function ruleBodies(css: string, selector: string): string {
+    const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+    const matches = [...css.matchAll(new RegExp(`(?:^|\\n)\\s*${escaped}(?:\\s*,[^{]*)?\\s*\\{([^}]*)\\}`, 'g'))]
+    return matches.map(match => match[1] ?? '').join('\n')
+  }
+
+  function blockAt(source: string, marker: string): { start: number; end: number; body: string } {
+    const start = source.indexOf(marker)
+    expect(start, `${marker} must exist`).toBeGreaterThanOrEqual(0)
+    const open = source.indexOf('{', start)
+    let depth = 0
+    for (let index = open; index < source.length; index += 1) {
+      if (source[index] === '{') depth += 1
+      else if (source[index] === '}') {
+        depth -= 1
+        if (depth === 0) return { start, end: index + 1, body: source.slice(open + 1, index) }
+      }
+    }
+    throw new Error(`Unclosed block for ${marker}`)
+  }
+
+  it('keeps the filter popover on a fixed portal layer without clipping-context inset overrides', () => {
+    const filterBody = ruleBodies(modelsCss, '.filterPopover')
+    expect(filterBody).toMatch(/position:\s*fixed/)
+    expect(filterBody).toMatch(/box-sizing:\s*border-box/)
+    expect(filterBody).toMatch(/overflow-y:\s*auto/)
+    expect(filterBody).not.toMatch(/inset-inline/)
+    expect(modelsCss).not.toMatch(/\.modelLayout\s+\.modelPopover/)
+    expect(modelsCss).not.toContain('.modelHint')
+  })
+
+  it('scales detail heading and spec value sizes from the host content font token', () => {
+    const headings = ruleBodies(modelsCss, '.modelDetails h3')
+    const specs = ruleBodies(modelsCss, '.specValue')
+    expect(headings).toMatch(/font-size:\s*calc\(var\(--go-font-size\)\s*\+\s*8px\)/)
+    expect(headings).toMatch(/font-size:\s*calc\(var\(--go-font-size\)\s*\+\s*5px\)/)
+    expect(specs).toMatch(/font-size:\s*calc\(var\(--go-font-size\)\s*\+\s*9px\)/)
+    expect(specs).toMatch(/font-size:\s*calc\(var\(--go-font-size\)\s*\+\s*6px\)/)
+    expect(headings).not.toMatch(/font-size:\s*\d+px/)
+    expect(specs).not.toMatch(/font-size:\s*\d+px/)
+  })
+
+  it('disables every 120ms transition in Models.module.css under prefers-reduced-motion', () => {
+    const reduced = blockAt(modelsCss, '@media (prefers-reduced-motion: reduce)')
+    const base = modelsCss.slice(0, reduced.start) + modelsCss.slice(reduced.end)
+    expect(reduced.body).toMatch(/transition:\s*none/)
+    const reducedClasses = new Set([...reduced.body.matchAll(/\.([A-Za-z_][\w-]*)/g)].map(match => match[1]))
+    const animatedClasses = new Set<string>()
+    for (const match of base.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
+      if (!/\btransition\s*:\s*(?!none\b)[^;}]*120ms/.test(match[2]!)) continue
+      for (const cls of match[1]!.matchAll(/\.([A-Za-z_][\w-]*)/g)) animatedClasses.add(cls[1]!)
+    }
+    expect(animatedClasses.size).toBeGreaterThanOrEqual(10)
+    for (const cls of animatedClasses) expect(reducedClasses.has(cls), `.${cls} missing reduced-motion rule`).toBe(true)
+  })
+})
+
 describe('history dialog KPI grid (#132)', () => {
   const analyticsCss = readFileSync(new URL('../../src/client/usage/AnalyticsDialog.module.css', import.meta.url), 'utf8')
 

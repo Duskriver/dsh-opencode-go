@@ -1,16 +1,9 @@
 import shared from './Section.module.css'
 import segCss from '../Segmented.module.css'
 import css from './Fields.module.css'
-import { Switch, Tooltip, IconQuestionOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives/client'
+import { Switch } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { OpencodeGoSectionState } from './controller.ts'
-
-export function HintMark(props: { hint: string }) {
-  return <Tooltip label={props.hint} side="bottom" maxWidth={280}>
-    <button type="button" className={shared.info} aria-label={props.hint}>
-      <span aria-hidden="true"><IconQuestionOutlineRegular /></span>
-    </button>
-  </Tooltip>
-}
+import { HintMark } from './HintMark.tsx'
 
 interface ValueFieldProps {
   id: string

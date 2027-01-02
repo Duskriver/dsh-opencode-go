@@ -1,5 +1,6 @@
 import shared from './Section.module.css'
 import layout from './SettingsLayout.module.css'
+import fieldsCss from './Fields.module.css'
 import segCss from '../Segmented.module.css'
 import css from './Accounts.module.css'
 import {
@@ -16,7 +17,8 @@ import {
 import { AccountEditor, AccountDetails, type Editor } from './AccountEditor.tsx'
 import { PoolAccountHeader } from './PoolAccountHeader.tsx'
 import { poolSummary } from './pool-summary.ts'
-import { HintMark } from './Fields.tsx'
+import { HintMark } from './HintMark.tsx'
+import { SettingsGroup } from './SettingsLayout.tsx'
 
 function stampText(at: number, locale?: string): string {
   const date = new Date(at)
@@ -92,7 +94,6 @@ export function AccountsCard({ state, actions, writable, t, locale, defaultOpen 
   const summary = total > 1 || (total > 0 && state.mode === 'single') ? pool.activity : state.entries[0]?.name ?? t('accountsSummaryEmpty')
   const modeSummary = state.mode === 'single' ? t('poolModeSummarySingle') : t('poolModeSummarySmart')
   const modeHint = state.mode === 'single' ? t('singleHint') : t('poolHint')
-  const genericStatus = pool.status === t('poolHint') || pool.status === t('singleHint')
   const editorForm = editor ? <AccountEditor key={editor.kind} editor={editor} cancel={cancel}
     state={state} actions={actions} disabled={disabled} t={t} /> : null
   const add = <Button ref={addButton} className={css.addAccount} variant="primary" size="sm"
@@ -132,33 +133,27 @@ export function AccountsCard({ state, actions, writable, t, locale, defaultOpen 
       })}
     </div>
   </div>
-  return <section className={layout.group}>
-    <div className={layout.groupHead}>
-      <div className={layout.groupHeading}>
-        <div className={layout.groupTitleLine}>
-          {collapsible
-            ? <button ref={toggleRef} type="button" className={css.titleToggle} aria-expanded={open} aria-controls={bodyId}
-                onClick={() => { setOpen(!open) }}>
-                <span className={layout.groupTitle}>{t('poolTitle')}</span>
-                <ChevronDown className={open ? css.titleChevronOpen : css.titleChevron} aria-hidden="true" />
-              </button>
-            : <h3 className={layout.groupTitle}>{t('poolTitle')}</h3>}
-        </div>
-      </div>
-      <span className={`${layout.groupNote} ${layout.statusNote}`}>
-        {total > 0 ? <span className={layout.statusDot} data-tone={foldTone} aria-hidden="true" /> : null}
-        <span>{pool.availability}</span>
-        {stamp ? <><span aria-hidden="true">·</span>{stamp}</> : null}
-      </span>
-    </div>
-    {open ? <div id={bodyId} className={layout.groupCard}>
-      {state.balanceOnly ? null : <div className={layout.settingRow}>
+  const headerEnd = <span className={`${layout.groupNote} ${layout.statusNote}`}>
+    {total > 0 ? <span className={layout.statusDot} data-tone={foldTone} aria-hidden="true" /> : null}
+    <span>{pool.availability}</span>
+    {stamp ? <><span aria-hidden="true">·</span>{stamp}</> : null}
+  </span>
+  const titleSlot = collapsible
+    ? <button ref={toggleRef} type="button" className={css.titleToggle} aria-expanded={open} aria-controls={bodyId}
+        onClick={() => { setOpen(!open) }}>
+        <span className={layout.groupTitle}>{t('poolTitle')}</span>
+        <ChevronDown className={open ? css.titleChevronOpen : css.titleChevron} aria-hidden="true" />
+      </button>
+    : undefined
+  return <SettingsGroup title={t('poolTitle')} titleSlot={titleSlot} headerEnd={headerEnd} cardId={bodyId}>
+    {open ? <>
+      {state.balanceOnly ? null : <div className={fieldsCss.row}>
         <div className={layout.fieldCopy}>
           <div className={layout.fieldTitle}>
             {t('accountMode')}
             <HintMark hint={modeHint} />
           </div>
-          <p className={layout.fieldDesc}>{modeSummary}</p>
+          <p className={shared.settingDesc}>{modeSummary}</p>
         </div>
         <div className={layout.rowControl}>
           <div className={`${segCss.track} ${css.modeSelector}`} role="group" aria-label={t('accountMode')}>
@@ -172,13 +167,13 @@ export function AccountsCard({ state, actions, writable, t, locale, defaultOpen 
         </div>
       </div>}
       {state.blocked ? <p className={layout.cardNote}>{t('accountsBlocked')}</p> : null}
-      {state.failure ? <p className={`${layout.cardNote} ${layout.cardNoteAlert}`} role="alert">
+      {state.failure ? <p className={layout.cardNoteAlert} role="alert">
         {t(state.failure === 'remove' ? 'accountsRemoveKeyFailed'
           : state.failure === 'read' ? 'accountsReadFailed' : 'accountsWriteFailed')}
       </p> : null}
       {!total ? <p className={layout.cardNote}>{t('accountsEmpty')}</p> : null}
-      {!genericStatus ? <p className={state.mode === 'single' && total > 0 && !pool.enabled
-        ? `${layout.cardNote} ${layout.cardNoteAlert}` : layout.cardNote}>{pool.status}</p> : null}
+      {!pool.isGenericHint ? <p className={state.mode === 'single' && total > 0 && !pool.enabled
+        ? layout.cardNoteAlert : layout.cardNote}>{pool.status}</p> : null}
       {accountsList}
       <div className={layout.cardFooterRow}>
         <span className={layout.groupSub} title={t('poolRecent')}>{summary}</span>
@@ -187,11 +182,11 @@ export function AccountsCard({ state, actions, writable, t, locale, defaultOpen 
           {!editor ? add : null}
         </div>
       </div>
-    </div> : <div className={layout.groupCard}>
+    </> : (
       <div className={layout.cardFooterRow}>
         <span className={layout.groupSub} title={t('poolRecent')}>{summary}</span>
         <div className={layout.groupSide}>{refreshButton}</div>
       </div>
-    </div>}
-  </section>
+    )}
+  </SettingsGroup>
 }

@@ -9,7 +9,7 @@ interface ModelMultiplierBadge {
   text: string
   lines: string[]
   tone: 'free' | 'normal' | 'peak'
-  peak?: { offPeak: string; peak: string; active: boolean }
+  peak?: { peak: string; active: boolean }
 }
 
 export function resolveModelMultiplierBadge(input: {
@@ -39,7 +39,7 @@ export function resolveModelMultiplierBadge(input: {
   if (price.peakFactor !== undefined) {
     const offPeak = formatQuotaMultiplier(price.base)
     const peakRate = formatQuotaMultiplier(price.base * price.peakFactor)
-    peak = { offPeak, peak: peakRate, active: price.isPeak }
+    peak = { peak: peakRate, active: price.isPeak }
     lines.push(t(
       price.isPeak ? 'modelMultiplierPeakActiveNote' : 'modelMultiplierPeakScheduleNote',
       { factor: price.peakFactor, offPeak, peak: peakRate },

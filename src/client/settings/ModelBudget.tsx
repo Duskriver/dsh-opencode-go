@@ -14,7 +14,7 @@ import {
   minCustomContextWindow,
   type GoModel,
 } from '../../shared/contracts.ts'
-import { ModelHint } from './ModelHint.tsx'
+import { HintMark } from './HintMark.tsx'
 
 const CONTEXT_PRESET_K = [64, 128, 200, 256, 512] as const
 
@@ -236,7 +236,7 @@ export function ModelBudget({ model, contextWindow, disabled, busy, onSetContext
           <div className={css.budgetFieldTop}>
             <span className={css.budgetFieldLabelWrap}>
               <label htmlFor={contextId}>{t('modelBudgetContextLabel')}</label>
-              <ModelHint hint={t('modelBudgetContextHint')} />
+              <HintMark hint={t('modelBudgetContextHint')} side="top" maxWidth={300} />
             </span>
             {model.contextWindow !== undefined
               ? <span className={css.budgetFieldMeta} title={`${formatTokenCount(model.contextWindow, locale)} tokens`}>

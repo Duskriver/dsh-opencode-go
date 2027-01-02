@@ -14,10 +14,11 @@ import { isModelEnabled, sortModels } from '../../shared/contracts.ts'
 import { useScheduledTransitionClock } from '../models/quota-badge.ts'
 import {
   ModelEditor,
-  useDisclosurePopover,
   type BatchUndoState,
   type ModelViewState,
 } from './ModelEditor.tsx'
+import { SettingsGroup } from './SettingsLayout.tsx'
+import { useDisclosurePopover } from './useDisclosurePopover.ts'
 import {
   emptyModelFilters,
   filterAndSortModels,
@@ -90,7 +91,7 @@ function ManageControl({ t, autoEnableNewModels, autoEnableDisabled, setAutoEnab
   const popover = useDisclosurePopover(open, () => setOpen(false))
   return <div ref={popover.wrapRef} className={css.popoverWrap}>
     <button ref={popover.triggerRef} type="button" className={css.modelManageTrigger}
-      aria-label={t('modelManageMenuLabel')} aria-haspopup="menu" aria-expanded={open}
+      aria-label={t('modelManageMenuLabel')} aria-expanded={open}
       aria-controls="opencode-go-model-manage-menu"
       onClick={() => { setOpen(current => !current) }}>
       <span>{t('modelManage')}</span>
@@ -183,43 +184,35 @@ export function ModelsSettings({ state, t, locale, disabled, setAutoEnableNewMod
   const autoEnableDisabled = Boolean(visibilityDisabled || state.saving || models.status !== 'ready' || models.refreshing || models.stale)
 
   return <div className={`${layout.groups} ${css.modelsGroups}`} data-surface={surface}>
-    <section id="opencode-go-models" className={`${layout.group} ${css.modelsGroup}`}>
-      <div className={layout.groupHead}>
-        <div className={layout.groupHeading}>
-          <div className={layout.groupTitleLine}>
-            <h3 className={layout.groupTitle}>{t('modelsGoTab')}</h3>
-            {models.status === 'ready' ? <span className={css.modelCount}>{models.count}</span> : null}
-          </div>
+    <SettingsGroup id="opencode-go-models" className={css.modelsGroup} cardClassName={css.modelsCard}
+      title={t('modelsGoTab')}
+      titleAddon={models.status === 'ready' ? <span className={css.modelCount}>{models.count}</span> : undefined}
+      headerEnd={<div className={layout.groupSide}>
+        <ModelSyncStatus models={models} t={t} locale={locale} />
+        <button type="button" className={css.modelHeaderButton} disabled={refreshDisabled}
+          aria-label={t('modelsRefresh')} title={t('modelsRefresh')} onClick={loadModels}>
+          <RefreshIcon size={14} />
+        </button>
+        <ManageControl t={t} autoEnableNewModels={autoEnableNewModels} autoEnableDisabled={autoEnableDisabled}
+          setAutoEnableNewModels={setAutoEnableNewModels}
+          canEnableAll={canEnableAll} canDisableAll={canDisableAll} onBatch={applyBatch} />
+      </div>}>
+      <div className={css.modelsBody}>
+        <div className={css.modelsNotices}>
+          <ModelsBody models={models} t={t} />
+          {state.pickerFailed ? <p className={shared.failedNote} role="alert">{t('pickerFailed')}</p> : null}
+          {state.effortFailed ? <p className={shared.failedNote} role="alert">{t('modelDefaultEffortFailed')}</p> : null}
         </div>
-        <div className={layout.groupSide}>
-          <ModelSyncStatus models={models} t={t} locale={locale} />
-          <button type="button" className={css.modelHeaderButton} disabled={refreshDisabled}
-            aria-label={t('modelsRefresh')} title={t('modelsRefresh')} onClick={loadModels}>
-            <RefreshIcon size={14} />
-          </button>
-          <ManageControl t={t} autoEnableNewModels={autoEnableNewModels} autoEnableDisabled={autoEnableDisabled}
-            setAutoEnableNewModels={setAutoEnableNewModels}
-            canEnableAll={canEnableAll} canDisableAll={canDisableAll} onBatch={applyBatch} />
-        </div>
+        <ModelEditor t={t} locale={locale} disabled={disabled}
+          enabledModels={enabledModels} visibilitySaving={state.pickerSaving || state.saving}
+          modelDefaultEffort={state.modelDefaultEffort}
+          contextWindows={state.modelContextWindows}
+          budgetBusy={state.modelBudgetSaving}
+          onModelDefaultEffort={setModelDefaultEffort}
+          onSetContextWindow={setModelContextWindow}
+          view={viewState}
+          onModelEnabled={setModelEnabled} />
       </div>
-      <div className={`${layout.groupCard} ${css.modelsCard}`}>
-        <div className={css.modelsBody}>
-          <div className={css.modelsNotices}>
-            <ModelsBody models={models} t={t} />
-            {state.pickerFailed ? <p className={shared.failedNote} role="alert">{t('pickerFailed')}</p> : null}
-            {state.effortFailed ? <p className={shared.failedNote} role="alert">{t('modelDefaultEffortFailed')}</p> : null}
-          </div>
-          <ModelEditor t={t} locale={locale} disabled={disabled}
-            enabledModels={enabledModels} visibilitySaving={state.pickerSaving || state.saving}
-            modelDefaultEffort={state.modelDefaultEffort}
-            contextWindows={state.modelContextWindows}
-            budgetBusy={state.modelBudgetSaving}
-            onModelDefaultEffort={setModelDefaultEffort}
-            onSetContextWindow={setModelContextWindow}
-            view={viewState}
-            onModelEnabled={setModelEnabled} />
-        </div>
-      </div>
-    </section>
+    </SettingsGroup>
   </div>
 }

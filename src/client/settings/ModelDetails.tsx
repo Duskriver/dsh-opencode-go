@@ -13,7 +13,7 @@ import {
 } from '../../shared/contracts.ts'
 import { isFreePrice } from '../../shared/pricing.ts'
 import { resolveModelMultiplierBadge } from '../models/quota-badge.ts'
-import { ModelHint } from './ModelHint.tsx'
+import { HintMark } from './HintMark.tsx'
 
 const MODALITY_COPY = {
   text: 'modalityText', image: 'modalityImage', audio: 'modalityAudio',
@@ -62,7 +62,7 @@ export function ModelDetails({ model, t, locale, now, defaultEffort, effortDisab
         {hasEfforts ? <div className={css.fact}>
           <span className={css.factLabel}>
             <label htmlFor={effortId}>{t('modelDefaultEffortLabel')}</label>
-            <ModelHint hint={t('modelDefaultEffortHint')} />
+            <HintMark hint={t('modelDefaultEffortHint')} side="top" maxWidth={300} />
           </span>
           <div className={css.factValue}>
             <select
@@ -87,7 +87,7 @@ export function ModelDetails({ model, t, locale, now, defaultEffort, effortDisab
         {badge?.kind === 'go' ? <div className={css.fact}>
           <span className={css.factLabel}>
             <span>{t('modelQuotaRateLabel')}</span>
-            <ModelHint hint={rateHint} />
+            <HintMark hint={rateHint} side="top" maxWidth={300} />
           </span>
           <div className={css.factValue}>
             <span className={css.rateValue}>{badge.text}</span>

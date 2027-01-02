@@ -83,7 +83,7 @@ export function SettingsContent({ tab, state, actions, locale, surface, onAccoun
         />
     case 'appearance':
       return <AppearanceSettings state={state} t={t} disabled={disabled} saving={state.saving}
-        onEdit={edit} onEditMany={actions.editMany} resetField={resetField} surface={surface}
+        onEdit={edit} onEditMany={actions.editMany} resetField={resetField}
         setSidebarEntry={surface === 'settings' ? actions.setSidebarEntry : undefined} />
     case 'advanced':
       return <AdvancedSettings state={state} t={t} locale={locale} disabled={disabled} saving={state.saving}
@@ -209,7 +209,7 @@ function Loaded(props: SectionProps) {
             disabled={disabled || state.saving || state.pickerSaving}
             onChange={props.setEnabled}
           />
-          {state.enabledFailed ? <p className={`${layout.cardNote} ${layout.cardNoteAlert}`} role="alert">{t('enabledFailed')}</p> : null}
+          {state.enabledFailed ? <p className={layout.cardNoteAlert} role="alert">{t('enabledFailed')}</p> : null}
         </SettingsGroup>
         <SettingsContent tab="accounts" state={state} actions={props} locale={locale} surface="settings"
           onAccountsRevealed={request?.target === 'accounts' ? () => request.finish(true) : undefined} />
