@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest'
-import { placeAnchoredPopover, type PopoverAnchorRect } from '../../src/client/settings/popover-position.ts'
+import {
+  clampPopoverLeft,
+  clampPopoverTop,
+  placeAnchoredPopover,
+  placeFlippablePopover,
+  type PopoverAnchorRect,
+} from '../../src/client/popover/position.ts'
 
 function anchor(left: number, top: number, width = 28, height = 28): PopoverAnchorRect {
   return { left, top, right: left + width, bottom: top + height, width }
@@ -61,5 +67,83 @@ describe('placeAnchoredPopover', () => {
         }
       }
     }
+  })
+})
+
+describe('clampPopoverLeft / clampPopoverTop', () => {
+  it('clamps horizontal and vertical positions within margins without rounding', () => {
+    expect(clampPopoverLeft(-40, 200, 1000, 12)).toBe(12)
+    expect(clampPopoverLeft(900, 200, 1000, 12)).toBe(788)
+    expect(clampPopoverLeft(123.5, 200, 1000, 12)).toBe(123.5)
+    expect(clampPopoverTop(-10, 100, 600, 12)).toBe(12)
+    expect(clampPopoverTop(540, 100, 600, 12)).toBe(488)
+  })
+})
+
+describe('placeFlippablePopover', () => {
+  it('places a right-aligned popover above its anchor and clamps width and left edge', () => {
+    const pos = placeFlippablePopover({
+      anchor: anchor(1000, 600, 40, 32), viewportWidth: 1200, viewportHeight: 800,
+      preferredSide: 'above', align: 'right', fallbackWidth: 328, fallbackMinSpace: 240,
+      maxHeightCap: 500, gap: 9, margin: 12,
+    })
+    expect(pos).toEqual({ left: 712, bottom: 209, maxHeight: 500, width: 328 })
+  })
+
+  it('flips above-preferred panels down when measured height exceeds space above and below has more room', () => {
+    const pos = placeFlippablePopover({
+      anchor: anchor(20, 120, 40, 32), viewportWidth: 800, viewportHeight: 700,
+      preferredSide: 'above', align: 'right', fallbackWidth: 328, fallbackMinSpace: 240,
+      maxHeightCap: 500, gap: 9, margin: 12, measuredWidth: 320, measuredHeight: 400,
+      roundMaxHeight: true,
+    })
+    expect(pos).toEqual({ left: 12, top: 161, maxHeight: 500, width: 320 })
+  })
+
+  it('keeps below-preferred panels below when space allows and flips them above otherwise', () => {
+    const belowPos = placeFlippablePopover({
+      anchor: anchor(500, 100, 40, 32), viewportWidth: 1000, viewportHeight: 800,
+      preferredSide: 'below', align: 'right', fallbackWidth: 268, fallbackMinSpace: 160,
+      maxHeightCap: 480, gap: 6, margin: 12, measuredWidth: 268, measuredHeight: 240,
+      roundMaxHeight: true,
+    })
+    expect(belowPos).toEqual({ left: 272, top: 138, maxHeight: 480, width: 268 })
+    const abovePos = placeFlippablePopover({
+      anchor: anchor(500, 700, 40, 32), viewportWidth: 1000, viewportHeight: 800,
+      preferredSide: 'below', align: 'right', fallbackWidth: 268, fallbackMinSpace: 160,
+      maxHeightCap: 480, gap: 6, margin: 12, measuredWidth: 268, measuredHeight: 240,
+      roundMaxHeight: true,
+    })
+    expect(abovePos).toEqual({ left: 272, bottom: 106, maxHeight: 480, width: 268 })
+  })
+
+  it('centers panels on the trigger, flips to below when above is tight, and honors maxHeight rounding option', () => {
+    const pos = placeFlippablePopover({
+      anchor: anchor(100, 700, 120, 30), viewportWidth: 1200, viewportHeight: 800,
+      preferredSide: 'above', align: 'center', fallbackWidth: 340, fallbackMinSpace: 240,
+      maxHeightCap: 560, gap: 9, margin: 12,
+    })
+    expect(pos).toEqual({ left: 12, bottom: 109, maxHeight: 560, width: 340 })
+    const below = placeFlippablePopover({
+      anchor: anchor(100, 250, 120, 30), viewportWidth: 1200, viewportHeight: 620,
+      preferredSide: 'above', align: 'center', fallbackWidth: 340, fallbackMinSpace: 240,
+      maxHeightCap: 277.4, gap: 9, margin: 12,
+    })
+    expect(below).toEqual({ left: 12, top: 289, maxHeight: 277.4, width: 340 })
+    const rounded = placeFlippablePopover({
+      anchor: anchor(100, 250, 120, 30), viewportWidth: 1200, viewportHeight: 620,
+      preferredSide: 'above', align: 'center', fallbackWidth: 340, fallbackMinSpace: 240,
+      maxHeightCap: 277.4, gap: 9, margin: 12, roundMaxHeight: true,
+    })
+    expect(rounded.maxHeight).toBe(277)
+  })
+
+  it('uses fallback minimum space thresholds when measured height is unavailable', () => {
+    const pos = placeFlippablePopover({
+      anchor: anchor(300, 210, 40, 32), viewportWidth: 1000, viewportHeight: 800,
+      preferredSide: 'above', align: 'right', fallbackWidth: 328, fallbackMinSpace: 240,
+      maxHeightCap: 500, gap: 9, margin: 12,
+    })
+    expect(pos.top).toBe(251)
   })
 })

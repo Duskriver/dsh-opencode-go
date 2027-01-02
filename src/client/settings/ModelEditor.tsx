@@ -15,8 +15,9 @@ import { useGoThemeTokens } from '../theme/host-scheme.ts'
 import { themeStyle } from '../theme/tokens.ts'
 import { ModelDetails } from './ModelDetails.tsx'
 import { ModelBudget, ModelBudgetSummary } from './ModelBudget.tsx'
-import { placeAnchoredPopover, type AnchoredPopoverPosition } from './popover-position.ts'
-import { useDisclosurePopover } from './useDisclosurePopover.ts'
+import { placeAnchoredPopover, type AnchoredPopoverPosition } from '../popover/position.ts'
+import { observePopoverPosition } from '../popover/lifecycle.ts'
+import { useDisclosurePopover } from '../popover/useDisclosurePopover.ts'
 import {
   MODEL_ATTRIBUTE_FILTERS,
   emptyModelFilters,
@@ -122,17 +123,7 @@ export function ModelEditor({ enabledModels, t, locale, disabled, visibilitySavi
         && current.left === next.left && current.top === next.top
         && current.maxHeight === next.maxHeight && current.width === next.width ? current : next)
     }
-    place()
-    const observer = typeof ResizeObserver === 'function' ? new ResizeObserver(place) : undefined
-    if (filterTriggerRef.current) observer?.observe(filterTriggerRef.current)
-    if (filterPopoverRef.current) observer?.observe(filterPopoverRef.current)
-    window.addEventListener('resize', place)
-    window.addEventListener('scroll', place, true)
-    return () => {
-      observer?.disconnect()
-      window.removeEventListener('resize', place)
-      window.removeEventListener('scroll', place, true)
-    }
+    return observePopoverPosition(place, { targets: [filterTriggerRef, filterPopoverRef] })
   }, [filterMenuOpen, filterTriggerRef, filterPopoverRef])
   const visibilityDisabled = disabled || visibilitySaving
   const isCustomized = (entry: GoModel): boolean => isModelCustomized(entry, contextWindows, modelDefaultEffort)

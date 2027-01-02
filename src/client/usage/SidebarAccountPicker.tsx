@@ -4,6 +4,8 @@ import { createPortal } from 'react-dom'
 import type { GoAccount } from '../../shared/contracts.ts'
 import { themeStyle, type GoThemeTokens } from '../theme/tokens.ts'
 import { SIDEBAR_QUOTA_VIEWPORT_MARGIN, sidebarQuotaViewport } from './sidebar-quota-placement.ts'
+import { clampPopoverLeft, clampPopoverTop } from '../popover/position.ts'
+import { isOutsideElements, observePopoverPosition } from '../popover/lifecycle.ts'
 import { ChevronDown, ReturnIcon, Tick, type QuotaSurfaceSharedProps } from './usage-shared.tsx'
 
 export function SidebarAccountPicker({ accounts, activeRef, callingRef, accountName, t, fixed, tokens, onSelect, onReturnToMain }: {
@@ -45,10 +47,9 @@ export function SidebarAccountPicker({ accounts, activeRef, callingRef, accountN
       const above = bounds.top - gap - margin
       const below = viewport.height - margin - bounds.bottom - gap
       const rightAligned = bounds.right - width
-      const left = Math.max(margin, Math.min(viewport.width - margin - width,
-        rightAligned >= margin ? rightAligned : bounds.left))
+      const left = clampPopoverLeft(rightAligned >= margin ? rightAligned : bounds.left, width, viewport.width, margin)
       const preferredTop = height <= above || below < above ? bounds.top - gap - height : bounds.bottom + gap
-      const top = Math.max(margin, Math.min(viewport.height - margin - height, preferredTop))
+      const top = clampPopoverTop(preferredTop, height, viewport.height, margin)
       if (fixed) {
         popup.style.left = `${left}px`
         popup.style.top = `${top}px`
@@ -59,27 +60,16 @@ export function SidebarAccountPicker({ accounts, activeRef, callingRef, accountN
         popup.style.transform = `translate(${left - bounds.left}px, ${top - bounds.top}px)`
       }
     }
-    position()
-    const observer = typeof ResizeObserver === 'function' ? new ResizeObserver(position) : undefined
-    observer?.observe(anchor)
-    observer?.observe(popup)
-    window.addEventListener('resize', position)
-    const onScroll = (event: Event) => {
-      if (fixed || !(event.target instanceof Node && popup.contains(event.target))) position()
-    }
-    window.addEventListener('scroll', onScroll, true)
-    return () => {
-      observer?.disconnect()
-      window.removeEventListener('resize', position)
-      window.removeEventListener('scroll', onScroll, true)
-    }
+    return observePopoverPosition(position, {
+      targets: [picker, menu],
+      ignoreScrollInside: fixed ? undefined : () => menu.current,
+    })
   }, [open, fixed])
   useEffect(() => {
     if (!open) return
     search.current?.focus({ preventScroll: fixed })
     const outside = (event: Event) => {
-      const target = event.target as Node
-      if (!picker.current?.contains(target) && !menu.current?.contains(target)) setOpen(false)
+      if (isOutsideElements(event, [picker.current, menu.current])) setOpen(false)
     }
     document.addEventListener('pointerdown', outside)
     document.addEventListener('focusin', outside)

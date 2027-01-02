@@ -18,7 +18,7 @@ import {
   type ModelViewState,
 } from './ModelEditor.tsx'
 import { SettingsGroup } from './SettingsLayout.tsx'
-import { useDisclosurePopover } from './useDisclosurePopover.ts'
+import { useDisclosurePopover } from '../popover/useDisclosurePopover.ts'
 import {
   emptyModelFilters,
   filterAndSortModels,

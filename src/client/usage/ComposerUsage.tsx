@@ -2,6 +2,8 @@ import segCss from '../Segmented.module.css'
 import css from './ComposerUsage.module.css'
 import { useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { createPortal } from 'react-dom'
+import { placeFlippablePopover } from '../popover/position.ts'
+import { isOutsideElements, observePopoverPosition } from '../popover/lifecycle.ts'
 import type { SnapshotStore } from '@deepseek-ai/dsh-client-store'
 import {
   enabledAccounts,
@@ -710,28 +712,22 @@ function ComposerUsageContent({
         close()
         return
       }
-      const rect = trigger.getBoundingClientRect()
-      const width = Math.min(340, Math.max(0, window.innerWidth - 24))
-      const left = Math.max(12, Math.min(window.innerWidth - width - 12, rect.left + rect.width / 2 - width / 2))
-      const above = rect.top - 21
-      const below = window.innerHeight - rect.bottom - 21
-      const flip = above < 240 && below > above
-      const maxHeight = Math.max(0, Math.min(560, flip ? below : above))
-      const height = Math.min(targetPanelHeight, maxHeight)
-      const anchor = flip ? { top: Math.max(12, rect.bottom + 9) }
-        : { bottom: Math.max(12, window.innerHeight - rect.top + 9) }
-      setPosition({ left, ...anchor, width, height, maxHeight })
+      const placed = placeFlippablePopover({
+        anchor: trigger.getBoundingClientRect(),
+        viewportWidth: window.innerWidth,
+        viewportHeight: window.innerHeight,
+        preferredSide: 'above',
+        align: 'center',
+        fallbackWidth: 340,
+        fallbackMinSpace: 240,
+        maxHeightCap: 560,
+        gap: 9,
+        margin: 12,
+      })
+      const height = Math.min(targetPanelHeight, placed.maxHeight)
+      setPosition({ left: placed.left, ...('top' in placed ? { top: placed.top } : { bottom: placed.bottom }), width: placed.width, height, maxHeight: placed.maxHeight })
     }
-    place()
-    const observer = typeof ResizeObserver === 'function' ? new ResizeObserver(place) : undefined
-    if (root) observer?.observe(root)
-    window.addEventListener('resize', place)
-    window.addEventListener('scroll', place, true)
-    return () => {
-      observer?.disconnect()
-      window.removeEventListener('resize', place)
-      window.removeEventListener('scroll', place, true)
-    }
+    return observePopoverPosition(place, { targets: [rootRef] })
   }, [open, targetPanelHeight])
 
   useEffect(() => {
@@ -749,9 +745,7 @@ function ComposerUsageContent({
       close(pinned)
     }
     const outside = (event: Event) => {
-      const target = event.target as Node
-      if (rootRef.current?.contains(target) || panelRef.current?.contains(target)) return
-      close(false)
+      if (isOutsideElements(event, [rootRef.current, panelRef.current])) close(false)
     }
     document.addEventListener('keydown', key)
     document.addEventListener('pointerdown', outside)

@@ -3,6 +3,8 @@ import { GoRowIcon } from '../GoMark.tsx'
 import css from './UsagePill.module.css'
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { createPortal } from 'react-dom'
+import { placeFlippablePopover } from '../popover/position.ts'
+import { observePopoverPosition } from '../popover/lifecycle.ts'
 import type { SnapshotStore } from '@deepseek-ai/dsh-client-store'
 import type { ModelDirectoryState } from '@deepseek-ai/dsh-client-ui-model-selection/client'
 import {
@@ -225,45 +227,40 @@ function ComposerUsagePill({
         return
       }
       const rect = trigger.getBoundingClientRect()
-      const margin = 12
-      const gap = 9
       const panelRect = panel?.getBoundingClientRect()
-      const width = panelRect && panelRect.width > 0
-        ? panelRect.width
-        : Math.min(328, Math.max(0, window.innerWidth - margin * 2))
-      const left = Math.round(Math.max(margin, Math.min(window.innerWidth - width - margin, rect.right - width)))
-      const above = rect.top - gap - margin
-      const below = window.innerHeight - rect.bottom - gap - margin
-      const panelHeight = panelRect?.height ?? 0
-      const flip = panelHeight > 0 ? (panelHeight > above && below > above) : (above < 240 && below > above)
-      const maxHeight = Math.max(0, Math.min(Math.round(window.innerHeight * 0.72), Math.round(flip ? below : above)))
-      const anchor = flip
-        ? { top: Math.round(Math.max(margin, rect.bottom + gap)) }
-        : { bottom: Math.round(Math.max(margin, window.innerHeight - rect.top + gap)) }
+      const placed = placeFlippablePopover({
+        anchor: rect,
+        viewportWidth: window.innerWidth,
+        viewportHeight: window.innerHeight,
+        preferredSide: 'above',
+        align: 'right',
+        fallbackWidth: 328,
+        measuredWidth: panelRect?.width,
+        measuredHeight: panelRect?.height,
+        fallbackMinSpace: 240,
+        maxHeightCap: Math.round(window.innerHeight * 0.72),
+        gap: 9,
+        margin: 12,
+        roundMaxHeight: true,
+      })
+      const next: { left: number; top?: number; bottom?: number; maxHeight?: number } = {
+        left: placed.left,
+        ...('top' in placed ? { top: placed.top } : { bottom: placed.bottom }),
+        maxHeight: placed.maxHeight,
+      }
       setPosition(previous => (
-        previous.left === left
-        && previous.top === anchor.top
-        && previous.bottom === anchor.bottom
-        && previous.maxHeight === maxHeight
+        previous.left === next.left
+        && previous.top === next.top
+        && previous.bottom === next.bottom
+        && previous.maxHeight === next.maxHeight
           ? previous
-          : { left, ...anchor, maxHeight }
+          : next
       ))
     }
-    place()
-    const observer = typeof ResizeObserver === 'function' ? new ResizeObserver(place) : undefined
-    if (triggerRef.current) observer?.observe(triggerRef.current)
-    if (panelRef.current) observer?.observe(panelRef.current)
-    window.addEventListener('resize', place)
-    const onScroll = (event: Event) => {
-      if (event.target instanceof Node && panelRef.current?.contains(event.target)) return
-      place()
-    }
-    window.addEventListener('scroll', onScroll, true)
-    return () => {
-      observer?.disconnect()
-      window.removeEventListener('resize', place)
-      window.removeEventListener('scroll', onScroll, true)
-    }
+    return observePopoverPosition(place, {
+      targets: [triggerRef, panelRef],
+      ignoreScrollInside: () => panelRef.current,
+    })
   }, [open, panelStyle])
 
   useLayoutEffect(() => {
@@ -273,46 +270,41 @@ function ComposerUsagePill({
       const popover = accountPopoverRef.current
       if (!chip || typeof window === 'undefined') return
       const rect = chip.getBoundingClientRect()
-      const margin = 12
-      const gap = 6
       const fallbackWidth = panelStyle === 'tonal' ? 268 : panelStyle === 'segmented' ? 248 : 256
       const popRect = popover?.getBoundingClientRect()
-      const width = popRect && popRect.width > 0
-        ? popRect.width
-        : Math.min(fallbackWidth, Math.max(0, window.innerWidth - margin * 2))
-      const left = Math.round(Math.max(margin, Math.min(window.innerWidth - width - margin, rect.right - width)))
-      const below = window.innerHeight - rect.bottom - gap - margin
-      const above = rect.top - gap - margin
-      const popHeight = popRect?.height ?? 0
-      const flip = popHeight > 0 ? (popHeight > below && above > below) : (below < 160 && above > below)
-      const maxHeight = Math.max(0, Math.min(Math.round(window.innerHeight * 0.6), Math.round(flip ? above : below)))
-      const anchor = flip
-        ? { bottom: Math.round(Math.max(margin, window.innerHeight - rect.top + gap)) }
-        : { top: Math.round(Math.max(margin, rect.bottom + gap)) }
+      const placed = placeFlippablePopover({
+        anchor: rect,
+        viewportWidth: window.innerWidth,
+        viewportHeight: window.innerHeight,
+        preferredSide: 'below',
+        align: 'right',
+        fallbackWidth,
+        measuredWidth: popRect?.width,
+        measuredHeight: popRect?.height,
+        fallbackMinSpace: 160,
+        maxHeightCap: Math.round(window.innerHeight * 0.6),
+        gap: 6,
+        margin: 12,
+        roundMaxHeight: true,
+      })
+      const next: { left: number; top?: number; bottom?: number; maxHeight?: number } = {
+        left: placed.left,
+        ...('top' in placed ? { top: placed.top } : { bottom: placed.bottom }),
+        maxHeight: placed.maxHeight,
+      }
       setAccountPosition(previous => (
-        previous.left === left
-        && previous.top === anchor.top
-        && previous.bottom === anchor.bottom
-        && previous.maxHeight === maxHeight
+        previous.left === next.left
+        && previous.top === next.top
+        && previous.bottom === next.bottom
+        && previous.maxHeight === next.maxHeight
           ? previous
-          : { left, ...anchor, maxHeight }
+          : next
       ))
     }
-    placeAccountPopover()
-    const observer = typeof ResizeObserver === 'function' ? new ResizeObserver(placeAccountPopover) : undefined
-    if (accountChipRef.current) observer?.observe(accountChipRef.current)
-    if (accountPopoverRef.current) observer?.observe(accountPopoverRef.current)
-    window.addEventListener('resize', placeAccountPopover)
-    const onScroll = (event: Event) => {
-      if (event.target instanceof Node && accountPopoverRef.current?.contains(event.target)) return
-      placeAccountPopover()
-    }
-    window.addEventListener('scroll', onScroll, true)
-    return () => {
-      observer?.disconnect()
-      window.removeEventListener('resize', placeAccountPopover)
-      window.removeEventListener('scroll', onScroll, true)
-    }
+    return observePopoverPosition(placeAccountPopover, {
+      targets: [accountChipRef, accountPopoverRef],
+      ignoreScrollInside: () => accountPopoverRef.current,
+    })
   }, [open, accountsView, panelStyle])
 
   const switchable = canPick && selectAccount !== undefined
