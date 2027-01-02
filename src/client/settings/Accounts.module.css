@@ -1,17 +1,47 @@
-.accounts { display: flex; flex-direction: column; gap: 10px; margin: 12px 0 2px; padding: 4px 0; }
-.accountsScope { display: flex; flex-direction: column; gap: 10px; min-width: 0; container-type: inline-size; }
+.titleToggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 2px 0 0;
+  border: 0;
+  border-radius: var(--go-radius-small);
+  background: none;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+.titleToggle:focus-visible {
+  outline: var(--go-focus-width) solid var(--go-accent);
+  outline-offset: 3px;
+}
+.titleChevron,
+.titleChevronOpen {
+  flex: none;
+  width: 12px;
+  height: 12px;
+  color: var(--go-muted);
+  transition: transform 120ms ease;
+}
+.titleChevron { transform: rotate(-90deg); }
+.titleChevronOpen { transform: rotate(0deg); }
+.accounts { display: flex; flex-direction: column; min-width: 0; margin: 0; padding: 0; }
+.accountsScope { display: flex; flex-direction: column; gap: 0; min-width: 0; container-type: inline-size; }
 .accountRow {
   position: relative;
-  border: 1px solid var(--go-settings-stroke);
-  border-radius: var(--go-radius-card);
-  background: var(--go-settings-fill);
-  transition: border-color 120ms ease, background 120ms ease;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  transition: background 120ms ease;
 }
+.accountRow + .accountRow { border-top: 1px solid var(--go-border-subtle); }
 .accountRow[data-open='true'] {
-  border-color: var(--go-border-elevated);
+  background: color-mix(in srgb, var(--go-surface) 38%, transparent);
+}
+.accountRow[data-active='true'] {
+  background: color-mix(in srgb, var(--go-accent) 6%, transparent);
 }
 .accountRowInner {
-  border-radius: inherit;
+  border-radius: 0;
   overflow: hidden;
 }
 .accountToggle:focus-visible, .accountRetry:focus-visible {
@@ -41,14 +71,17 @@
 .accountBar[data-level='limited'] .accountBarFill { background: var(--go-danger); }
 .accountToggle { flex: none; display: grid; place-items: center; width: 22px; height: 22px; padding: 0; border: 0; border-radius: var(--go-radius-small); background: none; color: var(--go-muted); cursor: pointer; }
 .accountToggle:hover { background: var(--go-hover); color: var(--go-text); }
-.accountProblems { display: flex; align-items: baseline; gap: 8px; padding: 0 12px 10px 76px; }
+.chevron,
+.chevronOpen { flex: none; width: 14px; height: 14px; color: var(--go-muted); transition: transform 120ms ease; }
+.chevron { transform: rotate(-90deg); }
+.accountProblems { display: flex; align-items: baseline; gap: 8px; padding: 0 16px 10px; }
 .accountRetry { flex: none; border: none; background: none; padding: 0; font: inherit; font-size: var(--go-fs-xs); line-height: 1.5; color: var(--go-accent); cursor: pointer; }
 .accountRetry:disabled { color: var(--go-muted); cursor: default; }
 .accountDetail {
   display: flex;
   flex-direction: column;
   gap: 10px;
-  padding: 10px 12px 12px;
+  padding: 10px 16px 12px;
   border-top: 1px solid var(--go-border-subtle);
   background: var(--go-surface-drawer);
 }
@@ -98,7 +131,7 @@
 .accountUsage progress[data-level='limited'] { --go-progress: var(--go-danger); }
 .accountBentoReset { font-size: var(--go-fs-2xs); line-height: 1.4; color: var(--go-muted); font-variant-numeric: tabular-nums; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .addAccount { min-height: 30px; }
-.accountEditor { display: flex; flex-direction: column; gap: 8px; margin: 0 12px 12px; padding: 10px 12px;
+.accountEditor { display: flex; flex-direction: column; gap: 8px; margin: 12px 16px; padding: 10px 12px;
   border: 1px solid var(--go-border-elevated); border-radius: var(--go-radius-control);
   background: var(--go-surface-elevated); }
 .accountEditorHead { display: flex; align-items: baseline; gap: 6px; min-width: 0; }
@@ -111,71 +144,23 @@
 .keyToggle:disabled { opacity: .45; cursor: default; }
 .accountEditorActions { display: flex; align-items: center; gap: 8px; margin-top: 2px; }
 
-.accountsCard {
-  background: var(--go-surface-panel);
-}
-.cardFolded {
-  flex: none;
-}
-
-.cardSub {
-  flex: 0 0 auto;
-  min-width: 0;
-  max-width: 100%;
-  overflow-wrap: anywhere;
-  font-size: var(--go-fs-xs);
-  line-height: 1.45;
-  color: var(--go-muted);
-}
-
 .cardStamp {
   flex: none;
-  font-size: var(--go-fs-xs);
-  line-height: 1.5;
+  font-size: var(--go-fs-2xs);
+  line-height: 1.4;
   white-space: nowrap;
   color: var(--go-muted-soft);
 }
 
-.cardTriggerStatic {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 3px;
-  flex: 1 1 200px;
-  min-width: 0;
-  min-height: 28px;
-  margin: 0;
-  padding: 0;
-  border: none;
-  background: none;
-  font: inherit;
-  text-align: left;
-  color: inherit;
-}
-
-.foldText {
-  line-height: 1;
-}
-
-.chevron,
-.chevronOpen {
-  flex: none;
-  width: 14px;
-  height: 14px;
-  color: var(--go-muted);
-  transition: transform 120ms ease;
-}
-
-.chevron {
-  transform: rotate(-90deg);
-}
-
-@container (max-width: 620px) {
-  .accountProblems { padding-left: 12px; }
-}
-
 @container (max-width: 639.98px) {
   .accountToggle { width: 20px; height: 20px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .chevron,
+  .chevronOpen,
+  .titleChevron,
+  .titleChevronOpen { transition: none; }
 }
 
 @container (max-width: 440px) {
@@ -185,21 +170,15 @@
   .accountUsage { grid-template-columns: minmax(0, 1fr); }
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .chevron,
-  .chevronOpen { transition: none; }
-}
-
-.poolHead { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; gap: 12px; padding: 12px 14px; cursor: pointer; }
-.poolMeters { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; padding: 0 14px 16px; color: var(--go-muted); font-size: var(--go-fs-xs); }
+.poolHead { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; gap: 12px; padding: 12px 16px; cursor: pointer; }
+.poolMeters { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; padding: 0 16px 12px; color: var(--go-muted); font-size: var(--go-fs-xs); }
 .poolMeters strong { color: var(--go-text); font-variant-numeric: tabular-nums; }
 .accountBentoTop strong[data-level='high'] { color: var(--go-warning-text); }
 .accountBentoTop strong[data-level='limited'] { color: var(--go-danger); }
-.poolMeters .accountBar { height: 5px; border-radius: 999px; margin-top: 6px; }
+.poolMeters .accountBar { height: 3px; border-radius: 999px; margin-top: 6px; }
 @container (max-width: 390px) {
   .poolMeters { grid-template-columns: 1fr; gap: 8px; }
 }
-.poolActions { flex-wrap: wrap; max-width: 100%; justify-content: flex-end; }
 .poolState {
   --state-color: var(--go-muted);
   display: inline-flex;
@@ -226,13 +205,14 @@
 .modeSelector {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
+  width: 100%;
 }
 .modeSelector button {
-  padding: 6px;
-  font-size: var(--go-fs-sm);
+  min-width: 0;
+  padding: 6px 8px;
+  font-size: var(--go-fs-xs);
 }
 .modeSelector button:disabled { opacity: .65; }
-.accountRow[data-active='true'] { border-color: var(--go-accent); }
 .pick { display: grid; place-items: center; width: 32px; height: 30px; cursor: pointer; }
 .pick input { margin: 0; width: 16px; height: 16px; cursor: inherit; accent-color: var(--go-accent); }
 .pick input:disabled { cursor: default; }

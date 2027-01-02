@@ -1,27 +1,19 @@
 import shared from './Section.module.css'
 import segCss from '../Segmented.module.css'
 import css from './Fields.module.css'
-import { Switch, Tooltip, IconQuestionOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives/client'
+import { Switch } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { OpencodeGoSectionState } from './controller.ts'
-
-export function HintMark(props: { hint: string }) {
-  return <Tooltip label={props.hint} side="bottom" maxWidth={280}>
-    <button type="button" className={shared.info} aria-label={props.hint}>
-      <span aria-hidden="true"><IconQuestionOutlineRegular /></span>
-    </button>
-  </Tooltip>
-}
+import { HintMark } from './HintMark.tsx'
 
 interface ValueFieldProps {
   id: string
   label: string
   summary?: string
-  hint: string
+  hint?: string
   field: OpencodeGoSectionState['baseURL']
   invalidLabel: string
   invalidDetail?: string
   unitHint?: string
-  defaultHint?: string
   resetLabel?: string
   resetAriaLabel?: string
   onReset?: () => void
@@ -38,20 +30,20 @@ interface ValueFieldProps {
 
 export function ValueField(props: ValueFieldProps) {
   const summaryId = props.summary ? props.id + '-summary' : undefined
-  const hintId = props.id + '-hint'
+  const hintId = props.hint ? props.id + '-hint' : undefined
   const errorId = props.id + '-error'
   const labelId = props.id + '-label'
   const options = props.options
   const selected = options ? options.findIndex(option => option.value === props.field.text) : -1
   const describedBy = [props.field.invalid ? errorId : undefined, summaryId, hintId].filter(Boolean).join(' ')
-  const hasMeta = Boolean(props.unitHint || props.defaultHint || props.onReset)
+  const hasMeta = Boolean(props.unitHint || props.onReset)
   const labelContent = <>
     {options || props.toggle
       ? <span id={labelId} className={shared.rowTitle}>{props.label}</span>
       : <label htmlFor={props.id} className={shared.rowTitle}>{props.label}</label>}
-    {props.field.overridden && props.defaultHint
+    {props.field.overridden && props.onReset
       ? <span className={css.rowOverrideDot} aria-hidden="true" /> : null}
-    <HintMark hint={props.hint} />
+    {props.hint ? <HintMark hint={props.hint} /> : null}
   </>
   return (
     <div className={props.summary ? `${css.row} ${css.rowWithSummary}` : css.row}>
@@ -124,14 +116,13 @@ export function ValueField(props: ValueFieldProps) {
         </div>
         {hasMeta ? <div className={css.rowMeta}>
           {props.unitHint ? <span className={css.rowUnit}>{props.unitHint}</span> : null}
-          {props.defaultHint ? <span className={css.rowDefault}>{props.defaultHint}</span> : null}
           {props.onReset ? <button type="button" className={css.rowReset} disabled={props.disabled}
             aria-label={props.resetAriaLabel} onClick={props.onReset}>
             {props.resetLabel}
           </button> : null}
         </div> : null}
       </div>
-      <p id={hintId} className={shared.visuallyHidden}>{props.hint}</p>
+      {props.hint && hintId ? <p id={hintId} className={shared.visuallyHidden}>{props.hint}</p> : null}
       {props.field.invalid ? <p id={errorId} className={shared.rowInvalid} role="alert">
         {props.invalidDetail
           ? <><span>{props.invalidLabel}</span><span className={css.rowInvalidDetail}> — {props.invalidDetail}</span></>

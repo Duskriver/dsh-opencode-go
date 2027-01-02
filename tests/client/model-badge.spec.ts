@@ -71,6 +71,15 @@ describe('DSH native catalog badge', () => {
     expect(during.lines).toContain(`From 2026-12-20: 1× (${after.text})`)
   })
 
+  it('keeps peak badge data minimal without the unconsumed offPeak field while retaining tooltip copy', () => {
+    const offPeak = resolveModelMultiplierBadge({ model: deepseekPro, t, locale: 'en', nowMs: Date.parse('2026-11-16T00:30:00Z') })!
+    expect(Object.keys(offPeak.peak!).sort()).toEqual(['active', 'peak'])
+    expect(offPeak.peak).toEqual({ peak: '16.8×', active: false })
+    expect(offPeak.lines).toContain(t('modelMultiplierPeakScheduleNote', { factor: 2, offPeak: '8.40×', peak: '16.8×' }))
+    const peak = resolveModelMultiplierBadge({ model: deepseekPro, t, locale: 'en', nowMs: Date.parse('2026-11-16T02:00:00Z') })!
+    expect(peak.peak).toEqual({ peak: '16.8×', active: true })
+  })
+
   it('renders active and upcoming factor: 0 promotions cleanly in en and zh without empty parentheses', () => {
     const tZh = translator('zh')
     const promo: GoModel = {

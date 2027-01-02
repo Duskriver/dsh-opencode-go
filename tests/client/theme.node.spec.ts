@@ -375,9 +375,9 @@ describe('themeStyle', () => {
 
   it('keeps native select option fallback and avoids overriding host Tag internals', () => {
     const selectCss = readFileSync(new URL('../../src/client/Select.module.css', import.meta.url), 'utf8')
-    const modelsCss = readFileSync(new URL('../../src/client/settings/Models.module.css', import.meta.url), 'utf8')
+    const modelBudgetCss = readFileSync(new URL('../../src/client/settings/ModelBudget.module.css', import.meta.url), 'utf8')
     expect(selectCss.split('@supports')[0]).toContain('.picker option')
-    expect(modelsCss).not.toMatch(/\.budget(?:Tags\s+|SummaryTag)\[data-tone=/)
+    expect(modelBudgetCss).not.toMatch(/\.budget(?:Tags\s+|SummaryTag)\[data-tone=/)
   })
 })
 
@@ -476,9 +476,9 @@ describe('model split-pane scroll contract', () => {
     const layoutBody = allRuleBodies(modelsCss, '.modelLayout')
     expect(layoutBody).toMatch(/grid-template-rows:\s*minmax\(0,\s*1fr\)/)
     expect(layoutBody).toMatch(/max-height:\s*clamp\(/)
-    const pageLayoutBody = allRuleBodies(modelsCss, '.cardModelsPage .modelLayout')
+    const pageLayoutBody = allRuleBodies(modelsCss, ".modelsGroups[data-surface='page'] .modelLayout")
     expect(pageLayoutBody).toMatch(/max-height:\s*none/)
-    expect(allRuleBodies(modelsCss, '.cardModelsPage .modelDetails')).not.toMatch(/overflow(?:-y)?:\s*visible/)
+    expect(allRuleBodies(modelsCss, ".modelsGroups[data-surface='page'] .modelDetails")).not.toMatch(/overflow(?:-y)?:\s*visible/)
     const stackedMatch = modelsCss.match(/@container\s*\(max-width:\s*440px\)\s*\{([\s\S]*?)\n\}/)
     expect(stackedMatch, '@container (max-width: 440px) block must exist').not.toBeNull()
     expect(stackedMatch![1]).toMatch(/grid-template-rows:\s*auto/)
@@ -497,14 +497,28 @@ describe('model split-pane scroll contract', () => {
       const body = allRuleBodies(pageCss, `.root[data-page-tab='models'] .${selector}`)
       expect(body, selector).toMatch(/flex:\s*1 0 auto/)
     }
-    for (const selector of ['.cardModelsPage', '.cardModelsPage > .modelsBody', '.cardModelsPage .modelPanel', '.limitsEditor']) {
+    for (const selector of [
+      ".modelsGroups[data-surface='page']",
+      ".modelsGroups[data-surface='page'] .modelsGroup",
+      ".modelsGroups[data-surface='page'] .modelsCard",
+      ".modelsGroups[data-surface='page'] .modelsBody",
+      ".modelsGroups[data-surface='page'] .limitsEditor",
+    ]) {
       expect(allRuleBodies(modelsCss, selector), selector).toMatch(/flex:\s*1 0 auto/)
     }
   })
 
   it('reserves space for the split panes without sizing the page to the entire catalog', () => {
-    expect(allRuleBodies(modelsCss, '.cardModelsPage .modelLayout')).toMatch(/min-height:\s*144px/)
-    expect(modelsCss).toMatch(/@media\s*\(height > 480px\)\s*\{\s*@container\s*\(width > 440px\)\s*\{\s*\.cardModelsPage \.modelLayout\s*\{\s*contain:\s*size/)
+    expect(allRuleBodies(modelsCss, ".modelsGroups[data-surface='page'] .modelLayout")).toMatch(/min-height:\s*144px/)
+    expect(modelsCss).toMatch(/@media\s*\(height > 480px\)\s*\{\s*@container\s*\(width > 440px\)\s*\{\s*\.modelsGroups\[data-surface='page'\] \.modelLayout\s*\{\s*contain:\s*size/)
+  })
+
+  it('keeps detail fact rows at their intended height and aligns settings group headers across tabs', () => {
+    const layoutCss = readFileSync(new URL('../../src/client/settings/SettingsLayout.module.css', import.meta.url), 'utf8')
+    const modelDetailsCss = readFileSync(new URL('../../src/client/settings/ModelDetails.module.css', import.meta.url), 'utf8')
+    expect(allRuleBodies(modelDetailsCss, '.fact')).toMatch(/box-sizing:\s*border-box/)
+    expect(allRuleBodies(modelDetailsCss, '.effortSelect')).toMatch(/box-sizing:\s*border-box/)
+    expect(allRuleBodies(layoutCss, '.groupHead')).toMatch(/min-height:\s*28px/)
   })
 
   it('keeps both model panes scrollable with parent scroll chaining and contained outer scrollers', () => {
@@ -550,6 +564,82 @@ describe('model split-pane scroll contract', () => {
     const settingsPagesCss = allRuleBodies(pageCss, '.settingsPage')
     expect(settingsPagesCss).toMatch(/container-type:\s*inline-size/)
     expect(settingsPagesCss).not.toContain('container-type: size')
+  })
+})
+
+describe('model popover, motion, and font token contracts', () => {
+  const modelsCss = readFileSync(new URL('../../src/client/settings/Models.module.css', import.meta.url), 'utf8')
+  const modelDetailsCss = readFileSync(new URL('../../src/client/settings/ModelDetails.module.css', import.meta.url), 'utf8')
+  const modelBudgetCss = readFileSync(new URL('../../src/client/settings/ModelBudget.module.css', import.meta.url), 'utf8')
+  const modelStylesheets = [
+    ['Models.module.css', modelsCss],
+    ['ModelDetails.module.css', modelDetailsCss],
+    ['ModelBudget.module.css', modelBudgetCss],
+  ] as const
+
+  function ruleBodies(css: string, selector: string): string {
+    const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+    const matches = [...css.matchAll(new RegExp(`(?:^|\\n)\\s*${escaped}(?:\\s*,[^{]*)?\\s*\\{([^}]*)\\}`, 'g'))]
+    return matches.map(match => match[1] ?? '').join('\n')
+  }
+
+  function blockAt(source: string, marker: string): { start: number; end: number; body: string } {
+    const start = source.indexOf(marker)
+    expect(start, `${marker} must exist`).toBeGreaterThanOrEqual(0)
+    const open = source.indexOf('{', start)
+    let depth = 0
+    for (let index = open; index < source.length; index += 1) {
+      if (source[index] === '{') depth += 1
+      else if (source[index] === '}') {
+        depth -= 1
+        if (depth === 0) return { start, end: index + 1, body: source.slice(open + 1, index) }
+      }
+    }
+    throw new Error(`Unclosed block for ${marker}`)
+  }
+
+  it('keeps the filter popover on a fixed portal layer without clipping-context inset overrides', () => {
+    const filterBody = ruleBodies(modelsCss, '.filterPopover')
+    expect(filterBody).toMatch(/position:\s*fixed/)
+    expect(filterBody).toMatch(/box-sizing:\s*border-box/)
+    expect(filterBody).toMatch(/overflow-y:\s*auto/)
+    expect(filterBody).not.toMatch(/inset-inline/)
+    expect(modelsCss).not.toMatch(/\.modelLayout\s+\.modelPopover/)
+    expect(modelsCss).not.toContain('.modelHint')
+  })
+
+  it('scales detail heading and spec value sizes from the host content font token', () => {
+    const headings = ruleBodies(modelsCss, '.modelDetails h3')
+    const specs = ruleBodies(modelDetailsCss, '.specValue')
+    for (const [label, body] of [['.modelDetails h3', headings], ['.specValue', specs]] as const) {
+      const sizes = [...body.matchAll(/font-size:\s*([^;}]+)/g)].map(match => match[1]!.trim())
+      expect(sizes.length, `${label} must declare responsive font sizes`).toBeGreaterThanOrEqual(2)
+      for (const size of sizes) {
+        expect(size, `${label} font-size "${size}" must scale from var(--go-font-size)`).toContain('var(--go-font-size)')
+        expect(size, `${label} font-size "${size}" must not be a raw px value`).not.toMatch(/^\d+(?:\.\d+)?px$/)
+      }
+    }
+  })
+
+  it('disables every non-none transition across model stylesheets under prefers-reduced-motion', () => {
+    let totalAnimated = 0
+    for (const [name, cssText] of modelStylesheets) {
+      const reduced = blockAt(cssText, '@media (prefers-reduced-motion: reduce)')
+      const base = cssText.slice(0, reduced.start) + cssText.slice(reduced.end)
+      expect(reduced.body, `${name} must reset transition: none`).toMatch(/transition:\s*none/)
+      const reducedClasses = new Set([...reduced.body.matchAll(/\.([A-Za-z_][\w-]*)/g)].map(match => match[1]))
+      const animatedClasses = new Set<string>()
+      for (const match of base.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
+        if (!/\btransition\s*:\s*(?!none\b)[^;}]+/.test(match[2]!)) continue
+        for (const cls of match[1]!.matchAll(/\.([A-Za-z_][\w-]*)/g)) animatedClasses.add(cls[1]!)
+      }
+      expect(animatedClasses.size, `${name} should have at least one transitioning class`).toBeGreaterThanOrEqual(1)
+      for (const cls of animatedClasses) {
+        expect(reducedClasses.has(cls), `${name}: .${cls} missing reduced-motion rule`).toBe(true)
+      }
+      totalAnimated += animatedClasses.size
+    }
+    expect(totalAnimated).toBeGreaterThanOrEqual(10)
   })
 })
 

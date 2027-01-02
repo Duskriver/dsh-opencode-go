@@ -4,20 +4,24 @@ import type { GoAccountsState } from './account-status.ts'
 export function poolSummary(state: GoAccountsState, t: Translate) {
   const pool = state.pool
   const available = pool?.eligibleRefs.filter(ref => !pool.coolingRefs?.includes(ref)).length
-  const hint = state.balanceOnly ? 'usageBalanceHint' : state.mode === 'single' ? 'singleHint' : 'poolHint'
+  const hintKey = state.balanceOnly ? 'usageBalanceHint' : state.mode === 'single' ? 'singleHint' : 'poolHint'
   if (state.mode === 'single') {
     const selected = state.entries.find(row => row.apiKeyEnv === state.activeRef)
+    const statusKey = selected || !state.entries.length ? hintKey : 'singleMissing'
     return {
       enabled: !!selected, available, availability: t('modeSingle'),
       activity: selected?.name ?? t('singleChoose'),
-      status: t(selected || !state.entries.length ? hint : 'singleMissing'),
+      status: t(statusKey),
+      isGenericHint: statusKey === 'poolHint' || statusKey === 'singleHint',
     }
   }
   const enabled = state.entries.some(entry => entry.enabled !== false)
+  const statusKey = !enabled && state.entries.length ? 'poolPaused' : hintKey
   return {
     available, enabled,
     availability: available === undefined ? t('accountsStatusUnknown') : t('poolAvailability', { ready: available, total: state.entries.length }),
-    status: !enabled && state.entries.length ? t('poolPaused') : t(hint),
+    status: t(statusKey),
+    isGenericHint: statusKey === 'poolHint' || statusKey === 'singleHint',
     activity: pool?.loads ? t('poolLoad', {
       requests: pool.loads.reduce((sum, load) => sum + load.inFlight, 0),
       sessions: pool.loads.reduce((sum, load) => sum + load.sessions, 0),

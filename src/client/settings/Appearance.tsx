@@ -2,10 +2,10 @@ import { QuotaEditor } from './QuotaEditor.tsx'
 import { QuotaSegments } from '../usage/UsageDetails.tsx'
 import { useState } from 'react'
 import shared from './Section.module.css'
+import layout from './SettingsLayout.module.css'
 import segCss from '../Segmented.module.css'
 import css from './Appearance.module.css'
 import { UsageTriggerPreview } from '../usage/UsageTrigger.tsx'
-import { Switch } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { Translate } from '../i18n/index.ts'
 import type { EditMany, TextField, OpencodeGoSectionState } from './controller.ts'
 import {
@@ -19,7 +19,8 @@ import {
   DEFAULT_SHOW_MODEL_MULTIPLIER,
   type UsagePillStyle,
 } from '../../shared/contracts.ts'
-import { HintMark, ValueField } from './Fields.tsx'
+import { ValueField } from './Fields.tsx'
+import { SettingsGroup, SettingsSwitchRow } from './SettingsLayout.tsx'
 
 const APPEARANCE_TAB_FIELDS = ['showSidebarQuota', 'showComposerUsage', 'sidebarQuotaStyle', 'sidebarQuotaModules',
   'showModelMultiplier', 'usagePillStyle', 'usagePanelStyle', 'usagePillBorder', 'usagePillMonthlyBorder', 'usageDisplay'] as const
@@ -36,7 +37,7 @@ const SANDBOX_ALERT_WINDOWS = {
   monthly: { status: 'ok' as const, percent: 62, resetsAt: '2026-12-01T00:00:00Z' },
 }
 
-export function AppearanceSettings({ state, t, disabled, saving, onEdit, onEditMany, resetField, setSidebarEntry, surface = 'settings' }: {
+export function AppearanceSettings({ state, t, disabled, saving, onEdit, onEditMany, resetField, setSidebarEntry }: {
   state: OpencodeGoSectionState
   t: Translate
   disabled: boolean
@@ -45,7 +46,6 @@ export function AppearanceSettings({ state, t, disabled, saving, onEdit, onEditM
   onEditMany?: EditMany
   resetField: (field: TextField) => void
   setSidebarEntry?: (next: boolean) => void
-  surface?: 'settings' | 'page'
 }) {
   const locked = disabled || state.saving
   const [sandboxAlert, setSandboxAlert] = useState(false)
@@ -55,13 +55,13 @@ export function AppearanceSettings({ state, t, disabled, saving, onEdit, onEditM
   const composerUsageEnabled = state.showComposerUsage.text !== 'false'
   const sidebarOff = state.showSidebarQuota.text !== 'true'
   const styleId = 'opencode-go-usage-pill-style'
-  const styleDescribedBy = state.usagePillStyle.invalid ? `${styleId}-hint ${styleId}-error` : `${styleId}-hint`
+  const styleDescribedBy = state.usagePillStyle.invalid ? `${styleId}-error` : undefined
   const selectedStyle = (USAGE_PILL_STYLES as readonly string[]).includes(state.usagePillStyle?.text ?? '')
     ? (state.usagePillStyle.text as UsagePillStyle)
     : DEFAULT_USAGE_PILL_STYLE
   const panelStyleId = 'opencode-go-usage-panel-style'
   const selectedPanelStyle = resolveUsagePanelStyle(state.usagePanelStyle?.text)
-  const panelStyleDescribedBy = state.usagePanelStyle?.invalid ? `${panelStyleId}-hint ${panelStyleId}-error` : `${panelStyleId}-hint`
+  const panelStyleDescribedBy = state.usagePanelStyle?.invalid ? `${panelStyleId}-error` : undefined
   const borderEnabled = state.usagePillBorder?.text !== 'false'
   const monthlyBorderMode: UsagePillMonthlyBorderMode = resolveUsagePillMonthlyBorder(state.usagePillMonthlyBorder?.text)
   const composerOff = state.usageDisplay?.text === 'off'
@@ -73,45 +73,31 @@ export function AppearanceSettings({ state, t, disabled, saving, onEdit, onEditM
     ? resolveSidebarQuotaStyle(state.pendingImmediate.sidebarQuotaStyle)
     : undefined
 
-  return <div className={css.root} data-surface={surface}>
-    <section className={css.group}>
-      <div className={css.groupHeader}>
-        <span className={css.groupTitle}>{t('appearanceGroupComposer')}</span>
-        <span className={css.groupNote}>{t(composerOff ? 'usageDisplayOffNote' : 'appearanceImmediateNote')}</span>
-      </div>
-      <div className={css.groupCard}>
-        <div className={css.fieldRow}>
-          <ValueField
-            id="opencode-go-usage-display"
-            label={t('usageDisplayLabel')}
-            summary={t('usageDisplaySummary')}
-            hint={t('usageDisplayHint')}
-            field={state.usageDisplay}
-            options={USAGE_DISPLAY_MODES.map(value => ({ value, label: t(`usageDisplay_${value}`) }))}
-            invalidLabel={t('invalidValue')}
-            disabled={locked}
-            onEdit={text => { onEdit('usageDisplay', text) }}
-          />
-        </div>
-        <div className={css.switchRow}>
-          <div className={shared.settingCopy}>
-            <div className={shared.rowLabel}>
-              <span className={shared.rowTitle}>{t('showComposerUsageLabel')}</span>
-              <HintMark hint={t('showComposerUsageHint')} />
-            </div>
-            <p className={shared.settingDesc}>{t('showComposerUsageSummary')}</p>
-          </div>
-          <Switch checked={composerUsageEnabled} label={t('showComposerUsageLabel')}
-            disabled={locked}
-            onChange={next => { onEdit('showComposerUsage', String(next)) }} />
-        </div>
-        <div className={css.zone} data-inactive={composerOff ? 'true' : undefined}>
-          <fieldset className={css.blockField} role="radiogroup" aria-labelledby={`${styleId}-label`}
+  return <div className={`${layout.groups} ${css.root}`}>
+    <SettingsGroup title={t('appearanceGroupComposer')} note={t(composerOff ? 'usageDisplayOffNote' : 'appearanceImmediateNote')}>
+      <ValueField
+        id="opencode-go-usage-display"
+        label={t('usageDisplayLabel')}
+        field={state.usageDisplay}
+        options={USAGE_DISPLAY_MODES.map(value => ({ value, label: t(`usageDisplay_${value}`) }))}
+        invalidLabel={t('invalidValue')}
+        disabled={locked}
+        onEdit={text => { onEdit('usageDisplay', text) }}
+      />
+      <SettingsSwitchRow
+        title={t('showComposerUsageLabel')}
+        description={t('showComposerUsageSummary')}
+        checked={composerUsageEnabled}
+        label={t('showComposerUsageLabel')}
+        disabled={locked}
+        onChange={next => { onEdit('showComposerUsage', String(next)) }}
+      />
+      <div className={layout.zone} data-inactive={composerOff ? 'true' : undefined}>
+        <div className={layout.blockField} role="radiogroup" aria-labelledby={`${styleId}-label`}
             aria-describedby={styleDescribedBy} aria-invalid={state.usagePillStyle.invalid || undefined}>
-            <legend className={css.panelLegend}>
+            <div className={css.panelLegend}>
               <span id={`${styleId}-label`} className={shared.rowTitle}>{t('usagePillStyleLabel')}</span>
-            </legend>
-            <p id={`${styleId}-hint`} className={`${shared.settingDesc} ${css.blockDesc}`}>{t(`appearancePillDesc_${selectedStyle}`)}</p>
+            </div>
             <div className={css.pillTray}>
               <div className={css.pillStage} data-appearance-sandbox="">
                 <div className={css.stageBar}>
@@ -172,37 +158,28 @@ export function AppearanceSettings({ state, t, disabled, saving, onEdit, onEditM
             </div>
             {state.usagePillStyle.invalid
               ? <p id={`${styleId}-error`} className={shared.rowInvalid} role="alert">{t('invalidValue')}</p> : null}
-          </fieldset>
-          <div className={css.switchRow}>
-            <div className={shared.settingCopy}>
-              <div className={shared.rowLabel}>
-                <span className={shared.rowTitle}>{t('usagePillBorderLabel')}</span>
-              </div>
-              <p className={shared.settingDesc}>{t('usagePillBorderSummary')}</p>
-            </div>
-            <Switch checked={borderEnabled} label={t('usagePillBorderLabel')}
-              disabled={locked}
-              onChange={next => { onEdit('usagePillBorder', String(next)) }} />
           </div>
-          <div className={css.fieldRow}>
-            <ValueField
-              id="opencode-go-usage-pill-monthly-border"
-              label={t('usagePillMonthlyBorderLabel')}
-              summary={t('usagePillMonthlyBorderSummary')}
-              hint={t('usagePillMonthlyBorderHint')}
-              field={state.usagePillMonthlyBorder}
-              options={USAGE_PILL_MONTHLY_BORDER_MODES.map(value => ({ value, label: t(`usagePillMonthlyBorder_${value}`) }))}
-              invalidLabel={t('invalidValue')}
-              disabled={locked}
-              onEdit={text => { onEdit('usagePillMonthlyBorder', text) }}
-            />
-          </div>
-          <fieldset className={css.blockField} role="radiogroup" aria-labelledby={`${panelStyleId}-label`}
+          <SettingsSwitchRow
+            title={t('usagePillBorderLabel')}
+            checked={borderEnabled}
+            label={t('usagePillBorderLabel')}
+            disabled={locked}
+            onChange={next => { onEdit('usagePillBorder', String(next)) }}
+          />
+          <ValueField
+            id="opencode-go-usage-pill-monthly-border"
+            label={t('usagePillMonthlyBorderLabel')}
+            field={state.usagePillMonthlyBorder}
+            options={USAGE_PILL_MONTHLY_BORDER_MODES.map(value => ({ value, label: t(`usagePillMonthlyBorder_${value}`) }))}
+            invalidLabel={t('invalidValue')}
+            disabled={locked}
+            onEdit={text => { onEdit('usagePillMonthlyBorder', text) }}
+          />
+          <div className={layout.blockField} role="radiogroup" aria-labelledby={`${panelStyleId}-label`}
             aria-describedby={panelStyleDescribedBy} aria-invalid={state.usagePanelStyle?.invalid || undefined}>
-            <legend className={css.panelLegend}>
+            <div className={css.panelLegend}>
               <span id={`${panelStyleId}-label`} className={shared.rowTitle}>{t('usagePanelStyleLabel')}</span>
-            </legend>
-            <p id={`${panelStyleId}-hint`} className={`${shared.settingDesc} ${css.blockDesc}`}>{t('usagePanelStyleHint')}</p>
+            </div>
             <div className={css.panelTray}>
               <div className={css.previewStage}>
                 <PanelStylePreview style={selectedPanelStyle} t={t} />
@@ -224,72 +201,51 @@ export function AppearanceSettings({ state, t, disabled, saving, onEdit, onEditM
             </div>
             {state.usagePanelStyle?.invalid
               ? <p id={`${panelStyleId}-error`} className={shared.rowInvalid} role="alert">{t('invalidValue')}</p> : null}
-          </fieldset>
+          </div>
         </div>
-      </div>
-    </section>
+    </SettingsGroup>
 
-    <section className={css.group}>
-      <div className={css.groupHeader}>
-        <span className={css.groupTitle}>{t('appearanceGroupWorkspace')}</span>
-      </div>
-      <div className={css.groupCard}>
-        {setSidebarEntry ? <>
-          <div className={css.switchRow}>
-            <div className={shared.settingCopy}>
-              <span className={shared.rowTitle}>{t('sidebarEntryLabel')}</span>
-              <p className={shared.settingDesc}>{t('sidebarEntrySummary')}</p>
-            </div>
-            <Switch checked={state.sidebarEntry} label={t('sidebarEntryLabel')}
-              disabled={locked || state.pickerSaving} onChange={setSidebarEntry} />
-          </div>
-          {state.sidebarEntryFailed ? <p className={`${shared.failedNote} ${css.rowAlert}`} role="alert">{t('sidebarEntryFailed')}</p> : null}
-        </> : null}
-        <div className={css.switchRow}>
-          <div className={shared.settingCopy}>
-            <div className={shared.rowLabel}>
-              <span className={shared.rowTitle}>{t('showSidebarQuotaLabel')}</span>
-              <HintMark hint={t('showSidebarQuotaHint')} />
-            </div>
-            <p className={shared.settingDesc}>{t('showSidebarQuotaSummary')}</p>
-          </div>
-          <Switch checked={!sidebarOff} label={t('showSidebarQuotaLabel')}
-            disabled={locked}
-            onChange={next => { onEdit('showSidebarQuota', String(next)) }} />
-        </div>
-        <QuotaEditor t={t} style={selectedQuotaStyle} enabled={!sidebarOff}
-          text={state.sidebarQuotaModules?.text ?? '[]'}
-          pendingStyle={pendingQuotaStyle}
-          pendingText={state.pendingImmediate?.sidebarQuotaModules}
-          disabled={disabled} saving={state.saving}
-          failed={quotaEditorFailed} onEdit={onEdit} onEditMany={onEditMany} />
-        {state.sidebarQuotaStyle?.invalid && <p className={shared.rowInvalid} role="alert">{t('invalidValue')}</p>}
-      </div>
-    </section>
+    <SettingsGroup title={t('appearanceGroupWorkspace')}>
+      {setSidebarEntry ? <>
+        <SettingsSwitchRow
+          title={t('sidebarEntryLabel')}
+          description={t('sidebarEntrySummary')}
+          checked={state.sidebarEntry}
+          label={t('sidebarEntryLabel')}
+          disabled={locked || state.pickerSaving}
+          onChange={next => { if (setSidebarEntry) setSidebarEntry(next) }}
+        />
+        {state.sidebarEntryFailed ? <p className={`${shared.failedNote} ${css.rowAlert}`} role="alert">{t('sidebarEntryFailed')}</p> : null}
+      </> : null}
+      <SettingsSwitchRow
+        title={t('showSidebarQuotaLabel')}
+        checked={!sidebarOff}
+        label={t('showSidebarQuotaLabel')}
+        disabled={locked}
+        onChange={next => { onEdit('showSidebarQuota', String(next)) }}
+      />
+      <QuotaEditor t={t} style={selectedQuotaStyle} enabled={!sidebarOff}
+        text={state.sidebarQuotaModules?.text ?? '[]'}
+        pendingStyle={pendingQuotaStyle}
+        pendingText={state.pendingImmediate?.sidebarQuotaModules}
+        disabled={disabled} saving={state.saving}
+        failed={quotaEditorFailed} onEdit={onEdit} onEditMany={onEditMany} />
+      {state.sidebarQuotaStyle?.invalid && <p className={shared.rowInvalid} role="alert">{t('invalidValue')}</p>}
+    </SettingsGroup>
 
-    <section className={css.group}>
-      <div className={css.groupHeader}>
-        <span className={css.groupTitle}>{t('appearanceGroupPicker')}</span>
-      </div>
-      <div className={css.groupCard}>
-        <div className={css.switchRow}>
-          <div className={shared.settingCopy}>
-            <div className={shared.rowLabel}>
-              <span className={shared.rowTitle}>{t('showModelMultiplierLabel')}</span>
-              <HintMark hint={t('showModelMultiplierHint')} />
-            </div>
-            <p className={shared.settingDesc}>{t('showModelMultiplierSummary')}</p>
-          </div>
-          <Switch checked={(state.showModelMultiplier?.text ?? String(DEFAULT_SHOW_MODEL_MULTIPLIER)) !== 'false'}
-            label={t('showModelMultiplierLabel')}
-            disabled={locked}
-            onChange={next => { onEdit('showModelMultiplier', String(next)) }} />
-        </div>
-      </div>
-    </section>
+    <SettingsGroup title={t('appearanceGroupPicker')}>
+      <SettingsSwitchRow
+        title={t('showModelMultiplierLabel')}
+        hint={t('showModelMultiplierHint')}
+        checked={(state.showModelMultiplier?.text ?? String(DEFAULT_SHOW_MODEL_MULTIPLIER)) !== 'false'}
+        label={t('showModelMultiplierLabel')}
+        disabled={locked}
+        onChange={next => { onEdit('showModelMultiplier', String(next)) }}
+      />
+    </SettingsGroup>
 
     {writeFailed ? <p className={shared.failedNote} role="alert">{t('immediateWriteFailed')}</p> : null}
-    <div className={css.footer}>
+    <div className={layout.resetRow}>
       <button type="button" className={shared.reset}
         disabled={disabled || saving || !canReset}
         onClick={() => {

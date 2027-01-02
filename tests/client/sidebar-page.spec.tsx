@@ -20,7 +20,7 @@ import {
   pagePropsOf,
   pageShellOf,
   pageStateOf,
-  readersOf, testUsageStore, openModelBudgetTab, openModelPreferences,
+  readersOf, testUsageStore, openModelBudgetTab, openBatchMenu, openModelPreferences,
 } from '../support/client.ts'
 
 const ACCOUNT = { id: 'primary', name: 'Primary', apiKeyEnv: 'OPENCODE_API_KEY' } as const
@@ -292,9 +292,7 @@ describe('console page shell', () => {
     })
     expect(screen.queryByRole('button', { name: en.save })).toBeNull()
     fireEvent.click(screen.getByRole('tab', { name: en.tabAppearance }))
-    expect(screen.queryByText(en.advancedSaveHint)).toBeNull()
     fireEvent.click(screen.getByRole('tab', { name: en.tabAdvanced }))
-    expect(screen.getByText(en.advancedSaveHint)).toBeTruthy()
     expect(screen.queryByRole('button', { name: en.save })).toBeNull()
     act(() => { shell.store.set(pageStateOf({ dirty: true })) })
     expect(screen.getByRole('button', { name: en.save })).toBeTruthy()
@@ -545,7 +543,6 @@ describe('console sub-pages', () => {
     openModelBudgetTab()
     expect(screen.getByRole('textbox', { name: en.modelBudgetContextLabel })).toBeTruthy()
     expect(screen.queryByText('The gateway supplies model details and limits. Visibility is saved in your settings.')).toBeNull()
-    expect(screen.getByText(en.visibilityHint)).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: en.modelsRefresh }))
     expect(props.actions.loadModels).toHaveBeenCalledTimes(1)
     openModelPreferences()
@@ -554,7 +551,7 @@ describe('console sub-pages', () => {
     const visible = en.modelVisibleLabel.replace('{name}', GO_MODEL.name)
     fireEvent.click(screen.getByRole('switch', { name: visible }))
     expect(props.actions.setModelEnabled).toHaveBeenCalledWith(GO_MODEL.id, false)
-    fireEvent.click(screen.getByRole('button', { name: en.modelsBatchMenuLabel }))
+    openBatchMenu()
     fireEvent.click(screen.getByRole('button', { name: en.modelsDisableAll }))
     expect(props.actions.setModelEnabled).toHaveBeenCalledWith([GO_MODEL.id], false)
   })
@@ -601,7 +598,6 @@ describe('console sub-pages', () => {
     expect(screen.getByText(en.usageDisplayLabel)).toBeTruthy()
     expect(screen.queryByText(en.groupConnection)).toBeNull()
     expect(screen.queryByRole('radiogroup', { name: en.gatewayPresetLabel })).toBeNull()
-    expect(screen.queryByText(en.advancedSaveHint)).toBeNull()
     const usageModes = screen.getByRole('radiogroup', { name: en.usageDisplayLabel })
     fireEvent.click(within(usageModes).getByRole('radio', { name: en.usageDisplay_off }))
     expect(props.actions.edit).toHaveBeenCalledWith('usageDisplay', 'off')
@@ -641,7 +637,6 @@ describe('console sub-pages', () => {
       },
     })
     render(<SettingsPage tab="advanced" {...props} />)
-    expect(screen.getByText(en.advancedSaveHint)).toBeTruthy()
     expect(screen.getByText(en.groupConnection)).toBeTruthy()
     expect(screen.getByText(en.groupCacheTimeouts)).toBeTruthy()
     expect(screen.getByText(en.groupRetryPolicy)).toBeTruthy()

@@ -144,20 +144,9 @@ describe("settings page and catalog capacities", () => {
       selectTab('appearance')
       const panel = document.querySelector<HTMLElement>('[id^="opencode-go-panel-appearance-"]') as HTMLElement
       expect(panel.textContent).toContain(en.usageDisplayLabel)
-      expect(panel.textContent).toContain(en.usageDisplaySummary)
-      expect(within(panel).getByRole('button', { name: en.usageDisplayHint })).toBeTruthy()
-      expect(within(panel).getByRole('button', { name: en.showSidebarQuotaHint })).toBeTruthy()
-      expect(en.showSidebarQuotaHint).toContain('dragged by its header')
-      expect(en.showSidebarQuotaHint).toContain('resized from either edge')
-      expect(zh.showSidebarQuotaHint).toContain('标题栏')
-      expect(zh.showSidebarQuotaHint).toContain('调宽')
       expect(within(panel).getByRole('button', { name: en.showModelMultiplierHint })).toBeTruthy()
       expect(en.showModelMultiplierHint).toMatch(/turn off/i)
       expect(zh.showModelMultiplierHint).toContain('关闭后')
-      expect(panel.textContent).toContain(en.usagePillBorderSummary)
-      expect(panel.textContent).toContain(en.usagePillMonthlyBorderSummary)
-      expect(panel.textContent).toContain(en.showSidebarQuotaSummary)
-      expect(panel.textContent).toContain(en.showModelMultiplierSummary)
       expect(panel.querySelector('[name="opencode-go-appearance-theme"]')).toBeNull()
       const toggle = screen.getByRole('switch', { name: en.showSidebarQuotaLabel })
       expect(toggle.getAttribute('aria-checked')).toBe('false')
@@ -921,7 +910,6 @@ describe("settings page and catalog capacities", () => {
 
       fireEvent.click(overviewTab())
       const dirtySummary = within(details.getByRole('region', { name: en.modelCurrentBudget }))
-      expect(dirtySummary.getByText(en.modelBudgetSummaryDirty)).toBeTruthy()
       expect(dirtySummary.getByText(en.modelBudgetUnsaved)).toBeTruthy()
       expect(dirtySummary.getByText('200K')).toBeTruthy()
       fireEvent.click(dirtySummary.getByRole('button', { name: en.modelBudgetContinue }))
@@ -960,11 +948,11 @@ describe("settings page and catalog capacities", () => {
       expect(document.activeElement).toBe(budget)
     })
 
-    it('shows the WebSocket default and stages an HTTP override in advanced settings', () => {
+    it('shows the WebSocket selection and stages an HTTP override in advanced settings', () => {
       const reading = actions()
       renderSection(stateOf(), reading)
       openAdvanced()
-      expect(screen.getByText(t('advancedDefaultValue', { value: 'WebSocket' }))).toBeTruthy()
+      expect(screen.queryByText(/^Default:/)).toBeNull()
       expect(screen.getByRole('radio', { name: en.websocketLabel }).getAttribute('aria-checked')).toBe('true')
       fireEvent.click(screen.getByRole('radio', { name: 'HTTP (SSE)' }))
       expect(reading.edit).toHaveBeenCalledWith('transport', 'http')
@@ -1073,16 +1061,6 @@ describe("settings page and catalog capacities", () => {
       selectTab('appearance')
       const appearance = document.querySelector<HTMLElement>('[id^="opencode-go-panel-appearance-"]') as HTMLElement
       expect(within(appearance).getByRole('alert').textContent).toBe(en.immediateWriteFailed)
-    })
-
-    it('explains on the advanced card that only it waits for Save', () => {
-      renderSection(stateOf(), {}, { foldedModels: true })
-      openAdvanced()
-      const advanced = document.querySelector<HTMLElement>('[id^="opencode-go-panel-advanced-"]') as HTMLElement
-      expect(within(advanced).getByText(en.advancedSaveHint)).toBeTruthy()
-      const card = advanced.querySelector('p')!
-      expect(card.textContent).toBe(en.advancedSaveHint)
-      expect(advanced.textContent!.indexOf(en.advancedSaveHint)).toBeLessThan(advanced.textContent!.indexOf(en.groupConnection))
     })
 
     it('moves the segmented selection with the arrow keys', () => {
@@ -1252,15 +1230,20 @@ describe("settings page and catalog capacities", () => {
       expect(screen.queryByRole('button', { name: 'Model capacities' })).toBeNull()
     })
 
-    it('names every input modality in catalog order, including the ones the model does not accept', () => {
+    it('shows forwarded modalities inline and summarizes upstream-only ones behind a tooltip', () => {
       renderSection(stateOf({ models: listing([
         { id: 'omni', name: 'Omni', contextWindow: 1_000_000, maxTokens: 131_072, inputModalities: ['text', 'image', 'video'] },
       ]) }))
-      const text = screen.getByRole('region', { name: en.modelDetails }).textContent ?? ''
-      const labels = [en.modalityText, en.modalityImage, en.modalityAudio, en.modalityVideo, en.modalityPdf]
-      labels.forEach(label => { expect(text).toContain(label) })
-      const positions = labels.map(label => text.indexOf(label))
-      expect(positions).toEqual([...positions].sort((a, b) => a - b))
+      const pane = screen.getByRole('region', { name: en.modelDetails })
+      const text = pane.textContent ?? ''
+      expect(text).toContain(en.modalityText)
+      expect(text).toContain(en.modalityImage)
+      expect(text).not.toContain(en.modalityAudio)
+      expect(text).not.toContain(en.modalityPdf)
+      const upstream = within(pane).getByRole('button', { name: t('modalityUpstreamCount', { count: 1 }) })
+      expect(upstream.getAttribute('data-state')).toBe('upstream')
+      act(() => { upstream.focus() })
+      expect(screen.getByRole('tooltip').textContent).toBe(t('modalityUpstreamSummary', { modalities: en.modalityVideo }))
     })
 
     it('falls back to an undeclared posture when the catalog carries no modalities', () => {
@@ -1291,13 +1274,13 @@ describe("settings page and catalog capacities", () => {
       expect(date.getAttribute('title')).toBe(t('releaseSource', { date: today }))
     })
 
-    it('surfaces the forwarding caveat on upstream-only modality chips without a duplicate pane footer', () => {
+    it('surfaces the forwarding caveat on the upstream summary without a duplicate pane footer', () => {
       renderSection(stateOf({ models: listing([{ id: 'omni', name: 'Omni', inputModalities: ['text', 'video'] }]) }))
       const pane = screen.getByRole('region', { name: en.modelDetails })
-      const upstream = pane.querySelector<HTMLElement>('[data-state="upstream"]')
-      expect(upstream?.textContent).toBe(en.modalityVideo)
-      act(() => { upstream?.focus() })
-      expect(screen.getByRole('tooltip').textContent).toBe(en.modalityUpstreamHint)
+      const upstream = within(pane).getByRole('button', { name: t('modalityUpstreamCount', { count: 1 }) })
+      expect(upstream.getAttribute('data-state')).toBe('upstream')
+      act(() => { upstream.focus() })
+      expect(screen.getByRole('tooltip').textContent).toBe(t('modalityUpstreamSummary', { modalities: en.modalityVideo }))
 
       cleanup()
       renderSection(stateOf({ models: listing([{ id: 'vision', name: 'Vision', inputModalities: ['text', 'image'] }]) }))
@@ -1364,11 +1347,15 @@ describe("settings page and catalog capacities", () => {
       expect(filters.contains(refresh)).toBe(false)
     })
 
-    it('keeps only model visibility operations in the batch menu', () => {
+    it('groups batch visibility actions and model preferences in one management menu', () => {
       renderSection(stateOf({ models: listing([{ id: 'm', name: 'Model' }]) }))
       openBatchMenu()
-      expect(within(screen.getByRole('group', { name: en.modelsBatchMenuLabel })).getAllByRole('button')).toHaveLength(2)
-      expect(screen.getByText(en.visibilityHint)).toBeTruthy()
+      const batchButtons = within(screen.getByRole('group', { name: en.modelsBatchMenuLabel })).getAllByRole('button')
+      expect(batchButtons).toHaveLength(2)
+      expect(batchButtons.map(button => button.textContent)).toEqual([en.modelsEnableAll, en.modelsDisableAll])
+      expect(batchButtons.every(button => !/\d/.test(button.textContent ?? ''))).toBe(true)
+      expect(within(screen.getByRole('group', { name: en.modelPreferences })).getByRole('switch', { name: en.autoEnableNewModels })).toBeTruthy()
+      expect(screen.queryByRole('region', { name: en.modelPricingSection })?.textContent).not.toContain(en.priceMultiplier)
     })
 
     it('reports a reading listing, an empty listing, and a failed one', () => {
@@ -1388,13 +1375,13 @@ describe("settings page and catalog capacities", () => {
     it('re-reads the listing on demand, and refuses a second read while one is outstanding', () => {
       const reading = actions()
       renderSection(stateOf({ models: listing([{ id: 'a' }]) }), reading)
-      fireEvent.click(screen.getByText(en.modelsRefresh))
+      fireEvent.click(screen.getByRole('button', { name: en.modelsRefresh }))
       expect(reading.loadModels).toHaveBeenCalledTimes(1)
 
       cleanup()
       const pending = actions()
       renderSection(stateOf({ models: { status: 'loading' } }), pending)
-      expect(screen.getByText<HTMLButtonElement>(en.modelsRefresh).disabled).toBe(true)
+      expect(screen.getByRole<HTMLButtonElement>('button', { name: en.modelsRefresh }).disabled).toBe(true)
     })
 
     it('keeps the tuning fields on the advanced tab, which is marked when customized', () => {
@@ -1815,7 +1802,6 @@ describe("advanced settings reset", () => {
 
       expect(screen.getByText('≈ 2 h')).toBeTruthy()
       expect(screen.queryByText('≈ 5 min')).toBeNull()
-      expect(screen.getByText('Default: 300,000 (5 min)')).toBeTruthy()
 
       const resetRefresh = screen.getByRole('button', { name: t('advancedResetField', { label: en.refreshMinutesLabel }) })
       fireEvent.click(resetRefresh)

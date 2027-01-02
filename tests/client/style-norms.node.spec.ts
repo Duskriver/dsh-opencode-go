@@ -33,7 +33,7 @@ function isSpacingExempt(file: string, lineIndex: number, lines: readonly string
   if (file === 'settings/ModelsEntry.module.css') return true
   if (file === 'settings/Appearance.module.css') {
     const start = lines.findIndex(line => line.includes('.panelStylePreview {'))
-    const end = lines.findIndex(line => line.includes('.footer {'))
+    const end = lines.findIndex(line => line.includes('@container (max-width: 560px) {'))
     if (start >= 0 && end > start && lineIndex >= start && lineIndex < end) return true
   }
   return false

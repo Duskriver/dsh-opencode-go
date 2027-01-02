@@ -256,18 +256,17 @@ export function sectionActions() {
 }
 
 export function openBatchMenu(): void {
-  openMenu(en.modelsBatchMenuLabel)
+  openMenu(en.modelManageMenuLabel)
 }
 
 export function openFilterSortMenu(): void {
-  const trigger = document.querySelector<HTMLButtonElement>('button[aria-controls="opencode-go-model-filter-menu"]')
+  const trigger = document.querySelector<HTMLButtonElement>('button[aria-controls^="opencode-go-model-filter-menu-"]')
   if (!trigger) throw new Error('Filter & sort trigger not found')
   if (trigger.getAttribute('aria-expanded') !== 'true') fireEvent.click(trigger)
 }
 
-export function openModelPreferences(name: string = en.modelPreferences): void {
-  const trigger = screen.getByRole('button', { name })
-  if (trigger.getAttribute('aria-expanded') !== 'true') fireEvent.click(trigger)
+export function openModelPreferences(): void {
+  openMenu(en.modelManageMenuLabel)
 }
 
 export function openModelBudgetTab(name: string = en.modelTabBudgetLabel): void {

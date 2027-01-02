@@ -1,4 +1,6 @@
 import shared from './Section.module.css'
+import layout from './SettingsLayout.module.css'
+import fieldsCss from './Fields.module.css'
 import segCss from '../Segmented.module.css'
 import css from './Accounts.module.css'
 import {
@@ -15,6 +17,8 @@ import {
 import { AccountEditor, AccountDetails, type Editor } from './AccountEditor.tsx'
 import { PoolAccountHeader } from './PoolAccountHeader.tsx'
 import { poolSummary } from './pool-summary.ts'
+import { HintMark } from './HintMark.tsx'
+import { SettingsGroup } from './SettingsLayout.tsx'
 
 function stampText(at: number, locale?: string): string {
   const date = new Date(at)
@@ -88,85 +92,101 @@ export function AccountsCard({ state, actions, writable, t, locale, defaultOpen 
   }, [state.entries, editor])
   const pool = poolSummary(state, t)
   const summary = total > 1 || (total > 0 && state.mode === 'single') ? pool.activity : state.entries[0]?.name ?? t('accountsSummaryEmpty')
+  const modeSummary = state.mode === 'single' ? t('poolModeSummarySingle') : t('poolModeSummarySmart')
+  const modeHint = state.mode === 'single' ? t('singleHint') : t('poolHint')
   const editorForm = editor ? <AccountEditor key={editor.kind} editor={editor} cancel={cancel}
     state={state} actions={actions} disabled={disabled} t={t} /> : null
   const add = <Button ref={addButton} className={css.addAccount} variant="primary" size="sm"
     disabled={disabled || total >= MAX_ACCOUNTS}
     onClick={event => { start({ kind: 'add' }, event.currentTarget) }}>{t('accountAdd')}</Button>
-  const cardClass = surface === 'page' ? shared.cardPage + ' ' + css.accountsCard : open ? shared.card : shared.card + ' ' + css.cardFolded
   const foldTone = total === 0 ? 'neutral' : pool.available ? 'success' : 'warning'
-  const headerContent = <>
-    <span className={shared.cardTriggerRow}>
-      <span className={shared.cardTitle}>{t('poolTitle')}</span>
-      <span className={shared.foldBadge} data-tone={foldTone}>
-        {total > 0 ? <span className={shared.foldDot} aria-hidden="true" /> : null}
-        {total > 0 ? <span className={css.foldText}>
-          {pool.availability}
-        </span> : null}
-        {collapsible ? <ChevronDown className={open ? css.chevronOpen : css.chevron} /> : null}
-      </span>
-    </span>
-    <span className={css.cardSub} title={t('poolRecent')}>{summary}</span>
-  </>
-  return <section className={cardClass}>
-    <div className={shared.cardHead + ' ' + shared.accountsHead}>
-      {collapsible ? <button ref={toggleRef} type="button" className={shared.cardTrigger} aria-expanded={open} aria-controls={bodyId}
-        onClick={() => { setOpen(!open) }}>
-        {headerContent}
-      </button> : <div className={css.cardTriggerStatic}>
-        {headerContent}
-      </div>}
-      <span className={shared.trailing + ' ' + css.poolActions}>
-        {updatedAt > 0 ? <span className={css.cardStamp} title={formatDateTime(updatedAt, locale)}>
-          {t('usageLastUpdated')} {stampText(updatedAt, locale)}
-        </span> : null}
-        <Button variant="outline" size="sm" disabled={state.refreshing}
-          onClick={actions.loadAccounts}>{t(state.refreshing ? 'usageRefreshing' : 'accountsRefresh')}</Button>
-        {open && !editor ? add : null}
-      </span>
+  const refreshButton = <Button variant="outline" size="sm" disabled={state.refreshing}
+    onClick={actions.loadAccounts}>{t(state.refreshing ? 'usageRefreshing' : 'accountsRefresh')}</Button>
+  const stamp = updatedAt > 0 ? <span className={css.cardStamp} title={formatDateTime(updatedAt, locale)}>
+    {t('usageLastUpdated')} {stampText(updatedAt, locale)}
+  </span> : null
+  const accountsList = <div className={css.accountsScope}>
+    {editor?.kind === 'add' ? editorForm : null}
+    <div className={css.accounts}>
+      {state.entries.map((account, index) => {
+        const label = account.name || t('accountDefault')
+        const expanded = expandedRefs.has(account.apiKeyEnv)
+        const panelId = `opencode-go-account-${index}`
+        return <div key={account.id} className={css.accountRow} data-account-row={account.apiKeyEnv}
+          data-active={state.mode === 'single' && state.activeRef === account.apiKeyEnv || undefined}
+          data-open={expanded ? 'true' : undefined}>
+          <div className={css.accountRowInner}>
+            <PoolAccountHeader group={group} state={state} index={index} panelId={panelId}
+              actions={actions} t={t} disabled={disabled} expanded={expanded} toggle={() => toggleDetails(account.apiKeyEnv)} />
+            {account.failed ? <div className={css.accountProblems} role="alert">
+              <p className={shared.failedNote}>{account.problem ?? t(account.stale ? 'usageStaleHint' : 'usageRefreshFailed')}
+                {account.goForbidden ? <><br />{t('goForbiddenHint')}</> : null}
+              </p>
+              <button type="button" className={css.accountRetry} disabled={state.refreshing}
+                onClick={actions.loadAccounts}>{t('usageRetry')}</button>
+            </div> : null}
+            {expanded ? <AccountDetails account={account} label={label}
+              panelId={panelId} start={start} state={state} t={t} disabled={disabled} locale={locale} /> : null}
+            {editor?.ref === account.apiKeyEnv && editor.id === account.id ? editorForm : null}
+          </div>
+        </div>
+      })}
     </div>
-    {open ? <div id={bodyId} className={shared.cardBody}>
-      {state.balanceOnly ? null : <div className={`${segCss.track} ${css.modeSelector}`} role="group" aria-label={t('accountMode')}>
-        {(['single', 'smart'] as const).map(mode => (
-          <button type="button" key={mode} aria-pressed={(state.mode ?? 'smart') === mode} disabled={disabled}
-            onClick={() => { if (mode !== state.mode) void actions.setAccountMode(mode) }}>
-            {t(mode === 'single' ? 'modeSingle' : 'modeSmart')}
-          </button>
-        ))}
+  </div>
+  const headerEnd = <span className={`${layout.groupNote} ${layout.statusNote}`}>
+    {total > 0 ? <span className={layout.statusDot} data-tone={foldTone} aria-hidden="true" /> : null}
+    <span>{pool.availability}</span>
+    {stamp ? <><span aria-hidden="true">·</span>{stamp}</> : null}
+  </span>
+  const titleSlot = collapsible
+    ? <button ref={toggleRef} type="button" className={css.titleToggle} aria-expanded={open} aria-controls={bodyId}
+        onClick={() => { setOpen(!open) }}>
+        <span className={layout.groupTitle}>{t('poolTitle')}</span>
+        <ChevronDown className={open ? css.titleChevronOpen : css.titleChevron} aria-hidden="true" />
+      </button>
+    : undefined
+  return <SettingsGroup title={t('poolTitle')} titleSlot={titleSlot} headerEnd={headerEnd} cardId={bodyId}>
+    {open ? <>
+      {state.balanceOnly ? null : <div className={fieldsCss.row}>
+        <div className={layout.fieldCopy}>
+          <div className={layout.fieldTitle}>
+            {t('accountMode')}
+            <HintMark hint={modeHint} />
+          </div>
+          <p className={shared.settingDesc}>{modeSummary}</p>
+        </div>
+        <div className={layout.rowControl}>
+          <div className={`${segCss.track} ${css.modeSelector}`} role="group" aria-label={t('accountMode')}>
+            {(['single', 'smart'] as const).map(mode => (
+              <button type="button" key={mode} aria-pressed={(state.mode ?? 'smart') === mode} disabled={disabled}
+                onClick={() => { if (mode !== state.mode) void actions.setAccountMode(mode) }}>
+                {t(mode === 'single' ? 'modeSingle' : 'modeSmart')}
+              </button>
+            ))}
+          </div>
+        </div>
       </div>}
-      {state.blocked ? <p className={shared.hint}>{t('accountsBlocked')}</p> : null}
-      {state.failure ? <p className={shared.failedNote} role="alert">{t(state.failure === 'remove' ? 'accountsRemoveKeyFailed'
-        : state.failure === 'read' ? 'accountsReadFailed' : 'accountsWriteFailed')}</p> : null}
-      {!total ? <p className={shared.hint}>{t('accountsEmpty')}</p> : null}
-      <p className={state.mode === 'single' && total > 0 && !pool.enabled ? shared.failedNote : shared.hint}>{pool.status}</p>
-      <div className={css.accountsScope}>
-        {editor?.kind === 'add' ? editorForm : null}
-        <div className={css.accounts}>
-          {state.entries.map((account, index) => {
-            const label = account.name || t('accountDefault')
-            const expanded = expandedRefs.has(account.apiKeyEnv)
-            const panelId = `opencode-go-account-${index}`
-            return <div key={account.id} className={css.accountRow} data-account-row={account.apiKeyEnv}
-              data-active={state.mode === 'single' && state.activeRef === account.apiKeyEnv || undefined}
-              data-open={expanded ? 'true' : undefined}>
-              <div className={css.accountRowInner}>
-                <PoolAccountHeader group={group} state={state} index={index} panelId={panelId}
-                  actions={actions} t={t} disabled={disabled} expanded={expanded} toggle={() => toggleDetails(account.apiKeyEnv)} />
-                {account.failed ? <div className={css.accountProblems} role="alert">
-                  <p className={shared.failedNote}>{account.problem ?? t(account.stale ? 'usageStaleHint' : 'usageRefreshFailed')}
-                    {account.goForbidden ? <><br />{t('goForbiddenHint')}</> : null}
-                  </p>
-                  <button type="button" className={css.accountRetry} disabled={state.refreshing}
-                    onClick={actions.loadAccounts}>{t('usageRetry')}</button>
-                </div> : null}
-                {expanded ? <AccountDetails account={account} label={label}
-                  panelId={panelId} start={start} state={state} t={t} disabled={disabled} locale={locale} /> : null}
-                {editor?.ref === account.apiKeyEnv && editor.id === account.id ? editorForm : null}
-              </div>
-            </div>
-          })}
+      {state.blocked ? <p className={layout.cardNote}>{t('accountsBlocked')}</p> : null}
+      {state.failure ? <p className={layout.cardNoteAlert} role="alert">
+        {t(state.failure === 'remove' ? 'accountsRemoveKeyFailed'
+          : state.failure === 'read' ? 'accountsReadFailed' : 'accountsWriteFailed')}
+      </p> : null}
+      {!total ? <p className={layout.cardNote}>{t('accountsEmpty')}</p> : null}
+      {!pool.isGenericHint ? <p className={state.mode === 'single' && total > 0 && !pool.enabled
+        ? layout.cardNoteAlert : layout.cardNote}>{pool.status}</p> : null}
+      {accountsList}
+      <div className={layout.cardFooterRow}>
+        <span className={layout.groupSub} title={t('poolRecent')}>{summary}</span>
+        <div className={layout.groupSide}>
+          {refreshButton}
+          {!editor ? add : null}
         </div>
       </div>
-    </div> : null}
-  </section>
+    </> : (
+      <div className={layout.cardFooterRow}>
+        <span className={layout.groupSub} title={t('poolRecent')}>{summary}</span>
+        <div className={layout.groupSide}>{refreshButton}</div>
+      </div>
+    )}
+  </SettingsGroup>
 }

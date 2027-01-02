@@ -166,6 +166,13 @@ export function resetCountdown(resetsAt: string, t: Translate, compact = false):
   }
 }
 
+export function compactResetPhrase(resetsAt: string, t: QuotaSurfaceSharedProps['t']): string {
+  const { unit } = resetInterval(resetsAt, Date.now())
+  if (unit === 'due') return t('usageResetDue')
+  if (unit === 'unknown') return t('usageResetUnknown')
+  return formatTranslated(t, 'usageResetCompactPhrase', { time: resetCountdown(resetsAt, t, true) })
+}
+
 export function quotaLevel(window: UsageWindow): 'ok' | 'high' | 'limited' {
   const tone = windowTone(window)
   return tone === 'normal' ? 'ok' : tone

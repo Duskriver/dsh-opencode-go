@@ -1,4 +1,4 @@
-.probeBox { display: flex; flex-direction: column; gap: 8px; margin: 6px 0 4px; padding: 10px 12px; border: 1px solid var(--go-border); border-radius: var(--go-radius-option); background: var(--go-surface-sunken); }
+.probeBox { display: flex; flex-direction: column; gap: 8px; min-width: 0; padding: 10px 12px; border: 1px solid var(--go-border); border-radius: var(--go-radius-option); background: var(--go-surface-sunken); }
 .probeHead { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; }
 .probeHead > .probeHint { flex: 1 1 220px; min-width: 0; font-size: var(--go-fs-xs); }
 .probeResults { display: flex; flex-direction: column; gap: 6px; padding-top: 6px; border-top: 1px solid var(--go-border-subtle); }

@@ -9,6 +9,7 @@ interface ModelMultiplierBadge {
   text: string
   lines: string[]
   tone: 'free' | 'normal' | 'peak'
+  peak?: { peak: string; active: boolean }
 }
 
 export function resolveModelMultiplierBadge(input: {
@@ -34,12 +35,14 @@ export function resolveModelMultiplierBadge(input: {
   if (model.goMonthlyUsage !== undefined) {
     lines.push(t('modelMultiplierBasisNote', { allowance: formatUsdAmount(model.goMonthlyUsage, locale) }))
   }
+  let peak: ModelMultiplierBadge['peak']
   if (price.peakFactor !== undefined) {
     const offPeak = formatQuotaMultiplier(price.base)
-    const peak = formatQuotaMultiplier(price.base * price.peakFactor)
+    const peakRate = formatQuotaMultiplier(price.base * price.peakFactor)
+    peak = { peak: peakRate, active: price.isPeak }
     lines.push(t(
       price.isPeak ? 'modelMultiplierPeakActiveNote' : 'modelMultiplierPeakScheduleNote',
-      { factor: price.peakFactor, offPeak, peak },
+      { factor: price.peakFactor, offPeak, peak: peakRate },
     ))
   }
   if (price.upcomingDateChange !== undefined) {
@@ -61,6 +64,7 @@ export function resolveModelMultiplierBadge(input: {
     text,
     lines,
     tone: price.isPeak ? 'peak' : 'normal',
+    ...(peak ? { peak } : {}),
   }
 }
 

@@ -69,13 +69,6 @@
   gap: 8px;
 }
 
-.trailing {
-  display: inline-flex;
-  align-items: center;
-  flex: none;
-  gap: 8px;
-}
-
 .reset {
   border: none;
   background: none;
@@ -96,8 +89,7 @@
   cursor: default;
 }
 
-.reset:focus-visible,
-.cardTrigger:focus-visible {
+.reset:focus-visible {
   outline: var(--go-focus-width) solid var(--go-accent);
   outline-offset: 3px;
 }
@@ -142,7 +134,6 @@
   color: var(--go-muted);
 }
 
-.rows { display: flex; flex-direction: column; }
 .rowHeading { min-width: 0; }
 .rowHeading .rowLabel { min-height: 0; }
 .rowLabel { display: flex; align-items: center; gap: 6px; min-width: 0; min-height: 36px; }
@@ -152,21 +143,12 @@
 .rowInvalid { grid-column: 1 / -1; margin: 0; font-size: var(--go-fs-xs); line-height: 1.5; }
 .rowInvalid { color: var(--go-danger); }
 
-.groupHead { display: flex; align-items: center; gap: 8px; margin: 14px 0 0; font-size: var(--go-fs-xs); font-weight: 600; line-height: 1.5; letter-spacing: .02em; color: color-mix(in srgb, var(--go-text) 75%, var(--go-muted)); }
-.groupHead:first-child { margin-top: 4px; }
-.groupHead::after { content: ''; flex: 1; height: 1px; background: var(--go-border-subtle); }
-.overviewToggle { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
-.overviewToggle .cardTitle { line-height: 1.35; }
-.overviewToggle + .failedNote { margin-top: 8px; }
-.settingCopy { flex: 1; min-width: 0; }
-.settingCopy .rowLabel { min-height: 0; }
 .settingDesc { margin: 4px 0 0; font-size: var(--go-fs-xs); line-height: 1.55; color: var(--go-muted); }
 
 .info { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 16px; height: 16px; padding: 0; border: 0; background: none; font: inherit; font-size: var(--go-fs-xs); line-height: 1; color: var(--go-muted); cursor: help; }
 .info:hover, .info:focus-visible { color: var(--go-text); }
 .info:focus-visible { outline: var(--go-focus-width) solid var(--go-accent); outline-offset: 2px; border-radius: var(--go-radius-small); }
 .info svg { width: 13px; height: 13px; }
-.cardTitle .info { margin-left: 6px; vertical-align: middle; }
 
 .pageTop {
   display: flex;
@@ -232,213 +214,6 @@
   min-height: 0;
 }
 
-.tabPanel .card,
-.tabPanel .cardModels {
-  border-top: 0;
-  padding-top: 0;
-}
-
-.tabPanel .card + .card,
-.tabPanel .card + .cardModels,
-.tabPanel .cardModels + .card {
-  margin-top: 18px;
-}
-
-.tabPanel > .card > .cardBody,
-.tabPanel > .cardModels > .cardBody {
-  padding-top: 0;
-}
-
-.tabPanel .overviewRows > .card:first-child {
-  padding-top: 10px;
-}
-
-.tabPanel .overviewRows > .card,
-.tabPanel .overviewRows > .card + .card {
-  margin-top: 0;
-  padding: 0 0 14px;
-  border-top: 0;
-}
-
-.tabPanel .overviewRows > .card + .card {
-  padding-top: 14px;
-  border-top: 1px solid var(--go-border);
-}
-
-.card,
-.cardModels {
-  padding: 16px 0;
-  border: 0;
-  border-top: 1px solid var(--go-border);
-  border-radius: var(--go-radius-card);
-  background: transparent;
-}
-
-.card {
-  flex: none;
-}
-
-.cardPage {
-  flex: none;
-  padding: 16px 18px;
-  border: 1px solid var(--go-settings-stroke);
-  border-radius: var(--go-radius-card);
-  background: var(--go-settings-fill);
-}
-
-.cardPage > .cardBody {
-  padding-top: 0;
-}
-
-.card + .card,
-.card + .cardModels,
-.cardModels + .card {
-  margin-top: 2px;
-}
-
-.cardModels {
-  display: flex;
-  flex-direction: column;
-  flex: 1 0 auto;
-}
-
-.cardHead {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-height: 24px;
-  padding: 0;
-}
-
-.accountsHead {
-  align-items: flex-start;
-  gap: 12px;
-}
-
-.accountsHead > .trailing {
-  min-height: 28px;
-}
-
-.cardTitle {
-  flex: 1;
-  min-width: 0;
-  margin: 0;
-  font-family: var(--go-display-font);
-  font-size: var(--go-fs-md);
-  font-weight: var(--go-display-weight);
-  line-height: 1.5;
-  color: var(--go-text);
-}
-
-.cardBody {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  padding: 14px 0 0;
-}
-
-.cardActions { display: flex; align-items: center; justify-content: flex-end; gap: 8px; }
-
-.cardBody > .input {
-  width: 100%;
-  box-sizing: border-box;
-}
-
-.cardModels > .cardBody {
-  flex: 1 0 auto;
-}
-
-.cardTrigger {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 3px;
-  flex: 1 1 200px;
-  min-width: 0;
-  min-height: 28px;
-  margin: 0;
-  padding: 0;
-  border: none;
-  background: none;
-  font: inherit;
-  text-align: left;
-  color: inherit;
-}
-.cardTrigger {
-  cursor: pointer;
-}
-
-.cardTriggerRow {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 8px;
-  min-height: 28px;
-  min-width: 0;
-  max-width: 100%;
-}
-
-.cardTriggerRow > .cardTitle {
-  flex: 0 1 auto;
-  line-height: 1.3;
-}
-
-.foldBadge {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  flex: none;
-  height: 20px;
-  padding: 0;
-  border: 0;
-  border-radius: 0;
-  background: none;
-  font-size: var(--go-fs-xs);
-  font-weight: 400;
-  line-height: 1;
-  white-space: nowrap;
-  color: var(--go-muted);
-  transition: color 120ms ease;
-}
-
-.foldDot {
-  width: 5px;
-  height: 5px;
-  flex: none;
-  border-radius: 999px;
-  background: var(--go-muted);
-}
-
-.foldBadge[data-tone='success'] .foldDot {
-  background: var(--go-success);
-}
-
-.foldBadge[data-tone='warning'] .foldDot {
-  background: var(--go-warning);
-}
-
-.foldBadge[data-tone='warning'] {
-  color: var(--go-text);
-}
-
-.foldBadge > svg {
-  width: 11px;
-  height: 11px;
-  flex: none;
-  color: var(--go-muted);
-}
-
-.cardTrigger:hover .cardTitle {
-  color: var(--go-accent);
-}
-
-.cardTrigger:hover .foldBadge,
-.cardTrigger[aria-expanded='true'] .foldBadge {
-  color: var(--go-text);
-}
-
-.cardHead > .cardTrigger { padding: 0; }
-
 .visuallyHidden {
   position: absolute;
   width: 1px;
@@ -486,12 +261,6 @@
   font-size: var(--go-fs-xs);
   line-height: 1.5;
   color: var(--go-danger);
-}
-
-@container (max-width: 620px) {
-  .cardHead { flex-wrap: wrap; }
-  .cardHead > .cardTrigger { flex: 1 1 180px; min-width: 0; }
-  .cardHead > .trailing { margin-left: auto; }
 }
 
 @media (max-width: 520px) {

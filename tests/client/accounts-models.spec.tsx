@@ -89,7 +89,7 @@ describe("model availability and picker visibility", () => {
 
   it('keeps model preferences in a header popover and restores focus when dismissed', async () => {
     const { host } = await mountOpen()
-    const trigger = screen.getByRole('button', { name: en.modelPreferences })
+    const trigger = screen.getByRole('button', { name: en.modelManageMenuLabel })
     expect(trigger.getAttribute('aria-expanded')).toBe('false')
     expect(screen.queryByRole('group', { name: en.modelPreferences })).toBeNull()
     expect(screen.queryByRole('switch', { name: en.autoEnableNewModels })).toBeNull()
@@ -351,7 +351,6 @@ describe("model availability and picker visibility", () => {
       expect(card.getByText(money(0.1))).toBeTruthy()
       expect(card.getByText(t('priceTier', { context: new Intl.NumberFormat(undefined).format(tier.inputTokensAbove),
         rates: `${t('priceInput')} ${money(2)} · ${t('priceOutput')} ${money(8)} · ${t('priceCacheRead')} ${money(0.2)}` }))).toBeTruthy()
-      expect(card.getByText(en.priceMultiplier)).toBeTruthy()
 
       await act(async () => { fireEvent.click(within(list).getByRole('button', { name: /^Bare$/ })) })
       expect(card.getByText(en.priceUnpublished)).toBeTruthy()
@@ -384,9 +383,15 @@ describe("model availability and picker visibility", () => {
         expect(rowButton.querySelector('[class*="modelMultiplier"]')?.getAttribute('title')).toBeNull()
 
         const card = within(screen.getByRole('region', { name: en.modelDetails }))
-        expect(card.getByText(t('modelMultiplierTooltip', { rate: '8.40×' }))).toBeTruthy()
-        expect(card.getByText(t('modelMultiplierBasisNote', { allowance: '$15' }))).toBeTruthy()
-        expect(card.getByText(t('modelMultiplierPeakScheduleNote', { factor: 2, offPeak: '8.40×', peak: '16.8×' }))).toBeTruthy()
+        const rateHint = card.getByRole('button', { name: /Quota burn rate 8\.40×/ })
+        act(() => { rateHint.focus() })
+        const rateDetails = screen.getByRole('tooltip').textContent
+        expect(rateDetails).toContain(t('modelMultiplierTooltip', { rate: '8.40×' }))
+        expect(rateDetails).toContain(t('modelMultiplierBasisNote', { allowance: '$15' }))
+        expect(rateDetails).toContain(t('modelMultiplierPeakScheduleNote', { factor: 2, offPeak: '8.40×', peak: '16.8×' }))
+        expect(rateDetails).toContain(t('priceMultiplier'))
+        expect(card.getByText(en.priceLabel)).toBeTruthy()
+        expect(card.getByText('8.40×')).toBeTruthy()
         expect(card.getByText(en.priceLabel)).toBeTruthy()
       } finally {
         vi.useRealTimers()
@@ -710,13 +715,12 @@ describe("model availability and picker visibility", () => {
       expect(within(screen.getByRole('group', { name: en.modelsLabel })).getAllByRole('button').map(b => b.textContent)).toEqual([expect.stringContaining('Old')])
       fireEvent.click(screen.getByRole('button', { name: new RegExp(en.filterAll + ' 3') }))
 
-      expect(screen.getByRole('button', { name: en.modelsFilterSortLabel }).textContent).toContain(en.modelsFilterSortBtn)
+      expect(screen.getByRole('button', { name: en.modelsFilterSortLabel }).getAttribute('title')).toBe(en.modelsFilterSortBtn)
       openFilterSortMenu()
       fireEvent.click(screen.getByRole('button', { name: en.modelSortContext }))
       const sortedNames = within(screen.getByRole('group', { name: en.modelsLabel })).getAllByRole('button').map(b => b.textContent)
       expect(sortedNames[0]).toContain('Big Pro')
       const sortTrigger = screen.getByRole('button', { name: `${en.modelsFilterSortLabel}: ${en.modelSortShort_context}` })
-      expect(sortTrigger.textContent).toContain(en.modelSortShort_context)
       expect(sortTrigger.getAttribute('title')).toBe(en.modelSortShort_context)
 
       openBatchMenu()
@@ -727,8 +731,12 @@ describe("model availability and picker visibility", () => {
 
       fireEvent.click(within(screen.getByRole('group', { name: en.modelsLabel })).getByRole('button', { name: /Small Fast/ }))
       const details = screen.getByRole('region', { name: en.modelDetails })
-      expect(details.querySelector('[data-state="upstream"]')?.textContent).toBe(en.modalityPdf)
-      expect(details.querySelectorAll('[data-state="forwarded"]').length).toBe(2)
+      expect(details.textContent).toContain(`${en.modalityText}${en.listSeparator}${en.modalityImage}`)
+      const upstream = details.querySelector<HTMLElement>('[data-state="upstream"]')
+      expect(upstream?.textContent).toBe(t('modalityUpstreamCount', { count: 1 }))
+      expect(details.querySelectorAll('[data-state="forwarded"]').length).toBe(0)
+      act(() => { upstream?.focus() })
+      expect(screen.getByRole('tooltip').textContent).toBe(t('modalityUpstreamSummary', { modalities: en.modalityPdf }))
 
       openModelBudgetTab()
       expect(within(details).getByRole('textbox', { name: en.modelBudgetContextLabel }).getAttribute('placeholder')).toBe('Default 64')
@@ -777,7 +785,6 @@ describe("model availability and picker visibility", () => {
       expect(quick(en.filterEnabled, 2)).toBeTruthy()
       expect(quick(en.filterDisabled, 1)).toBeTruthy()
       const customTrigger = screen.getByRole('button', { name: `${en.modelsFilterSortLabel}: ${en.filterCustomized}` })
-      expect(customTrigger.textContent).toContain(en.filterCustomized)
       expect(customTrigger.getAttribute('title')).toBe(en.filterCustomized)
 
       fireEvent.click(quick(en.filterEnabled, 2))
@@ -794,18 +801,16 @@ describe("model availability and picker visibility", () => {
       expect(attribute(en.filterCustomized, 1).getAttribute('aria-pressed')).toBe('true')
       expect(attribute(en.filterNew, 1).getAttribute('aria-pressed')).toBe('true')
       const combinedName = `${en.modelsFilterSortLabel}: ${en.filterNew} · ${en.filterCustomized}`
-      expect(screen.getByRole('button', { name: combinedName }).textContent).toContain(`${en.filterNew} +1`)
+      expect(screen.getByRole('button', { name: combinedName }).getAttribute('title')).toBe(`${en.filterNew} · ${en.filterCustomized}`)
       fireEvent.click(within(menu()).getByRole('button', { name: en.modelSortContext }))
       expect(screen.queryByRole('group', { name: en.modelsFilterSortLabel })).toBeNull()
       const sortedTrigger = screen.getByRole('button', { name: `${combinedName} · ${en.modelSortShort_context}` })
-      expect(sortedTrigger.textContent).toContain(`${en.filterNew} +1 · ${en.modelSortShort_context}`)
       expect(sortedTrigger.getAttribute('title')).toBe(`${en.filterNew} · ${en.filterCustomized} · ${en.modelSortShort_context}`)
 
       openFilterSortMenu()
       fireEvent.click(within(menu()).getByRole('button', { name: en.modelsResetFilterSort }))
       expect(list()).toHaveLength(4)
       const resetTrigger = screen.getByRole('button', { name: en.modelsFilterSortLabel })
-      expect(resetTrigger.textContent).toContain(en.modelsFilterSortBtn)
       expect(resetTrigger.getAttribute('title')).toBe(en.modelsFilterSortBtn)
       expect(quick(en.filterAll, 4).getAttribute('aria-pressed')).toBe('true')
       expect(quick(en.filterEnabled, 2).getAttribute('aria-pressed')).toBe('false')
@@ -1530,7 +1535,7 @@ describe("account pool cards and quota rows", () => {
 
     // 2. Batch popover Escape closes only the popover and restores focus to its trigger.
     openBatchMenu()
-    const batchTrigger = screen.getByRole('button', { name: en.modelsBatchMenuLabel })
+    const batchTrigger = screen.getByRole('button', { name: en.modelManageMenuLabel })
     expect(screen.getByRole('group', { name: en.modelsBatchMenuLabel })).toBeTruthy()
     fireEvent.keyDown(document, { key: 'Escape' })
     expect(screen.queryByRole('group', { name: en.modelsBatchMenuLabel })).toBeNull()
