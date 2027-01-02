@@ -21,7 +21,7 @@ Use **OpenCode Go** models in [DeepSeek Harness (DSH)](https://github.com/deepse
 
 You'll need **DSH 0.3.x** (starting with 0.3.0-rc.1) or **DSH 0.4.x** (starting with 0.4.0-alpha.1), and an **OpenCode Console API key**.
 
-1. Download [dsh-opencode-go-0.8.0.tgz](dsh-opencode-go-0.8.0.tgz). Leave it compressed.
+1. Download [dsh-opencode-go-0.7.16.tgz](dsh-opencode-go-0.7.16.tgz). Leave it compressed.
 2. In DSH Desktop, DSH Web or DS Bot, open **Plugins → Add plugin** and enter the full local path to the package. Select **Install → Enable now**, then fully restart the app or `dsh web`.
 3. Go to **Settings → OpenCode Go → General**, select **Add account**, and enter an account name and your API key. Without a Go subscription, [switch to Console balance](#use-console-credit-without-a-go-subscription).
 4. In a conversation, select a model under **DSH OpenCode Go**. The quota indicator should appear beside the composer.
@@ -52,8 +52,8 @@ For DSH installed via npm, use Node.js 24.22.3 or later in the 24.x series, or 2
 From the download directory, run the command for your profile.
 
 ```sh
-dsh plugin --profile web add ./dsh-opencode-go-0.8.0.tgz
-dsh plugin --profile headless add ./dsh-opencode-go-0.8.0.tgz
+dsh plugin --profile web add ./dsh-opencode-go-0.7.16.tgz
+dsh plugin --profile headless add ./dsh-opencode-go-0.7.16.tgz
 ```
 
 For Headless, follow the [account and default model example](examples/headless.patch.yml). If your old profile only sets `apiKeyEnv`, add an `accounts` entry as shown.
