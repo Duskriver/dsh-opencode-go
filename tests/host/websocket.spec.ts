@@ -56,15 +56,46 @@ function reasoningEvents(n: number, encryptedContent: string | null | undefined)
   ]
 }
 
-type Action = 'http-413' | 'http-reason-cipher' | 'media-limit' | 'billed-media-limit' | 'media-output' | 'wrapped-usage' | 'output-and-usage' |
+type Action = 'http-413' | 'http-reason-cipher' | 'http-chat-reason' | 'http-chat-tool' |
+  'media-limit' | 'billed-media-limit' | 'media-output' | 'wrapped-usage' | 'output-and-usage' |
   'too-large' | 'late-1009' | 'close-1011' | 'reason-missing' | 'reason-null' | 'reason-encrypted' | 'reason-cipher' |
   'overload-hint' | 'overload' | 'nested-output' | 'normal' | 'handshake' | 'first_frame_timeout' | 'previous_response_not_found' | 'invalid_api_key' |
   'websocket_connection_limit_reached' | 'unsupported_transport' | 'unsupported_protocol' | 'unsupported_model' | 'websocket_not_supported' |
-  'insufficient_quota' | 'BudgetLimitError' | 'content_policy_violation' | 'drop' | 'partial' | 'accepted' | 'usage' | 'nested-usage' | 'hang' | 'tool' | 'other' |
+  'insufficient_quota' | 'BudgetLimitError' | 'content_policy_violation' | 'chat-invalid-content' | 'chat-invalid-content-7' |
+  'unknown-invalid-value' | 'created-then-invalid-value' | 'partial-invalid-value' | 'usage-invalid-value' |
+  'rate-limit' | 'drop' | 'partial' | 'accepted' | 'usage' | 'nested-usage' | 'hang' | 'tool' | 'other' |
   'created-then-503' | 'created-then-failed-503' | 'created-then-string-error' | 'created-then-model-only-400' |
   'created-then-first-frame-timeout' | 'created-then-conn-limit' | 'keepalive-then-unsupported' |
   'partial-drop' | 'partial-close-1011' | 'partial-hang' | 'partial-server-500' | 'partial-content-refused' |
   'item-added-then-401' | 'partial-quota-402' | 'partial-429-retry-after' | 'created-then-429-retry-after'
+
+function temperatureErrorFrame(extra: Record<string, unknown> = {}) {
+  return {
+    type: 'error', status: 400,
+    error: { type: 'invalid_request_error', code: 'server_error',
+      message: "Upstream request failed: [invalid_value] Invalid value for 'temperature': must be between 0 and 2" },
+    ...extra,
+  }
+}
+
+function chatReasoningEvents() {
+  return [
+    JSON.stringify({ choices: [{ delta: { role: 'assistant', reasoning_content: 'thought' }, index: 0, finish_reason: null }] }),
+    JSON.stringify({ choices: [{ delta: { content: 'HTTP_OK' }, index: 0, finish_reason: null }] }),
+    JSON.stringify({ choices: [{ delta: {}, index: 0, finish_reason: 'stop' }], usage: { prompt_tokens: 10, completion_tokens: 1 } }),
+    '[DONE]',
+  ]
+}
+
+function chatToolEvents() {
+  return [
+    JSON.stringify({ choices: [{ delta: { role: 'assistant', tool_calls: [{
+      index: 0, id: 'call_probe', type: 'function', function: { name: 'probe', arguments: '{}' },
+    }] }, index: 0, finish_reason: null }] }),
+    JSON.stringify({ choices: [{ delta: {}, index: 0, finish_reason: 'tool_calls' }], usage: { prompt_tokens: 10, completion_tokens: 1 } }),
+    '[DONE]',
+  ]
+}
 
 async function gateway(protocol = 'responses', settings: SocketSettings = {}, imageAccess?: OpencodeGoImageAccess, limit?: { context: number; output: number }) {
   const config = configOf(DEFAULT_BASE_URL, { apiKeyEnv: 'A',
@@ -99,7 +130,12 @@ async function gateway(protocol = 'responses', settings: SocketSettings = {}, im
         ? (actions.shift(), reasoningEvents(history.length, 'CIPHER_1'))
         : events(history.length)
       : undefined
-    const data = responseEvents ? responseEvents.map(e => JSON.stringify(e)) : textEvents
+    let chatData = textEvents
+    if (req.url?.endsWith('/chat/completions')) {
+      if (actions[0] === 'http-chat-reason') { actions.shift(); chatData = chatReasoningEvents() }
+      else if (actions[0] === 'http-chat-tool') { actions.shift(); chatData = chatToolEvents() }
+    }
+    const data = responseEvents ? responseEvents.map(e => JSON.stringify(e)) : chatData
     res.writeHead(200, { 'content-type': 'text/event-stream' })
     res.end(data.map(row => 'data: ' + row + '\n\n').join(''))
   })
@@ -158,6 +194,34 @@ async function gateway(protocol = 'responses', settings: SocketSettings = {}, im
       }
       if (action === 'content_policy_violation') {
         send({ type: 'error', status: 400, error: { code: 'content_policy_violation', message: 'Blocked by safety filter' } })
+        return
+      }
+      if (action === 'chat-invalid-content' || action === 'chat-invalid-content-7') {
+        const index = action === 'chat-invalid-content' ? 1 : 7
+        send({ type: 'error', status: 400, error: { type: 'invalid_request_error', code: 'server_error',
+          message: `Upstream request failed: [invalid_value] Invalid value for 'messages[${index}].content': The contents of the message, either a string or a non-empty array of content parts, or null on an assistant message only.` } })
+        return
+      }
+      if (action === 'unknown-invalid-value') {
+        send(temperatureErrorFrame())
+        return
+      }
+      if (action === 'created-then-invalid-value') {
+        send(result[0])
+        send(temperatureErrorFrame())
+        return
+      }
+      if (action === 'partial-invalid-value') {
+        result.slice(0, 3).forEach(send)
+        send(temperatureErrorFrame())
+        return
+      }
+      if (action === 'usage-invalid-value') {
+        send(temperatureErrorFrame({ usage: { total_tokens: 1 } }))
+        return
+      }
+      if (action === 'rate-limit') {
+        send({ type: 'error', status: 429, error: { type: 'rate_limit_error', code: 'rate_limit_exceeded', message: 'Rate limit reached' } })
         return
       }
       if (action === 'hang') return
@@ -265,7 +329,9 @@ async function gateway(protocol = 'responses', settings: SocketSettings = {}, im
     const assembler = new BlockAssembler()
     for (const chunk of await run(opts)) assembler.push(chunk)
     expect(assembler.finish, JSON.stringify(assembler.finish)).toMatchObject({ kind: expect.stringMatching(/^(stop|tool-calls)$/) })
-    return JSON.parse(JSON.stringify(assembler.message({ provider: input.provider, model: input.model, replayState: assembler.replayState })))
+    return JSON.parse(JSON.stringify(assembler.message({
+      provider: opts.provider ?? input.provider, model: opts.model ?? input.model, replayState: assembler.replayState,
+    })))
   }
   return { timings, config, adapter, sockets, actions, history, input, run, answer, handshakes, origin }
 }
@@ -647,6 +713,509 @@ describe('Go WebSocket transport', () => {
     expect(g.history[2]?.body.input).toHaveLength(3)
     expect(g.history[2]?.body.previous_response_id).toBeUndefined()
   })
+
+  describe('chat-completions over Responses WebSocket', () => {
+    const model = 'deepseek-v4.1-flash'
+    const imageCount = (body: unknown) => JSON.stringify(body).split('data:image/').length - 1
+
+    it('routes incompatible chat requests to native Chat HTTP', async () => {
+      const g = await gateway('chat-completions')
+      await g.answer({ model: 'gpt-5', stop: ['END'] })
+      await g.answer({ model: 'gpt-5', maxTokens: 8 })
+      await g.answer({ model: 'gpt-5', purpose: 'session-title' as never, maxTokens: 64 })
+      await g.answer({ model: 'gpt-5', sessionId: undefined })
+      expect(g.handshakes).toHaveLength(0)
+      expect(g.history.map(row => row.method)).toEqual([
+        '/inference/go/openai/v1/chat/completions',
+        '/inference/go/openai/v1/chat/completions',
+        '/inference/go/openai/v1/chat/completions',
+        '/inference/go/openai/v1/chat/completions',
+      ])
+      expect(g.history[0]?.body).toMatchObject({ model: 'gpt-5', stop: ['END'] })
+      expect(g.history[1]?.body).toMatchObject({ model: 'gpt-5', max_tokens: 8 })
+      await g.answer({ model, reasoningEffort: ReasoningEffortId('off'), stop: [] })
+      expect(g.history[4]).toMatchObject({
+        method: '/inference/go/openai/v1/chat/completions',
+        body: { model, thinking: { type: 'disabled' } },
+      })
+    })
+
+    it('uses Responses WebSocket first and continues incrementally with the new turn only', async () => {
+      const g = await gateway('responses')
+      const first = await g.answer({ model })
+      expect(first.source.replayState.response).toMatchObject({ api: 'responses', model, provider: g.input.provider })
+      expect(g.history[0]).toMatchObject({
+        method: 'ws', body: { model, type: 'response.create', store: false },
+      })
+      const messages = [...g.input.messages, first, user('next')]
+      const second = await g.answer({ model, messages })
+      expect(second.source.replayState.response).toMatchObject({ api: 'responses', model, provider: g.input.provider })
+      expect(g.history[1]).toMatchObject({
+        method: 'ws', body: { previous_response_id: 'resp_1', input: [{ role: 'user' }] },
+      })
+      expect(g.handshakes).toHaveLength(1)
+
+      g.adapter.closeSession('session-a')
+      await g.answer({ model, messages: [...messages, second, user('third')] })
+      expect(g.history[2]?.method).toBe('ws')
+      expect(g.history[2]?.body.previous_response_id).toBeUndefined()
+      expect(g.history[2]?.body.input).toHaveLength(5)
+
+      await g.answer({ model, messages: [user('edited original'), first, user('next')] })
+      expect(g.history[3]?.method).toBe('ws')
+      expect(g.history[3]?.body.previous_response_id).toBeUndefined()
+      expect(g.history[3]?.body.input).toHaveLength(3)
+    })
+
+    it('keeps native chat output budget below the Responses minimum and stays on Chat HTTP', async () => {
+      const g = await gateway('chat-completions', {}, undefined, { context: 4096, output: 131072 })
+      await g.answer({ model: 'gpt-5', messages: [user('x'.repeat(6000))] })
+      expect(g.handshakes).toHaveLength(0)
+      expect(g.history[0]).toMatchObject({
+        method: '/inference/go/openai/v1/chat/completions', body: { model: 'gpt-5', max_tokens: 1 },
+      })
+      expect(g.history[0]?.body).not.toHaveProperty('max_output_tokens')
+    })
+
+    it('continues a pure-text follow-up incrementally after an initial image turn', async () => {
+      const g = await gateway('responses', {}, imageAccess)
+      const initial = createUserMessage({
+        content: [{ type: 'text', text: 'remember' }, ...pictures([3, 4, 5])],
+        source: { kind: 'plugin', plugin: 'test' },
+      })
+      const first = await g.answer({ model, messages: [initial] })
+      await g.answer({ model, messages: [initial, first, user('what did I see?')] })
+      expect(g.history[0]?.method).toBe('ws')
+      expect(imageCount(g.history[0]?.body)).toBe(3)
+      expect(g.history[1]).toMatchObject({
+        method: 'ws', body: { previous_response_id: 'resp_1', input: [{ role: 'user' }] },
+      })
+      expect(imageCount(g.history[1]?.body)).toBe(0)
+      expect(g.history[1]!.bytes).toBeLessThan(1024)
+      expect(g.handshakes).toHaveLength(1)
+    })
+
+    it('keeps historical images out of incremental replies and supports image tool results', async () => {
+      const g = await gateway('responses', {}, imageAccess)
+      const picturesIn = (sizes: number[]) => pictures(sizes)
+      const messages: GenerateOptions['messages'][number][] = [createUserMessage({
+        content: [{ type: 'text', text: 'remember these' }, ...picturesIn([3, 4, 5])],
+        source: { kind: 'plugin', plugin: 'test' },
+      })]
+      g.actions.push('tool')
+      const call = await g.answer({ model, messages, tools })
+      expect(g.history[0]?.method).toBe('ws')
+      expect(imageCount(g.history[0]?.body)).toBe(3)
+      const toolResult = createToolResultMessage({ callId: ToolCallId('call_probe'), isError: false,
+        content: [{ type: 'text', text: 'look' }, ...pictures([6])] })
+      messages.push(call, toolResult)
+      const second = await g.answer({ model, messages, tools })
+      expect(g.history[1]).toMatchObject({
+        method: 'ws', body: { previous_response_id: 'resp_1', input: [expect.objectContaining({ type: 'function_call_output', call_id: 'call_probe' })] },
+      })
+      expect(imageCount(g.history[1]?.body)).toBe(1)
+      messages.push(second, user('what did I show you?'))
+      await g.answer({ model, messages, tools })
+      expect(g.history[2]).toMatchObject({
+        method: 'ws', body: { previous_response_id: 'resp_2', input: [{ role: 'user' }] },
+      })
+      expect(imageCount(g.history[2]?.body)).toBe(0)
+      expect(g.history[2]!.bytes).toBeLessThan(1024)
+      expect(g.handshakes).toHaveLength(1)
+    })
+
+    it('falls back to native Chat HTTP after a WS handshake failure without WS inference writes', async () => {
+      const g = await gateway('responses')
+      g.actions.push('handshake')
+      await g.answer({ model })
+      expect(g.handshakes).toHaveLength(1)
+      expect(g.history.map(row => row.method)).toEqual(['/inference/go/openai/v1/chat/completions'])
+      expect(g.history[0]?.body).toMatchObject({ model, messages: expect.any(Array) })
+      expect(g.history[0]?.body).not.toHaveProperty('input')
+      expect(JSON.parse(g.timings[0]!)).toMatchObject({
+        transport: 'websocket→http', wsSendAttempts: 0, httpAttempts: 1, wsFallback: 'handshake', outcome: 'stop',
+      })
+    })
+
+    it('falls back once to native Chat HTTP on #191 content rejection in an incremental WS reply', async () => {
+      const g = await gateway('responses')
+      g.actions.push('tool')
+      const messages: GenerateOptions['messages'][number][] = [...g.input.messages]
+      const call = await g.answer({ model, messages, tools })
+      messages.push(call, createToolResultMessage({
+        callId: ToolCallId('call_probe'), content: [{ type: 'text', text: 'done' }], isError: false,
+      }))
+      g.actions.push('chat-invalid-content')
+      const second = await g.answer({ model, messages, tools })
+      expect(g.history.map(row => row.method)).toEqual([
+        'ws', 'ws', '/inference/go/openai/v1/chat/completions',
+      ])
+      expect(g.handshakes).toHaveLength(1)
+      expect(g.history[1]).toMatchObject({ method: 'ws', body: { previous_response_id: 'resp_1' } })
+      expect(g.history[2]?.body).toMatchObject({ model, messages: expect.any(Array) })
+      expect(g.history[2]?.body).not.toHaveProperty('input')
+      expect(g.history[2]?.body).not.toHaveProperty('previous_response_id')
+      expect(JSON.stringify(g.history[2]?.body)).not.toContain('encrypted_content')
+      const assistant = g.history[2]!.body.messages.find((message: Record<string, unknown>) => message.role === 'assistant')
+      expect(assistant).toMatchObject({ role: 'assistant', content: null, tool_calls: [expect.objectContaining({ id: 'call_probe' })] })
+      const timing = JSON.parse(g.timings[1]!)
+      expect(timing).toMatchObject({
+        transport: 'websocket→http', wsFallback: 'protocol-rejected', httpAttempts: 1, wsSendAttempts: 1, outcome: 'stop',
+      })
+      expect(timing.wsFullRetry).toBeUndefined()
+      expect(timing.wsCircuitOpen).toBeUndefined()
+      expect(second.source.replayState.response).toMatchObject({ api: 'chat-completions', model, provider: g.input.provider })
+
+      g.adapter.onCompaction('session-a')
+      const third = await g.answer({ model, messages: [...messages, second, user('next')], tools })
+      expect(g.history.at(-1)?.method).toBe('ws')
+      expect(g.handshakes).toHaveLength(2)
+      expect(third.source.replayState.response.api).toBe('responses')
+      expect(JSON.stringify(g.history.at(-1)?.body.input)).not.toContain('"text":""')
+    })
+
+    it.each(['chat-invalid-content', 'chat-invalid-content-7'] as const)(
+      'recognizes the exact %s protocol rejection before stale-checkpoint recovery', async action => {
+        const g = await gateway('responses')
+        g.actions.push('tool')
+        const messages: GenerateOptions['messages'][number][] = [...g.input.messages]
+        const call = await g.answer({ model, messages, tools })
+        messages.push(call, createToolResultMessage({
+          callId: ToolCallId('call_probe'), content: [{ type: 'text', text: 'done' }], isError: false,
+        }))
+        g.actions.push(action)
+        await g.answer({ model, messages, tools })
+        expect(g.history.map(row => row.method)).toEqual([
+          'ws', 'ws', '/inference/go/openai/v1/chat/completions',
+        ])
+        expect(JSON.parse(g.timings[1]!).wsFullRetry).toBeUndefined()
+      },
+    )
+
+    it('keeps previous_response_not_found on the one-time full WS recovery path for chat models', async () => {
+      const g = await gateway('responses')
+      const first = await g.answer({ model })
+      const messages = [...g.input.messages, first, user('next')]
+      g.actions.push('previous_response_not_found')
+      await g.answer({ model, messages })
+      expect(g.history.map(row => row.method)).toEqual(['ws', 'ws', 'ws'])
+      expect(g.history[1]?.body.previous_response_id).toBe('resp_1')
+      expect(g.history[2]?.body.previous_response_id).toBeUndefined()
+      expect(g.history[2]?.body.input).toHaveLength(3)
+      expect(g.handshakes).toHaveLength(2)
+      expect(JSON.parse(g.timings[1]!)).toMatchObject({
+        transport: 'websocket', wsFullRetry: true, wsFallback: 'previous_response_not_found', outcome: 'stop',
+      })
+    })
+
+    it.each([
+      { action: 'created-then-invalid-value' as const, code: 'INVALID_REQUEST' },
+      { action: 'partial-invalid-value' as const, code: 'INVALID_REQUEST' },
+      { action: 'usage-invalid-value' as const, code: 'AMBIGUOUS_DELIVERY' },
+    ])('keeps delivery protection for an incremental $action error', async ({ action, code }) => {
+      const g = await gateway('responses')
+      const first = await g.answer({ model })
+      const messages = [...g.input.messages, first, user('next')]
+      g.actions.push(action)
+      const chunks = await g.run({ model, messages })
+      expect(chunks.at(-1)).toMatchObject({ reason: { kind: 'error', failure: { code } } })
+      expect(g.history.map(row => row.method)).toEqual(['ws', 'ws'])
+      const timing = JSON.parse(g.timings[1]!)
+      expect(timing.wsFullRetry).toBeUndefined()
+      expect(timing.wsCircuitOpen).toBeUndefined()
+    })
+
+    it('falls back an incremental chat unsupported_protocol to Chat HTTP without tripping the gateway breaker', async () => {
+      const g = await gateway('responses', { circuitBreakerMs: 60_000 })
+      const first = await g.answer({ model })
+      const messages = [...g.input.messages, first, user('next')]
+      g.actions.push('unsupported_protocol')
+      await g.answer({ model, messages })
+      expect(g.history.map(row => row.method)).toEqual([
+        'ws', 'ws', '/inference/go/openai/v1/chat/completions',
+      ])
+      expect(g.history[1]?.body.previous_response_id).toBe('resp_1')
+      expect(g.history[2]?.body).toMatchObject({ model, messages: expect.any(Array) })
+      expect(g.history[2]?.body).not.toHaveProperty('previous_response_id')
+      const timing = JSON.parse(g.timings[1]!)
+      expect(timing).toMatchObject({
+        transport: 'websocket→http', wsFallback: 'unsupported_protocol', httpAttempts: 1, wsSendAttempts: 1, outcome: 'stop',
+      })
+      expect(timing.wsFullRetry).toBeUndefined()
+      expect(timing.wsCircuitOpen).toBeUndefined()
+
+      const native = await g.answer({ model: 'gpt-5', sessionId: 'session-b' as never })
+      expect(g.history.map(row => row.method)).toEqual([
+        'ws', 'ws', '/inference/go/openai/v1/chat/completions', 'ws',
+      ])
+      expect(g.handshakes).toHaveLength(2)
+      expect(native.source.replayState.response.api).toBe('responses')
+      expect(JSON.parse(g.timings.at(-1)!)).toMatchObject({ transport: 'websocket', actualTransport: 'websocket' })
+      expect(JSON.parse(g.timings.at(-1)!).wsCircuitOpen).toBeUndefined()
+    })
+
+    it('falls back a first-round chat unsupported_protocol without tripping the gateway breaker', async () => {
+      const g = await gateway('responses', { circuitBreakerMs: 60_000 })
+      g.actions.push('unsupported_protocol')
+      await g.answer({ model })
+      expect(g.history.map(row => row.method)).toEqual([
+        'ws', '/inference/go/openai/v1/chat/completions',
+      ])
+      const timing = JSON.parse(g.timings[0]!)
+      expect(timing).toMatchObject({ transport: 'websocket→http', wsFallback: 'unsupported_protocol', outcome: 'stop' })
+      expect(timing.wsCircuitOpen).toBeUndefined()
+
+      await g.answer({ model: 'gpt-5', sessionId: 'session-b' as never })
+      expect(g.history.at(-1)?.method).toBe('ws')
+      expect(JSON.parse(g.timings[1]!).wsCircuitOpen).toBeUndefined()
+    })
+
+    it('rebuilds the WS checkpoint after chat cooldown and resumes incremental requests', async () => {
+      const now = Date.now()
+      const clock = vi.spyOn(Date, 'now').mockReturnValue(now)
+      const g = await gateway('responses', { circuitBreakerMs: 60_000 })
+      const first = await g.answer({ model })
+      const messages = [...g.input.messages, first, user('next')]
+      g.actions.push('unsupported_protocol')
+      const second = await g.answer({ model, messages })
+      clock.mockReturnValue(now + 60_000)
+      const thirdMessages = [...messages, second, user('third')]
+      const third = await g.answer({ model, messages: thirdMessages })
+      expect(g.history.map(row => row.method)).toEqual([
+        'ws', 'ws', '/inference/go/openai/v1/chat/completions', 'ws',
+      ])
+      const resumed = g.history[3]!
+      expect(resumed.body.previous_response_id).toBeUndefined()
+      expect(resumed.body.input).toHaveLength(5)
+      expect(g.handshakes).toHaveLength(2)
+      expect(third.source.replayState.response.api).toBe('responses')
+      await g.answer({ model, messages: [...thirdMessages, third, user('fourth')] })
+      expect(g.history[4]?.method).toBe('ws')
+      expect(g.history[4]?.body.previous_response_id).toBeDefined()
+      expect(g.history[4]?.body.previous_response_id).not.toBe('resp_1')
+      expect(g.history[4]?.body.input).toHaveLength(1)
+    })
+
+    it.each(['websocket_not_supported', 'unsupported_transport', 'handshake'] as const)(
+      'keeps the gateway breaker for chat models on %s', async action => {
+        const g = await gateway('responses', { circuitBreakerMs: 60_000 })
+        g.actions.push(action)
+        await g.answer({ model })
+        expect(g.history.map(row => row.method)).toEqual(action === 'handshake'
+          ? ['/inference/go/openai/v1/chat/completions']
+          : ['ws', '/inference/go/openai/v1/chat/completions'])
+        expect(JSON.parse(g.timings[0]!).wsFallback).toBe(action)
+
+        await g.answer({ model: 'gpt-5', sessionId: 'session-b' as never })
+        expect(g.history.at(-1)?.method).toBe('/inference/go/openai/v1/responses')
+        expect(JSON.parse(g.timings[1]!)).toMatchObject({
+          transport: 'http', wsCircuitOpen: true, wsFallback: action,
+        })
+      },
+    )
+
+    it('keeps the gateway breaker for compatible-responses unsupported_protocol', async () => {
+      const g = await gateway('compatible-responses', { circuitBreakerMs: 60_000 })
+      g.actions.push('unsupported_protocol')
+      await g.answer({ model: 'gpt-5' })
+      expect(g.history.map(row => row.method)).toEqual(['ws', '/inference/go/openai/v1/responses'])
+      expect(JSON.parse(g.timings[0]!).wsFallback).toBe('unsupported_protocol')
+      await g.answer({ model: 'gpt-5', sessionId: 'session-b' as never })
+      expect(g.history.at(-1)?.method).toBe('/inference/go/openai/v1/responses')
+      expect(JSON.parse(g.timings[1]!)).toMatchObject({
+        transport: 'http', wsCircuitOpen: true, wsFallback: 'unsupported_protocol',
+      })
+    })
+
+    it.each(['unsupported_protocol', 'unsupported_model', 'chat-invalid-content'] as const)(
+      'avoids repeated full image uploads after %s without disabling other sessions', async action => {
+        const now = Date.now()
+        const clock = vi.spyOn(Date, 'now').mockReturnValue(now)
+        const g = await gateway('responses', {}, imageAccess)
+        const messages: GenerateOptions['messages'][number][] = [createUserMessage({
+          content: pictures([65536]), source: { kind: 'plugin', plugin: 'test' },
+        })]
+        g.actions.push('tool')
+        const call = await g.answer({ model, messages, tools })
+        messages.push(call, createToolResultMessage({
+          callId: ToolCallId('call_probe'), content: [{ type: 'text', text: 'done' }], isError: false,
+        }))
+        g.actions.push(action)
+        const answer = await g.answer({ model, messages, tools })
+        messages.push(answer, user('next'))
+        expect(g.history[1]?.body.previous_response_id).toBe('resp_1')
+        const chat = '/inference/go/openai/v1/chat/completions'
+        expect(g.history.map(row => row.method)).toEqual(['ws', 'ws', chat])
+        for (const elapsed of [1, 119_999]) {
+          clock.mockReturnValue(now + elapsed)
+          const reply = await g.answer({ model, messages, tools })
+          messages.push(reply, user('again'))
+          expect(JSON.parse(g.timings.at(-1)!)).toMatchObject({
+            transport: 'http', transportReason: 'session-cooldown',
+            wsFallback: action === 'chat-invalid-content' ? 'protocol-rejected' : action,
+          })
+        }
+        expect(g.handshakes).toHaveLength(1)
+        expect(g.history.map(row => row.method)).toEqual(['ws', 'ws', chat, chat, chat])
+        expect(g.history.map(row => imageCount(row.body))).toEqual([1, 0, 1, 1, 1])
+        await g.answer({ model, sessionId: 'session-b' as never })
+        expect(g.history.at(-1)?.method).toBe('ws')
+        clock.mockReturnValue(now + 120_000)
+        g.actions.push(action)
+        await g.answer({ model, messages, tools })
+        expect(g.history.slice(-2).map(row => row.method)).toEqual(['ws', chat])
+        expect(g.history.at(-2)?.body.previous_response_id).toBeUndefined()
+        await g.answer({ model, messages, tools })
+        expect(g.handshakes).toHaveLength(3)
+        expect(g.history.at(-1)?.method).toBe(chat)
+      },
+    )
+
+    it.each(['session', 'credentials', 'network', 'model', 'drain'] as const)(
+      'clears chat cooldown on a change to %s', async change => {
+        const g = await gateway('responses')
+        g.actions.push('unsupported_model')
+        await g.answer({ model })
+        if (change === 'session') g.adapter.closeSession('session-a')
+        if (change === 'credentials') g.adapter.forgetRejectedKey('A')
+        if (change === 'network') g.adapter.syncConnections({ ...g.config, transport: 'http' })
+        if (change === 'model') await g.answer({ model: 'gpt-5' })
+        if (change === 'drain') g.adapter.drainSession('session-a')
+        await g.answer({ model })
+        expect(g.history.at(-1)?.method).toBe('ws')
+      },
+    )
+
+    it('does not replay after sent-then-dropped or partial-output chat WS failures', async () => {
+      const dropped = await gateway('responses')
+      dropped.actions.push('drop')
+      const dropChunks = await dropped.run({ model })
+      expect(dropChunks.at(-1)).toMatchObject({ reason: { kind: 'error', failure: { code: 'AMBIGUOUS_DELIVERY' } } })
+      expect(dropped.history.map(row => row.method)).toEqual(['ws'])
+
+      const partial = await gateway('responses')
+      partial.actions.push('partial-drop')
+      const partialChunks = await partial.run({ model })
+      expect(partialChunks.some(chunk => chunk.type === 'text-delta')).toBe(true)
+      expect(partialChunks.at(-1)).toMatchObject({ reason: { kind: 'error', failure: { code: 'STREAM_CLOSED' } } })
+      expect(partial.history.map(row => row.method)).toEqual(['ws'])
+    })
+
+    it.each([
+      { action: 'unknown-invalid-value' as const, code: 'INVALID_REQUEST' },
+      { action: 'other' as const, code: 'INVALID_REQUEST' },
+      { action: 'rate-limit' as const, code: 'RATE_LIMIT' },
+      { action: 'created-then-503' as const, code: 'SERVER' },
+    ])('keeps existing error policy for chat WS $action without HTTP fallback', async ({ action, code }) => {
+      const g = await gateway('responses')
+      if (action === 'rate-limit') g.config.accounts = g.config.accounts.slice(0, 1)
+      g.actions.push(action)
+      const chunks = await g.run({ model })
+      expect(chunks.at(-1)).toMatchObject({ reason: { kind: 'error', failure: { code } } })
+      expect(g.history.map(row => row.method)).toEqual(['ws'])
+      expect(g.handshakes).toHaveLength(1)
+    })
+
+    it('skips an oversized WS chat frame and reprojects images with the HTTP budget', async () => {
+      const read = vi.fn(async (ref: ImageAttachmentRef) => ({ ref, data: Buffer.alloc(ref.bytes, 1) }))
+      const limit = 10 * 1024 * 1024
+      const g = await gateway('responses', { maxMessageBytes: limit }, { ...imageAccess,
+        resolveAttachments: () => ({ readImage: read }) as never })
+      g.config.streamIdleTimeoutMs = 12_000
+      const picture = pictures([3 * 1024 * 1024])[0]
+      const messages = [createUserMessage({ content: Array(7).fill(picture), source: { kind: 'plugin', plugin: 'test' } })]
+      await g.answer({ model, messages })
+      expect(read).toHaveBeenCalledTimes(1)
+      expect(g.history.map(row => row.method)).toEqual(['/inference/go/openai/v1/chat/completions'])
+      expect(imageCount(g.history[0]?.body)).toBe(7)
+      const timing = JSON.parse(g.timings[0]!)
+      expect(timing).toMatchObject({
+        transport: 'websocket→http', wsSendAttempts: 0, wsSentBytes: 0, httpAttempts: 1, wsFallback: 'message-too-large', outcome: 'stop',
+      })
+      expect(timing.wsFrameBytes).toBeGreaterThan(limit)
+    })
+
+    it('does not fall back or replay after the caller cancels a chat WS request', async () => {
+      const g = await gateway('responses')
+      const controller = new AbortController()
+      g.actions.push('hang')
+      const outcome = g.run({ model, signal: controller.signal })
+      await vi.waitFor(() => expect(g.history).toHaveLength(1))
+      controller.abort()
+      expect((await outcome).at(-1)).toMatchObject({ reason: { kind: 'aborted' } })
+      await vi.waitFor(() => expect(g.sockets.clients.size).toBe(0))
+      expect(g.history.map(row => row.method)).toEqual(['ws'])
+    })
+
+    it('keeps public history across WS → Chat HTTP → WS without private field leakage', async () => {
+      const g = await gateway('responses', { circuitBreakerMs: 0 })
+      g.actions.push('reason-cipher')
+      const first = await g.answer({ model })
+      expect(first.source.replayState.response.api).toBe('responses')
+      const messages: GenerateOptions['messages'][number][] = [...g.input.messages, first, user('next')]
+      g.actions.push('chat-invalid-content', 'http-chat-reason')
+      const second = await g.answer({ model, messages })
+      expect(g.history.map(row => row.method)).toEqual(['ws', 'ws', '/inference/go/openai/v1/chat/completions'])
+      expect(second.source.replayState.response).toMatchObject({ api: 'chat-completions', model, provider: g.input.provider })
+      const httpBody = g.history[2]!.body
+      expect(JSON.stringify(httpBody)).not.toContain('encrypted_content')
+      expect(httpBody.messages).toContainEqual(expect.objectContaining({
+        role: 'assistant', content: 'OK', reasoning_content: 'thought',
+      }))
+
+      const thirdMessages = [...messages, second, user('third')]
+      const third = await g.answer({ model, messages: thirdMessages })
+      expect(g.history[3]?.method).toBe('ws')
+      expect(g.history[3]?.body.previous_response_id).toBeUndefined()
+      expect(third.source.replayState.response.api).toBe('responses')
+      const rebuilt = g.history[3]!.body.input
+      expect(rebuilt).toContainEqual(expect.objectContaining({ type: 'reasoning', id: 'rs_1', encrypted_content: 'CIPHER_1' }))
+      expect(rebuilt).toContainEqual(expect.objectContaining({
+        type: 'message', role: 'assistant', content: [{ type: 'output_text', text: 'OK' }],
+      }))
+      expect(rebuilt).toContainEqual(expect.objectContaining({
+        type: 'message', role: 'assistant', content: [{ type: 'output_text', text: 'HTTP_OK' }],
+      }))
+      expect(JSON.stringify(g.history[3]?.body)).not.toMatch(/reasoning_content|reasoning_details|reasoningField/)
+      expect(rebuilt).not.toContainEqual(expect.objectContaining({
+        role: 'assistant', content: [{ type: 'output_text', text: '' }],
+      }))
+
+      await g.answer({ model, messages: [...thirdMessages, third, user('fourth')] })
+      const fourth = g.history[4]!
+      expect(fourth.method).toBe('ws')
+      expect(fourth.body.previous_response_id).toBeDefined()
+      expect(fourth.body.input).toHaveLength(1)
+    })
+
+    it('re-enters WS from Chat HTTP while keeping public tool history', async () => {
+      const g = await gateway('responses')
+      g.config.transport = 'http'
+      g.actions.push('http-chat-tool')
+      const messages: GenerateOptions['messages'][number][] = [...g.input.messages]
+      const first = await g.answer({ model, messages, tools })
+      expect(g.history[0]?.method).toBe('/inference/go/openai/v1/chat/completions')
+      expect(first.source.replayState.response.api).toBe('chat-completions')
+      g.config.transport = 'websocket'
+      messages.push(first, createToolResultMessage({
+        callId: ToolCallId('call_probe'), content: [{ type: 'text', text: 'done' }], isError: false,
+      }))
+      const second = await g.answer({ model, messages, tools })
+      expect(g.history[1]?.method).toBe('ws')
+      expect(second.source.replayState.response.api).toBe('responses')
+      const input = g.history[1]!.body.input
+      expect(input).toContainEqual(expect.objectContaining({ type: 'function_call', call_id: 'call_probe' }))
+      expect(input).toContainEqual(expect.objectContaining({ type: 'function_call_output', call_id: 'call_probe' }))
+      expect(JSON.stringify(input)).not.toMatch(/reasoning_content|reasoning_details|reasoningField|openai-compatible/)
+      expect(input).not.toContainEqual(expect.objectContaining({
+        role: 'assistant', content: [{ type: 'output_text', text: '' }],
+      }))
+      await g.answer({ model, messages: [...messages, second, user('next')], tools })
+      expect(g.history[2]?.method).toBe('ws')
+      expect(g.history[2]?.body.previous_response_id).toBeDefined()
+      expect(g.history[2]?.body.input).toHaveLength(1)
+    })
+  })
 })
 
 
@@ -664,16 +1233,23 @@ describe('WebSocket lifecycle and policy', () => {
     expect(g.handshakes).toHaveLength(0)
   })
 
-  it.each(['chat-completions', 'messages', 'generate-content'])('leaves %s on native HTTP even at the official endpoint', async protocol => {
+  it.each(['messages', 'generate-content'])('leaves %s on native HTTP even at the official endpoint', async protocol => {
     const g = await gateway(protocol)
     await g.run()
     expect(g.handshakes).toHaveLength(0)
-    const expected = protocol === 'chat-completions' ? '/chat/completions'
-      : protocol === 'messages' ? '/messages' : ':streamGenerateContent'
+    const expected = protocol === 'messages' ? '/messages' : ':streamGenerateContent'
     expect(g.history[0]?.method).toContain(expected)
   })
 
-  it('routes chat-completions models like deepseek-v4.1-flash directly over HTTP without opening WS', async () => {
+  it('routes eligible chat-completions models over Responses WebSocket on the official Go gateway', async () => {
+    const g = await gateway('chat-completions')
+    await g.answer()
+    expect(g.handshakes).toHaveLength(1)
+    expect(g.history).toHaveLength(1)
+    expect(g.history[0]).toMatchObject({ method: 'ws', body: { model: 'gpt-5', type: 'response.create', store: false } })
+  })
+
+  it('keeps disabled thinking and stop sequences on native Chat HTTP', async () => {
     const g = await gateway('responses')
     await g.answer({ model: 'deepseek-v4.1-flash', reasoningEffort: ReasoningEffortId('off'), stop: ['END'] })
     expect(g.handshakes).toHaveLength(0)
@@ -1284,24 +1860,66 @@ describe('selectTransport capability rules', () => {
       ...overrides,
     }
   }
+  const stable = { stableSession: true }
 
-  it('enables WebSocket only for native Responses protocols on official Go endpoints with a stable session', () => {
+  it('keeps native Responses protocols on their existing WebSocket and HTTP routes', () => {
     const cfg = configOf(DEFAULT_BASE_URL)
     const responsesModel = modelOf({ api: 'responses' })
     const compatModel = modelOf({ api: 'compatible-responses' })
-    const chatModel = modelOf({ api: 'chat-completions' })
-    const messagesModel = modelOf({ api: 'messages' })
 
-    expect(selectTransport(cfg, responsesModel, true)).toEqual({ transport: 'websocket', reason: 'configured' })
-    expect(selectTransport(cfg, compatModel, true)).toEqual({ transport: 'websocket', reason: 'configured' })
-    expect(selectTransport(cfg, responsesModel, false)).toEqual({ transport: 'http', reason: 'no-stable-session' })
-    expect(selectTransport(cfg, chatModel, true)).toEqual({ transport: 'http', reason: 'model-protocol' })
-    expect(selectTransport(cfg, messagesModel, true)).toEqual({ transport: 'http', reason: 'model-protocol' })
-    expect(selectTransport({ ...cfg, transport: 'http' }, responsesModel, true)).toEqual({ transport: 'http', reason: 'configured' })
-    expect(selectTransport({ ...cfg, baseURL: 'https://proxy.example/v1' }, responsesModel, true)).toEqual({ transport: 'http', reason: 'custom-endpoint' })
+    expect(selectTransport(cfg, responsesModel, stable)).toEqual({ transport: 'websocket', reason: 'configured' })
+    expect(selectTransport(cfg, compatModel, stable)).toEqual({ transport: 'websocket', reason: 'configured' })
+    expect(selectTransport(cfg, responsesModel, { stableSession: false })).toEqual({ transport: 'http', reason: 'no-stable-session' })
+    expect(selectTransport({ ...cfg, transport: 'http' }, responsesModel, stable)).toEqual({ transport: 'http', reason: 'configured' })
+    expect(selectTransport({ ...cfg, baseURL: 'https://proxy.example/v1' }, responsesModel, stable)).toEqual({ transport: 'http', reason: 'custom-endpoint' })
 
     expect(isResponsesApi('responses')).toBe(true)
     expect(isResponsesApi('compatible-responses')).toBe(true)
     expect(isResponsesApi('chat-completions')).toBe(false)
+  })
+
+  it.each(['messages', 'generate-content', 'interactions'] as const)('leaves %s on native HTTP', api => {
+    expect(selectTransport(configOf(DEFAULT_BASE_URL), modelOf({ api }), stable)).toEqual({ transport: 'http', reason: 'model-protocol' })
+  })
+
+  it('enables eligible chat-completions models only on the official Go endpoint with a matching model URL', () => {
+    const cfg = configOf(DEFAULT_BASE_URL)
+    const chatModel = modelOf({ api: 'chat-completions' })
+    expect(selectTransport(cfg, chatModel, { ...stable, maxTokens: 16, effort: 'high' }))
+      .toEqual({ transport: 'websocket', reason: 'configured' })
+    expect(selectTransport({ ...cfg, transport: 'http' }, chatModel, stable)).toEqual({ transport: 'http', reason: 'configured' })
+    expect(selectTransport(cfg, chatModel, { stableSession: false })).toEqual({ transport: 'http', reason: 'no-stable-session' })
+
+    const customBase = 'https://proxy.example/v1'
+    expect(selectTransport({ ...cfg, baseURL: customBase }, modelOf({ api: 'chat-completions', baseURL: customBase }), stable))
+      .toEqual({ transport: 'http', reason: 'custom-endpoint' })
+    expect(selectTransport({ ...cfg, baseURL: 'https://opencode.ai/inference/v1' },
+      modelOf({ api: 'chat-completions', baseURL: 'https://opencode.ai/inference/openai/v1' }), stable))
+      .toEqual({ transport: 'http', reason: 'custom-endpoint' })
+    expect(selectTransport(cfg, modelOf({ api: 'chat-completions', baseURL: 'https://unverified.example/openai/v1' }), stable))
+      .toEqual({ transport: 'http', reason: 'custom-endpoint' })
+  })
+
+  it('rejects chat parameters that Responses cannot represent faithfully', () => {
+    const cfg = configOf(DEFAULT_BASE_URL)
+    const chatModel = modelOf({ api: 'chat-completions' })
+    expect(selectTransport(cfg, chatModel, { ...stable, hasStop: true }))
+      .toEqual({ transport: 'http', reason: 'request-compatibility' })
+    expect(selectTransport(cfg, chatModel, { ...stable, hasStop: false }))
+      .toEqual({ transport: 'websocket', reason: 'configured' })
+    expect(selectTransport(cfg, chatModel, { ...stable, maxTokens: 15 }))
+      .toEqual({ transport: 'http', reason: 'request-compatibility' })
+    expect(selectTransport(cfg, chatModel, { ...stable, maxTokens: 16 }))
+      .toEqual({ transport: 'websocket', reason: 'configured' })
+    expect(selectTransport(cfg, chatModel, { ...stable, thinkingBudget: 1024 }))
+      .toEqual({ transport: 'http', reason: 'request-compatibility' })
+    expect(selectTransport(cfg, chatModel, { ...stable, effort: 'high' }))
+      .toEqual({ transport: 'websocket', reason: 'configured' })
+
+    const toggleModel = modelOf({ api: 'chat-completions', disableThinking: true })
+    expect(selectTransport(cfg, toggleModel, { ...stable, effort: 'off' }))
+      .toEqual({ transport: 'http', reason: 'request-compatibility' })
+    expect(selectTransport(cfg, toggleModel, { ...stable, effort: 'high' }))
+      .toEqual({ transport: 'websocket', reason: 'configured' })
   })
 })

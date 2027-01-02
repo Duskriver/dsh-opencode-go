@@ -154,7 +154,7 @@ describe('gateway directory parsing', () => {
     expect(goDir.details.get('paid-gpt')?.goMonthlyUsage).toBe(15)
 
     const gpt = consoleDir.models.get('paid-gpt')!
-    expect(selectTransport(configOf(CONSOLE_BASE_URL), gpt, true))
+    expect(selectTransport(configOf(CONSOLE_BASE_URL), gpt, { stableSession: true }))
       .toEqual({ transport: 'websocket', reason: 'configured' })
   })
   it('reads standard Console chat prices without applying batch or optional service tiers', () => {

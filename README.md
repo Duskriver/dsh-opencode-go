@@ -131,12 +131,14 @@ Enable **Sidebar entry** in **Settings → OpenCode Go → Appearance → Sideba
 ## What's improved
 
 - **Chats with more images**. Large images resize automatically. When a conversation has too many images, the plugin prioritizes recent ones and keeps your original attachments and chat history intact. Resend an older image if the model needs to see it again.
-- **Less uploading in long chats**. Supported models can continue over WebSocket with just the new content.
+- **Less uploading in long chats**. Supported models, including eligible Chat Completions models on the official Go gateway, can continue over WebSocket with just the new content.
 - **Clearer system instructions**. Headings and instructions added during a conversation now keep their paragraph breaks.
 
 ## Troubleshooting connection timeouts
 
-For `UND_ERR_CONNECT_TIMEOUT`, check connectivity to the gateway or proxy first. This error alone does not establish model overload. Chat Completions models use HTTP even when WebSocket is preferred.
+For `UND_ERR_CONNECT_TIMEOUT`, check connectivity to the gateway or proxy first. This error alone does not establish model overload. WebSocket is the preferred transport; eligible Chat Completions models on the official Go gateway continue over Responses WebSocket, while incompatible requests use their native HTTP protocol. Select HTTP manually if a third-party plugin relies on intercepting HTTP requests.
+
+If the gateway explicitly rejects the Chat model’s protocol or tool history, the plugin falls back to Chat HTTP when safe. That session uses HTTP for two minutes so each turn uploads its images only once. Other sessions can still use WebSocket. The next eligible request after the cooldown tries WebSocket again.
 
 The plugin does not read Windows proxy settings automatically. A blank proxy address uses the host network settings. If a proxy is required, enter its HTTP(S) or SOCKS5 address under **Settings → OpenCode Go → Advanced**, test the connection and save. The test only checks the model catalog. Verify with a chat request too.
 

@@ -63,7 +63,7 @@ describe('inference diagnostics', () => {
       expect(record.ms.total).toBeGreaterThanOrEqual(0)
       expect(record).toMatchObject({
         model: request.model, api: 'chat-completions', configuredTransport: 'websocket',
-        actualTransport: 'http', transportReason: 'model-protocol', proxyConfigured: Boolean(proxyURL),
+        actualTransport: 'http', transportReason: 'custom-endpoint', proxyConfigured: Boolean(proxyURL),
         accountAttempt: 1, httpAttempts: 1, wsSendAttempts: 0, phase: 'connect', networkCode: code,
         outputStarted: false, outcome: 'TRANSPORT',
       })

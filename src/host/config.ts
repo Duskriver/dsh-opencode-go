@@ -82,7 +82,7 @@ const fields = {
     z.const('websocket').description({ zh: 'WebSocket（优先）', en: 'WebSocket' } as never),
     z.const('http').description({ zh: 'HTTP', en: 'HTTP' } as never),
   ]).default(DEFAULT_TRANSPORT)
-    .description({ zh: '传输协议（仅 OpenCode 官方网关的 Responses 会话可用 WebSocket，其余使用 HTTP）', en: 'Transport (WebSocket is available only for Responses sessions on official OpenCode gateways)' } as never),
+    .description({ zh: '传输协议（WebSocket 优先：官方 Go 网关的 Responses 模型与满足条件的 Chat Completions 模型可在稳定会话中增量续接，不兼容请求使用原生 HTTP）', en: 'Transport (WebSocket is preferred: Responses models and eligible Chat Completions models on the official Go gateway can continue incrementally in stable sessions; incompatible requests use native HTTP)' } as never),
   sidebarEntry: z.boolean().default(false),
   usageDisplay: z.union(USAGE_DISPLAY_MODES.map(mode => z.const(mode))).default(DEFAULT_USAGE_DISPLAY),
   showSidebarQuota: z.boolean().default(DEFAULT_SHOW_SIDEBAR_QUOTA),

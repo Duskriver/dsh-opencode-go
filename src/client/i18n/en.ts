@@ -213,7 +213,7 @@ export const en = {
   modelManage: 'Manage',
   modelManageMenuLabel: 'Model management',
   transportLabel: 'Transport',
-  transportHint: 'WebSocket is preferred only for Responses models in stable sessions on official OpenCode gateways. A failed handshake can fall back to HTTP. Chat Completions always uses HTTP.',
+  transportHint: 'WebSocket is the preferred transport. Responses models and eligible Chat Completions models on the official OpenCode Go gateway use WebSocket in stable sessions; Chat Completions continues incrementally through Responses frames, while incompatible requests and fallbacks use the native HTTP protocol. Select HTTP manually if a third-party plugin relies on intercepting HTTP requests.',
   websocketLabel: 'WebSocket',
   modelsGoSource: 'Go model source',
   autoEnableNewModels: 'Automatically enable new models',

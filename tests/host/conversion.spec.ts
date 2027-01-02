@@ -341,6 +341,46 @@ describe('current history roles and durable replay', () => {
     expect(result.messages[0]?.content).toHaveLength(1)
   })
 
+  it.each([
+    ['responses', 'chat-completions', 'openai'],
+    ['chat-completions', 'responses', 'openai-compatible'],
+  ] as const)('drops incompatible %s private metadata when converting to %s while preserving public blocks', async (saved, current, sourceKey) => {
+    const { model, provider } = requestOf()
+    const content = [
+      { type: 'reasoning' as const, text: 'think' },
+      { type: 'text' as const, text: 'checking' },
+      { type: 'tool-call' as const, id: callId, name: 'lookup', arguments: '{"path":"a.txt"}' },
+    ]
+    const blocks = [
+      { type: 'reasoning', native: { [sourceKey]: { itemId: 'rs_1', reasoningEncryptedContent: 'CIPHER_1', reasoningField: 'reasoning_content' } } },
+      { type: 'text', native: { [sourceKey]: { itemId: 'msg_1', phase: 'final_answer' } } },
+      { type: 'tool-call', native: { [sourceKey]: { itemId: 'fc_1' } } },
+    ]
+    const previous = createAssistantMessage({
+      content,
+      source: { model, provider, replayState: { response: { kind: 'opencode-ai', version: 1, api: saved, model, provider, contentKey: contentKey(content) }, blocks } },
+    })
+    const result = await toContext(requestOf({ messages: [previous] }), current)
+    expect(result.messages[0]?.content).toMatchObject([
+      { type: 'reasoning', text: 'think' },
+      { type: 'text', text: 'checking' },
+      { type: 'tool-call', id: callId, name: 'lookup', input: { path: 'a.txt' } },
+    ])
+    expect(JSON.stringify(result.messages)).not.toMatch(/CIPHER_1|rs_1|msg_1|fc_1|reasoningField|reasoningEncryptedContent/)
+  })
+
+  it('reads a dynamic actual-protocol getter when saving replay metadata at finish', async () => {
+    let actual: 'responses' | 'chat-completions' = 'responses'
+    const events = (async function* () {
+      actual = 'chat-completions'
+      yield { type: 'finish', reason: 'stop', message: Message.assistant([{ type: 'text', text: 'OK' }]) } as StreamEvent
+    })()
+    const chunks = await Array.fromAsync(toStreamChunks(events, () => actual, {
+      model: 'deepseek-v4.1-flash', provider: 'dsh-opencode-go', apiKey: 'fixture-key',
+    }))
+    expect(chunks.at(-1)).toMatchObject({ type: 'finish', replayState: { response: { api: 'chat-completions' } } })
+  })
+
   it('keeps an empty signature-bearing text block on generate-content (M-1294)', async () => {
     const { model, provider } = requestOf()
     const content = [

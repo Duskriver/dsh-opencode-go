@@ -55,6 +55,12 @@ function replayNative(api: Api, native: ReplayPart['native']): ReplayPart['nativ
   }
 }
 
+function replayApiCompatible(saved: unknown, current: Api): boolean {
+  if (saved === current) return true
+  const responsesFamily = (api: unknown) => api === 'responses' || api === 'compatible-responses'
+  return responsesFamily(saved) && responsesFamily(current)
+}
+
 function replayBlocks(message: HistoryMessage, api: Api, options: GenerateOptions, warn?: (reason: string) => void): ReplayPart[] {
   const source = message.source
   if (source.kind !== 'model' || source.replayState === undefined) return []
@@ -63,7 +69,7 @@ function replayBlocks(message: HistoryMessage, api: Api, options: GenerateOption
   const { response, blocks } = source.replayState
   if (!record(response) || !Array.isArray(blocks)) return degrade('Invalid replay envelope')
   if (response.provider !== source.provider || response.model !== source.model) return degrade('Replay provider or model mismatch')
-  if (source.model !== options.model || source.provider !== options.provider || response.api !== api) return []
+  if (source.model !== options.model || source.provider !== options.provider || !replayApiCompatible(response.api, api)) return []
   if (response.kind !== 'opencode-ai' || response.version !== 1) return degrade('Unsupported replay version')
   if (blocks.length !== message.content.length || !blocks.every((part, index) =>
     record(part) && part.type === message.content[index]?.type
@@ -306,7 +312,7 @@ function mapStopReason(
 }
 
 export async function* toStreamChunks(
-  events: AsyncIterable<StreamEvent>, api: Api,
+  events: AsyncIterable<StreamEvent>, api: Api | (() => Api),
   diagnostics: GatewayDiagnostics & { signal?: AbortSignal; inputChars?: number },
 ): AsyncGenerator<StreamChunk> {
   const { model, provider, signal, contextWindow, reservedMaxTokens, inputChars } = diagnostics
@@ -391,11 +397,12 @@ export async function* toStreamChunks(
           if (reason.kind === 'error') reason.failure = gatewayFailure(diagnostics, LlmError.fromFailure(reason.failure))
           const usage = event.usage && mapUsage(event.usage)
           if (usage && (reason.kind !== 'error' || hasPositiveUsage(usage))) yield { type: 'usage', usage }
+          const actualApi = typeof api === 'function' ? api() : api
           yield {
             type: 'finish',
             reason,
             ...(invalidToolName === undefined && event.message && {
-              replayState: replayState(event.message, api, model, provider, segments, inputChars, output, usage),
+              replayState: replayState(event.message, actualApi, model, provider, segments, inputChars, output, usage),
             }),
           }
           return

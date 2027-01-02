@@ -6,11 +6,11 @@ import { waitWithSignal, type ProxyTransport } from '../transport.ts'
 import { toContext, toStreamChunks } from './conversion.ts'
 import { hasGoOutput, hasPositiveUsage } from './failover.ts'
 import { ImageProcessor } from './image-processor.ts'
-import { ImageLimits } from './image-limits.ts'
+import { ImageLimits, type ImageRejection } from './image-limits.ts'
 import { imageContextForRequest, type OpencodeGoImageAccess } from './images.ts'
-import { ambiguousDelivery, Inference, RESPONSES_MIN_OUTPUT_TOKENS, type SocketSettings } from './inference.ts'
+import { ambiguousDelivery, Inference, type SocketSettings } from './inference.ts'
 import { TransportTiming } from './timing.ts'
-import { isResponsesApi, selectTransport } from './transport-policy.ts'
+import { executionApi, isResponsesApi, RESPONSES_MIN_OUTPUT_TOKENS, selectTransport } from './transport-policy.ts'
 import { contextBudget } from './replay.ts'
 
 const CONTEXT_MARGIN = 4_096
@@ -72,9 +72,6 @@ export class OpencodeGoRequestExecutor {
 
     const budget = contextBudget(options)
     const reservedMaxTokens = requested === undefined ? undefined : Math.min(requested, model.maxTokens)
-    const choice = selectTransport(config, model, Boolean(options.sessionId?.trim() && !options.purpose))
-    const circuitReason = choice.transport === 'websocket' ? this.inference.wsCircuitOpen(config) : undefined
-    const transport = circuitReason === undefined ? choice.transport : 'http'
     const usesResponses = isResponsesApi(model.api)
     const minRoom = usesResponses ? Math.min(RESPONSES_MIN_OUTPUT_TOKENS, model.maxTokens) : 1
     // Keep upstream request protection and gateway error diagnostics anchored to the model's real catalog capacity.
@@ -90,6 +87,12 @@ export class OpencodeGoRequestExecutor {
     if (title && thinkingBudget !== undefined && maxTokens < thinkingBudget + TITLE_OUTPUT_RESERVE) {
       throw new LlmError('Insufficient title output budget for mandatory thinking', 'INVALID_REQUEST')
     }
+    const choice = selectTransport(config, model, {
+      stableSession: Boolean(options.sessionId?.trim() && !options.purpose),
+      maxTokens, effort, thinkingBudget,
+      hasStop: Boolean(options.stop?.length),
+    })
+    const circuitReason = choice.transport === 'websocket' ? this.inference.wsCircuitOpen(config) : undefined
     const consumer = new AbortController()
     const upstream = options.signal === undefined
       ? consumer.signal
@@ -122,12 +125,42 @@ export class OpencodeGoRequestExecutor {
       )
       if (!apiKey) throw new LlmError('llm-opencode-go: no credential resolved for the route', 'MISSING_CREDENTIAL')
       snapshot.checkApiKey(apiKey)
+      const cooldown = options.purpose ? undefined : this.inference.chatCooldown(snapshot, apiKey)
+      const transport = circuitReason || cooldown ? 'http' : choice.transport
+      const effectiveApi = executionApi(model.api, transport)
+      if (timing && cooldown && !circuitReason && choice.transport === 'websocket') {
+        timing.wsSessionCooldown = true
+        timing.wsFallback = cooldown
+      }
       const limits = this.imageLimits.forRequest(sessionId, model, transport)
       const imageRequest = imageContextForRequest(options.messages, model, this.processor, limits, this.options.imageAccess)
       const onReplayDegrade = this.options.onReplayDegrade === undefined ? undefined
         : (reason: string): void => { observe(() => this.options.onReplayDegrade?.(reason)) }
+      let projectedApi = effectiveApi
+      let projectedTransport = transport
+      const projectContext = async (nextTransport: 'http' | 'websocket', failure?: ImageRejection) => {
+        const nextApi = executionApi(model.api, nextTransport)
+        if (!imageRequest) {
+          if (nextApi === projectedApi) return undefined
+          const next = await toContext({ ...options, signal: watchdog.signal }, nextApi, undefined, onReplayDegrade)
+          projectedApi = nextApi
+          projectedTransport = nextTransport
+          return next
+        }
+        if (imageRequest.limits?.transport !== nextTransport) {
+          imageRequest.limits = this.imageLimits.forRequest(sessionId, model, nextTransport)
+        }
+        const sent = imageRequest.sent
+        if (failure && (!sent || !imageRequest.limits.recover(failure, sent))) return undefined
+        if (!failure && nextApi === projectedApi && nextTransport === projectedTransport) return undefined
+        const next = await toContext({ ...options, signal: watchdog.signal }, nextApi, imageRequest, onReplayDegrade)
+        if (failure && sent && imageRequest.sent!.count >= sent.count) return undefined
+        projectedApi = nextApi
+        projectedTransport = nextTransport
+        return next
+      }
       const context = await waitWithSignal(() => toContext({ ...options, signal: preparation.signal },
-        model.api, imageRequest, onReplayDegrade), preparation.signal)
+        effectiveApi, imageRequest, onReplayDegrade), preparation.signal)
       preparation[Symbol.dispose]()
       watchdog.signal.throwIfAborted()
       const diagnostics = {
@@ -143,22 +176,15 @@ export class OpencodeGoRequestExecutor {
           throw error
         }
       }
+      const execution = { api: effectiveApi }
       const events = this.inference.stream({
         timing, config, model, apiKey, credentialVersion: snapshot.credentialVersion,
         context,
+        execution,
         budget: { contextWindow: model.contextWindow, reservedMaxTokens, estimatedContextTokens: budget.tokens },
         delivery, effort, thinkingBudget, signal: watchdog.signal, beforeSend,
         transport,
-        projectImages: imageRequest && (async (protocol, failure) => {
-          const sent = imageRequest.sent
-          if (imageRequest.limits?.transport !== protocol) {
-            imageRequest.limits = this.imageLimits.forRequest(sessionId, model, protocol)
-          }
-          if (failure && (!sent || !imageRequest.limits.recover(failure, sent))) return
-          const next = await toContext({ ...options, signal: watchdog.signal }, model.api, imageRequest, onReplayDegrade)
-          if (failure && sent && imageRequest.sent!.count >= sent.count) return
-          return next
-        }),
+        projectContext,
         maxTokens,
         sessionId,
         headers: { ...attributionHeaders(), 'x-opencode-session': sessionId },
@@ -173,7 +199,7 @@ export class OpencodeGoRequestExecutor {
           })
         },
       })
-      const iterator = toStreamChunks(events, model.api, diagnostics)
+      const iterator = toStreamChunks(events, () => execution.api, diagnostics)
       let exhausted = false
       try {
         while (true) {

@@ -31,6 +31,7 @@ export class TransportTiming {
   wsFallback?: string
   wsFullRetry?: boolean
   wsCircuitOpen?: boolean
+  wsSessionCooldown?: boolean
   imageRecoveries?: number
 
   private elapsed() { return Math.round(performance.now() - this.start) }
@@ -69,6 +70,7 @@ export class TransportTiming {
     const actualTransport = this.httpAttempts ? 'http' : ws ? 'websocket' : 'unsent'
     const transport = ws && this.httpAttempts ? 'websocket→http' : actualTransport
     const transportReason = this.wsCircuitOpen ? 'circuit-open'
+      : this.wsSessionCooldown ? 'session-cooldown'
       : this.httpAttempts && choice.transport === 'websocket' ? 'ws-fallback' : choice.reason
     return JSON.stringify({
       model: model.id, api: model.api, configuredTransport: config.transport, actualTransport, transportReason,

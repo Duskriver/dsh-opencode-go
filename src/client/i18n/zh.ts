@@ -215,7 +215,7 @@ export const zh: typeof en = {
   modelManage: '管理',
   modelManageMenuLabel: '模型管理',
   transportLabel: '传输协议',
-  transportHint: '仅 OpenCode 官方网关的 Responses 模型在有固定会话时优先使用 WebSocket。握手失败时可回退到 HTTP。Chat Completions 等协议始终使用 HTTP。',
+  transportHint: 'WebSocket 为优先传输方式。OpenCode 官方 Go 网关的 Responses 模型与满足条件的 Chat Completions 模型在有固定会话时优先使用 WebSocket，Chat Completions 通过 Responses 帧增量续接；不兼容请求或回退时使用对应原生 HTTP。依赖 HTTP 拦截的第三方插件可手动选择 HTTP。',
   websocketLabel: 'WebSocket',
   modelsGoSource: 'Go 模型源',
   autoEnableNewModels: '自动启用新模型',
